@@ -528,20 +528,22 @@ async fn execute_node(
             )
             .await?;
             bump_usage(run_state, completion.input_tokens, completion.output_tokens);
-            let (total_input, total_output) = token_usage(run_state)?;
-            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
-                || completion.output_tokens > max_tokens
-            {
-                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
-            }
-            Ok(json!({
+            let output = json!({
                 "content": completion.content,
                 "input_tokens": completion.input_tokens,
                 "output_tokens": completion.output_tokens,
                 "provider": model.provider_name,
                 "model": model.model_name,
                 "latency_ms": completion.latency_ms,
-            }))
+            });
+            checkpoint_pending_llm(ctx, run, run_state, &node.id, &output).await?;
+            let (total_input, total_output) = token_usage(run_state)?;
+            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+                || completion.output_tokens > max_tokens
+            {
+                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
+            }
+            Ok(output)
         }
         "knowledge_search" => {
             let source = step_input(node, run_state);
@@ -814,13 +816,7 @@ async fn execute_node(
             )
             .await?;
             bump_usage(run_state, completion.input_tokens, completion.output_tokens);
-            let (total_input, total_output) = token_usage(run_state)?;
-            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
-                || completion.output_tokens > max_tokens
-            {
-                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
-            }
-            Ok(json!({
+            let output = json!({
                 "content": completion.content,
                 "input_tokens": completion.input_tokens,
                 "output_tokens": completion.output_tokens,
@@ -829,7 +825,15 @@ async fn execute_node(
                 "latency_ms": completion.latency_ms,
                 "agent_id": row.try_get::<String, _>("agent_id").unwrap_or_default(),
                 "agent_version": row.try_get::<i64, _>("version").unwrap_or(0),
-            }))
+            });
+            checkpoint_pending_llm(ctx, run, run_state, &node.id, &output).await?;
+            let (total_input, total_output) = token_usage(run_state)?;
+            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+                || completion.output_tokens > max_tokens
+            {
+                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
+            }
+            Ok(output)
         }
         "loop" => {
             let max_iterations = node
@@ -1222,6 +1226,26 @@ async fn suspend_for_approval(
         .await
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+async fn checkpoint_pending_llm(
+    ctx: &NodeContext<'_>,
+    run: &WorkflowRun,
+    run_state: &mut Map<String, Value>,
+    node_id: &str,
+    output: &Value,
+) -> Result<(), String> {
+    let pending = run_state.entry("_pending_llm").or_insert_with(|| json!({}));
+    if !pending.is_object() {
+        return Err("WORKFLOW_PENDING_LLM_STATE_INVALID".to_string());
+    }
+    pending[node_id] = output.clone();
+    let pool = ctx
+        .state
+        .identity_pool
+        .as_ref()
+        .ok_or_else(|| "Database is unavailable.".to_string())?;
+    save_state(pool, ctx.state, &run.id, run_state).await
 }
 
 async fn save_state(
