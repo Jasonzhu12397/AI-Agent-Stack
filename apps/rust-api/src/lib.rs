@@ -28,6 +28,7 @@ pub mod fleet_boot;
 pub mod fleet_machine_api;
 pub mod identity;
 pub mod infra_api;
+pub mod ironic_spec;
 pub mod knowledge_api;
 pub mod knowledge_ops;
 pub mod lab_api;

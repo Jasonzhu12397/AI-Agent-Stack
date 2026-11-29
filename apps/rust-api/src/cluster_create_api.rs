@@ -365,6 +365,23 @@ pub async fn create_deployment(
     } else {
         None
     };
+    if spec.get("ironic").is_some() {
+        let ironic = spec.get("ironic").cloned().unwrap_or(Value::Null);
+        if !ironic.is_object() {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "INVALID_CLUSTER_SPEC",
+                "ironic: IRONIC_SPEC_INVALID",
+            );
+        }
+        if let Err(code) = crate::ironic_spec::normalize(&ironic) {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "INVALID_CLUSTER_SPEC",
+                &format!("ironic: {code}"),
+            );
+        }
+    }
     if let Some(addon) = spec.get("storage_addon").cloned().filter(Value::is_object) {
         let contract = crate::storage_addon::worker_contract(&spec);
         match crate::storage_addon::plan(&addon, contract.as_ref()) {
