@@ -2458,6 +2458,7 @@ pub(crate) async fn scheduled_run(
 
     let mut content = String::new();
     let mut usage = json!({});
+    let mut tool_log: Vec<Value> = Vec::new();
     let mut error_code = String::new();
     match model_id.as_deref() {
         None => error_code = "MODEL_NOT_CONFIGURED".to_string(),
@@ -2470,32 +2471,104 @@ pub(crate) async fn scheduled_run(
                     Err(code) => error_code = code,
                     Ok(credential) => {
                         let system = chat_prompt(pool, state, &thread, &json!({})).await?;
-                        let history = vec![json!({"role": "user", "content": prompt_text})];
+                        let mut history = vec![json!({"role": "user", "content": prompt_text})];
                         // One key per run: the message id keeps every slot
                         // chargeable, while a retry of the same slot settles once.
                         let scheduled_scope = format!("scheduled:{job_id}:{user_message_id}");
-                        match complete_model(
-                            state,
-                            &model,
-                            &credential,
-                            &system,
-                            &history,
-                            BudgetScope {
-                                tenant_id,
-                                scope_ref: &scheduled_scope,
-                                idempotency_key: &scheduled_scope,
-                                exceeded_status: StatusCode::PAYMENT_REQUIRED,
-                                include_period: false,
-                            },
-                            &[],
-                        )
-                        .await
-                        {
-                            Ok((reply, turn_usage)) => {
-                                content = reply;
-                                usage = turn_usage;
+                        let offered = crate::chat_tools::definitions_for(&thread.execution_target);
+                        for step in 0..4 {
+                            let step_scope = format!("{scheduled_scope}:{step}");
+                            match complete_model(
+                                state,
+                                &model,
+                                &credential,
+                                &system,
+                                &history,
+                                BudgetScope {
+                                    tenant_id,
+                                    scope_ref: &scheduled_scope,
+                                    idempotency_key: &step_scope,
+                                    exceeded_status: StatusCode::PAYMENT_REQUIRED,
+                                    include_period: false,
+                                },
+                                &offered,
+                            )
+                            .await
+                            {
+                                Ok((reply, turn_usage)) => {
+                                    content = reply;
+                                    usage = turn_usage;
+                                }
+                                Err(_) => {
+                                    error_code = "MODEL_PROVIDER_ERROR".to_string();
+                                    break;
+                                }
                             }
-                            Err(_) => error_code = "MODEL_PROVIDER_ERROR".to_string(),
+                            let calls = usage
+                                .get("tool_calls")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            if calls.is_empty() {
+                                break;
+                            }
+                            history.push(json!({
+                                "role": "assistant",
+                                "content": content,
+                                "tool_calls": calls,
+                            }));
+                            for call in &calls {
+                                let name = call
+                                    .pointer("/function/name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                let arguments: Value = call
+                                    .pointer("/function/arguments")
+                                    .and_then(Value::as_str)
+                                    .and_then(|text| serde_json::from_str(text).ok())
+                                    .unwrap_or_else(|| json!({}));
+                                let result = crate::chat_tools::execute(
+                                    pool,
+                                    tenant_id,
+                                    &thread.project_id,
+                                    &thread.id,
+                                    user_id,
+                                    name,
+                                    &arguments,
+                                )
+                                .await;
+                                let (ok, code) = match &result {
+                                    Ok(_) => (true, Value::Null),
+                                    Err((code, _)) => (false, json!(code)),
+                                };
+                                tool_log.push(json!({
+                                    "name": name,
+                                    "identifier": format!("platform.{}", name.trim_start_matches("stack_")),
+                                    "kind": if name.starts_with("local_") { "local" } else { "platform" },
+                                    "arguments": arguments,
+                                    "ok": ok,
+                                    "code": code,
+                                }));
+                                let payload = match result {
+                                    Ok(value) => value,
+                                    Err((code, message)) => {
+                                        json!({"ok": false, "code": code, "message": message})
+                                    }
+                                };
+                                let call_id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                                history.push(json!({
+                                    "role": "tool",
+                                    "tool_call_id": call_id,
+                                    "content": serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string()),
+                                }));
+                            }
+                        }
+                        if let Some(object) = usage.as_object_mut() {
+                            object.insert("tools_offered".into(), json!(offered.len()));
+                            object.insert("tool_calls".into(), json!(tool_log.len()));
+                            object.insert("effort".into(), json!(thread.effort));
+                            object
+                                .insert("execution_target".into(), json!(thread.execution_target));
                         }
                     }
                 }
@@ -2508,12 +2581,13 @@ pub(crate) async fn scheduled_run(
     let assistant_now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
     sqlx::query(
         "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, '[]', ?, ?)",
+         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, ?, ?, ?)",
     )
     .bind(&assistant_id)
     .bind(&thread.id)
     .bind(&content)
     .bind(serde_json::to_string(&usage).unwrap_or_else(|_| "{}".to_string()))
+    .bind(serde_json::to_string(&tool_log).unwrap_or_else(|_| "[]".to_string()))
     .bind(&error_code)
     .bind(&assistant_now)
     .execute(pool)
