@@ -325,15 +325,29 @@ fn database_url(state: &AppState) -> &str {
     state.config.database_url.as_deref().unwrap_or_default()
 }
 
+/// Render the masked CSRF token bound to the request's cookie.
+pub(crate) fn csrf_token(headers: &HeaderMap) -> Option<String> {
+    let secret = cookie_value(headers, CSRF_COOKIE)?;
+    if secret.len() != CSRF_SECRET_LENGTH || !valid_csrf_chars(&secret) {
+        return None;
+    }
+    Some(mask_secret(&secret, &csrf_secret()))
+}
+
 pub(crate) fn enforce_csrf(headers: &HeaderMap) -> Result<(), Box<Response>> {
-    let Some(cookie_secret) = cookie_value(headers, CSRF_COOKIE) else {
-        return Err(Box::new(csrf_failure("CSRF cookie not set.")));
-    };
     let Some(token) = headers
         .get(CSRF_HEADER)
         .and_then(|value| value.to_str().ok())
     else {
         return Err(Box::new(csrf_failure("CSRF token missing.")));
+    };
+    enforce_csrf_token(headers, token)
+}
+
+/// Validate a masked CSRF token supplied as a form field.
+pub(crate) fn enforce_csrf_token(headers: &HeaderMap, token: &str) -> Result<(), Box<Response>> {
+    let Some(cookie_secret) = cookie_value(headers, CSRF_COOKIE) else {
+        return Err(Box::new(csrf_failure("CSRF cookie not set.")));
     };
     if cookie_secret.len() != CSRF_SECRET_LENGTH || !valid_csrf_chars(&cookie_secret) {
         return Err(Box::new(csrf_failure("CSRF cookie has an invalid format.")));

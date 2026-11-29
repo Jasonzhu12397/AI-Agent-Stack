@@ -365,7 +365,11 @@ pub async fn list_rows(
         escape(&search),
         total
     ));
-    body.push_str("<div class=\"card\"><table><tr>");
+    let csrf = crate::auth::csrf_token(&headers).unwrap_or_default();
+    body.push_str(&format!(
+        "<form class=\"card\" method=\"post\" action=\"/admin/{table}/\"><input type=\"hidden\" name=\"csrfmiddlewaretoken\" value=\"{}\" disabled=\"false\" style=\"display:none\"><table><tr><th></th>",
+        escape(&csrf)
+    ));
     for column in &columns {
         body.push_str(&format!("<th>{}</th>", escape(&column.name)));
     }
@@ -383,7 +387,11 @@ pub async fn list_rows(
             .map(|value| value.to_string())
             .unwrap_or_default();
         let id = if id.is_empty() { id_fallback } else { id };
-        body.push_str("<tr>");
+        let encoded_id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+        body.push_str(&format!(
+            "<tr><td><input type=\"checkbox\" name=\"ids\" value=\"{}\" disabled=\"false\"></td>",
+            escape(&encoded_id)
+        ));
         for column in &columns {
             let text = if sensitive_column(&column.name) {
                 "[redacted]".to_string()
@@ -408,11 +416,10 @@ pub async fn list_rows(
         }
         body.push_str(&format!(
             "<td><a href=\"/admin/{}/{}/\">edit</a></td></tr>",
-            table,
-            url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+            table, encoded_id
         ));
     }
-    body.push_str("</table></div>");
+    body.push_str("</table><div style=\"margin-top:8px\"><button class=\"danger\" name=\"action\" value=\"delete_selected\" onclick=\"return confirm('Delete selected records?')\">Delete selected</button></div></form>");
     let mut links = Vec::new();
     for candidate in [page - 1, page, page + 1] {
         if candidate >= 1 && candidate <= pages {
@@ -432,6 +439,79 @@ pub async fn list_rows(
     Html(page_shell(&table, &body)).into_response()
 }
 
+pub async fn bulk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(table): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let user = match staff(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if sensitive_table(&table) {
+        return not_found();
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable("Identity pool is not configured.");
+    };
+    let columns = match columns(&state, pool, &table).await {
+        Ok(columns) => columns,
+        Err(error) => return unavailable(&error),
+    };
+    let Some(primary) = columns.iter().find(|column| column.primary).cloned() else {
+        return unavailable("Unknown table.");
+    };
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(&body).into_owned().collect();
+    let token = form
+        .iter()
+        .find(|(name, _)| name == "csrfmiddlewaretoken")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    if let Err(response) = crate::auth::enforce_csrf_token(&headers, token) {
+        return *response;
+    }
+    let action = form
+        .iter()
+        .find(|(name, _)| name == "action")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    if action != "delete_selected" {
+        return Redirect::to(&format!("/admin/{table}/")).into_response();
+    }
+    let ids: Vec<String> = form
+        .iter()
+        .filter(|(name, _)| name == "ids")
+        .map(|(_, value)| value.clone())
+        .take(500)
+        .collect();
+    if ids.is_empty() {
+        return Redirect::to(&format!("/admin/{table}/")).into_response();
+    }
+    let sql = format!(
+        "DELETE FROM {table} WHERE CAST({} AS TEXT) = ?",
+        primary.name
+    );
+    let mut deleted = 0_i64;
+    for id in &ids {
+        match sqlx::query(&sql).bind(id).execute(pool).await {
+            Ok(result) => deleted += result.rows_affected() as i64,
+            Err(error) => return unavailable(&error.to_string()),
+        }
+    }
+    record_admin_audit(
+        &state,
+        pool,
+        user.id,
+        &table,
+        &ids.join(","),
+        "delete_selected",
+        json!({"count": deleted, "ids": ids.len()}),
+    )
+    .await;
+    Redirect::to(&format!("/admin/{table}/")).into_response()
+}
+
 pub async fn detail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -441,9 +521,6 @@ pub async fn detail(
         Ok(user) => user,
         Err(response) => return response,
     };
-    if sensitive_table(&table) {
-        return not_found();
-    }
     if sensitive_table(&table) {
         return not_found();
     }
@@ -467,15 +544,17 @@ pub async fn detail(
         Ok(None) => return unavailable("Record not found."),
         Err(error) => return unavailable(&error.to_string()),
     };
+    let csrf = crate::auth::csrf_token(&headers).unwrap_or_default();
     let mut body = format!(
-        "<nav class=\"crumbs\"><a href=\"/admin/\">Models</a> / <a href=\"/admin/{}/\">{}</a> / {}</nav><h2>{} #{}</h2><div class=\"card\"><form method=\"post\" action=\"/admin/{}/{}/\">",
+        "<nav class=\"crumbs\"><a href=\"/admin/\">Models</a> / <a href=\"/admin/{}/\">{}</a> / {}</nav><h2>{} #{}</h2><div class=\"card\"><form method=\"post\" action=\"/admin/{}/{}/\"><input type=\"hidden\" name=\"csrfmiddlewaretoken\" value=\"{}\" disabled=\"false\" style=\"display:none\">",
         table,
         escape(&table),
         escape(&table),
         escape(&title_case(table.trim_start_matches("core_"))),
         escape(&id),
         table,
-        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>(),
+        escape(&csrf)
     );
     for column in &columns {
         let read_only = column.primary || sensitive_column(&column.name);
@@ -543,6 +622,13 @@ pub async fn update(
         return unavailable("Unknown table.");
     };
     let form: BTreeMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
+    let token = form
+        .get("csrfmiddlewaretoken")
+        .map(String::as_str)
+        .unwrap_or("");
+    if let Err(response) = crate::auth::enforce_csrf_token(&headers, token) {
+        return *response;
+    }
     if form.get("action").map(String::as_str) == Some("delete") {
         let sql = format!(
             "DELETE FROM {table} WHERE CAST({} AS TEXT) = ?",

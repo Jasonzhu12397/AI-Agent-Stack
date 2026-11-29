@@ -120,7 +120,10 @@ pub fn router(state: AppState) -> Router {
         .route("/health/live", get(edge_liveness))
         .route("/health/ready", get(health))
         .route("/admin/", get(crate::admin_ui::dashboard))
-        .route("/admin/{table}/", get(crate::admin_ui::list_rows))
+        .route(
+            "/admin/{table}/",
+            get(crate::admin_ui::list_rows).post(crate::admin_ui::bulk),
+        )
         .route(
             "/admin/{table}/{id}/",
             get(crate::admin_ui::detail).post(crate::admin_ui::update),

@@ -56,16 +56,16 @@ async fn call(
     session: &str,
     method: &str,
     uri: &str,
-    form: Option<&str>,
+    form: Option<String>,
 ) -> (StatusCode, String, Option<String>) {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("cookie", format!("sessionid={session}"));
+    let mut builder = Request::builder().method(method).uri(uri).header(
+        "cookie",
+        format!("sessionid={session}; csrftoken={}", "a".repeat(32)),
+    );
     let body = match form {
         Some(form) => {
             builder = builder.header("content-type", "application/x-www-form-urlencoded");
-            Body::from(form.to_owned())
+            Body::from(form)
         }
         None => Body::empty(),
     };
@@ -119,7 +119,10 @@ async fn lists_masks_and_edits_records() {
         STAFF_SESSION,
         "POST",
         "/admin/core_demorecord/rec-1/",
-        Some("name=updated&note=changed"),
+        Some(format!(
+            "csrfmiddlewaretoken={}&name=updated&note=changed",
+            "a".repeat(64)
+        )),
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -161,10 +164,47 @@ async fn hides_sensitive_tables_and_deletes_records() {
         STAFF_SESSION,
         "POST",
         "/admin/core_demorecord/rec-1/",
-        Some("action=delete"),
+        Some(format!(
+            "csrfmiddlewaretoken={}&action=delete",
+            "a".repeat(64)
+        )),
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
+    let pool = state.identity_pool.as_ref().unwrap();
+    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM core_demorecord")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(count.0, 0);
+}
+
+#[tokio::test]
+async fn rejects_writes_without_csrf_and_deletes_in_bulk() {
+    let state = state().await;
+    let (status, _, _) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/core_demorecord/rec-1/",
+        Some("name=hijacked".into()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, location) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/core_demorecord/",
+        Some(format!(
+            "csrfmiddlewaretoken={}&action=delete_selected&ids=rec-1",
+            "a".repeat(64)
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/admin/core_demorecord/"));
     let pool = state.identity_pool.as_ref().unwrap();
     let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM core_demorecord")
         .fetch_one(pool)
