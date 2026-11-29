@@ -37,6 +37,7 @@ pub mod knowledge_api;
 pub mod knowledge_ops;
 pub mod lab_api;
 pub mod mcp_api;
+pub mod metrics;
 pub mod model_api;
 pub mod native;
 pub mod notification_api;

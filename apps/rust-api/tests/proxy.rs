@@ -72,3 +72,22 @@ async fn api_root_matches_the_legacy_shape() {
         .as_str()
         .is_some_and(|value| !value.is_empty()));
 }
+
+#[tokio::test]
+async fn metrics_are_scrapable_without_a_session() {
+    let app = router(state());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("ai_agent_stack_http_requests_total"));
+    assert!(text.contains("ai_agent_stack_http_request_duration_milliseconds_mean"));
+}

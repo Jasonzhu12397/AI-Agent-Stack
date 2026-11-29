@@ -839,6 +839,8 @@ pub fn router(state: AppState) -> Router {
             .route("/api/v1/", get(api_root));
     }
     router
+        .route("/metrics", get(crate::metrics::scrape))
+        .layer(axum::middleware::from_fn(crate::metrics::track))
         .layer(axum::middleware::from_fn(peer_address_layer))
         .fallback(not_found)
         .with_state(state)

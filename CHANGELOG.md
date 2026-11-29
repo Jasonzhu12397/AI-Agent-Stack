@@ -25,6 +25,19 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 - The control-plane overview uses larger type and spacing across its banner,
   metrics, panels and task rows, and the shell widens to 1560px.
 
+- Payment credentials can be validated offline and probed against the live
+  provider: a signed query for a random trade number proves that the merchant
+  key, serial number and platform certificate are accepted without charging.
+  The console exposes both checks in the credentials dialog.
+- Staff permissions are Rust-native and per table. `rust_admin_grant`
+  replaces Django's `auth_permission` rows, `/admin/permissions/` grants
+  view/change/delete access, and a staff account without rows keeps the legacy
+  full-access behaviour.
+- A2A agent cards expose one capability per declared skill, and invocation
+  forwards the selected skill in the message metadata.
+- `/metrics` serves low-cardinality Prometheus counters, in-flight requests and
+  average latency; a nightly workflow runs the ignored public-service tests.
+
 ### Removed
 
 - The legacy Python API, ASGI server, task worker and Python Compose
