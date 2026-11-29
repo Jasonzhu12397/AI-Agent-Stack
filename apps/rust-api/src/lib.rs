@@ -62,6 +62,7 @@ pub mod tasks;
 pub mod tenancy;
 pub mod token_budget;
 pub mod token_guard;
+pub mod tool_arguments;
 pub mod worker;
 pub mod workflow_reads;
 pub mod workflow_runtime;

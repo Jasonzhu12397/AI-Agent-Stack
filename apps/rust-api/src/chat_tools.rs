@@ -8,7 +8,7 @@ use sqlx::{AnyPool, Row};
 
 /// OpenAI tool definitions offered with every platform chat completion.
 pub fn definitions() -> Vec<Value> {
-    vec![
+    let mut list = vec![
         json!({
             "type": "function",
             "function": {
@@ -131,7 +131,16 @@ pub fn definitions() -> Vec<Value> {
                 },
             },
         }),
-    ]
+    ];
+    for definition in &mut list {
+        if let Some(parameters) = definition
+            .pointer_mut("/function/parameters")
+            .and_then(Value::as_object_mut)
+        {
+            parameters.insert("additionalProperties".into(), json!(false));
+        }
+    }
+    list
 }
 
 /// Platform tools plus the local probes only when the thread targets the local workspace.
@@ -987,6 +996,38 @@ async fn get_deployment(
             "plan_phases": phases,
         },
     }))
+}
+
+/// The turn budget the old runtime enforced.
+pub const MAX_TOOL_CALLS: usize = 16;
+const MAX_TOOL_RESULT_CHARS: usize = 8000;
+
+/// Reject a call whose arguments do not match the offered function schema.
+pub fn validate_call(name: &str, arguments: &Value) -> Result<(), String> {
+    let definition = definitions()
+        .into_iter()
+        .find(|definition| {
+            definition.pointer("/function/name").and_then(Value::as_str) == Some(name)
+        })
+        .ok_or_else(|| format!("{name} is not an offered tool."))?;
+    let schema = definition
+        .pointer("/function/parameters")
+        .ok_or_else(|| "Tool input schema is malformed.".to_string())?;
+    crate::tool_arguments::validate(arguments, schema)
+}
+
+/// Bound the payload that goes back to the model.
+pub fn bound_result(payload: Value) -> Value {
+    let text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+    if text.len() > MAX_TOOL_RESULT_CHARS {
+        return json!({
+            "ok": payload.get("ok").and_then(Value::as_bool).unwrap_or(true),
+            "truncated": true,
+            "note": format!("Result exceeded {MAX_TOOL_RESULT_CHARS} characters and was truncated."),
+            "preview": text.chars().take(MAX_TOOL_RESULT_CHARS).collect::<String>(),
+        });
+    }
+    payload
 }
 
 /// Execute one platform tool; errors are codes the model can relay verbatim.

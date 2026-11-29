@@ -1139,6 +1139,13 @@ pub async fn create_message(
             "content": reply,
             "tool_calls": calls,
         }));
+        if tool_log.len() + calls.len() > crate::chat_tools::MAX_TOOL_CALLS {
+            return legacy_error(
+                "This turn exceeded the tool-call budget.",
+                StatusCode::BAD_GATEWAY,
+                "MODEL_TOOL_CALL_BUDGET",
+            );
+        }
         for call in &calls {
             let name = call
                 .pointer("/function/name")
@@ -1149,6 +1156,9 @@ pub async fn create_message(
                 .and_then(Value::as_str)
                 .and_then(|text| serde_json::from_str(text).ok())
                 .unwrap_or_else(|| json!({}));
+            if let Err(message) = crate::chat_tools::validate_call(name, &arguments) {
+                return legacy_error(&message, StatusCode::BAD_GATEWAY, "MODEL_TOOL_CALL_INVALID");
+            }
             let started = std::time::Instant::now();
             let result = crate::chat_tools::execute(
                 pool,
@@ -1173,10 +1183,10 @@ pub async fn create_message(
                 "code": code,
                 "duration_ms": started.elapsed().as_millis() as u64,
             }));
-            let payload = match result {
+            let payload = crate::chat_tools::bound_result(match result {
                 Ok(value) => value,
                 Err((code, message)) => json!({"ok": false, "code": code, "message": message}),
-            };
+            });
             let call_id = call.get("id").and_then(Value::as_str).unwrap_or("");
             history.push(json!({
                 "role": "tool",
@@ -2543,6 +2553,10 @@ pub(crate) async fn scheduled_run(
                                 "content": content,
                                 "tool_calls": calls,
                             }));
+                            if tool_log.len() + calls.len() > crate::chat_tools::MAX_TOOL_CALLS {
+                                error_code = "MODEL_TOOL_CALL_BUDGET".to_string();
+                                break;
+                            }
                             for call in &calls {
                                 let name = call
                                     .pointer("/function/name")
@@ -2553,6 +2567,10 @@ pub(crate) async fn scheduled_run(
                                     .and_then(Value::as_str)
                                     .and_then(|text| serde_json::from_str(text).ok())
                                     .unwrap_or_else(|| json!({}));
+                                if crate::chat_tools::validate_call(name, &arguments).is_err() {
+                                    error_code = "MODEL_TOOL_CALL_INVALID".to_string();
+                                    break;
+                                }
                                 let result = crate::chat_tools::execute(
                                     pool,
                                     tenant_id,

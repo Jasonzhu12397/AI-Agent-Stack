@@ -521,6 +521,35 @@ async fn dispatches_due_scheduled_jobs_once() {
 }
 
 #[tokio::test]
+async fn rejects_tool_calls_with_unknown_arguments() {
+    let state = state().await;
+    let (status, thread) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/"),
+        Some(json!({"title": "Bad tool args"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_modelprovider SET config = ? WHERE id = 'provider-1'")
+        .bind(r#"{"response":"Tool answer","tool_calls":[{"id":"call-1","type":"function","function":{"name":"stack_list_nodes","arguments":"{\"bogus\":1}"}}]}"#)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/messages/"),
+        Some(json!({"content": "list nodes"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(body["error"]["code"], "MODEL_TOOL_CALL_INVALID");
+}
+
+#[tokio::test]
 async fn executes_platform_tools_selected_by_the_model() {
     let state = state().await;
     let (status, thread) = call(
