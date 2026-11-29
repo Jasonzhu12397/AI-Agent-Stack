@@ -495,6 +495,25 @@ async fn execute_node(
                 json!({"role":"system","content":system}),
                 json!({"role":"user","content":prompt}),
             ];
+            let serialized = serde_json::to_vec(&messages).unwrap_or_default();
+            if serialized.len() > MAX_WORKFLOW_RUN_INPUT_BYTES {
+                return Err("WORKFLOW_LLM_INPUT_BUDGET_EXCEEDED".to_string());
+            }
+            let estimated_input = serde_json::to_vec(&json!({"messages": messages, "tools": []}))
+                .map(|bytes| bytes.len() as i64)
+                .unwrap_or(0);
+            let (used_input, used_output) = token_usage(run_state)?;
+            let allowed_output = workflow_output_budget(
+                max_tokens,
+                model.max_output_tokens,
+                used_input,
+                used_output,
+                estimated_input,
+            );
+            if allowed_output < 1 {
+                return Err("WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".to_string());
+            }
+            let max_tokens = allowed_output;
             let completion = complete_with_budget(
                 ctx,
                 run,
@@ -509,6 +528,12 @@ async fn execute_node(
             )
             .await?;
             bump_usage(run_state, completion.input_tokens, completion.output_tokens);
+            let (total_input, total_output) = token_usage(run_state)?;
+            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+                || completion.output_tokens > max_tokens
+            {
+                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
+            }
             Ok(json!({
                 "content": completion.content,
                 "input_tokens": completion.input_tokens,
@@ -858,6 +883,42 @@ fn bump_usage(state: &mut Map<String, Value>, input: i64, output: i64) {
         + output;
     usage["input_tokens"] = json!(current_input);
     usage["output_tokens"] = json!(current_output);
+}
+
+const MAX_WORKFLOW_RUN_TOTAL_TOKENS: i64 = 16_000;
+const MAX_WORKFLOW_RUN_OUTPUT_TOKENS: i64 = 2_048;
+const MAX_WORKFLOW_NODE_OUTPUT_TOKENS: i64 = 1_024;
+const MAX_WORKFLOW_RUN_INPUT_BYTES: usize = 24_000;
+
+fn workflow_output_budget(
+    configured: i64,
+    model_max: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    estimated_input: i64,
+) -> i64 {
+    configured
+        .min(model_max)
+        .min(MAX_WORKFLOW_NODE_OUTPUT_TOKENS)
+        .min(MAX_WORKFLOW_RUN_OUTPUT_TOKENS - output_tokens)
+        .min(MAX_WORKFLOW_RUN_TOTAL_TOKENS - input_tokens - output_tokens - estimated_input)
+}
+
+fn token_usage(state: &Map<String, Value>) -> Result<(i64, i64), String> {
+    let usage = state
+        .get("_token_usage")
+        .ok_or_else(|| "WORKFLOW_TOKEN_USAGE_STATE_INVALID".to_string())?;
+    let input = usage
+        .get("input_tokens")
+        .and_then(Value::as_i64)
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| "WORKFLOW_TOKEN_USAGE_STATE_INVALID".to_string())?;
+    let output = usage
+        .get("output_tokens")
+        .and_then(Value::as_i64)
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| "WORKFLOW_TOKEN_USAGE_STATE_INVALID".to_string())?;
+    Ok((input, output))
 }
 
 fn step_source(node: &Node) -> Option<&str> {
@@ -1276,4 +1337,28 @@ pub async fn finish_team_run(
         return Ok(());
     };
     sqlx::query("UPDATE core_agentteamrun SET output_text=?, finished_at=? WHERE CAST(workflow_run_id AS TEXT)=?").bind(text).bind(&now).bind(run_id).execute(pool).await.map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn output_budget_applies_all_legacy_caps() {
+        assert_eq!(workflow_output_budget(4096, 4096, 0, 0, 100), 1024);
+        assert_eq!(workflow_output_budget(4096, 4096, 1000, 700, 100), 1024);
+        assert_eq!(workflow_output_budget(4096, 4096, 14800, 700, 100), 400);
+        assert_eq!(workflow_output_budget(4096, 4096, 0, 2048, 0), 0);
+        assert_eq!(workflow_output_budget(4096, 4096, 15800, 0, 100), 100);
+    }
+
+    #[test]
+    fn usage_state_rejects_missing_or_negative_values() {
+        let missing = Map::new();
+        assert!(token_usage(&missing).is_err());
+        let negative = json!({"_token_usage": {"input_tokens": -1, "output_tokens": 0}});
+        assert!(token_usage(negative.as_object().unwrap()).is_err());
+        let valid = json!({"_token_usage": {"input_tokens": 10, "output_tokens": 20}});
+        assert_eq!(token_usage(valid.as_object().unwrap()).unwrap(), (10, 20));
+    }
 }
