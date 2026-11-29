@@ -365,6 +365,19 @@ pub async fn create_deployment(
     } else {
         None
     };
+    if let Some(addon) = spec.get("storage_addon").cloned().filter(Value::is_object) {
+        let contract = crate::storage_addon::worker_contract(&spec);
+        match crate::storage_addon::plan(&addon, contract.as_ref()) {
+            Ok(normalized) => spec["storage_addon"] = normalized,
+            Err(error) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_CLUSTER_SPEC",
+                    &format!("storage_addon: {}", error.0),
+                )
+            }
+        }
+    }
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
