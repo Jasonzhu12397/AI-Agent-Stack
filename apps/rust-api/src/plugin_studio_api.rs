@@ -752,38 +752,99 @@ fn build_a2a_manifest(base_url: &str, card: &Value) -> Result<Discovered, Respon
         .pointer("/capabilities/streaming")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let skills: Vec<String> = card
-        .get("skills")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.get("name").and_then(Value::as_str))
-                .map(|value| value.chars().take(120).collect::<String>())
-                .take(MAX_TOOLS)
-                .collect()
-        })
-        .unwrap_or_default();
-    let capability = json!({
-        "name": "message_send",
-        "description": if description.is_empty() { format!("Send a message to {name}.") } else { description },
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "prompt": {"type": "string", "minLength": 1, "maxLength": 65536},
-                "stream": {"type": "boolean"}
+    let mut capabilities = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    let mut skills: Vec<Value> = Vec::new();
+    if let Some(items) = card.get("skills").and_then(Value::as_array) {
+        for skill in items.iter().take(MAX_TOOLS) {
+            let remote = skill
+                .get("id")
+                .or_else(|| skill.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if remote.is_empty() {
+                continue;
+            }
+            let label = skill
+                .get("name")
+                .or_else(|| skill.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or(remote);
+            let mut local = safe_name(label).unwrap_or_else(|| "skill".into());
+            let base = local.clone();
+            let mut suffix = 2;
+            while names.contains(&local) {
+                local = format!("{base}_{suffix}");
+                suffix += 1;
+            }
+            names.insert(local.clone());
+            let skill_description = skill
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(1000)
+                .collect::<String>();
+            capabilities.push(json!({
+                "name": local,
+                "description": if skill_description.is_empty() {
+                    format!("Invoke the {label} skill on {name}.")
+                } else {
+                    skill_description
+                },
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": {"type": "string", "minLength": 1, "maxLength": 65536},
+                        "stream": {"type": "boolean"}
+                    },
+                    "required": ["prompt"],
+                    "additionalProperties": false
+                },
+                "output_schema": text_output_schema(),
+                "risk_level": "unclassified",
+                "review_required": true,
+                "timeout_seconds": 60,
+                "source": "discovered",
+                "streaming": streaming,
+                "a2a_skill": remote
+            }));
+            skills.push(json!({"id": remote, "name": label}));
+        }
+    }
+    if capabilities.is_empty() {
+        let local = "message_send".to_string();
+        names.insert(local.clone());
+        capabilities.push(json!({
+            "name": local,
+            "description": if description.is_empty() {
+                format!("Send a message to {name}.")
+            } else {
+                description
             },
-            "required": ["prompt"],
-            "additionalProperties": false
-        },
-        "output_schema": text_output_schema(),
-        "risk_level": "unclassified",
-        "review_required": true,
-        "timeout_seconds": 60,
-        "source": "discovered",
-        "streaming": streaming
-    });
-    let capabilities = vec![capability];
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "minLength": 1, "maxLength": 65536},
+                    "stream": {"type": "boolean"}
+                },
+                "required": ["prompt"],
+                "additionalProperties": false
+            },
+            "output_schema": text_output_schema(),
+            "risk_level": "unclassified",
+            "review_required": true,
+            "timeout_seconds": 60,
+            "source": "discovered",
+            "streaming": streaming
+        }));
+    }
+    let discovered_names: Vec<String> = capabilities
+        .iter()
+        .filter_map(|entry| entry.get("name").and_then(Value::as_str))
+        .map(|value| value.to_string())
+        .collect();
     let manifest = json!({
         "version": 1,
         "capabilities": capabilities,
@@ -799,7 +860,7 @@ fn build_a2a_manifest(base_url: &str, card: &Value) -> Result<Discovered, Respon
         },
         "permission_policy": {
             "default": "deny",
-            "approval_required": ["message_send"],
+            "approval_required": discovered_names,
             "blocked_methods": [],
             "max_risk": "unclassified",
             "review_required": true
@@ -2032,12 +2093,18 @@ mod tests {
         });
         let discovered = build_a2a_manifest("https://agent.example", &card).unwrap();
         assert_eq!(discovered.protocol, "a2a");
-        assert_eq!(discovered.capabilities.len(), 1);
-        assert_eq!(discovered.capabilities[0]["name"], "message_send");
+        assert_eq!(discovered.capabilities.len(), 2);
+        assert!(discovered
+            .capabilities
+            .iter()
+            .any(|entry| entry["name"] == "plan" && entry["a2a_skill"] == "plan"));
         assert_eq!(discovered.capabilities[0]["streaming"], true);
         assert_eq!(
             discovered.manifest["a2a"]["discovery"]["skills"],
-            json!(["plan", "review"])
+            json!([
+                {"id": "plan", "name": "plan"},
+                {"id": "review", "name": "review"}
+            ])
         );
     }
 

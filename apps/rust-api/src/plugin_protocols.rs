@@ -274,6 +274,27 @@ pub async fn invoke_mcp(
     Ok(json!({"text": text.unwrap_or_default()}))
 }
 
+fn a2a_payload(definition: &Value, text: &str) -> Value {
+    let skill = definition
+        .get("a2a_skill")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let mut message = json!({
+        "messageId": uuid::Uuid::new_v4().to_string(),
+        "role": "user",
+        "parts": [{"kind": "text", "text": text}]
+    });
+    if let Some(skill) = skill {
+        message["metadata"] = json!({"skill": skill});
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "message/send",
+        "params": {"message": message}
+    })
+}
+
 pub async fn invoke_a2a(
     endpoint: &str,
     headers: &[(String, String)],
@@ -301,18 +322,7 @@ pub async fn invoke_a2a(
         .ok_or_else(|| ProtocolFault::invocation("The A2A message must be a string."))?;
     let block = manifest.get("a2a").cloned().unwrap_or(json!({}));
     let _ = block;
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "message/send",
-        "params": {
-            "message": {
-                "messageId": uuid::Uuid::new_v4().to_string(),
-                "role": "user",
-                "parts": [{"kind": "text", "text": text}]
-            }
-        }
-    });
+    let payload = a2a_payload(definition, text);
     let (_, frame) = post_json(endpoint, headers, &payload, timeout, "A2A endpoint").await?;
     if let Some(error) = frame.get("error") {
         let message = error
@@ -435,6 +445,14 @@ pub async fn invoke_openai_compatible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a2a_payload_carries_the_selected_skill() {
+        let payload = a2a_payload(&json!({"a2a_skill": "review"}), "hello");
+        assert_eq!(payload["params"]["message"]["metadata"]["skill"], "review");
+        let plain = a2a_payload(&json!({}), "hello");
+        assert!(plain["params"]["message"].get("metadata").is_none());
+    }
 
     #[test]
     fn a2a_text_is_extracted_from_status_parts() {
