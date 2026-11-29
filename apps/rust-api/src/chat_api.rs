@@ -1128,6 +1128,7 @@ pub async fn create_message(
                 pool,
                 &thread.tenant_id,
                 &thread.project_id,
+                user.id,
                 name,
                 &arguments,
             )

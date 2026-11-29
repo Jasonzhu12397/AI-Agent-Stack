@@ -70,6 +70,22 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "stack_create_command",
+                "description": "File an agent command on an enrolled node of this project. Mutating commands wait for approval.",
+                "parameters": {
+                    "type": "object",
+                    "required": ["node_id", "command_type"],
+                    "properties": {
+                        "node_id": {"type": "string", "description": "Enrolled node UUID"},
+                        "command_type": {"type": "string", "description": "Agent command type, e.g. cluster.scale"},
+                        "payload": {"type": "object", "description": "JSON object under 64 KiB"},
+                    },
+                },
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "stack_list_scheduled_jobs",
                 "description": "List the scheduled chat jobs of this project with cadence and next run time.",
                 "parameters": {
@@ -287,6 +303,150 @@ async fn list_scheduled_jobs(
     Ok(json!({"ok": true, "count": jobs.len(), "jobs": jobs}))
 }
 
+async fn create_command(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    user_id: i64,
+    arguments: &Value,
+) -> Result<Value, (String, String)> {
+    let node_id = arguments
+        .get("node_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let command_type = arguments
+        .get("command_type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if command_type.is_empty() {
+        return Err((
+            "INVALID_TOOL_ARGUMENTS".into(),
+            "command_type is required".into(),
+        ));
+    }
+    let payload = arguments
+        .get("payload")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !payload.is_object() {
+        return Err((
+            "INVALID_TOOL_ARGUMENTS".into(),
+            "payload must be a JSON object under 64 KiB".into(),
+        ));
+    }
+    let payload_text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+    if payload_text.len() > 65536 {
+        return Err((
+            "INVALID_TOOL_ARGUMENTS".into(),
+            "payload must be a JSON object under 64 KiB".into(),
+        ));
+    }
+    let row = sqlx::query(
+        "SELECT CAST(node.id AS TEXT) AS id, node.name, node.node_type FROM core_agentnode node \
+         WHERE CAST(node.id AS TEXT) = ? AND CAST(node.tenant_id AS TEXT) = ? \
+         AND CAST(node.project_id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(node_id)
+    .bind(tenant_id)
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    let Some(row) = row else {
+        return Err((
+            "NODE_NOT_FOUND".into(),
+            "No enrolled node with that id in this project.".into(),
+        ));
+    };
+    let node_name: String = row.try_get("name").unwrap_or_default();
+    let node_type: String = row.try_get("node_type").unwrap_or_default();
+    let surface = crate::agent_runtime_api::command_surface(&node_type);
+    if !surface.contains(&command_type) {
+        return Err((
+            "COMMAND_NOT_ALLOWED_FOR_NODE".into(),
+            format!(
+                "{node_name} is a {node_type} agent; {command_type} is not in its command surface."
+            ),
+        ));
+    }
+    let status = if crate::agent_runtime_api::approval_required(command_type) {
+        "waiting_approval"
+    } else {
+        "queued"
+    };
+    let fingerprint = format!("{tenant_id}:{project_id}:{command_type}:{node_id}:{payload_text}");
+    let idempotency_key = uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        format!("chat:{fingerprint}").as_bytes(),
+    )
+    .to_string();
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(id AS TEXT) FROM core_agentcommand WHERE CAST(tenant_id AS TEXT) = ? \
+         AND idempotency_key = ? LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(&idempotency_key)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    if let Some(id) = existing {
+        return Ok(json!({
+            "ok": true,
+            "created": false,
+            "command": {
+                "id": id,
+                "node": node_name,
+                "command_type": command_type,
+                "status": status,
+                "requires_approval": status == "waiting_approval",
+                "idempotency_key": idempotency_key,
+            },
+        }));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let plan_hash = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, idempotency_key.as_bytes())
+        .simple()
+        .to_string();
+    let now = "CURRENT_TIMESTAMP";
+    let sql = format!(
+        "INSERT INTO core_agentcommand (id, tenant_id, project_id, node_id, requested_by_id, \
+         command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, approved_at, \
+         attempts, max_attempts, lease_token, lease_expires_at, result, error, started_at, finished_at, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, 0, 3, NULL, NULL, \
+         NULL, NULL, NULL, NULL, {now}, {now})"
+    );
+    if let Err(error) = sqlx::query(&sql)
+        .bind(&id)
+        .bind(tenant_id)
+        .bind(project_id)
+        .bind(node_id)
+        .bind(user_id)
+        .bind(command_type)
+        .bind(&payload_text)
+        .bind(status)
+        .bind(&idempotency_key)
+        .bind(&plan_hash)
+        .execute(pool)
+        .await
+    {
+        return Err(("DATABASE_ERROR".into(), error.to_string()));
+    }
+    Ok(json!({
+        "ok": true,
+        "created": true,
+        "command": {
+            "id": id,
+            "node": node_name,
+            "command_type": command_type,
+            "status": status,
+            "requires_approval": status == "waiting_approval",
+            "idempotency_key": idempotency_key,
+        },
+    }))
+}
+
 fn parse_object(value: Option<&String>) -> Value {
     value
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -397,6 +557,7 @@ pub async fn execute(
     pool: &AnyPool,
     tenant_id: &str,
     project_id: &str,
+    user_id: i64,
     name: &str,
     arguments: &Value,
 ) -> Result<Value, (String, String)> {
@@ -410,6 +571,9 @@ pub async fn execute(
         }
         "stack_list_scheduled_jobs" => {
             list_scheduled_jobs(pool, tenant_id, project_id, arguments).await
+        }
+        "stack_create_command" => {
+            create_command(pool, tenant_id, project_id, user_id, arguments).await
         }
         _ => Err((
             "UNKNOWN_TOOL".into(),
@@ -432,7 +596,7 @@ mod tests {
                 json!("object")
             );
         }
-        assert_eq!(definitions().len(), 6);
+        assert_eq!(definitions().len(), 7);
     }
 
     #[test]

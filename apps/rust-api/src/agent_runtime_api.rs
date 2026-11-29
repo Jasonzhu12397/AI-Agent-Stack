@@ -636,6 +636,18 @@ const APPROVAL_REQUIRED_COMMANDS: &[&str] = &[
     "target.network.rollback",
 ];
 
+pub(crate) fn command_surface(node_type: &str) -> &'static [&'static str] {
+    match node_type {
+        "eph_node" => EPH_COMMANDS,
+        "local_runner" => LOCAL_COMMANDS,
+        _ => TARGET_COMMANDS,
+    }
+}
+
+pub(crate) fn approval_required(command_type: &str) -> bool {
+    APPROVAL_REQUIRED_COMMANDS.contains(&command_type)
+}
+
 pub async fn poll_commands(
     State(state): State<AppState>,
     headers: HeaderMap,
