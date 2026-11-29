@@ -34,6 +34,8 @@ const baseUrl = ref("");
 const documentUrl = ref("");
 const documentText = ref("");
 const documentOpen = ref(false);
+const model = ref("");
+const modelPath = ref("/v1/chat/completions");
 const authType = ref<AgentPluginStudioRequest["auth_type"]>("none");
 const credential = ref("");
 const apiKeyHeader = ref("X-API-Key");
@@ -54,6 +56,9 @@ const draft = ref<AgentPluginStudioDraft | null>(null);
 const selected = ref<string[]>([]);
 
 const oauthRedirectUri = computed(() => `${window.location.origin}/integrations`);
+const isOpenApiType = computed(
+  () => pluginType.value === "openapi" || pluginType.value === "http_api",
+);
 
 const typeOptions = computed(() => [
   {
@@ -70,6 +75,16 @@ const typeOptions = computed(() => [
     value: "http_api" as const,
     label: t("HTTP API"),
     hint: t("Probe a service for its OpenAPI catalog and generate tools from it."),
+  },
+  {
+    value: "a2a" as const,
+    label: t("A2A Agent"),
+    hint: t("Read an agent card and expose its message/send capability."),
+  },
+  {
+    value: "openai_compatible" as const,
+    label: t("OpenAI-compatible"),
+    hint: t("Expose a chat completion endpoint as a single capability."),
   },
 ]);
 
@@ -157,13 +172,25 @@ const requestPayload = computed<AgentPluginStudioRequest>(() => {
   };
   const document = documentUrl.value.trim();
   if (document) payload.document_url = document;
-  if (documentText.value.trim() && pluginType.value !== "mcp") {
+  if (documentText.value.trim() && isOpenApiType.value) {
     try {
       const parsed = JSON.parse(documentText.value) as Record<string, unknown>;
       payload.document = parsed;
     } catch {
       // Validation reports the malformed paste before any network call.
     }
+  }
+  if (documentText.value.trim() && pluginType.value === "a2a") {
+    try {
+      const parsed = JSON.parse(documentText.value) as Record<string, unknown>;
+      payload.agent_card = parsed;
+    } catch {
+      // Validation reports the malformed paste before any network call.
+    }
+  }
+  if (pluginType.value === "openai_compatible") {
+    if (model.value.trim()) payload.model = model.value.trim();
+    if (modelPath.value.trim()) payload.path = modelPath.value.trim();
   }
   if (authConfig.value) payload.auth_config = authConfig.value;
   if (authType.value !== "none") payload.credential = credential.value.trim();
@@ -176,7 +203,7 @@ function validateForm(requireName: boolean): string | null {
   if (requireName && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(pluginKey.value)) {
     return t("Plugin key must be a lowercase hyphenated identifier.");
   }
-  if (documentText.value.trim() && pluginType.value !== "mcp") {
+  if (documentText.value.trim() && isOpenApiType.value) {
     try {
       const parsed = JSON.parse(documentText.value) as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -376,7 +403,7 @@ async function publish(): Promise<void> {
           <el-form-item :label="t('Service base URL')">
             <el-input v-model="baseUrl" placeholder="https://api.example.com" />
           </el-form-item>
-          <el-form-item v-if="pluginType !== 'mcp'">
+          <el-form-item v-if="isOpenApiType">
             <el-checkbox v-model="documentOpen">{{ t("Paste the OpenAPI document instead") }}</el-checkbox>
             <el-input
               v-if="documentOpen"
@@ -387,7 +414,7 @@ async function publish(): Promise<void> {
               :placeholder="t('Paste the OpenAPI JSON document')"
             />
           </el-form-item>
-          <el-form-item v-if="pluginType !== 'mcp'" :label="t('OpenAPI document URL (optional)')">
+          <el-form-item v-if="isOpenApiType" :label="t('OpenAPI document URL (optional)')">
             <el-input
               v-model="documentUrl"
               placeholder="https://api.example.com/openapi.json"
@@ -400,6 +427,35 @@ async function publish(): Promise<void> {
               }}
             </p>
           </el-form-item>
+          <el-form-item v-if="pluginType === 'a2a'">
+            <el-checkbox v-model="documentOpen">{{ t("Paste the agent card instead") }}</el-checkbox>
+            <el-input
+              v-if="documentOpen"
+              v-model="documentText"
+              type="textarea"
+              :rows="6"
+              spellcheck="false"
+              :placeholder="t('Paste the A2A agent card JSON')"
+            />
+            <p class="studio-hint">
+              {{
+                t(
+                  "Leave empty to probe /.well-known/agent-card.json and /agent-card.json.",
+                )
+              }}
+            </p>
+          </el-form-item>
+          <div v-if="pluginType === 'openai_compatible'" class="studio-row">
+            <el-form-item :label="t('Model id')">
+              <el-input v-model="model" placeholder="gpt-5" />
+            </el-form-item>
+            <el-form-item :label="t('Completion path')">
+              <el-input v-model="modelPath" placeholder="/v1/chat/completions" />
+            </el-form-item>
+          </div>
+          <p v-if="pluginType === 'openai_compatible'" class="studio-hint">
+            {{ t("Leave the model empty to read the first id from /v1/models.") }}
+          </p>
           <el-form-item :label="t('Authentication')">
             <el-radio-group v-model="authType">
               <el-radio-button value="none">{{ t("None") }}</el-radio-button>

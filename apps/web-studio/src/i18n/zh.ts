@@ -1293,6 +1293,20 @@ export const zhCN: Record<string, string> = {
   "Add a plugin": "添加插件",
   "OpenAPI": "OpenAPI",
   "MCP Server": "MCP Server",
+  "A2A Agent": "A2A Agent",
+  "Read an agent card and expose its message/send capability.":
+    "读取 Agent Card，并暴露 message/send 能力。",
+  "Expose a chat completion endpoint as a single capability.":
+    "将聊天补全接口封装为单个能力。",
+  "Paste the agent card instead": "改为粘贴 Agent Card",
+  "Paste the A2A agent card JSON": "粘贴 A2A Agent Card JSON",
+  "Leave empty to probe /.well-known/agent-card.json and /agent-card.json.":
+    "留空将探测 /.well-known/agent-card.json 和 /agent-card.json。",
+  "Model id": "模型 ID",
+  "Completion path": "补全路径",
+  "Leave the model empty to read the first id from /v1/models.":
+    "模型可留空，将读取 /v1/models 返回的第一个 ID。",
+  "gpt-5": "gpt-5",
   "HTTP API": "HTTP API",
   "Discover tools from an OpenAPI document. Schemas are generated for you.":
     "从 OpenAPI 文档自动发现工具，Schema 由系统自动生成。",

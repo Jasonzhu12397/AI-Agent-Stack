@@ -79,6 +79,7 @@ fn build_openapi_manifest(
     base_url: &str,
     document_url: &str,
     document: &Value,
+    plugin_type: &str,
 ) -> Result<Discovered, Response> {
     let paths = document
         .get("paths")
@@ -268,7 +269,7 @@ fn build_openapi_manifest(
             "max_risk": "high",
         },
         "studio": {
-            "plugin_type": "openapi",
+            "plugin_type": plugin_type,
             "document_url": document_url,
             "document_status": 200,
             "auth_mode": "none",
@@ -786,7 +787,7 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
     if plugin_type == "openai_compatible" {
         return discover_openai_compatible(base_url, payload).await;
     }
-    if plugin_type != "openapi" {
+    if !matches!(plugin_type, "openapi" | "http_api") {
         return Err(studio_error(
             StatusCode::BAD_REQUEST,
             "PLUGIN_TYPE_UNSUPPORTED",
@@ -810,7 +811,9 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
             format!("{}/docs/openapi.json", base_url.trim_end_matches('/')),
         ] {
             match fetch_document(&candidate, None).await {
-                Ok(result) => return build_openapi_manifest(base_url, &result.1, &result.0),
+                Ok(result) => {
+                    return build_openapi_manifest(base_url, &result.1, &result.0, plugin_type)
+                }
                 Err(error) => last_error = Some(error),
             }
         }
@@ -822,7 +825,7 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
             )
         }));
     };
-    build_openapi_manifest(base_url, &actual_url, &document)
+    build_openapi_manifest(base_url, &actual_url, &document, plugin_type)
 }
 
 fn fingerprint(manifest: &Value) -> String {

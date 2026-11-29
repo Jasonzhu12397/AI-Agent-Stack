@@ -2188,10 +2188,13 @@ export function getAgentPluginDefinitions(tenantId: string): Promise<AgentPlugin
 }
 
 export type AgentPluginStudioRequest = {
-  plugin_type: "openapi" | "mcp" | "http_api";
+  plugin_type: "openapi" | "mcp" | "http_api" | "a2a" | "openai_compatible";
   base_url: string;
   document_url?: string;
   document?: Record<string, unknown>;
+  agent_card?: Record<string, unknown>;
+  model?: string;
+  path?: string;
   auth_type: "none" | "bearer" | "api_key" | "oauth2";
   auth_config?: Record<string, string>;
   credential?: string;
