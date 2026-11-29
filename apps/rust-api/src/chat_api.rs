@@ -724,11 +724,39 @@ fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> 
     }
 }
 
+fn model_endpoint_is_allowed(base_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(base_url) else {
+        return false;
+    };
+    match parsed.scheme() {
+        "https" => true,
+        "http" => parsed.host_str().is_some_and(|host| {
+            std::env::var("LOCAL_MODEL_ALLOWED_HOSTS")
+                .map(|allowlist| {
+                    allowlist
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|entry| !entry.is_empty())
+                        .any(|entry| entry.eq_ignore_ascii_case(host))
+                })
+                .unwrap_or(false)
+        }),
+        _ => false,
+    }
+}
+
 fn gateway_preflight(
     model: &ChatModel,
     messages: &[Value],
     tools: &[Value],
 ) -> Result<(), Response> {
+    if model.provider_type != "fake" && !model_endpoint_is_allowed(&model.base_url) {
+        return Err(legacy_error(
+            "Model endpoints must use HTTPS or an allowlisted local HTTP endpoint.",
+            StatusCode::BAD_GATEWAY,
+            "MODEL_ENDPOINT_SCHEME_INVALID",
+        ));
+    }
     if !model.enabled {
         return Err(legacy_error(
             "The selected model is disabled.",
@@ -2832,6 +2860,17 @@ mod gateway_tests {
         assert_eq!(provider_http_error(&model(), 401, None).status(), 403);
         assert_eq!(provider_http_error(&model(), 404, None).status(), 502);
         assert_eq!(provider_http_error(&model(), 500, None).status(), 502);
+    }
+
+    #[test]
+    fn model_endpoints_require_https_or_an_allowlisted_host() {
+        assert!(model_endpoint_is_allowed("https://api.example.com/v1"));
+        assert!(!model_endpoint_is_allowed(
+            "http://169.254.169.254/latest/meta-data"
+        ));
+        assert!(!model_endpoint_is_allowed("http://127.0.0.1:8080/v1"));
+        assert!(!model_endpoint_is_allowed("file:///etc/passwd"));
+        assert!(!model_endpoint_is_allowed("not a url"));
     }
 
     #[test]
