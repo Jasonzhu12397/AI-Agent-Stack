@@ -315,6 +315,18 @@ pub(crate) async fn invoke(
             json!({"code": "CAPABILITY_NOT_DECLARED"}),
         ));
     };
+    if let Some(schema) = definition
+        .get("input_schema")
+        .filter(|schema| schema.as_object().is_some_and(|object| !object.is_empty()))
+    {
+        if let Err(violation) = crate::capability_arguments::validate(&invocation_args, schema) {
+            return Err(rpc_data(
+                -32602,
+                &violation.message,
+                json!({"code": violation.code}),
+            ));
+        }
+    }
     if row.try_get::<String, _>("status").unwrap_or_default() != "installed"
         || row.try_get::<i64, _>("enabled").unwrap_or(0) == 0
     {
