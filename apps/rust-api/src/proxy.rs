@@ -196,6 +196,39 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::any(crate::infra_api::profile),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/",
+                axum::routing::get(crate::registry_api::list_images)
+                    .post(crate::registry_api::create_image),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/summary/",
+                axum::routing::get(crate::registry_api::summary),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/pull-plan/",
+                axum::routing::get(crate::registry_api::pull_plan),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/{image_id}/",
+                axum::routing::get(crate::registry_api::image),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/{image_id}/scan/",
+                axum::routing::post(crate::registry_api::scan),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/{image_id}/sign/",
+                axum::routing::post(crate::registry_api::sign),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/{image_id}/promote/",
+                axum::routing::post(crate::registry_api::promote),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/{image_id}/events/",
+                axum::routing::get(crate::registry_api::events),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/cluster-deployments/ironic-template/",
                 axum::routing::post(crate::cluster_sync_api::ironic_template),
             )

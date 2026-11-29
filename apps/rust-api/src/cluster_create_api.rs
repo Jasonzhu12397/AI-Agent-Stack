@@ -77,7 +77,7 @@ fn signature(spec: &Value) -> Value {
     normalize_link_names(&comparable)
 }
 
-fn now_sql(state: &AppState) -> &'static str {
+pub(crate) fn now_sql(state: &AppState) -> &'static str {
     if state
         .config
         .database_url
