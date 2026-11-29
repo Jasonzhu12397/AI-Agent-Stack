@@ -375,6 +375,200 @@ fn active_incoming<'a>(
     active
 }
 
+fn marketplace_arguments(node: &Node, run_state: &Map<String, Value>) -> Result<Value, String> {
+    let mut arguments = node
+        .config
+        .get("arguments")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(source_id) = node
+        .config
+        .get("arguments_from")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        return run_state
+            .get(source_id)
+            .filter(|value| value.is_object())
+            .cloned()
+            .ok_or_else(|| {
+                "Marketplace agent arguments_from must reference a node that returned an object."
+                    .to_string()
+            });
+    }
+    let source = step_input(node, run_state);
+    if let Some(source) = source.as_object() {
+        for (key, value) in source {
+            arguments.insert(key.clone(), value.clone());
+        }
+    } else if !source.is_null() {
+        arguments
+            .entry("input".to_string())
+            .or_insert_with(|| json!(value_text(&source)));
+    }
+    Ok(Value::Object(arguments))
+}
+
+async fn execute_marketplace_agent(
+    ctx: &NodeContext<'_>,
+    node: &Node,
+    run: &WorkflowRun,
+    run_state: &Map<String, Value>,
+    snapshot: &Value,
+    version_row: &sqlx::any::AnyRow,
+) -> Result<Value, String> {
+    let installation_id = snapshot
+        .get("installation_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "A bound marketplace agent snapshot is missing its installation.".to_string()
+        })?;
+    let capability = snapshot
+        .get("capability")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "A bound marketplace agent snapshot is missing its capability.".to_string()
+        })?;
+    if let Some(configured) = node.config.get("capability").and_then(Value::as_str) {
+        if configured != capability {
+            return Err(
+                "Workflow agent node capability does not match the bound marketplace agent version."
+                    .to_string(),
+            );
+        }
+    }
+    let Some(pool) = ctx.state.identity_pool.as_ref() else {
+        return Err("Database is unavailable.".to_string());
+    };
+    let row = sqlx::query(
+        "SELECT CAST(installation.id AS TEXT) AS installation_id, \
+         CAST(installation.plugin_id AS TEXT) AS plugin_id, installation.status, \
+         installation.plugin_version, CAST(plugin.enabled AS INTEGER) AS enabled_int, \
+         plugin.plugin_key FROM core_agentplugininstallation installation \
+         JOIN core_agentplugindefinition plugin \
+           ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
+         WHERE CAST(installation.id AS TEXT) = ?",
+    )
+    .bind(installation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(row) = row else {
+        return Err(
+            "CAPABILITY_NOT_INSTALLED: The bound agent installation no longer exists.".into(),
+        );
+    };
+    let status: String = row.try_get("status").unwrap_or_default();
+    if status == "uninstalled" {
+        return Err(
+            "CAPABILITY_NOT_INSTALLED: The bound agent installation was uninstalled.".into(),
+        );
+    }
+    if status == "disabled" || row.try_get::<i64, _>("enabled_int").unwrap_or(0) == 0 {
+        return Err("CAPABILITY_DISABLED: The bound agent plugin is disabled.".into());
+    }
+    let pinned: String = snapshot
+        .get("plugin_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let installed: String = row.try_get("plugin_version").unwrap_or_default();
+    if pinned != installed {
+        return Err(
+            "MARKETPLACE_AGENT_VERSION_MISMATCH: The bound plugin version no longer matches this workflow version."
+                .into(),
+        );
+    }
+    let plugin_id: String = row.try_get("plugin_id").unwrap_or_default();
+    let plugin_key: String = row.try_get("plugin_key").unwrap_or_default();
+    let arguments = marketplace_arguments(node, run_state)?;
+    let resource_id: String = version_row
+        .try_get("agent_id")
+        .unwrap_or_else(|_| String::new());
+    let result = crate::mcp_api::invoke(
+        ctx.state,
+        &run.tenant_id,
+        &run.project_id,
+        &json!({"capability": capability, "arguments": arguments}),
+        Some(&plugin_id),
+    )
+    .await;
+    let outcome = match &result {
+        Ok(_) => "success",
+        Err(error) => error
+            .pointer("/error/data/code")
+            .and_then(Value::as_str)
+            .unwrap_or("CAPABILITY_INVOCATION_FAILED"),
+    };
+    crate::audit::record_event(
+        pool,
+        ctx.state.config.database_url.as_deref().unwrap_or(""),
+        crate::audit::AuditEvent {
+            tenant_id: Some(&run.tenant_id),
+            project_id: Some(&run.project_id),
+            event_type: "workflow.marketplace_agent.executed",
+            resource_type: "agent_definition",
+            resource_id: &resource_id,
+            outcome: if result.is_ok() { "success" } else { "failure" },
+            actor_id: Some(ctx.user_id),
+            request_id: "",
+            remote_addr: None,
+            user_agent: "",
+            metadata: json!({
+                "workflow_task_id": run.task_id,
+                "plugin_key": plugin_key,
+                "capability": capability,
+                "code": outcome,
+            }),
+        },
+    )
+    .await?;
+    match result {
+        Ok(mut payload) => {
+            if let Some(object) = payload.as_object_mut() {
+                object.insert(
+                    "agent_id".into(),
+                    version_row
+                        .try_get::<String, _>("agent_id")
+                        .map(Value::from)
+                        .unwrap_or(Value::Null),
+                );
+                object.insert(
+                    "agent_version".into(),
+                    version_row
+                        .try_get::<i64, _>("version")
+                        .map(Value::from)
+                        .unwrap_or(Value::Null),
+                );
+                object.insert("capability".into(), json!(capability));
+                object.insert("plugin_key".into(), json!(plugin_key));
+                return Ok(payload);
+            }
+            Ok(json!({
+                "result": payload,
+                "agent_id": version_row.try_get::<String, _>("agent_id").unwrap_or_default(),
+                "agent_version": version_row.try_get::<i64, _>("version").unwrap_or(0),
+                "capability": capability,
+                "plugin_key": plugin_key,
+            }))
+        }
+        Err(error) => {
+            let code = error
+                .pointer("/error/data/code")
+                .and_then(Value::as_str)
+                .unwrap_or("CAPABILITY_INVOCATION_FAILED");
+            let message = error
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("Marketplace capability invocation failed.");
+            Err(format!("{code}: {message}"))
+        }
+    }
+}
+
 async fn execute_node(
     ctx: &NodeContext<'_>,
     graph: &Graph,
@@ -666,6 +860,9 @@ async fn execute_node(
                     .flatten(),
                 json!({}),
             );
+            if snapshot.get("kind").and_then(Value::as_str) == Some("marketplace_agent") {
+                return execute_marketplace_agent(ctx, node, run, run_state, &snapshot, &row).await;
+            }
             let model_id = snapshot
                 .get("model_config_id")
                 .and_then(Value::as_str)
@@ -1397,6 +1594,48 @@ mod budget_tests {
         assert_eq!(workflow_output_budget(4096, 4096, 14800, 700, 100), 400);
         assert_eq!(workflow_output_budget(4096, 4096, 0, 2048, 0), 0);
         assert_eq!(workflow_output_budget(4096, 4096, 15800, 0, 100), 100);
+    }
+
+    #[test]
+    fn marketplace_arguments_merge_static_config_and_source_objects() {
+        let node = Node {
+            id: "agent_1".into(),
+            node_type: "agent".into(),
+            config: json!({"arguments": {"city": "Xi'an", "days": 2}, "input_from": "start"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let state = json!({"start": {"city": "Beijing", "days": 5}})
+            .as_object()
+            .unwrap()
+            .clone();
+        let arguments = marketplace_arguments(&node, &state).unwrap();
+        assert_eq!(arguments["city"], "Beijing");
+        assert_eq!(arguments["days"], 5);
+
+        let node = Node {
+            id: "agent_2".into(),
+            node_type: "agent".into(),
+            config: json!({"arguments_from": "start"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert_eq!(
+            marketplace_arguments(&node, &state).unwrap(),
+            json!({"city": "Beijing", "days": 5})
+        );
+
+        let broken = Node {
+            id: "agent_3".into(),
+            node_type: "agent".into(),
+            config: json!({"arguments_from": "missing"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(marketplace_arguments(&broken, &state).is_err());
     }
 
     #[test]
