@@ -212,6 +212,32 @@ async fn callback_rejects_an_unknown_status() {
 }
 
 #[tokio::test]
+async fn callback_reports_an_unknown_trade_as_order_not_found() {
+    std::env::set_var("BILLING_FAKE_PROVIDER_ENABLED", "true");
+    let app = router(state().await);
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/tenants/{TENANT}/billing/payments/wechat/callback/"
+        ))
+        .header("content-type", "application/json")
+        .header("x-fake-signature", "fake-ok")
+        .body(Body::from(
+            r#"{"status":"paid","amount_cents":9900,"out_trade_no":"fake-unknown"}"#,
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "ORDER_NOT_FOUND");
+}
+
+#[tokio::test]
 async fn callback_rejects_missing_signature() {
     let app = router(state().await);
     let response = app

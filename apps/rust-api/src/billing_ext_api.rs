@@ -568,7 +568,13 @@ pub async fn payment_callback(
     .await
     {
         Ok(Some(row)) => row,
-        Ok(None) => return not_found(),
+        Ok(None) => {
+            return order_error(
+                StatusCode::NOT_FOUND,
+                "ORDER_NOT_FOUND",
+                "The callback references a trade this tenant does not own.",
+            )
+        }
         Err(error) => return database_error(error.to_string()),
     };
     let order_id: String = row.try_get("id").unwrap_or_default();
