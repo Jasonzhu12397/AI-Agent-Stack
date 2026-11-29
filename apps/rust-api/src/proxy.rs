@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::config::Config;
 
@@ -796,9 +796,17 @@ pub fn router(state: AppState) -> Router {
                 "/api/v1/knowledge-documents/{document_id}/retry/",
                 axum::routing::post(crate::knowledge_api::retry_document),
             )
-            .route("/health/live", get(edge_liveness));
+            .route("/health/live", get(edge_liveness))
+            .route("/api/v1/", get(api_root));
     }
     router.fallback(not_found).with_state(state)
+}
+
+async fn api_root() -> Json<Value> {
+    Json(json!({
+        "name": "AI Agent Stack API",
+        "version": option_env!("AI_AGENT_STACK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+    }))
 }
 
 async fn not_found() -> Response {
