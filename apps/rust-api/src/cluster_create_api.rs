@@ -217,6 +217,7 @@ pub async fn create_deployment(
             )
         }
     }
+    let mut readiness_report: Option<Value> = None;
     if let Some(profile) = spec
         .get("infra_network_profile")
         .filter(|value| value.is_object())
@@ -340,11 +341,22 @@ pub async fn create_deployment(
         },
         Err(error) => return database_error(error),
     };
+    let ironic_configured = spec.get("ironic").map(Value::is_object).unwrap_or(false);
+    let preflight = json!({
+        "network_readiness": readiness_report,
+        "ironic_workload": {
+            "configured": ironic_configured,
+            "warnings": if ironic_configured { json!([]) } else { json!(["IRONIC_WORKLOAD_CR_REQUIRED"]) },
+            "defaults_sources": spec.get("ironic_defaults_sources").cloned().unwrap_or_else(|| json!([])),
+        },
+        "network_defaults": spec.get("network_defaults").cloned()
+            .unwrap_or_else(|| json!({"sriov_pci_sources": {}, "warnings": []})),
+    });
     let insert = format!(
         "INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, \
          requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, \
          idempotency_key, error, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{{}}', '{{}}', 'preflight_queued', ?, '', {now}, {now})"
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{{}}', ?, 'preflight_queued', ?, '', {now}, {now})"
     );
     if let Err(error) = sqlx::query(&insert)
         .bind(&deployment_id)
@@ -355,6 +367,7 @@ pub async fn create_deployment(
         .bind(cluster_name)
         .bind(&kubernetes_version)
         .bind(serde_json::to_string(&spec).unwrap_or_default())
+        .bind(serde_json::to_string(&preflight).unwrap_or_default())
         .bind(&idempotency_key)
         .execute(pool)
         .await
@@ -435,7 +448,7 @@ pub async fn create_deployment(
             "status": status,
             "spec": spec,
             "plan_result": plan,
-            "preflight_result": {},
+            "preflight_result": preflight,
             "cloud_control": control,
             "error": error_value,
             "created": true,
