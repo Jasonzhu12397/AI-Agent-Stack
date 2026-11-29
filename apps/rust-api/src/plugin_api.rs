@@ -2097,7 +2097,7 @@ pub async fn activate_plugin_version(
     } else {
         format!("'{now}'")
     };
-    let _ = sqlx::query(&format!(
+    if let Err(error) = sqlx::query(&format!(
         "UPDATE core_agentplugindefinition SET enabled = 0, updated_at = {now_expr} \
          WHERE CAST(tenant_id AS TEXT) = ? AND plugin_key = ? AND CAST(id AS TEXT) <> ?"
     ))
@@ -2105,7 +2105,10 @@ pub async fn activate_plugin_version(
     .bind(&plugin_key)
     .bind(&plugin_id)
     .execute(pool)
-    .await;
+    .await
+    {
+        return database_error(error.to_string());
+    }
     if let Err(error) = sqlx::query(&format!(
         "UPDATE core_agentplugindefinition SET enabled = 1, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ?"

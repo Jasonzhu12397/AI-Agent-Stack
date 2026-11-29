@@ -1138,8 +1138,11 @@ pub async fn profile(
         Err(response) => return response,
     };
     if method == axum::http::Method::DELETE {
-        let _ = sqlx::query("DELETE FROM core_infrastructurenetworkprofile WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?")
-            .bind(&tenant_id).bind(&project_id).execute(&pool).await;
+        if let Err(error) = sqlx::query("DELETE FROM core_infrastructurenetworkprofile WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?")
+            .bind(&tenant_id).bind(&project_id).execute(&pool).await
+        {
+            return db_error(&error);
+        }
         let _ = crate::audit::record_event(
             &pool,
             state.config.database_url.as_deref().unwrap_or_default(),
@@ -1174,12 +1177,15 @@ pub async fn profile(
     };
     let stored = json!({"networks": planned.get("networks").cloned().unwrap_or(json!([])), "dns_servers": planned.get("dns_servers").cloned().unwrap_or(json!([]))});
     let existing: Option<String> = sqlx::query_scalar("SELECT CAST(id AS TEXT) FROM core_infrastructurenetworkprofile WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? LIMIT 1").bind(&tenant_id).bind(&project_id).fetch_optional(&pool).await.unwrap_or(None);
-    if let Some(id) = existing {
-        let _ = sqlx::query("UPDATE core_infrastructurenetworkprofile SET profile = ?, updated_at = CURRENT_TIMESTAMP WHERE CAST(id AS TEXT) = ?")
-            .bind(stored.to_string()).bind(&id).execute(&pool).await;
+    let written = if let Some(id) = existing {
+        sqlx::query("UPDATE core_infrastructurenetworkprofile SET profile = ?, updated_at = CURRENT_TIMESTAMP WHERE CAST(id AS TEXT) = ?")
+            .bind(stored.to_string()).bind(&id).execute(&pool).await.map(|_| ())
     } else {
-        let _ = sqlx::query("INSERT INTO core_infrastructurenetworkprofile (id, tenant_id, project_id, profile, created_at, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
-            .bind(uuid::Uuid::new_v4().to_string()).bind(&tenant_id).bind(&project_id).bind(stored.to_string()).execute(&pool).await;
+        sqlx::query("INSERT INTO core_infrastructurenetworkprofile (id, tenant_id, project_id, profile, created_at, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            .bind(uuid::Uuid::new_v4().to_string()).bind(&tenant_id).bind(&project_id).bind(stored.to_string()).execute(&pool).await.map(|_| ())
+    };
+    if let Err(error) = written {
+        return db_error(&error);
     }
     let hosts = collected_hosts(&pool, &tenant_id, &project_id).await;
     let findings = port_findings(&planned, &hosts);
