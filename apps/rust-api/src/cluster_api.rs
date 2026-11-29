@@ -44,7 +44,7 @@ fn parse_json(value: Option<String>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn network_spec_version(spec: &Value) -> i64 {
+pub(crate) fn network_spec_version(spec: &Value) -> i64 {
     let version = if let Some(nested) = spec.get("network_spec") {
         nested.get("network_spec_version")
     } else {
@@ -56,7 +56,7 @@ fn network_spec_version(spec: &Value) -> i64 {
         .unwrap_or(1)
 }
 
-fn network_spec_migration(spec: &Value) -> Value {
+pub(crate) fn network_spec_migration(spec: &Value) -> Value {
     if !spec.is_object() {
         return Value::Null;
     }

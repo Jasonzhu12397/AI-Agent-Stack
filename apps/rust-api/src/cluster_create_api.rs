@@ -692,7 +692,13 @@ pub async fn create_deployment(
                     "cluster_name": row.try_get::<String, _>("cluster_name").unwrap_or_default(),
                     "kubernetes_version": row.try_get::<String, _>("kubernetes_version").unwrap_or_default(),
                     "eph_node_id": existing_node,
+                    "target_node_id": Value::Null,
                     "status": status,
+                    "network_spec_status": {
+                        "version": crate::cluster_api::network_spec_version(&spec),
+                        "current_version": 2,
+                        "migration": crate::cluster_api::network_spec_migration(&spec),
+                    },
                     "spec": spec,
                     "plan_result": plan,
                     "preflight_result": merged_preflight,
@@ -827,7 +833,7 @@ pub async fn create_deployment(
         }
     }
     (
-        StatusCode::CREATED,
+        StatusCode::ACCEPTED,
         Json(json!({
             "id": deployment_id,
             "tenant_id": tenant_id,
