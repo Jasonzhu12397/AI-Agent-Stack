@@ -226,6 +226,17 @@ pub async fn create_deployment(
             Ok(machines) => machines,
             Err(error) => return database_error(error),
         };
+        let inventories: Vec<Value> = machines
+            .iter()
+            .map(|machine| machine.inventory.clone())
+            .collect();
+        let (profile, sources, warnings) =
+            crate::spec_derive::fill_sriov_pci(&profile, &inventories);
+        spec["infra_network_profile"] = profile.clone();
+        spec["network_defaults"] = json!({
+            "sriov_pci_sources": sources,
+            "warnings": warnings,
+        });
         let report = match crate::readiness::report(&profile, &spec, &machines) {
             Ok(report) => report,
             Err(code) => {

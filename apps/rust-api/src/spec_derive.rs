@@ -144,6 +144,117 @@ fn storage_network(plan: &Value) -> Option<Value> {
     }))
 }
 
+/// Fill SR-IOV PCI addresses from collected host inventory.
+///
+/// The profile describes intent (which NICs carry VFs); the exact PCI
+/// functions belong to the hardware and arrive with inventory. Explicit
+/// addresses keep winning, and an empty inventory leaves the network empty
+/// with a warning instead of inventing an address.
+pub fn fill_sriov_pci(profile: &Value, inventories: &[Value]) -> (Value, Value, Vec<String>) {
+    let mut nic_index = serde_json::Map::new();
+    let mut capable: Vec<String> = Vec::new();
+    for inventory in inventories {
+        let Some(nics) = inventory.get("nics").and_then(Value::as_array) else {
+            continue;
+        };
+        for nic in nics {
+            let Some(pci) = nic.get("pci_address").and_then(Value::as_str) else {
+                continue;
+            };
+            if pci.is_empty() {
+                continue;
+            }
+            let pci = pci.to_lowercase();
+            if let Some(name) = nic.get("name").and_then(Value::as_str) {
+                if !name.is_empty() {
+                    nic_index.insert(name.to_string(), nic.clone());
+                }
+            }
+            if nic
+                .get("sriov_capable")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && !capable.contains(&pci)
+            {
+                capable.push(pci);
+            }
+        }
+    }
+    let mut updated = profile.clone();
+    let mut sources = serde_json::Map::new();
+    let mut warnings = Vec::new();
+    if let Some(networks) = updated.get_mut("networks").and_then(Value::as_array_mut) {
+        for network in networks {
+            if network.get("role").and_then(Value::as_str) != Some("sriov") {
+                continue;
+            }
+            if network.get("enabled").and_then(Value::as_bool) == Some(false) {
+                continue;
+            }
+            let declared = network
+                .get("pci_addresses")
+                .and_then(Value::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false);
+            if declared {
+                continue;
+            }
+            let mut wanted: Vec<String> = Vec::new();
+            if let Some(interface) = network.get("interface").and_then(Value::as_str) {
+                if !interface.is_empty() {
+                    wanted.push(interface.to_string());
+                }
+            }
+            if let Some(ports) = network
+                .get("bond")
+                .and_then(|bond| bond.get("interfaces"))
+                .and_then(Value::as_array)
+            {
+                for port in ports {
+                    if let Some(text) = port.as_str() {
+                        if !text.is_empty() {
+                            wanted.push(text.to_string());
+                        }
+                    }
+                }
+            }
+            let mut selected: Vec<String> = Vec::new();
+            let mut origin = "interface_inventory";
+            for name in &wanted {
+                if let Some(pci) = nic_index
+                    .get(name)
+                    .and_then(|nic| nic.get("pci_address"))
+                    .and_then(Value::as_str)
+                {
+                    let pci = pci.to_lowercase();
+                    if !pci.is_empty() && !selected.contains(&pci) {
+                        selected.push(pci);
+                    }
+                }
+            }
+            if selected.is_empty() && !capable.is_empty() {
+                selected = capable.iter().take(16).cloned().collect();
+                origin = "sriov_capable_inventory";
+            }
+            let name = network
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if selected.is_empty() {
+                warnings.push(format!("SR-IOV_PCI_UNAVAILABLE:{name}"));
+                continue;
+            }
+            network["pci_addresses"] = json!(selected);
+            sources.insert(
+                name,
+                json!({"origin": origin, "interfaces": wanted, "pci_addresses": selected}),
+            );
+        }
+    }
+    (updated, Value::Object(sources), warnings)
+}
+
 /// Stamp the derived artifacts onto a spec. Returns an error code when the
 /// profile cannot produce a consistent network spec.
 pub fn apply(
@@ -265,6 +376,43 @@ mod tests {
             spec["network_spec"]["data_plane_interface"],
             json!("eno2.100")
         );
+    }
+
+    #[test]
+    fn sriov_addresses_come_from_the_declared_interface() {
+        let profile = json!({"networks": [
+            {"name": "sriov", "role": "sriov", "interface": "eno5", "host_roles": ["worker"]},
+        ]});
+        let inventories = vec![json!({"nics": [
+            {"name": "eno5", "pci_address": "0000:3B:00.0", "sriov_capable": true},
+        ]})];
+        let (updated, sources, warnings) = fill_sriov_pci(&profile, &inventories);
+        assert!(warnings.is_empty());
+        assert_eq!(
+            updated["networks"][0]["pci_addresses"][0],
+            json!("0000:3b:00.0")
+        );
+        assert_eq!(sources["sriov"]["origin"], json!("interface_inventory"));
+    }
+
+    #[test]
+    fn an_explicit_address_wins_and_an_empty_inventory_warns() {
+        let explicit = json!({"networks": [
+            {"name": "sriov", "role": "sriov", "interface": "eno5", "pci_addresses": ["0000:aa:00.0"], "host_roles": ["worker"]},
+        ]});
+        let (updated, sources, warnings) = fill_sriov_pci(&explicit, &[]);
+        assert_eq!(
+            updated["networks"][0]["pci_addresses"][0],
+            json!("0000:aa:00.0")
+        );
+        assert!(sources.as_object().unwrap().is_empty());
+        assert!(warnings.is_empty());
+
+        let empty = json!({"networks": [
+            {"name": "sriov", "role": "sriov", "interface": "eno5", "host_roles": ["worker"]},
+        ]});
+        let (_, _, warnings) = fill_sriov_pci(&empty, &[]);
+        assert_eq!(warnings[0], "SR-IOV_PCI_UNAVAILABLE:sriov");
     }
 
     #[test]
