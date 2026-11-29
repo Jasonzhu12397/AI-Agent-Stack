@@ -686,7 +686,17 @@ async fn plan_deployment(
             let _ = crate::spec_derive::apply(&mut spec, &plan, &cluster_name, &namespace);
         }
     }
-    let preflight = json!({"network_readiness": readiness});
+    let ironic_configured = spec
+        .get("ironic")
+        .map(|value| value.is_object())
+        .unwrap_or(false);
+    let preflight = json!({
+        "network_readiness": readiness,
+        "ironic_workload": {
+            "configured": ironic_configured,
+            "warnings": if ironic_configured { json!([]) } else { json!(["IRONIC_WORKLOAD_CR_REQUIRED"]) },
+        },
+    });
     let fingerprint =
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, cluster_name.as_bytes()).to_string();
     let idempotency_key = format!("chat:{thread_id}:{fingerprint}");
