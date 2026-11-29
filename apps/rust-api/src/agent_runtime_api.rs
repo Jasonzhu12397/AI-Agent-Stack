@@ -397,6 +397,84 @@ pub async fn command_result(
         .into_response()
 }
 
+fn ip_in_rule(ip: std::net::IpAddr, rule: &str) -> bool {
+    let rule = rule.trim();
+    if let Some((network, prefix)) = rule.split_once('/') {
+        let (Ok(network), Ok(prefix)) = (network.parse::<std::net::IpAddr>(), prefix.parse::<u8>())
+        else {
+            return false;
+        };
+        let bits = match (ip, network) {
+            (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(network)) => {
+                if prefix > 32 {
+                    return false;
+                }
+                prefix == 0 || (u32::from(ip) ^ u32::from(network)) >> (32 - prefix) == 0
+            }
+            (std::net::IpAddr::V6(ip), std::net::IpAddr::V6(network)) => {
+                if prefix > 128 {
+                    return false;
+                }
+                prefix == 0 || (u128::from(ip) ^ u128::from(network)) >> (128 - prefix) == 0
+            }
+            _ => false,
+        };
+        return bits;
+    }
+    rule.parse::<std::net::IpAddr>().ok() == Some(ip)
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        difference |= a ^ b;
+    }
+    difference == 0
+}
+
+fn verified_client_certificate(headers: &HeaderMap, expected_fingerprint: &str) -> bool {
+    let Some(peer) = headers
+        .get("x-agent-peer-ip")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<std::net::IpAddr>().ok())
+    else {
+        return false;
+    };
+    let trusted = if let Ok(proxy) = std::env::var("AGENT_MTLS_TRUSTED_PROXY_IP") {
+        let proxy = proxy.trim();
+        !proxy.is_empty()
+            && proxy
+                .parse::<std::net::IpAddr>()
+                .map(|proxy| proxy == peer)
+                .unwrap_or(false)
+    } else {
+        false
+    } || std::env::var("AGENT_MTLS_TRUSTED_PROXY_CIDRS")
+        .map(|cidrs| {
+            cidrs
+                .split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .any(|entry| ip_in_rule(peer, entry))
+        })
+        .unwrap_or(false);
+    if !trusted {
+        return false;
+    }
+    let verified = headers
+        .get("x-verified-client-cert-sha256")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    verified.len() == 64
+        && verified.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && constant_time_eq(verified.as_bytes(), expected_fingerprint.as_bytes())
+}
+
 struct Node {
     id: String,
     node_type: String,
@@ -429,7 +507,7 @@ async fn authenticate_node(
             "Invalid or revoked node credential.",
         ));
     };
-    let sql = "SELECT CAST(id AS TEXT) AS id, node_type, CAST(capabilities AS TEXT) AS capabilities, agent_version, cluster_name, credential_hash, status, CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, CASE WHEN client_certificate_revoked_at IS NULL THEN 0 ELSE 1 END AS certificate_revoked FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1";
+    let sql = "SELECT CAST(id AS TEXT) AS id, node_type, CAST(capabilities AS TEXT) AS capabilities, agent_version, cluster_name, credential_hash, status, CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, CASE WHEN client_certificate_revoked_at IS NULL THEN 0 ELSE 1 END AS certificate_revoked, client_certificate_fingerprint FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1";
     let row = match sqlx::query(sql).bind(node_id).fetch_optional(pool).await {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -442,6 +520,28 @@ async fn authenticate_node(
     };
     let status: String = row.try_get("status").unwrap_or_default();
     let revoked: i64 = row.try_get("certificate_revoked").unwrap_or(0);
+    let fingerprint: String = row
+        .try_get::<Option<String>, _>("client_certificate_fingerprint")
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let mtls_required = std::env::var("AGENT_MTLS_REQUIRED")
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if mtls_required && fingerprint.is_empty() {
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "Invalid or revoked node credential.",
+        ));
+    }
+    if !fingerprint.is_empty() && !verified_client_certificate(headers, &fingerprint) {
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "Invalid or revoked node credential.",
+        ));
+    }
     let expected: String = row.try_get("credential_hash").unwrap_or_default();
     let supplied = hex::encode(Sha256::digest(token.as_bytes()));
     if status == "revoked" || revoked != 0 || supplied != expected {
@@ -2935,4 +3035,30 @@ pub async fn report_inventory(
         "attestation": "unverified_agent_report",
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod mtls_tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn cidr_rules_cover_ipv4_and_ipv6() {
+        let ip: IpAddr = "10.1.2.3".parse().unwrap();
+        assert!(ip_in_rule(ip, "10.0.0.0/8"));
+        assert!(!ip_in_rule(ip, "10.2.0.0/16"));
+        assert!(ip_in_rule(ip, "10.1.2.3"));
+        assert!(ip_in_rule(ip, "0.0.0.0/0"));
+        let v6: IpAddr = "fd00::1".parse().unwrap();
+        assert!(ip_in_rule(v6, "fd00::/8"));
+        assert!(!ip_in_rule(v6, "fe00::/8"));
+        assert!(ip_in_rule(v6, "::/0"));
+    }
+
+    #[test]
+    fn fingerprints_compare_without_length_leaks() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
 }

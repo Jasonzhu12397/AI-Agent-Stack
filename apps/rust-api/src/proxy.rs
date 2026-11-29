@@ -98,6 +98,23 @@ impl AppState {
     }
 }
 
+/// Trust only the socket peer, never a client-supplied forwarding header.
+async fn peer_address_layer(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    request.headers_mut().remove("x-agent-peer-ip");
+    if let Some(axum::extract::ConnectInfo(peer)) = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+    {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&peer.ip().to_string()) {
+            request.headers_mut().insert("x-agent-peer-ip", value);
+        }
+    }
+    next.run(request).await
+}
+
 pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/health/ready", get(health))
@@ -799,7 +816,10 @@ pub fn router(state: AppState) -> Router {
             .route("/health/live", get(edge_liveness))
             .route("/api/v1/", get(api_root));
     }
-    router.fallback(not_found).with_state(state)
+    router
+        .layer(axum::middleware::from_fn(peer_address_layer))
+        .fallback(not_found)
+        .with_state(state)
 }
 
 async fn api_root() -> Json<Value> {
