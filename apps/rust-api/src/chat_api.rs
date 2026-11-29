@@ -1071,7 +1071,7 @@ pub async fn create_message(
     let offered = if model.provider_type == "fake" {
         Vec::new()
     } else {
-        crate::chat_tools::definitions()
+        crate::chat_tools::definitions_for(&thread.execution_target)
     };
     let mut tool_log: Vec<Value> = Vec::new();
     let mut reply = String::new();

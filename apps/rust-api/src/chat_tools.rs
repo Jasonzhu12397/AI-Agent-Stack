@@ -70,6 +70,25 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "local_system_info",
+                "description": "Ask the local runner on this machine for hostname, operating system, kernel, CPU count, load average and uptime.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "local_disk_usage",
+                "description": "Ask the local runner for free and total disk space on a path.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "description": "Absolute path, default /"}},
+                },
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "stack_plan_deployment",
                 "description": "File the same preflight a deployment form files: validate the spec, gate on network readiness and create a preflight_queued deployment.",
                 "parameters": {
@@ -113,6 +132,20 @@ pub fn definitions() -> Vec<Value> {
             },
         }),
     ]
+}
+
+/// Platform tools plus the local probes only when the thread targets the local workspace.
+pub fn definitions_for(execution_target: &str) -> Vec<Value> {
+    definitions()
+        .into_iter()
+        .filter(|definition| {
+            let name = definition
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            execution_target == "local" || !name.starts_with("local_")
+        })
+        .collect()
 }
 
 fn limit(arguments: &Value, default: i64, max: i64) -> i64 {
@@ -716,6 +749,131 @@ async fn plan_deployment(
     }))
 }
 
+async fn run_local(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    thread_id: &str,
+    user_id: i64,
+    command_type: &str,
+    payload: &Value,
+) -> Result<Value, (String, String)> {
+    let node = sqlx::query(
+        "SELECT CAST(node.id AS TEXT) AS id, node.name FROM core_agentnode node \
+         WHERE CAST(node.tenant_id AS TEXT) = ? AND CAST(node.project_id AS TEXT) = ? \
+         AND node.node_type = 'local_runner' AND node.status = 'online' \
+         AND node.last_seen_at IS NOT NULL AND node.last_seen_at >= datetime('now', '-120 seconds') \
+         ORDER BY node.last_seen_at DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    let Some(node) = node else {
+        return Err((
+            "LOCAL_RUNNER_OFFLINE".into(),
+            "No local runner with a fresh heartbeat is enrolled in this project.".into(),
+        ));
+    };
+    let node_id: String = node.try_get("id").unwrap_or_default();
+    let node_name: String = node.try_get("name").unwrap_or_default();
+    let payload_text = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
+    let digest = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{command_type}:{payload_text}").as_bytes());
+        format!("{:x}", hasher.finalize())
+    };
+    let idempotency_key = uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        format!("chat:{thread_id}:{command_type}{digest}").as_bytes(),
+    )
+    .to_string();
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(id AS TEXT) FROM core_agentcommand WHERE CAST(tenant_id AS TEXT) = ? \
+         AND idempotency_key = ? LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(&idempotency_key)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let (id, created) = match existing {
+        Some(id) => (id, false),
+        None => {
+            let id = uuid::Uuid::new_v4().to_string();
+            let insert = "INSERT INTO core_agentcommand (id, tenant_id, project_id, node_id, requested_by_id, \
+                 command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, approved_at, \
+                 attempts, max_attempts, lease_token, lease_expires_at, result, error, started_at, finished_at, \
+                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, '', NULL, 0, 3, NULL, NULL, \
+                 NULL, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+            if let Err(error) = sqlx::query(insert)
+                .bind(&id)
+                .bind(tenant_id)
+                .bind(project_id)
+                .bind(&node_id)
+                .bind(user_id)
+                .bind(command_type)
+                .bind(&payload_text)
+                .bind(&idempotency_key)
+                .bind(&digest)
+                .execute(pool)
+                .await
+            {
+                return Err(("DATABASE_ERROR".into(), error.to_string()));
+            }
+            (id, true)
+        }
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while std::time::Instant::now() < deadline {
+        let row = sqlx::query(
+            "SELECT status, CAST(result AS TEXT) AS result_text, CAST(error AS TEXT) AS error_text \
+             FROM core_agentcommand WHERE CAST(id AS TEXT) = ? LIMIT 1",
+        )
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(row) = row {
+            let status: String = row.try_get("status").unwrap_or_default();
+            if status == "succeeded" {
+                return Ok(json!({
+                    "ok": true,
+                    "created": created,
+                    "runner": node_name,
+                    "command_type": command_type,
+                    "result": parse_object(row.try_get::<Option<String>, _>("result_text").ok().flatten().as_ref()),
+                }));
+            }
+            if matches!(status.as_str(), "failed" | "cancelled" | "expired") {
+                let error = parse_object(
+                    row.try_get::<Option<String>, _>("error_text")
+                        .ok()
+                        .flatten()
+                        .as_ref(),
+                );
+                let summary = serde_json::to_string(&error).unwrap_or_default();
+                return Err((
+                    "LOCAL_COMMAND_FAILED".into(),
+                    format!(
+                        "{node_name} rejected {command_type}: {}",
+                        summary.chars().take(200).collect::<String>()
+                    ),
+                ));
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+    Err((
+        "LOCAL_COMMAND_TIMEOUT".into(),
+        format!("{node_name} did not answer {command_type} within 25s."),
+    ))
+}
+
 fn parse_object(value: Option<&String>) -> Value {
     value
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -848,6 +1006,31 @@ pub async fn execute(
         "stack_plan_deployment" => {
             plan_deployment(pool, tenant_id, project_id, thread_id, user_id, arguments).await
         }
+        "local_system_info" => {
+            run_local(
+                pool,
+                tenant_id,
+                project_id,
+                thread_id,
+                user_id,
+                "local.system_info",
+                &json!({}),
+            )
+            .await
+        }
+        "local_disk_usage" => {
+            let path = arguments.get("path").and_then(Value::as_str).unwrap_or("/");
+            run_local(
+                pool,
+                tenant_id,
+                project_id,
+                thread_id,
+                user_id,
+                "local.disk_usage",
+                &json!({"path": path}),
+            )
+            .await
+        }
         _ => Err((
             "UNKNOWN_TOOL".into(),
             format!("{name} is not a platform tool of this project."),
@@ -869,7 +1052,7 @@ mod tests {
                 json!("object")
             );
         }
-        assert_eq!(definitions().len(), 8);
+        assert_eq!(definitions().len(), 10);
     }
 
     #[test]
