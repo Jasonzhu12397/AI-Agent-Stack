@@ -151,7 +151,7 @@ fn overlaps(left: (Ipv4Addr, u8), right: (Ipv4Addr, u8)) -> bool {
     u32::from(left.0) <= right_end && u32::from(right.0) <= left_end
 }
 
-fn dns_name(name: &str) -> Result<String, String> {
+pub(crate) fn dns_name(name: &str) -> Result<String, String> {
     let mut text = String::new();
     for ch in name.trim().to_lowercase().chars() {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' {
@@ -848,7 +848,7 @@ fn role_network_data(plan: &Value, host_role: &str) -> Result<Value, String> {
     Ok(data)
 }
 
-fn render(plan: &Value) -> Result<Value, String> {
+pub(crate) fn render(plan: &Value) -> Result<Value, String> {
     let mut role_data = Map::new();
     for role in HOST_ROLES {
         role_data.insert(role.into(), role_network_data(plan, role)?);

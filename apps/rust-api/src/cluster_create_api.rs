@@ -221,11 +221,12 @@ pub async fn create_deployment(
         .get("infra_network_profile")
         .filter(|value| value.is_object())
     {
+        let profile = profile.clone();
         let machines = match crate::readiness::load_machines(pool, &project_id).await {
             Ok(machines) => machines,
             Err(error) => return database_error(error),
         };
-        let report = match crate::readiness::report(profile, &spec, &machines) {
+        let report = match crate::readiness::report(&profile, &spec, &machines) {
             Ok(report) => report,
             Err(code) => {
                 return fail(
@@ -253,6 +254,31 @@ pub async fn create_deployment(
                 .into_response();
         }
         spec["network_evidence"] = report.get("evidence").cloned().unwrap_or_else(|| json!([]));
+        let namespace = spec
+            .get("namespace")
+            .and_then(Value::as_str)
+            .unwrap_or("metal3")
+            .to_string();
+        match crate::infra_api::plan(&profile) {
+            Ok(plan) => {
+                if let Err(code) =
+                    crate::spec_derive::apply(&mut spec, &plan, cluster_name, &namespace)
+                {
+                    return fail(
+                        StatusCode::BAD_REQUEST,
+                        &code,
+                        "The infrastructure network profile cannot be rendered.",
+                    );
+                }
+            }
+            Err(code) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    &code,
+                    "The infrastructure network profile is not usable.",
+                )
+            }
+        }
         Some(report)
     } else {
         None
