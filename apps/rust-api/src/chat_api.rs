@@ -936,7 +936,7 @@ async fn complete_model(
         None => None,
     };
     let started = std::time::Instant::now();
-    let response = match request.send().await {
+    let mut response = match request.send().await {
         Ok(response) => response,
         Err(_) => {
             if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
@@ -967,7 +967,37 @@ async fn complete_model(
             });
         return Err(provider_http_error(model, status.as_u16(), detail));
     }
-    let document: Value = match response.json().await {
+    const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+    let mut raw = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if raw.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
+                        let _ = crate::token_guard::release(pool, reservation).await;
+                    }
+                    return Err(legacy_error(
+                        "The model provider response exceeded the 16 MiB limit.",
+                        StatusCode::BAD_GATEWAY,
+                        "MODEL_PROVIDER_RESPONSE_TOO_LARGE",
+                    ));
+                }
+                raw.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => {
+                if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
+                    let _ = crate::token_guard::release(pool, reservation).await;
+                }
+                return Err(legacy_error(
+                    "The model provider returned an invalid response.",
+                    StatusCode::BAD_GATEWAY,
+                    "MODEL_PROVIDER_INVALID_RESPONSE",
+                ));
+            }
+        }
+    }
+    let document: Value = match serde_json::from_slice(&raw) {
         Ok(document) => document,
         Err(_) => {
             if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
