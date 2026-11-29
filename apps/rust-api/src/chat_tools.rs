@@ -70,6 +70,24 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "stack_plan_deployment",
+                "description": "File the same preflight a deployment form files: validate the spec, gate on network readiness and create a preflight_queued deployment.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "eph_node_id": {"type": "string", "description": "EPH node UUID; newest online node stands in when omitted"},
+                        "cluster_name": {"type": "string"},
+                        "kubernetes_version": {"type": "string"},
+                        "control_plane_replicas": {"type": "integer"},
+                        "worker_replicas": {"type": "integer"},
+                        "cluster_spec": {"type": "object"},
+                    },
+                },
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "stack_create_command",
                 "description": "File an agent command on an enrolled node of this project. Mutating commands wait for approval.",
                 "parameters": {
@@ -447,10 +465,261 @@ async fn create_command(
     }))
 }
 
+async fn plan_deployment(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    thread_id: &str,
+    user_id: i64,
+    arguments: &Value,
+) -> Result<Value, (String, String)> {
+    let requested = arguments
+        .get("eph_node_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let node_sql = "SELECT CAST(node.id AS TEXT) AS id, node.name, node.status, \
+         CAST(node.last_seen_at AS TEXT) AS seen FROM core_agentnode node \
+         WHERE CAST(node.tenant_id AS TEXT) = ? AND CAST(node.project_id AS TEXT) = ? \
+         AND node.node_type = 'eph_node'";
+    let row = sqlx::query(node_sql)
+        .bind(tenant_id)
+        .bind(project_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?
+        .into_iter()
+        .filter(|row| {
+            requested.is_none_or(|id| {
+                row.try_get::<Option<String>, _>("id")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(id)
+            })
+        })
+        .min_by_key(|row| {
+            let online = row
+                .try_get::<Option<String>, _>("status")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("online");
+            let seen = row
+                .try_get::<Option<String>, _>("seen")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            (!online, std::cmp::Reverse(seen))
+        });
+    let Some(row) = row else {
+        return Err((
+            "NODE_NOT_FOUND".into(),
+            "No matching EPH node exists in this project.".into(),
+        ));
+    };
+    let node_id: String = row.try_get("id").unwrap_or_default();
+    let node_name: String = row.try_get("name").unwrap_or_default();
+    let status: String = row.try_get("status").unwrap_or_default();
+    let fresh: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= datetime('now', '-60 seconds') \
+         THEN 1 ELSE 0 END FROM core_agentnode WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&node_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0);
+    if status != "online" || fresh == 0 {
+        return Err((
+            "EPH_NODE_OFFLINE".into(),
+            format!("EPH node {node_name} must have a fresh heartbeat."),
+        ));
+    }
+    let mut spec = arguments
+        .get("cluster_spec")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| {
+            json!({
+                "cluster_name": arguments.get("cluster_name").cloned().unwrap_or(Value::Null),
+                "kubernetes_version": arguments.get("kubernetes_version").cloned().unwrap_or(Value::Null),
+                "control_plane_replicas": arguments.get("control_plane_replicas").and_then(Value::as_i64).unwrap_or(1),
+                "worker_replicas": arguments.get("worker_replicas").and_then(Value::as_i64).unwrap_or(1),
+            })
+        });
+    let cluster_name = spec
+        .get("cluster_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let version = spec
+        .get("kubernetes_version")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if cluster_name.is_empty() || cluster_name.len() > 63 {
+        return Err((
+            "INVALID_TOOL_ARGUMENTS".into(),
+            "Pass cluster_name and kubernetes_version, or a full cluster_spec object.".into(),
+        ));
+    }
+    if version.is_empty() {
+        return Err((
+            "INVALID_TOOL_ARGUMENTS".into(),
+            "Pass cluster_name and kubernetes_version, or a full cluster_spec object.".into(),
+        ));
+    }
+    if !matches!(
+        spec.get("control_plane_replicas").and_then(Value::as_i64),
+        Some(1 | 3 | 5 | 7)
+    ) {
+        return Err((
+            "DEPLOYMENT_SPEC_INVALID".into(),
+            "control_plane_replicas must be one of 1, 3, 5, 7.".into(),
+        ));
+    }
+    if !matches!(spec.get("worker_replicas").and_then(Value::as_i64), Some(value) if (0..=1000).contains(&value))
+    {
+        return Err((
+            "DEPLOYMENT_SPEC_INVALID".into(),
+            "worker_replicas must be an integer from 0 to 1000.".into(),
+        ));
+    }
+    if spec
+        .get("infra_network_profile")
+        .filter(|value| value.is_object())
+        .is_none()
+    {
+        let saved: Option<String> = sqlx::query_scalar(
+            "SELECT CAST(profile AS TEXT) FROM core_infrastructurenetworkprofile \
+             WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? LIMIT 1",
+        )
+        .bind(tenant_id)
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(profile) = saved.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            spec["infra_network_profile"] = profile;
+        }
+    }
+    let mut readiness: Option<Value> = None;
+    if let Some(profile) = spec
+        .get("infra_network_profile")
+        .filter(|value| value.is_object())
+        .cloned()
+    {
+        let machines = crate::readiness::load_machines(pool, project_id)
+            .await
+            .map_err(|error| ("DATABASE_ERROR".to_string(), error))?;
+        let report = match crate::readiness::report(&profile, &spec, &machines) {
+            Ok(report) => report,
+            Err(code) => {
+                return Err((
+                    code,
+                    "The infrastructure network profile is not usable.".into(),
+                ))
+            }
+        };
+        if !report
+            .get("ready")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Err((
+                "NETWORK_READINESS_GATE_FAILED".into(),
+                format!(
+                    "{}/{} control-plane and {}/{} worker nodes verified; collect all node networks first.",
+                    report.get("control_plane_ready").and_then(Value::as_i64).unwrap_or(0),
+                    report.get("required_control_plane").and_then(Value::as_i64).unwrap_or(0),
+                    report.get("worker_ready").and_then(Value::as_i64).unwrap_or(0),
+                    report.get("required_worker").and_then(Value::as_i64).unwrap_or(0),
+                ),
+            ));
+        }
+        spec["network_evidence"] = report.get("evidence").cloned().unwrap_or_else(|| json!([]));
+        readiness = Some(report);
+        let namespace = spec
+            .get("namespace")
+            .and_then(Value::as_str)
+            .unwrap_or("metal3")
+            .to_string();
+        if let Ok(plan) = crate::infra_api::plan(&profile) {
+            let _ = crate::spec_derive::apply(&mut spec, &plan, &cluster_name, &namespace);
+        }
+    }
+    let preflight = json!({"network_readiness": readiness});
+    let fingerprint =
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, cluster_name.as_bytes()).to_string();
+    let idempotency_key = format!("chat:{thread_id}:{fingerprint}");
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(id AS TEXT) FROM core_clusterdeployment WHERE CAST(tenant_id AS TEXT) = ? \
+         AND idempotency_key = ? LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(&idempotency_key)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some(id) = existing {
+        return Ok(json!({
+            "ok": true,
+            "created": false,
+            "deployment": {
+                "id": id,
+                "cluster_name": cluster_name,
+                "kubernetes_version": version,
+                "status": "preflight_queued",
+                "eph_node": node_name,
+                "network_readiness": readiness,
+            },
+        }));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let insert = "INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, \
+         requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, \
+         idempotency_key, error, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{}', ?, \
+         'preflight_queued', ?, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+    if let Err(error) = sqlx::query(insert)
+        .bind(&id)
+        .bind(tenant_id)
+        .bind(project_id)
+        .bind(&node_id)
+        .bind(user_id)
+        .bind(&cluster_name)
+        .bind(&version)
+        .bind(serde_json::to_string(&spec).unwrap_or_default())
+        .bind(serde_json::to_string(&preflight).unwrap_or_default())
+        .bind(&idempotency_key)
+        .execute(pool)
+        .await
+    {
+        return Err(("DATABASE_ERROR".into(), error.to_string()));
+    }
+    Ok(json!({
+        "ok": true,
+        "created": true,
+        "deployment": {
+            "id": id,
+            "cluster_name": cluster_name,
+            "kubernetes_version": version,
+            "status": "preflight_queued",
+            "eph_node": node_name,
+            "network_readiness": readiness,
+        },
+    }))
+}
+
 fn parse_object(value: Option<&String>) -> Value {
     value
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .filter(Value::is_object)
+        .filter(|value| value.is_object())
         .unwrap_or_else(|| json!({}))
 }
 
@@ -557,6 +826,7 @@ pub async fn execute(
     pool: &AnyPool,
     tenant_id: &str,
     project_id: &str,
+    thread_id: &str,
     user_id: i64,
     name: &str,
     arguments: &Value,
@@ -574,6 +844,9 @@ pub async fn execute(
         }
         "stack_create_command" => {
             create_command(pool, tenant_id, project_id, user_id, arguments).await
+        }
+        "stack_plan_deployment" => {
+            plan_deployment(pool, tenant_id, project_id, thread_id, user_id, arguments).await
         }
         _ => Err((
             "UNKNOWN_TOOL".into(),
@@ -596,7 +869,7 @@ mod tests {
                 json!("object")
             );
         }
-        assert_eq!(definitions().len(), 7);
+        assert_eq!(definitions().len(), 8);
     }
 
     #[test]
