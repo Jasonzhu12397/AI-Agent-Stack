@@ -332,6 +332,26 @@ pub async fn create_deployment(
                         "The infrastructure network profile cannot be rendered.",
                     );
                 }
+                let ports = crate::cloud_dispatch::pxe_ports(&spec);
+                let fleet = match crate::cloud_dispatch::load_fleet(pool, &project_id, &ports).await
+                {
+                    Ok((fleet, _)) => fleet,
+                    Err(error) => return database_error(error),
+                };
+                let bmc = crate::bmc_network::findings(&fleet, &plan, &spec, None);
+                if let Some(defaults) = spec
+                    .get_mut("network_defaults")
+                    .and_then(Value::as_object_mut)
+                {
+                    defaults.insert("bmc_network".into(), bmc.clone());
+                    if let Some(warnings) =
+                        defaults.get_mut("warnings").and_then(Value::as_array_mut)
+                    {
+                        if let Some(extra) = bmc.get("warnings").and_then(Value::as_array) {
+                            warnings.extend(extra.iter().cloned());
+                        }
+                    }
+                }
             }
             Err(code) => {
                 return fail(

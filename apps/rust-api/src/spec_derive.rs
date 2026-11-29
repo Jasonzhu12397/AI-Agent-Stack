@@ -135,12 +135,29 @@ fn ip_pools(plan: &Value, cluster_name: &str, namespace: &str) -> Result<Vec<Val
     Ok(documents)
 }
 
+fn storage_segment(network: &Value) -> Value {
+    let interface = network
+        .get("bond")
+        .and_then(|bond| bond.get("name"))
+        .and_then(Value::as_str)
+        .or_else(|| network.get("interface").and_then(Value::as_str))
+        .unwrap_or("");
+    json!({
+        "name": network.get("name").cloned().unwrap_or(Value::Null),
+        "interface": interface,
+        "cidr": network.get("cidr").cloned().unwrap_or(Value::Null),
+        "mtu": network.get("mtu").cloned().unwrap_or(json!(1500)),
+        "vlan": network.get("vlan").cloned().unwrap_or(Value::Null),
+        "ipam": "whereabouts",
+    })
+}
+
 fn storage_network(plan: &Value) -> Option<Value> {
     let internal = network_by_role(plan, "storage-internal")?;
     let external = network_by_role(plan, "storage-external")?;
     Some(json!({
-        "internal": {"name": internal.get("name").cloned().unwrap_or(Value::Null)},
-        "external": {"name": external.get("name").cloned().unwrap_or(Value::Null)},
+        "internal": storage_segment(internal),
+        "external": storage_segment(external),
     }))
 }
 

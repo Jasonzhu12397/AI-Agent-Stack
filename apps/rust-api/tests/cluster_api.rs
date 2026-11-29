@@ -105,7 +105,10 @@ async fn lists_cluster_deployments() {
         .find(|item| item["id"] == json!("deploy-1"))
         .expect("deploy-1 is listed");
     assert_eq!(deploy_one["cluster_name"], json!("lab-cluster"));
-    assert_eq!(deploy_one["cloud_control"]["deployment_id"], json!("deploy-1"));
+    assert_eq!(
+        deploy_one["cloud_control"]["deployment_id"],
+        json!("deploy-1")
+    );
     assert_eq!(deploy_one["network_spec_status"]["version"], json!(2));
 }
 
