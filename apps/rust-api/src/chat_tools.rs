@@ -45,6 +45,39 @@ pub fn definitions() -> Vec<Value> {
                 },
             },
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "stack_list_commands",
+                "description": "List the recent agent commands of this project with node, type, status and error.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                },
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "stack_list_registry_images",
+                "description": "List the registry images of this project with digest, stage and scan status.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                },
+            },
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "stack_list_scheduled_jobs",
+                "description": "List the scheduled chat jobs of this project with cadence and next run time.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                },
+            },
+        }),
     ]
 }
 
@@ -136,6 +169,122 @@ async fn list_deployments(
         })
         .collect();
     Ok(json!({"ok": true, "count": deployments.len(), "deployments": deployments}))
+}
+
+async fn list_commands(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    arguments: &Value,
+) -> Result<Value, (String, String)> {
+    let limit = limit(arguments, 10, 50);
+    let rows = sqlx::query(
+        "SELECT CAST(command.id AS TEXT) AS id, node.name AS node, command.command_type, \
+         command.status, CAST(command.created_at AS TEXT) AS created, \
+         CAST(command.error AS TEXT) AS error_text \
+         FROM core_agentcommand command \
+         JOIN core_agentnode node ON CAST(node.id AS TEXT) = CAST(command.node_id AS TEXT) \
+         WHERE CAST(command.tenant_id AS TEXT) = ? AND CAST(command.project_id AS TEXT) = ? \
+         ORDER BY command.created_at DESC, command.id DESC LIMIT ?",
+    )
+    .bind(tenant_id)
+    .bind(project_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    let commands: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let column = |name: &str| row.try_get::<Option<String>, _>(name).ok().flatten();
+            json!({
+                "id": column("id").unwrap_or_default(),
+                "node": column("node"),
+                "command_type": column("command_type").unwrap_or_default(),
+                "status": column("status").unwrap_or_default(),
+                "created_at": text(column("created")),
+                "error": parse_object(column("error_text").as_ref()),
+            })
+        })
+        .collect();
+    Ok(json!({"ok": true, "count": commands.len(), "commands": commands}))
+}
+
+async fn list_registry_images(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    arguments: &Value,
+) -> Result<Value, (String, String)> {
+    let limit = limit(arguments, 20, 50);
+    let rows = sqlx::query(
+        "SELECT image.name, image.digest, image.status, image.stage, image.scan_status, \
+         image.category, image.signed FROM core_registryimage image \
+         WHERE CAST(image.tenant_id AS TEXT) = ? AND CAST(image.project_id AS TEXT) = ? \
+         ORDER BY image.category, image.name, image.created_at DESC LIMIT ?",
+    )
+    .bind(tenant_id)
+    .bind(project_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    let images: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let column = |name: &str| row.try_get::<Option<String>, _>(name).ok().flatten();
+            json!({
+                "name": column("name").unwrap_or_default(),
+                "digest": column("digest").unwrap_or_default(),
+                "status": column("status").unwrap_or_default(),
+                "stage": column("stage").unwrap_or_default(),
+                "scan_status": column("scan_status").unwrap_or_default(),
+                "category": column("category").unwrap_or_default(),
+                "signed": row.try_get::<bool, _>("signed").or_else(|_| row.try_get::<i64, _>("signed").map(|v| v != 0)).unwrap_or(false),
+            })
+        })
+        .collect();
+    Ok(json!({"ok": true, "count": images.len(), "images": images}))
+}
+
+async fn list_scheduled_jobs(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    arguments: &Value,
+) -> Result<Value, (String, String)> {
+    let limit = limit(arguments, 20, 50);
+    let rows = sqlx::query(
+        "SELECT CAST(job.id AS TEXT) AS id, job.name, job.cadence, job.hour, job.weekday, \
+         job.status, CAST(job.next_run_at AS TEXT) AS next_run, CAST(job.last_run_at AS TEXT) AS last_run, \
+         job.last_error_code FROM core_scheduledchatjob job \
+         WHERE CAST(job.tenant_id AS TEXT) = ? AND CAST(job.project_id AS TEXT) = ? \
+         ORDER BY job.created_at DESC, job.id DESC LIMIT ?",
+    )
+    .bind(tenant_id)
+    .bind(project_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+    let jobs: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let column = |name: &str| row.try_get::<Option<String>, _>(name).ok().flatten();
+            json!({
+                "id": column("id").unwrap_or_default(),
+                "name": column("name").unwrap_or_default(),
+                "cadence": column("cadence").unwrap_or_default(),
+                "hour": row.try_get::<i64, _>("hour").unwrap_or(0),
+                "weekday": row.try_get::<i64, _>("weekday").unwrap_or(0),
+                "enabled": column("status").as_deref() == Some("enabled"),
+                "next_run_at": text(column("next_run")),
+                "last_run_at": text(column("last_run")),
+                "last_error_code": column("last_error_code").unwrap_or_default(),
+            })
+        })
+        .collect();
+    Ok(json!({"ok": true, "count": jobs.len(), "jobs": jobs}))
 }
 
 fn parse_object(value: Option<&String>) -> Value {
@@ -255,6 +404,13 @@ pub async fn execute(
         "stack_list_nodes" => list_nodes(pool, tenant_id, project_id, arguments).await,
         "stack_list_deployments" => list_deployments(pool, tenant_id, project_id, arguments).await,
         "stack_get_deployment" => get_deployment(pool, tenant_id, project_id, arguments).await,
+        "stack_list_commands" => list_commands(pool, tenant_id, project_id, arguments).await,
+        "stack_list_registry_images" => {
+            list_registry_images(pool, tenant_id, project_id, arguments).await
+        }
+        "stack_list_scheduled_jobs" => {
+            list_scheduled_jobs(pool, tenant_id, project_id, arguments).await
+        }
         _ => Err((
             "UNKNOWN_TOOL".into(),
             format!("{name} is not a platform tool of this project."),
@@ -276,7 +432,7 @@ mod tests {
                 json!("object")
             );
         }
-        assert_eq!(definitions().len(), 3);
+        assert_eq!(definitions().len(), 6);
     }
 
     #[test]

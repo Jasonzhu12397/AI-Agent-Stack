@@ -655,6 +655,7 @@ async fn complete_model(
     prompt: &str,
     history: &[Value],
     budget: BudgetScope<'_>,
+    tools: &[Value],
 ) -> Result<(String, Value), Response> {
     if model.provider_type == "fake" {
         let content = model
@@ -679,8 +680,29 @@ async fn complete_model(
     for message in history {
         let role = message.get("role").and_then(Value::as_str).unwrap_or("");
         let content = message.get("content").and_then(Value::as_str).unwrap_or("");
-        if (role == "user" || role == "assistant") && !content.is_empty() {
-            messages.push(json!({"role": role, "content": content}));
+        match role {
+            "user" if !content.is_empty() => {
+                messages.push(json!({"role": role, "content": content}))
+            }
+            "assistant" => {
+                let mut entry = json!({"role": role, "content": if content.is_empty() { Value::Null } else { json!(content) }});
+                if let Some(calls) = message
+                    .get("tool_calls")
+                    .filter(|calls| calls.as_array().is_some_and(|items| !items.is_empty()))
+                {
+                    entry["tool_calls"] = calls.clone();
+                }
+                if entry["content"].is_null() && entry.get("tool_calls").is_none() {
+                    continue;
+                }
+                messages.push(entry);
+            }
+            "tool" if !content.is_empty() => messages.push(json!({
+                "role": role,
+                "tool_call_id": message.get("tool_call_id").cloned().unwrap_or(Value::Null),
+                "content": content,
+            })),
+            _ => {}
         }
     }
     let url = format!("{}/chat/completions", model.base_url.trim_end_matches('/'));
@@ -689,11 +711,18 @@ async fn complete_model(
         .post(&url)
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(30))
-        .json(&json!({
-            "model": model.model_name,
-            "messages": messages,
-            "max_tokens": model.max_output_tokens,
-        }));
+        .json(&{
+            let mut body = json!({
+                "model": model.model_name,
+                "messages": messages,
+                "max_tokens": model.max_output_tokens,
+            });
+            if !tools.is_empty() {
+                body["tools"] = json!(tools);
+                body["tool_choice"] = json!("auto");
+            }
+            body
+        });
     if !credential.is_empty() {
         request = request.header("Authorization", format!("Bearer {credential}"));
     }
@@ -798,7 +827,11 @@ async fn complete_model(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if content.is_empty() {
+    let calls = document
+        .pointer("/choices/0/message/tool_calls")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    if content.is_empty() && calls.as_array().is_none_or(Vec::is_empty) {
         if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
             let _ = crate::token_guard::release(pool, reservation).await;
         }
@@ -836,7 +869,7 @@ async fn complete_model(
         "provider": model.provider_name,
         "model": model.model_name,
         "latency_ms": started.elapsed().as_millis() as u64,
-        "tool_calls": [],
+        "tool_calls": calls,
         "fallback_attempts": [],
     });
     Ok((content, usage))
@@ -1023,7 +1056,7 @@ pub async fn create_message(
         Ok(prompt) => prompt,
         Err(error) => return database_error(error),
     };
-    let history = match messages(pool, &state, &thread.id).await {
+    let mut history = match messages(pool, &state, &thread.id).await {
         Ok(items) => items
             .into_iter()
             .rev()
@@ -1035,25 +1068,101 @@ pub async fn create_message(
         Err(error) => return database_error(error),
     };
     let chat_scope = format!("agent-chat:{}:{}", thread.id, user_message_id);
-    let (reply, usage) = match complete_model(
-        &state,
-        &model,
-        &credential,
-        &prompt,
-        &history,
-        BudgetScope {
-            tenant_id: &thread.tenant_id,
-            scope_ref: &chat_scope,
-            idempotency_key: &chat_scope,
-            exceeded_status: StatusCode::PAYMENT_REQUIRED,
-            include_period: false,
-        },
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(response) => return response,
+    let offered = if model.provider_type == "fake" {
+        Vec::new()
+    } else {
+        crate::chat_tools::definitions()
     };
+    let mut tool_log: Vec<Value> = Vec::new();
+    let mut reply = String::new();
+    let mut usage = json!({});
+    for step in 0..4 {
+        let step_scope = format!("{chat_scope}:{step}");
+        let (content, reported) = match complete_model(
+            &state,
+            &model,
+            &credential,
+            &prompt,
+            &history,
+            BudgetScope {
+                tenant_id: &thread.tenant_id,
+                scope_ref: &chat_scope,
+                idempotency_key: &step_scope,
+                exceeded_status: StatusCode::PAYMENT_REQUIRED,
+                include_period: false,
+            },
+            &offered,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(response) => return response,
+        };
+        reply = content;
+        usage = reported;
+        let calls = usage
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if calls.is_empty() {
+            break;
+        }
+        history.push(json!({
+            "role": "assistant",
+            "content": reply,
+            "tool_calls": calls,
+        }));
+        for call in &calls {
+            let name = call
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let arguments: Value = call
+                .pointer("/function/arguments")
+                .and_then(Value::as_str)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_else(|| json!({}));
+            let started = std::time::Instant::now();
+            let result = crate::chat_tools::execute(
+                pool,
+                &thread.tenant_id,
+                &thread.project_id,
+                name,
+                &arguments,
+            )
+            .await;
+            let (ok, code) = match &result {
+                Ok(_) => (true, Value::Null),
+                Err((code, _)) => (false, json!(code)),
+            };
+            tool_log.push(json!({
+                "name": name,
+                "identifier": format!("platform.{}", name.trim_start_matches("stack_")),
+                "kind": "platform",
+                "arguments": arguments,
+                "ok": ok,
+                "code": code,
+                "duration_ms": started.elapsed().as_millis() as u64,
+            }));
+            let payload = match result {
+                Ok(value) => value,
+                Err((code, message)) => json!({"ok": false, "code": code, "message": message}),
+            };
+            let call_id = call.get("id").and_then(Value::as_str).unwrap_or("");
+            history.push(json!({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string()),
+            }));
+        }
+    }
+    if let Some(object) = usage.as_object_mut() {
+        object.insert("tools_offered".into(), json!(offered.len()));
+        object.insert("tool_calls".into(), json!(tool_log.len()));
+        object.insert("effort".into(), json!(thread.effort));
+        object.insert("execution_target".into(), json!(thread.execution_target));
+    }
     let assistant_id = uuid::Uuid::new_v4().to_string();
     let assistant_now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
     let usage_text = serde_json::to_string(&usage).unwrap_or_else(|_| "{}".to_string());
@@ -1063,12 +1172,13 @@ pub async fn create_message(
     };
     if let Err(error) = sqlx::query(
         "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, '[]', '', ?)",
+         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, ?, '', ?)",
     )
     .bind(&assistant_id)
     .bind(&thread.id)
     .bind(&reply)
     .bind(&usage_text)
+    .bind(serde_json::to_string(&tool_log).unwrap_or_else(|_| "[]".to_string()))
     .bind(&assistant_now)
     .execute(&mut *transaction)
     .await
@@ -1797,6 +1907,7 @@ pub async fn test_model(
             exceeded_status: StatusCode::TOO_MANY_REQUESTS,
             include_period: true,
         },
+        &[],
     )
     .await
     {
@@ -2374,6 +2485,7 @@ pub(crate) async fn scheduled_run(
                                 exceeded_status: StatusCode::PAYMENT_REQUIRED,
                                 include_period: false,
                             },
+                            &[],
                         )
                         .await
                         {
