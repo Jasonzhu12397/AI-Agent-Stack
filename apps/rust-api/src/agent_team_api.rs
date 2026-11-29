@@ -889,6 +889,13 @@ fn resolve_member(
             Some(field),
         ));
     };
+    if agent.version_id.is_empty() {
+        return Err(config_error(
+            "TEAM_AGENT_NOT_PUBLISHED",
+            &format!("{field} references an agent without a published version."),
+            Some(field),
+        ));
+    }
     if !agent.tool_allowlist.is_empty() {
         return Err(config_error(
             "TEAM_AGENT_TOOLS_UNSUPPORTED",
@@ -1130,7 +1137,7 @@ pub async fn publish_team(
          CASE WHEN definition.is_archived THEN 1 ELSE 0 END AS is_archived, \
          CAST(version.id AS TEXT) AS version_id, version.version AS agent_version, version.config_snapshot \
          FROM core_agentdefinition definition \
-         JOIN core_agentversion version ON CAST(version.agent_id AS TEXT) = CAST(definition.id AS TEXT) \
+         LEFT JOIN core_agentversion version ON CAST(version.agent_id AS TEXT) = CAST(definition.id AS TEXT) \
            AND version.version = definition.current_version \
          WHERE CAST(definition.tenant_id AS TEXT) = ? AND CAST(definition.project_id AS TEXT) = ?",
     )
@@ -1275,6 +1282,13 @@ pub async fn publish_team(
         && coordinator_config != json!({})
         && coordinator_config != json!([])
     {
+        if !coordinator_config.is_object() {
+            return config_error(
+                "TEAM_ACTOR_MISSING",
+                "coordinator must be an object.",
+                Some("coordinator"),
+            );
+        }
         let field = "coordinator.agent_id";
         let agent_id = coordinator_config
             .get("agent_id")
