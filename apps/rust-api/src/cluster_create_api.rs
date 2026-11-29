@@ -259,6 +259,7 @@ pub async fn create_deployment(
             )
         }
     }
+    let mut derived_plan: Option<Value> = None;
     let readiness_report = if let Some(profile) = spec
         .get("infra_network_profile")
         .filter(|value| value.is_object())
@@ -323,6 +324,7 @@ pub async fn create_deployment(
             .to_string();
         match crate::infra_api::plan(&profile) {
             Ok(plan) => {
+                derived_plan = Some(plan.clone());
                 if let Err(code) =
                     crate::spec_derive::apply(&mut spec, &plan, cluster_name, &namespace)
                 {
@@ -374,12 +376,94 @@ pub async fn create_deployment(
                 "ironic: IRONIC_SPEC_INVALID",
             );
         }
-        if let Err(code) = crate::ironic_spec::normalize(&ironic) {
-            return fail(
-                StatusCode::BAD_REQUEST,
-                "INVALID_CLUSTER_SPEC",
-                &format!("ironic: {code}"),
-            );
+        if let Some(plan) = derived_plan.as_ref() {
+            let provisioning = plan
+                .get("networks")
+                .and_then(Value::as_array)
+                .and_then(|networks| {
+                    networks.iter().find(|network| {
+                        network.get("role").and_then(Value::as_str) == Some("provisioning")
+                            && network
+                                .get("enabled")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true)
+                    })
+                })
+                .cloned();
+            let mut defaults = serde_json::Map::new();
+            let mut sources: Vec<String> = Vec::new();
+            let mut warnings: Vec<Value> = Vec::new();
+            if let Some(network) = provisioning {
+                match crate::infra_api::link_id(plan, &network) {
+                    Ok(interface) if !interface.is_empty() => {
+                        defaults.insert("interface".into(), json!(interface));
+                        sources.push("interface".into());
+                    }
+                    _ => warnings.push(json!("IRONIC_TEMPLATE_INTERFACE_UNAVAILABLE")),
+                }
+                let eph_address = spec
+                    .get("eph_network_addresses")
+                    .and_then(Value::as_object)
+                    .and_then(|addresses| {
+                        addresses
+                            .get("provisioning")
+                            .or_else(|| addresses.get("control"))
+                    })
+                    .and_then(Value::as_str)
+                    .map(|value| value.split('/').next().unwrap_or(value).trim().to_string())
+                    .filter(|value| !value.is_empty());
+                if let Some(address) = eph_address {
+                    defaults.insert("ip_address".into(), json!(address));
+                    sources.push("ip_address".into());
+                } else {
+                    let derived = crate::cluster_sync_api::first_free_host(&network);
+                    if !derived.is_empty() {
+                        let bare = derived.split('/').next().unwrap_or(&derived).to_string();
+                        defaults.insert("ip_address".into(), json!(bare));
+                        sources.push("ip_address_subnet".into());
+                    } else if network
+                        .get("dhcp")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        defaults.insert("dhcp".into(), json!(true));
+                        sources.push("dhcp".into());
+                    } else {
+                        warnings.push(json!("IRONIC_TEMPLATE_ADDRESS_UNAVAILABLE"));
+                    }
+                }
+            } else {
+                warnings.push(json!("IRONIC_TEMPLATE_PROVISIONING_NETWORK_MISSING"));
+            }
+            if !defaults.is_empty() {
+                let (updated, used) = crate::ironic_spec::apply_provisioning_defaults(
+                    &ironic,
+                    &Value::Object(defaults),
+                    &sources,
+                );
+                if !used.is_empty() {
+                    spec["ironic"] = updated;
+                    spec["ironic_defaults_sources"] = json!(used);
+                }
+            }
+            let current = spec.get("ironic").cloned().unwrap_or(Value::Null);
+            if let Err(code) = crate::ironic_spec::normalize(&current) {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_CLUSTER_SPEC",
+                    &format!("ironic: {code}"),
+                );
+            }
+            if !warnings.is_empty() {
+                if let Some(list) = spec
+                    .get_mut("network_defaults")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|defaults| defaults.get_mut("warnings"))
+                    .and_then(Value::as_array_mut)
+                {
+                    list.extend(warnings);
+                }
+            }
         }
     }
     if let Some(addon) = spec.get("storage_addon").cloned().filter(Value::is_object) {

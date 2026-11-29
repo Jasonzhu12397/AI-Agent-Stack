@@ -536,7 +536,7 @@ pub async fn sync_bmh_inventory(
     }
 }
 
-fn first_free_host(network: &Value) -> String {
+pub(crate) fn first_free_host(network: &Value) -> String {
     if network
         .get("dhcp")
         .and_then(Value::as_bool)
