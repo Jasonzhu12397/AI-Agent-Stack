@@ -91,6 +91,47 @@ fn now_sql(state: &AppState) -> &'static str {
     }
 }
 
+async fn deployment_timestamps(
+    pool: &sqlx::AnyPool,
+    deployment_id: &str,
+) -> (Value, Value, Value, Value) {
+    let row = sqlx::query(
+        "SELECT CAST(created_at AS TEXT) AS created, CAST(updated_at AS TEXT) AS updated, \
+         CAST(started_at AS TEXT) AS started, CAST(finished_at AS TEXT) AS finished \
+         FROM core_clusterdeployment WHERE CAST(id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(deployment_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    match row {
+        Some(row) => (
+            row.try_get::<Option<String>, _>("created")
+                .ok()
+                .flatten()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+            row.try_get::<Option<String>, _>("updated")
+                .ok()
+                .flatten()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+            row.try_get::<Option<String>, _>("started")
+                .ok()
+                .flatten()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+            row.try_get::<Option<String>, _>("finished")
+                .ok()
+                .flatten()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+        ),
+        None => (Value::Null, Value::Null, Value::Null, Value::Null),
+    }
+}
+
 pub async fn create_deployment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -685,6 +726,8 @@ pub async fn create_deployment(
                 {
                     return database_error(error.to_string());
                 }
+                let (created_at, updated_at, started_at, finished_at) =
+                    deployment_timestamps(pool, &existing_id).await;
                 return Json(json!({
                     "id": existing_id,
                     "tenant_id": tenant_id,
@@ -705,6 +748,10 @@ pub async fn create_deployment(
                     "cloud_control": control,
                     "error": null,
                     "created": false,
+                    "created_at": created_at,
+                    "updated_at": updated_at,
+                    "started_at": started_at,
+                    "finished_at": finished_at,
                 }))
                 .into_response();
             }
@@ -836,6 +883,8 @@ pub async fn create_deployment(
             );
         }
     }
+    let (created_at, updated_at, started_at, finished_at) =
+        deployment_timestamps(pool, &deployment_id).await;
     (
         StatusCode::ACCEPTED,
         Json(json!({
@@ -852,6 +901,10 @@ pub async fn create_deployment(
             "cloud_control": control,
             "error": error_value,
             "created": true,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "started_at": started_at,
+            "finished_at": finished_at,
         })),
     )
         .into_response()
