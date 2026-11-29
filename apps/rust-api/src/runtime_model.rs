@@ -142,6 +142,10 @@ pub async fn credential(
     Ok(reference)
 }
 
+fn invalid_embedding(message: &str) -> String {
+    format!("MODEL_PROVIDER_INVALID_EMBEDDING: {message}")
+}
+
 impl RuntimeModel {
     pub async fn complete(
         &self,
@@ -298,6 +302,9 @@ impl RuntimeModel {
         if inputs.is_empty() || inputs.len() > 128 {
             return Err("Embedding requests require 1 to 128 inputs.".into());
         }
+        if !crate::chat_api::model_endpoint_is_allowed(&self.base_url) {
+            return Err("MODEL_ENDPOINT_SCHEME_INVALID: embedding endpoints must use HTTPS or an allowlisted local HTTP host.".into());
+        }
         let url = format!("{}/embeddings", self.base_url.trim_end_matches('/'));
         let mut request = state
             .client
@@ -312,20 +319,41 @@ impl RuntimeModel {
             .send()
             .await
             .map_err(|_| "The embedding provider could not be reached.".to_string())?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "The embedding provider refused the request (HTTP {}).",
-                response.status().as_u16()
-            ));
+        let status = response.status();
+        if !status.is_success() {
+            let detail = response
+                .text()
+                .await
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|document| {
+                    document
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .map(|message| message.chars().take(240).collect::<String>())
+                })
+                .map_or_else(String::new, |detail| format!(" Provider said: {detail}"));
+            return Err(match status.as_u16() {
+                401 | 403 => format!(
+                    "MODEL_CREDENTIAL_REJECTED: {} rejected the account credential (HTTP {}).{detail}",
+                    self.provider_name,
+                    status.as_u16()
+                ),
+                404 => format!(
+                    "MODEL_NOT_FOUND: {} returned HTTP 404 for model '{}'.{detail}",
+                    self.provider_name, self.model_name
+                ),
+                code => format!("MODEL_PROVIDER_HTTP_ERROR: HTTP {code}.{detail}"),
+            });
         }
         let document: Value = response
             .json()
             .await
-            .map_err(|_| "The embedding provider returned unreadable JSON.".to_string())?;
+            .map_err(|_| invalid_embedding("The embedding provider returned unreadable JSON."))?;
         let data = document
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| "The embedding provider returned no vectors.".to_string())?;
+            .ok_or_else(|| invalid_embedding("The embedding provider returned no vectors."))?;
         let mut rows = Vec::new();
         for (index, row) in data.iter().enumerate() {
             rows.push((
@@ -334,7 +362,7 @@ impl RuntimeModel {
                     .unwrap_or(index as i64),
                 row.get("embedding")
                     .and_then(Value::as_array)
-                    .ok_or_else(|| "An embedding vector is invalid.".to_string())?
+                    .ok_or_else(|| invalid_embedding("An embedding vector is invalid."))?
                     .iter()
                     .map(|value| value.as_f64().unwrap_or(f64::NAN))
                     .collect::<Vec<_>>(),
@@ -342,7 +370,9 @@ impl RuntimeModel {
         }
         rows.sort_by_key(|row| row.0);
         if rows.len() != inputs.len() {
-            return Err("The embedding provider returned the wrong number of vectors.".into());
+            return Err(invalid_embedding(
+                "The embedding provider returned the wrong number of vectors.",
+            ));
         }
         let dimensions = rows.first().map(|row| row.1.len()).unwrap_or(0);
         if dimensions == 0
@@ -351,7 +381,9 @@ impl RuntimeModel {
                 .iter()
                 .any(|row| row.1.iter().any(|value| !value.is_finite()))
         {
-            return Err("The embedding provider returned invalid dimensions.".into());
+            return Err(invalid_embedding(
+                "The embedding provider returned invalid dimensions.",
+            ));
         }
         Ok(rows.into_iter().map(|row| row.1).collect())
     }
@@ -370,4 +402,17 @@ fn sanitize_tool_calls(value: Option<Value>) -> Vec<Value> {
                     .is_some()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod embedding_errors {
+    use super::*;
+
+    #[test]
+    fn invalid_embeddings_carry_the_legacy_code() {
+        assert_eq!(
+            invalid_embedding("bad vector"),
+            "MODEL_PROVIDER_INVALID_EMBEDDING: bad vector"
+        );
+    }
 }

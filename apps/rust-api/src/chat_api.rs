@@ -724,7 +724,7 @@ fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> 
     }
 }
 
-fn model_endpoint_is_allowed(base_url: &str) -> bool {
+pub(crate) fn model_endpoint_is_allowed(base_url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(base_url) else {
         return false;
     };
