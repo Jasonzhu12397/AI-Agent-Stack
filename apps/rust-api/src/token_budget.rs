@@ -250,6 +250,34 @@ async fn ensure_budget(
     Ok(budget)
 }
 
+pub(crate) async fn ensure_budget_row(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
+    postgres: bool,
+    tenant_id: &str,
+) -> Result<(), String> {
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+    let insert = if postgres {
+        "INSERT INTO core_tenanttokenbudget \
+         (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
+         VALUES (?::uuid, ?, ?, ?::timestamptz, ?::timestamptz) \
+         ON CONFLICT (tenant_id) DO NOTHING"
+    } else {
+        "INSERT INTO core_tenanttokenbudget \
+         (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id) DO NOTHING"
+    };
+    sqlx::query(insert)
+        .bind(tenant_id)
+        .bind(DEFAULT_DAILY_LIMIT)
+        .bind(DEFAULT_MONTHLY_LIMIT)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 async fn ensure_budget_in_transaction(
     transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
     postgres: bool,

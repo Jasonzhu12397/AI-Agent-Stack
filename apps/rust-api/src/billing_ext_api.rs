@@ -683,6 +683,16 @@ pub async fn payment_callback(
         );
     }
     let now = now_expr(&state);
+    let postgres = state
+        .config
+        .database_url
+        .as_deref()
+        .map(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
+        .unwrap_or(false);
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error.to_string()),
+    };
     let update = format!(
         "UPDATE core_order SET status = ?, paid_at = CASE WHEN ? = 'paid' THEN {now} ELSE paid_at END, \
          updated_at = {now} WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
@@ -692,7 +702,7 @@ pub async fn payment_callback(
         .bind(&status)
         .bind(&order_id)
         .bind(&tenant_id)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await
     {
         return database_error(error.to_string());
@@ -700,16 +710,19 @@ pub async fn payment_callback(
     if status == "paid" {
         let tokens: i64 = row.try_get("token_quota_monthly").unwrap_or(0);
         let daily: i64 = row.try_get("token_quota_daily").unwrap_or(0);
-        let existing: i64 = sqlx::query_scalar::<_, i64>(
+        let existing: i64 = match sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM core_entitlementgrant WHERE CAST(order_id AS TEXT) = ?",
         )
         .bind(&order_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *transaction)
         .await
-        .unwrap_or_default();
+        {
+            Ok(count) => count,
+            Err(error) => return database_error(error.to_string()),
+        };
         if existing == 0 {
             let grant_id = uuid::Uuid::new_v4().simple().to_string();
-            let expires = if now == "NOW()" {
+            let expires = if postgres {
                 "NOW() + INTERVAL '30 days'".to_string()
             } else {
                 "datetime('now', '+30 days')".to_string()
@@ -719,27 +732,41 @@ pub async fn payment_callback(
                  period, tokens, expires_at, reason, created_at) \
                  VALUES (?, ?, ?, NULL, 'monthly', ?, {expires}, ?, {now})"
             );
-            let _ = sqlx::query(&insert_grant)
+            if let Err(error) = sqlx::query(&insert_grant)
                 .bind(&grant_id)
                 .bind(&tenant_id)
                 .bind(&order_id)
                 .bind(tokens)
                 .bind(format!("order:{order_id}"))
-                .execute(pool)
-                .await;
+                .execute(&mut *transaction)
+                .await
+            {
+                return database_error(error.to_string());
+            }
+            if let Err(error) =
+                crate::token_budget::ensure_budget_row(&mut transaction, postgres, &tenant_id).await
+            {
+                return database_error(error);
+            }
             let budget = format!(
                 "UPDATE core_tenanttokenbudget SET monthly_limit = monthly_limit + ?, \
                  daily_limit = CASE WHEN daily_limit < ? THEN ? ELSE daily_limit END, updated_at = {now} \
                  WHERE CAST(tenant_id AS TEXT) = ?"
             );
-            let _ = sqlx::query(&budget)
+            if let Err(error) = sqlx::query(&budget)
                 .bind(tokens)
                 .bind(daily)
                 .bind(daily)
                 .bind(&tenant_id)
-                .execute(pool)
-                .await;
+                .execute(&mut *transaction)
+                .await
+            {
+                return database_error(error.to_string());
+            }
         }
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error.to_string());
     }
     append_audit(
         &state,
