@@ -114,7 +114,7 @@ pub async fn list_deployments(
          {} AS spec_text, {} AS plan_text, {} AS preflight_text, {} AS error_text, \
          {created} AS created, {updated} AS updated, {started} AS started, {finished} AS finished \
          FROM core_clusterdeployment deployment WHERE CAST(deployment.tenant_id AS TEXT) = ? \
-         AND CAST(deployment.project_id AS TEXT) = ? ORDER BY deployment.created_at DESC LIMIT 50",
+         AND CAST(deployment.project_id AS TEXT) = ? ORDER BY deployment.created_at DESC, deployment.id DESC LIMIT 50",
         text("spec", "deployment"),
         text("plan_result", "deployment"),
         text("preflight_result", "deployment"),
