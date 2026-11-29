@@ -182,20 +182,43 @@ pub async fn refund_order(
             "Refund amount exceeds the remaining refundable balance.",
         );
     }
-    // The fake provider is the only channel adapter available without merchant
-    // credentials; refuse rather than pretend a real channel settled the money.
-    if !(fake_provider_enabled() && channel == "wechat") {
+    // A replay of the same refund must not deduct the budget twice: the
+    // reference is derived from the order and the total refunded after this
+    // request, so retrying the same refund resolves to the same reclaim row.
+    let after = refunded + cents;
+    let reference = format!("refund-{order_id}-{after}");
+    let provider_ready = crate::payments::is_configured(&state, &channel).await;
+    if provider_ready {
+        let context = crate::payments::OrderContext {
+            id: order_id.clone(),
+            amount_cents: amount,
+            currency: row
+                .try_get("currency")
+                .unwrap_or_else(|_| "CNY".to_string()),
+            plan_code: row.try_get("plan_code").unwrap_or_default(),
+        };
+        if let Err(error) =
+            crate::payments::refund_payment(&state, &channel, &context, &reason, cents, &reference)
+                .await
+        {
+            append_audit(
+                &state,
+                &tenant_id,
+                user.id,
+                "billing.refund.failed",
+                &order_id,
+                json!({"channel": channel, "code": error.code}),
+            )
+            .await;
+            return order_error(StatusCode::BAD_GATEWAY, error.code, &error.message);
+        }
+    } else if !(fake_provider_enabled() && channel == "wechat") {
         return order_error(
             StatusCode::BAD_GATEWAY,
             "PAYMENT_PROVIDER_NOT_CONFIGURED",
             "No native payment provider is configured for this channel.",
         );
     }
-    // A replay of the same refund must not deduct the budget twice: the
-    // reference is derived from the order and the total refunded after this
-    // request, so retrying the same refund resolves to the same reclaim row.
-    let after = refunded + cents;
-    let reference = format!("refund-{order_id}-{after}");
     let target = if after >= amount {
         "refunded"
     } else {
@@ -502,53 +525,90 @@ pub async fn payment_callback(
             &format!("Channel {channel:?} is not supported."),
         );
     }
-    if !(fake_provider_enabled() && channel == "wechat") {
-        return order_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "PAYMENT_PROVIDER_NOT_CONFIGURED",
-            "No payment provider is configured for this channel.",
-        );
-    }
-    let signature = headers
-        .get("x-fake-signature")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    if signature != "fake-ok" {
-        return order_error(
-            StatusCode::BAD_REQUEST,
-            "PAYMENT_SIGNATURE_INVALID",
-            "Callback signature verification failed.",
-        );
-    }
-    let payload: Value = match serde_json::from_slice(&body) {
-        Ok(value) => value,
-        Err(error) => {
+    let provider_ready = crate::payments::is_configured(&state, &channel).await;
+    let (status, actual_cents, trade_no) = if provider_ready {
+        let outcome =
+            match crate::payments::verify_callback(&state, &channel, &headers, &body).await {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    return order_error(StatusCode::SERVICE_UNAVAILABLE, error.code, &error.message)
+                }
+            };
+        if !outcome.ok {
             return order_error(
                 StatusCode::BAD_REQUEST,
                 "PAYMENT_SIGNATURE_INVALID",
-                &format!("body decode failed: {error}"),
-            )
+                &outcome.message,
+            );
         }
+        let status = outcome.status;
+        if !matches!(status.as_str(), "paid" | "failed" | "closed") {
+            return order_error(
+                StatusCode::BAD_REQUEST,
+                "PAYMENT_CALLBACK_STATUS_UNKNOWN",
+                &format!("unknown status: {status}"),
+            );
+        }
+        let Some(amount) = outcome.amount_cents else {
+            return order_error(
+                StatusCode::BAD_REQUEST,
+                "PAYMENT_AMOUNT_MISMATCH",
+                "Callback did not include a payable amount.",
+            );
+        };
+        let trade_no = outcome.order_reference.unwrap_or_default();
+        (status, amount, trade_no)
+    } else {
+        if !(fake_provider_enabled() && channel == "wechat") {
+            return order_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "PAYMENT_PROVIDER_NOT_CONFIGURED",
+                "No payment provider is configured for this channel.",
+            );
+        }
+        let signature = headers
+            .get("x-fake-signature")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        if signature != "fake-ok" {
+            return order_error(
+                StatusCode::BAD_REQUEST,
+                "PAYMENT_SIGNATURE_INVALID",
+                "Callback signature verification failed.",
+            );
+        }
+        let payload: Value = match serde_json::from_slice(&body) {
+            Ok(value) => value,
+            Err(error) => {
+                return order_error(
+                    StatusCode::BAD_REQUEST,
+                    "PAYMENT_SIGNATURE_INVALID",
+                    &format!("body decode failed: {error}"),
+                )
+            }
+        };
+        let status = payload.get("status").and_then(Value::as_str).unwrap_or("");
+        if !matches!(status, "paid" | "failed" | "closed") {
+            return order_error(
+                StatusCode::BAD_REQUEST,
+                "PAYMENT_CALLBACK_STATUS_UNKNOWN",
+                &format!("unknown status: {status}"),
+            );
+        }
+        let Some(amount) = payload.get("amount_cents").and_then(Value::as_i64) else {
+            return order_error(
+                StatusCode::BAD_REQUEST,
+                "PAYMENT_AMOUNT_MISMATCH",
+                "Callback did not include a payable amount.",
+            );
+        };
+        let trade_no = payload
+            .get("out_trade_no")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        (status.to_string(), amount, trade_no)
     };
-    let status = payload.get("status").and_then(Value::as_str).unwrap_or("");
-    if !matches!(status, "paid" | "failed" | "closed") {
-        return order_error(
-            StatusCode::BAD_REQUEST,
-            "PAYMENT_CALLBACK_STATUS_UNKNOWN",
-            &format!("unknown status: {status}"),
-        );
-    }
-    let Some(actual_cents) = payload.get("amount_cents").and_then(Value::as_i64) else {
-        return order_error(
-            StatusCode::BAD_REQUEST,
-            "PAYMENT_AMOUNT_MISMATCH",
-            "Callback did not include a payable amount.",
-        );
-    };
-    let trade_no = payload
-        .get("out_trade_no")
-        .and_then(Value::as_str)
-        .unwrap_or("");
     let Some(pool) = state.identity_pool.as_ref() else {
         return database_error("Identity pool is not configured.".into());
     };
@@ -606,7 +666,7 @@ pub async fn payment_callback(
         return Json(json!({"status": status, "order_id": order_id, "applied": false}))
             .into_response();
     }
-    if !order_can_transition(&local_status, status) {
+    if !order_can_transition(&local_status, &status) {
         append_audit(
             &state,
             &tenant_id,
@@ -628,8 +688,8 @@ pub async fn payment_callback(
          updated_at = {now} WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
     );
     if let Err(error) = sqlx::query(&update)
-        .bind(status)
-        .bind(status)
+        .bind(&status)
+        .bind(&status)
         .bind(&order_id)
         .bind(&tenant_id)
         .execute(pool)

@@ -367,7 +367,7 @@ pub struct ConnectorAuth<'a> {
 }
 
 impl ConnectorAuth<'_> {
-    async fn resolve(
+    pub(crate) async fn resolve(
         &self,
     ) -> Result<
         (

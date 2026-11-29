@@ -1,0 +1,450 @@
+//! Protocol adapters for marketplace plugins beyond plain `http_json`.
+//!
+//! Each adapter receives already-resolved authentication headers, the stored
+//! endpoint and the capability definition, and normalizes the remote answer
+//! into the same `{text}` / `{data}` contract the capability router expects.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+#[derive(Debug)]
+pub struct ProtocolFault {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl ProtocolFault {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn invocation(message: impl Into<String>) -> Self {
+        Self::new("CAPABILITY_INVOCATION_FAILED", message)
+    }
+
+    fn upstream(message: impl Into<String>) -> Self {
+        Self::new("CAPABILITY_UPSTREAM_ERROR", message)
+    }
+
+    fn config(message: impl Into<String>) -> Self {
+        Self::new("CAPABILITY_CONFIG_INVALID", message)
+    }
+}
+
+fn status_fault(status: u16, label: &str) -> ProtocolFault {
+    if (300..400).contains(&status) {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_UNREACHABLE",
+            format!("Upstream redirects are not allowed ({label})."),
+        )
+    } else if (400..500).contains(&status) {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_CLIENT_ERROR",
+            format!("{label} failed with status {status}."),
+        )
+    } else if (500..600).contains(&status) {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_SERVER_ERROR",
+            format!("{label} failed with status {status}."),
+        )
+    } else {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+            format!("{label} returned status {status}."),
+        )
+    }
+}
+
+async fn post_json(
+    endpoint: &str,
+    headers: &[(String, String)],
+    payload: &Value,
+    timeout: u64,
+    label: &str,
+) -> Result<(u16, Value), ProtocolFault> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout.clamp(1, 300)))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| ProtocolFault::config(error.to_string()))?;
+    let mut request = client
+        .post(endpoint)
+        .header("Content-Type", "application/json")
+        .json(payload);
+    for (name, value) in headers {
+        if !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "content-type" | "content-length"
+        ) {
+            request = request.header(name, value);
+        }
+    }
+    let response = request.send().await.map_err(|error| {
+        if error.is_timeout() {
+            ProtocolFault::new("CAPABILITY_TIMEOUT", format!("{label} timed out."))
+        } else {
+            ProtocolFault::new(
+                "CAPABILITY_UPSTREAM_UNREACHABLE",
+                format!("{label} is unreachable."),
+            )
+        }
+    })?;
+    let status = response.status().as_u16();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| ProtocolFault::invocation(error.to_string()))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+            format!("{label} response exceeds 16 MiB."),
+        ));
+    }
+    if !(200..300).contains(&status) {
+        return Err(status_fault(status, label));
+    }
+    let payload = serde_json::from_slice(&bytes).map_err(|_| {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+            format!("{label} response is not JSON."),
+        )
+    })?;
+    Ok((status, payload))
+}
+
+fn content_text(content: &Value) -> Option<String> {
+    let items = content.as_array()?;
+    let mut texts = Vec::new();
+    for item in items {
+        if let Some(text) = item.get("text").and_then(Value::as_str) {
+            texts.push(text.to_string());
+        }
+    }
+    Some(texts.join("\n"))
+}
+
+fn a2a_result_text(result: &Value) -> Option<String> {
+    if let Some(text) = result.get("text").and_then(Value::as_str) {
+        return Some(text.to_string());
+    }
+    if let Some(parts) = result
+        .pointer("/status/message/parts")
+        .and_then(Value::as_array)
+    {
+        let texts = parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+        if !texts.is_empty() {
+            return Some(texts.join("\n"));
+        }
+    }
+    if let Some(artifacts) = result.get("artifacts").and_then(Value::as_array) {
+        let mut texts = Vec::new();
+        for artifact in artifacts {
+            if let Some(parts) = artifact.get("parts").and_then(Value::as_array) {
+                for part in parts {
+                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        texts.push(text.to_string());
+                    }
+                }
+            }
+        }
+        if !texts.is_empty() {
+            return Some(texts.join("\n"));
+        }
+    }
+    None
+}
+
+async fn rpc_call(
+    endpoint: &str,
+    headers: &[(String, String)],
+    method: &str,
+    params: Value,
+    timeout: u64,
+) -> Result<Value, ProtocolFault> {
+    let payload = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let (_, frame) = post_json(endpoint, headers, &payload, timeout, "MCP endpoint").await?;
+    if let Some(error) = frame.get("error") {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("MCP request failed.");
+        return Err(ProtocolFault::upstream(
+            message.chars().take(1000).collect::<String>(),
+        ));
+    }
+    frame.get("result").cloned().ok_or_else(|| {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+            "MCP response has no result.",
+        )
+    })
+}
+
+pub async fn invoke_mcp(
+    endpoint: &str,
+    headers: &[(String, String)],
+    manifest: &Value,
+    definition: &Value,
+    arguments: &Value,
+    timeout: u64,
+) -> Result<Value, ProtocolFault> {
+    let block = manifest.get("mcp").cloned().unwrap_or(json!({}));
+    let tool_map = block.get("tool_map").and_then(Value::as_object);
+    let local_name = definition.get("name").and_then(Value::as_str).unwrap_or("");
+    let remote_name = definition
+        .get("remote_name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            tool_map
+                .and_then(|map| map.get(local_name))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| local_name.to_string());
+    if remote_name.is_empty() || remote_name.len() > 100 {
+        return Err(ProtocolFault::config(
+            "MCP tool mapping produced an invalid tool name.",
+        ));
+    }
+    // The streamable-HTTP transport requires an initialize round trip before
+    // tools/call; a server that rejects the handshake must fail the invocation
+    // instead of accepting an anonymous call.
+    let _ = rpc_call(
+        endpoint,
+        headers,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "ai-agent-stack", "version": "1.0.0"}
+        }),
+        timeout,
+    )
+    .await?;
+    let _ = post_json(
+        endpoint,
+        headers,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        timeout,
+        "MCP endpoint",
+    )
+    .await;
+    let result = rpc_call(
+        endpoint,
+        headers,
+        "tools/call",
+        json!({"name": remote_name, "arguments": arguments}),
+        timeout,
+    )
+    .await?;
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let message = content_text(result.get("content").unwrap_or(&json!([])))
+            .unwrap_or_else(|| "The MCP tool reported an error.".to_string());
+        return Err(ProtocolFault::upstream(
+            message.chars().take(1000).collect::<String>(),
+        ));
+    }
+    let structured = result.get("structuredContent").cloned();
+    let text = content_text(result.get("content").unwrap_or(&json!([])));
+    let studio_text_only = manifest.get("studio").is_some()
+        && definition
+            .get("output_schema")
+            .and_then(|schema| schema.get("properties"))
+            .and_then(Value::as_object)
+            .is_some_and(|properties| properties.len() == 1 && properties.contains_key("text"));
+    if studio_text_only {
+        let value = structured.unwrap_or_else(|| json!(text.unwrap_or_default()));
+        let rendered = match value {
+            Value::String(text) => text,
+            other => serde_json::to_string(&other).unwrap_or_default(),
+        };
+        return Ok(json!({"text": rendered.chars().take(65_536).collect::<String>()}));
+    }
+    if let Some(structured) = structured.filter(|value| value.is_object()) {
+        return Ok(json!({"data": structured}));
+    }
+    Ok(json!({"text": text.unwrap_or_default()}))
+}
+
+pub async fn invoke_a2a(
+    endpoint: &str,
+    headers: &[(String, String)],
+    manifest: &Value,
+    definition: &Value,
+    arguments: &Value,
+    timeout: u64,
+) -> Result<Value, ProtocolFault> {
+    let streaming = arguments
+        .get("stream")
+        .and_then(Value::as_bool)
+        .or_else(|| arguments.get("streaming").and_then(Value::as_bool))
+        .unwrap_or(false);
+    if streaming && definition.get("streaming").and_then(Value::as_bool) != Some(true) {
+        return Err(ProtocolFault::new(
+            "CAPABILITY_STREAMING_UNSUPPORTED",
+            "The agent card does not declare streaming support.",
+        ));
+    }
+    let text = arguments
+        .get("prompt")
+        .or_else(|| arguments.get("message"))
+        .or_else(|| arguments.get("text"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| ProtocolFault::invocation("The A2A message must be a string."))?;
+    let block = manifest.get("a2a").cloned().unwrap_or(json!({}));
+    let _ = block;
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "message/send",
+        "params": {
+            "message": {
+                "messageId": uuid::Uuid::new_v4().to_string(),
+                "role": "user",
+                "parts": [{"kind": "text", "text": text}]
+            }
+        }
+    });
+    let (_, frame) = post_json(endpoint, headers, &payload, timeout, "A2A endpoint").await?;
+    if let Some(error) = frame.get("error") {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("A2A request failed.");
+        return Err(ProtocolFault::upstream(
+            message.chars().take(1000).collect::<String>(),
+        ));
+    }
+    let result = frame.get("result").cloned().ok_or_else(|| {
+        ProtocolFault::new(
+            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+            "A2A response has no result.",
+        )
+    })?;
+    if let Some(text) = a2a_result_text(&result) {
+        return Ok(json!({"text": text}));
+    }
+    if result.is_object() {
+        return Ok(json!({"data": result}));
+    }
+    Err(ProtocolFault::new(
+        "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+        "A2A response did not carry an artifact or message.",
+    ))
+}
+
+pub async fn invoke_openai_compatible(
+    endpoint: &str,
+    headers: &[(String, String)],
+    manifest: &Value,
+    arguments: &Value,
+    timeout: u64,
+) -> Result<Value, ProtocolFault> {
+    let block = manifest
+        .get("openai_compatible")
+        .cloned()
+        .unwrap_or(json!({}));
+    let model = block
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            ProtocolFault::config("openai_compatible.model must be declared in the manifest.")
+        })?;
+    let path = block
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("/v1/chat/completions");
+    let base = block
+        .get("base_url")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(endpoint);
+    let url = if path.starts_with("http://") || path.starts_with("https://") {
+        path.to_string()
+    } else {
+        format!(
+            "{}{}",
+            base.trim_end_matches('/'),
+            if path.starts_with('/') {
+                path.to_string()
+            } else {
+                format!("/{path}")
+            }
+        )
+    };
+    let messages = match arguments.get("messages").and_then(Value::as_array) {
+        Some(items) if !items.is_empty() => {
+            let mut normalized = Vec::new();
+            for item in items {
+                let Some(item) = item.as_object() else {
+                    return Err(ProtocolFault::invocation(
+                        "Message entries must be JSON objects.",
+                    ));
+                };
+                let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+                let content = item.get("content").and_then(Value::as_str).unwrap_or("");
+                normalized.push(json!({"role": role, "content": content}));
+            }
+            normalized
+        }
+        _ => {
+            let prompt = arguments
+                .get("prompt")
+                .or_else(|| arguments.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            vec![json!({"role": "user", "content": prompt})]
+        }
+    };
+    let mut body = json!({"model": model, "messages": messages, "stream": false});
+    for key in [
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "presence_penalty",
+        "frequency_penalty",
+    ] {
+        if let Some(value) = arguments.get(key) {
+            if value.is_number() || value.is_string() {
+                body[key] = value.clone();
+            }
+        }
+    }
+    let (_, payload) = post_json(&url, headers, &body, timeout, "Upstream chat completion").await?;
+    let content = payload
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ProtocolFault::new(
+                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                "Upstream response did not return any message content.",
+            )
+        })?;
+    Ok(json!({"text": content}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a2a_text_is_extracted_from_status_parts() {
+        let result = json!({"status": {"message": {"parts": [{"kind": "text", "text": "hi"}]}}});
+        assert_eq!(a2a_result_text(&result).as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn mcp_content_text_joins_text_parts() {
+        let content = json!([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]);
+        assert_eq!(content_text(&content).as_deref(), Some("a\nb"));
+    }
+}

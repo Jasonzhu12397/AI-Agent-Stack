@@ -11,6 +11,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["clock"] }
 hex = "0.4"
 pbkdf2 = "0.12"
+rsa = { version = "0.9", features = ["sha2", "pem"] }
 hmac = "0.12"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "postgres", "any"] }

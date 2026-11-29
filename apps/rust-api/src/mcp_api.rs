@@ -419,6 +419,124 @@ pub(crate) async fn invoke(
     }
     let protocol: String = row.try_get("protocol").unwrap_or_default();
     let installation_id: String = row.try_get("installation_id").unwrap_or_default();
+    if matches!(protocol.as_str(), "mcp" | "a2a" | "openai_compatible") {
+        let mut headers: Vec<(String, String)> = Vec::new();
+        let mut endpoint = row
+            .try_get::<String, _>("endpoint_url")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if endpoint.is_empty() {
+            return Err(rpc_data(
+                -32602,
+                "The plugin endpoint is missing.",
+                json!({"code": "CAPABILITY_CONFIG_INVALID"}),
+            ));
+        }
+        let credential_ref = row
+            .try_get::<String, _>("credential_ref")
+            .unwrap_or_default();
+        if !credential_ref.trim().is_empty() {
+            let auth = crate::plugin_http::ConnectorAuth {
+                state,
+                pool,
+                tenant_id: tenant,
+                credential_ref: &credential_ref,
+                auth_required: row.try_get::<i64, _>("auth_required").unwrap_or(0) != 0,
+            };
+            match auth.resolve().await {
+                Ok((resolved, query, _token)) => {
+                    headers = resolved;
+                    if let Some((name, value)) = query {
+                        let separator = if endpoint.contains('?') { '&' } else { '?' };
+                        let encoded: String =
+                            url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+                        endpoint = format!("{endpoint}{separator}{name}={encoded}");
+                    }
+                }
+                Err(fault) => {
+                    return Err(rpc_data(
+                        -32602,
+                        &fault.message,
+                        json!({"code": fault.code}),
+                    ))
+                }
+            }
+        }
+        let manifest: Value = row
+            .try_get::<String, _>("manifest")
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_else(|| json!({}));
+        let timeout = row
+            .try_get::<i64, _>("timeout_seconds")
+            .unwrap_or(60)
+            .clamp(1, 300) as u64;
+        let started = std::time::Instant::now();
+        let outcome = match protocol.as_str() {
+            "mcp" => {
+                crate::plugin_protocols::invoke_mcp(
+                    &endpoint,
+                    &headers,
+                    &manifest,
+                    &definition,
+                    &invocation_args,
+                    timeout,
+                )
+                .await
+            }
+            "a2a" => {
+                crate::plugin_protocols::invoke_a2a(
+                    &endpoint,
+                    &headers,
+                    &manifest,
+                    &definition,
+                    &invocation_args,
+                    timeout,
+                )
+                .await
+            }
+            _ => {
+                crate::plugin_protocols::invoke_openai_compatible(
+                    &endpoint,
+                    &headers,
+                    &manifest,
+                    &invocation_args,
+                    timeout,
+                )
+                .await
+            }
+        };
+        let latency = started.elapsed().as_millis() as i64;
+        let (status, code) = match &outcome {
+            Ok(_) => ("succeeded", ""),
+            Err(fault) => ("failed", fault.code),
+        };
+        let _ = sqlx::query(
+            "INSERT INTO core_agentcapabilityinvocation (id, installation_id, capability, protocol, status, error_code, latency_ms, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(&installation_id)
+        .bind(capability)
+        .bind(&protocol)
+        .bind(status)
+        .bind(code)
+        .bind(latency)
+        .execute(pool)
+        .await;
+        return match outcome {
+            Ok(result) => {
+                installation_still_active(pool, &installation_id).await?;
+                Ok(result)
+            }
+            Err(fault) => Err(rpc_data(
+                -32602,
+                &fault.message,
+                json!({"code": fault.code}),
+            )),
+        };
+    }
     if protocol == "open_data" {
         // Built-in map and weather capabilities run in this process; there is
         // no endpoint or credential to reach.

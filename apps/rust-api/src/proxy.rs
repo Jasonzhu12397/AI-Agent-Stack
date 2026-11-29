@@ -117,7 +117,14 @@ async fn peer_address_layer(
 
 pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
+        .route("/health/live", get(edge_liveness))
         .route("/health/ready", get(health))
+        .route("/admin/", get(crate::admin_ui::dashboard))
+        .route("/admin/{table}/", get(crate::admin_ui::list_rows))
+        .route(
+            "/admin/{table}/{id}/",
+            get(crate::admin_ui::detail).post(crate::admin_ui::update),
+        )
         .route("/api/v1/edge/info", get(info));
     {
         router = router
@@ -813,7 +820,6 @@ pub fn router(state: AppState) -> Router {
                 "/api/v1/knowledge-documents/{document_id}/retry/",
                 axum::routing::post(crate::knowledge_api::retry_document),
             )
-            .route("/health/live", get(edge_liveness))
             .route("/api/v1/", get(api_root));
     }
     router

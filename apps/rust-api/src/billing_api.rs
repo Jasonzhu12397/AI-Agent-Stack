@@ -2110,7 +2110,8 @@ pub async fn create_order(
             )
         })
         .unwrap_or(false);
-    let native_channel = fake_enabled && channel == "wechat";
+    let provider_ready = crate::payments::is_configured(&state, &channel).await;
+    let native_channel = provider_ready || (fake_enabled && channel == "wechat");
     if !native_channel {
         return order_error(
             StatusCode::CONFLICT,
@@ -2124,13 +2125,39 @@ pub async fn create_order(
         .try_get("currency")
         .unwrap_or_else(|_| "CNY".to_string());
     let order_id = uuid::Uuid::new_v4().to_string();
-    let trade_no = format!("fake-{order_id}");
-    let instructions = json!({
-        "provider": "fake",
-        "trade_no": trade_no,
-        "prepay_id": format!("fake-prepay-{order_id}"),
-        "code_url": format!("weixin://wxpay/bizpayurl?pr=fake{order_id}"),
-    });
+    let order_context = crate::payments::OrderContext {
+        id: order_id.clone(),
+        amount_cents,
+        currency: currency.clone(),
+        plan_code: plan_code.clone(),
+    };
+    let (trade_no, instructions) = if provider_ready {
+        match crate::payments::create_payment(&state, &channel, &order_context).await {
+            Ok(payment) => (payment.trade_no, payment.instructions),
+            Err(error) => {
+                return order_error(
+                    if error.code == "PAYMENT_PROVIDER_NOT_CONFIGURED" {
+                        StatusCode::CONFLICT
+                    } else {
+                        StatusCode::BAD_GATEWAY
+                    },
+                    error.code,
+                    &error.message,
+                )
+            }
+        }
+    } else {
+        let trade_no = format!("fake-{order_id}");
+        (
+            trade_no.clone(),
+            json!({
+                "provider": "fake",
+                "trade_no": trade_no,
+                "prepay_id": format!("fake-prepay-{order_id}"),
+                "code_url": format!("weixin://wxpay/bizpayurl?pr=fake{order_id}"),
+            }),
+        )
+    };
     let now = if is_postgres(&state) {
         "NOW()".to_string()
     } else {
@@ -2249,12 +2276,35 @@ pub async fn get_order_status(
     if let Some(payment) = payment_text.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
         payload["payment"] = payment;
     }
-    payload["provider_status"] = Value::String(if status == "pending" {
+    let channel: String = row.try_get("channel").unwrap_or_default();
+    let amount_cents: i64 = row.try_get("amount_cents").unwrap_or(0);
+    let currency: String = row
+        .try_get("currency")
+        .unwrap_or_else(|_| "CNY".to_string());
+    let plan_code: String = row.try_get("plan_code").unwrap_or_default();
+    let mut provider_status = if status == "pending" {
         "unknown".to_string()
     } else {
         String::new()
-    });
-    payload["provider_error"] = Value::String(String::new());
+    };
+    let mut provider_error = String::new();
+    if status == "pending" && crate::payments::is_configured(&state, &channel).await {
+        let context = crate::payments::OrderContext {
+            id: order_id.clone(),
+            amount_cents,
+            currency,
+            plan_code,
+        };
+        match crate::payments::query_order(&state, &channel, &context).await {
+            Ok(provider_state) => provider_status = provider_state.status,
+            Err(error) => {
+                provider_status = "unknown".to_string();
+                provider_error = error.code.to_string();
+            }
+        }
+    }
+    payload["provider_status"] = Value::String(provider_status);
+    payload["provider_error"] = Value::String(provider_error);
     Json(payload).into_response()
 }
 
@@ -2309,12 +2359,80 @@ pub async fn close_order(
             )
         })
         .unwrap_or(false);
-    if status == "pending" && !(fake && channel == "wechat") {
-        return order_error(
-            StatusCode::CONFLICT,
-            "PAYMENT_PROVIDER_NOT_CONFIGURED",
-            "No native payment provider is configured for this channel.",
-        );
+    let provider_ready = crate::payments::is_configured(&state, &channel).await;
+    if status == "pending" {
+        if provider_ready {
+            let context = crate::payments::OrderContext {
+                id: order_id.clone(),
+                amount_cents: row.try_get("amount_cents").unwrap_or(0),
+                currency: row
+                    .try_get("currency")
+                    .unwrap_or_else(|_| "CNY".to_string()),
+                plan_code: row.try_get("plan_code").unwrap_or_default(),
+            };
+            match crate::payments::query_order(&state, &channel, &context).await {
+                Ok(provider_state) if provider_state.status == "paid" => {
+                    let _ = crate::audit::record_event(
+                        pool,
+                        state.config.database_url.as_deref().unwrap_or(""),
+                        crate::audit::AuditEvent {
+                            tenant_id: Some(&tenant_id),
+                            project_id: None,
+                            event_type: "billing.order.close_refused_paid",
+                            resource_type: "order",
+                            resource_id: &order_id,
+                            outcome: "denied",
+                            actor_id: Some(user.id),
+                            request_id: "",
+                            remote_addr: None,
+                            user_agent: "",
+                            metadata: json!({"channel": channel}),
+                        },
+                    )
+                    .await;
+                    return order_error(
+                        StatusCode::CONFLICT,
+                        "ORDER_ALREADY_PAID",
+                        "The provider reports this order as paid; refund it instead of closing.",
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return order_error(
+                        StatusCode::BAD_GATEWAY,
+                        "PAYMENT_QUERY_FAILED",
+                        &error.message,
+                    )
+                }
+            }
+            if let Err(error) = crate::payments::close_payment(&state, &channel, &context).await {
+                let _ = crate::audit::record_event(
+                    pool,
+                    state.config.database_url.as_deref().unwrap_or(""),
+                    crate::audit::AuditEvent {
+                        tenant_id: Some(&tenant_id),
+                        project_id: None,
+                        event_type: "billing.order.close_failed",
+                        resource_type: "order",
+                        resource_id: &order_id,
+                        outcome: "failure",
+                        actor_id: Some(user.id),
+                        request_id: "",
+                        remote_addr: None,
+                        user_agent: "",
+                        metadata: json!({"channel": channel, "code": error.code}),
+                    },
+                )
+                .await;
+                return order_error(StatusCode::BAD_GATEWAY, error.code, &error.message);
+            }
+        } else if !(fake && channel == "wechat") {
+            return order_error(
+                StatusCode::CONFLICT,
+                "PAYMENT_PROVIDER_NOT_CONFIGURED",
+                "No native payment provider is configured for this channel.",
+            );
+        }
     }
     let now = if is_postgres(&state) {
         "NOW()".to_string()
