@@ -53,6 +53,18 @@ export async function fetchOrderStatus(tenantId: string, orderId: string): Promi
   return request(tenantPath(tenantId, `/billing/orders/${orderId}/status/`));
 }
 
+export type CredentialValidation = { channel: string; valid: boolean; issues: string[] };
+
+export async function verifyPaymentCredentials(
+  tenantId: string,
+  channel: string,
+): Promise<CredentialValidation> {
+  return request(
+    `${tenantPath(tenantId, `/billing/payments/credentials/${channel}/verify/`)}`,
+    { method: "POST" },
+  );
+}
+
 export async function closeOrder(tenantId: string, orderId: string): Promise<OrderResponse> {
   return request(tenantPath(tenantId, `/billing/orders/${orderId}/close/`), { method: "POST" });
 }

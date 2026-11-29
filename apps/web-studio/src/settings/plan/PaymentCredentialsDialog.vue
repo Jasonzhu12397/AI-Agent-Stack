@@ -4,6 +4,12 @@ import { t } from "../../i18n";
 import { tenantPath } from "../../services/http";
 import { request } from "../../services/http";
 
+type ValidationReport = {
+  channel: string;
+  valid: boolean;
+  issues: string[];
+};
+
 type ChannelCredentials = {
   channel: string;
   required: string[];
@@ -21,6 +27,9 @@ const saving = ref(false);
 const error = ref("");
 const report = ref<ChannelCredentials | null>(null);
 const values = ref<Record<string, string>>({});
+const verifying = ref(false);
+const issues = ref<string[]>([]);
+const valid = ref<boolean | null>(null);
 
 const slotOrder = computed(() => report.value?.slots ?? []);
 const visible = computed({
@@ -37,6 +46,8 @@ async function load(): Promise<void> {
       tenantPath(props.tenantId, `/billing/payments/credentials/${props.channel}/`),
     );
     values.value = {};
+    issues.value = [];
+    valid.value = null;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to read the channel.";
   } finally {
@@ -76,6 +87,23 @@ async function save(): Promise<void> {
   }
 }
 
+async function verify(): Promise<void> {
+  verifying.value = true;
+  error.value = "";
+  try {
+    const result = await request<ValidationReport>(
+      tenantPath(props.tenantId, `/billing/payments/credentials/${props.channel}/verify/`),
+      { method: "POST" },
+    );
+    issues.value = result.issues;
+    valid.value = result.valid;
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to verify credentials.";
+  } finally {
+    verifying.value = false;
+  }
+}
+
 function slotLabel(slot: string): string {
   return slot.replace(/_/g, " ");
 }
@@ -108,15 +136,40 @@ function isFilled(slot: string): boolean {
       <p class="dialog-hint" data-channel-state>
         {{ report?.configured ? "All required slots resolve; this channel can sell." : `Missing: ${(report?.missing ?? []).join(", ") || "—"}` }}
       </p>
+      <el-alert
+        v-if="valid === true"
+        title="Credentials passed offline validation."
+        type="success"
+        show-icon
+        :closable="false"
+      />
+      <el-alert
+        v-else-if="valid === false"
+        title="Credentials need attention"
+        type="warning"
+        show-icon
+        :closable="false"
+      >
+        <ul class="issue-list">
+          <li v-for="issue in issues" :key="issue">{{ issue }}</li>
+        </ul>
+      </el-alert>
     </div>
     <template #footer>
       <el-button @click="visible = false">{{ t("Cancel") }}</el-button>
+      <el-button :loading="verifying" @click="verify">{{ t("Validate configuration") }}</el-button>
       <el-button type="primary" :loading="saving" @click="save">{{ t("Save") }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
+.issue-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
 .dialog-hint {
   margin: 4px 0 12px;
   font-size: 12px;
