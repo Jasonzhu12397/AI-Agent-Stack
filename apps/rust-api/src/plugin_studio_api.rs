@@ -508,6 +508,254 @@ async fn discover_mcp(endpoint_url: &str) -> Result<Discovered, Response> {
     })
 }
 
+fn build_a2a_manifest(base_url: &str, card: &Value) -> Result<Discovered, Response> {
+    let name = card
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            studio_error(
+                StatusCode::BAD_REQUEST,
+                "PLUGIN_DOCUMENT_INVALID",
+                "The agent card must declare a name.",
+            )
+        })?;
+    let description = card
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(1000)
+        .collect::<String>();
+    let streaming = card
+        .pointer("/capabilities/streaming")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let skills: Vec<String> = card
+        .get("skills")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("name").and_then(Value::as_str))
+                .map(|value| value.chars().take(120).collect::<String>())
+                .take(MAX_TOOLS)
+                .collect()
+        })
+        .unwrap_or_default();
+    let capability = json!({
+        "name": "message_send",
+        "description": if description.is_empty() { format!("Send a message to {name}.") } else { description },
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "minLength": 1, "maxLength": 65536},
+                "stream": {"type": "boolean"}
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+        },
+        "output_schema": text_output_schema(),
+        "risk_level": "unclassified",
+        "review_required": true,
+        "timeout_seconds": 60,
+        "source": "discovered",
+        "streaming": streaming
+    });
+    let capabilities = vec![capability];
+    let manifest = json!({
+        "version": 1,
+        "capabilities": capabilities,
+        "a2a": {
+            "timeout_seconds": 60,
+            "discovery": {
+                "endpoint": endpoint_fingerprint(base_url),
+                "discovered_at": chrono::Utc::now().to_rfc3339(),
+                "agent_name": name,
+                "skills": skills,
+                "streaming": streaming
+            }
+        },
+        "permission_policy": {
+            "default": "deny",
+            "approval_required": ["message_send"],
+            "blocked_methods": [],
+            "max_risk": "unclassified",
+            "review_required": true
+        },
+        "studio": {
+            "plugin_type": "a2a",
+            "auth_mode": "none",
+            "discovered_at": chrono::Utc::now().to_rfc3339()
+        }
+    });
+    Ok(Discovered {
+        protocol: "a2a",
+        endpoint_url: base_url.to_string(),
+        manifest,
+        capabilities,
+        skipped: Vec::new(),
+        connection: json!({
+            "status": "success",
+            "http_status": 200,
+            "authenticated": false,
+            "message": format!("Agent card loaded for {name}."),
+        }),
+    })
+}
+
+fn endpoint_fingerprint(endpoint: &str) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(endpoint.as_bytes()))
+}
+
+async fn discover_a2a(base_url: &str, payload: &Value) -> Result<Discovered, Response> {
+    if let Some(card) = payload.get("agent_card").filter(|value| value.is_object()) {
+        return build_a2a_manifest(base_url, card);
+    }
+    let mut last_error = None;
+    for candidate in [
+        format!(
+            "{}/.well-known/agent-card.json",
+            base_url.trim_end_matches('/')
+        ),
+        format!("{}/agent-card.json", base_url.trim_end_matches('/')),
+    ] {
+        match fetch_document(&candidate, None).await {
+            Ok((card, _)) => return build_a2a_manifest(base_url, &card),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_DOCUMENT_REQUIRED",
+            "No agent card was supplied and well-known card paths were not found.",
+        )
+    }))
+}
+
+fn build_openai_compatible_manifest(
+    base_url: &str,
+    model: &str,
+    path: &str,
+) -> Result<Discovered, Response> {
+    if model.trim().is_empty() {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_DOCUMENT_INVALID",
+            "openai_compatible discovery requires a model id.",
+        ));
+    }
+    let capability = json!({
+        "name": "chat_completion",
+        "description": format!("Chat completion using the {model} model."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "role": {"type": "string"},
+                            "content": {"type": "string"}
+                        },
+                        "required": ["role", "content"],
+                        "additionalProperties": false
+                    },
+                    "maxItems": 128
+                },
+                "prompt": {"type": "string", "maxLength": 65536},
+                "temperature": {"type": "number"}
+            },
+            "additionalProperties": false
+        },
+        "output_schema": text_output_schema(),
+        "risk_level": "unclassified",
+        "review_required": true,
+        "timeout_seconds": 60,
+        "source": "discovered"
+    });
+    let capabilities = vec![capability];
+    let manifest = json!({
+        "version": 1,
+        "capabilities": capabilities,
+        "openai_compatible": {
+            "base_url": base_url,
+            "path": path,
+            "model": model,
+            "timeout_seconds": 60
+        },
+        "permission_policy": {
+            "default": "deny",
+            "approval_required": ["chat_completion"],
+            "blocked_methods": [],
+            "max_risk": "unclassified",
+            "review_required": true
+        },
+        "studio": {
+            "plugin_type": "openai_compatible",
+            "auth_mode": "none",
+            "discovered_at": chrono::Utc::now().to_rfc3339()
+        }
+    });
+    Ok(Discovered {
+        protocol: "openai_compatible",
+        endpoint_url: format!("{}{}", base_url.trim_end_matches('/'), path),
+        manifest,
+        capabilities,
+        skipped: Vec::new(),
+        connection: json!({
+            "status": "success",
+            "http_status": 200,
+            "authenticated": false,
+            "message": format!("OpenAI-compatible endpoint configured for {model}."),
+        }),
+    })
+}
+
+async fn discover_openai_compatible(
+    base_url: &str,
+    payload: &Value,
+) -> Result<Discovered, Response> {
+    let path = payload
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("/v1/chat/completions");
+    let model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let model = if model.is_empty() {
+        let (document, _) = fetch_document(
+            &format!("{}/v1/models", base_url.trim_end_matches('/')),
+            None,
+        )
+        .await
+        .map_err(|_| {
+            studio_error(
+                StatusCode::BAD_REQUEST,
+                "PLUGIN_DOCUMENT_REQUIRED",
+                "Provide a model id or expose a /v1/models endpoint.",
+            )
+        })?;
+        document
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        model.to_string()
+    };
+    build_openai_compatible_manifest(base_url, &model, path)
+}
+
 async fn discover(payload: &Value) -> Result<Discovered, Response> {
     let plugin_type = payload
         .get("plugin_type")
@@ -531,6 +779,12 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
     let base_url = base_url.as_str();
     if plugin_type == "mcp" {
         return discover_mcp(base_url).await;
+    }
+    if plugin_type == "a2a" {
+        return discover_a2a(base_url, payload).await;
+    }
+    if plugin_type == "openai_compatible" {
+        return discover_openai_compatible(base_url, payload).await;
     }
     if plugin_type != "openapi" {
         return Err(studio_error(
@@ -1527,4 +1781,48 @@ pub async fn discover_published_plugin(
         "updated_by": user_id,
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a2a_card_produces_message_capability() {
+        let card = json!({
+            "name": "planner",
+            "description": "Plans work.",
+            "capabilities": {"streaming": true},
+            "skills": [{"name": "plan"}, {"name": "review"}]
+        });
+        let discovered = build_a2a_manifest("https://agent.example", &card).unwrap();
+        assert_eq!(discovered.protocol, "a2a");
+        assert_eq!(discovered.capabilities.len(), 1);
+        assert_eq!(discovered.capabilities[0]["name"], "message_send");
+        assert_eq!(discovered.capabilities[0]["streaming"], true);
+        assert_eq!(
+            discovered.manifest["a2a"]["discovery"]["skills"],
+            json!(["plan", "review"])
+        );
+    }
+
+    #[test]
+    fn openai_manifest_pins_model_and_path() {
+        let discovered = build_openai_compatible_manifest(
+            "https://llm.example",
+            "gpt-5",
+            "/v1/chat/completions",
+        )
+        .unwrap();
+        assert_eq!(discovered.protocol, "openai_compatible");
+        assert_eq!(
+            discovered.manifest["openai_compatible"]["model"],
+            json!("gpt-5")
+        );
+        assert_eq!(
+            discovered.endpoint_url,
+            "https://llm.example/v1/chat/completions"
+        );
+        assert!(build_openai_compatible_manifest("https://llm.example", " ", "/v1").is_err());
+    }
 }
