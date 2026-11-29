@@ -1326,6 +1326,13 @@ pub async fn create_message(
             "content": reply,
             "tool_calls": calls,
         }));
+        if !calls.is_empty() && offered.is_empty() {
+            return legacy_error(
+                "The model returned tool calls but this turn offered none.",
+                StatusCode::BAD_GATEWAY,
+                "MODEL_TOOL_CALLS_WITHOUT_TOOLS",
+            );
+        }
         if tool_log.len() + calls.len() > crate::chat_tools::MAX_TOOL_CALLS {
             return legacy_error(
                 "This turn exceeded the tool-call budget.",

@@ -39,6 +39,14 @@ impl ConnectorError {
         }
     }
 
+    fn unknown(message: impl Into<String>) -> Self {
+        Self {
+            code: "CAPABILITY_UNKNOWN",
+            message: message.into(),
+            status: 400,
+        }
+    }
+
     fn not_found(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -64,7 +72,7 @@ pub async fn invoke(capability: &str, arguments: &Value) -> Result<Value, Connec
         "map.route.plan" => route(&params).await,
         "weather.current" => weather(&params, false).await,
         "weather.forecast" => weather(&params, true).await,
-        _ => Err(ConnectorError::invalid(format!(
+        _ => Err(ConnectorError::unknown(format!(
             "{capability} is not a built-in capability."
         ))),
     }
@@ -777,5 +785,19 @@ mod tests {
         let candidates = place_candidates("西安天气");
         assert_eq!(candidates.first().map(String::as_str), Some("西安天气"));
         assert!(candidates.iter().any(|value| value == "西安"));
+    }
+}
+
+#[cfg(test)]
+mod unknown_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unknown_capability_keeps_the_legacy_code() {
+        let error = invoke("map.unknown", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "CAPABILITY_UNKNOWN");
+        assert_eq!(error.status, 400);
     }
 }
