@@ -51,6 +51,7 @@ pub mod runtime_model;
 pub mod scheduled_api;
 pub mod settings_api;
 pub mod spec_derive;
+pub mod sriov_plugin;
 pub mod tasks;
 pub mod tenancy;
 pub mod token_budget;

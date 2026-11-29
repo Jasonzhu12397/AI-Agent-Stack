@@ -304,7 +304,7 @@ pub async fn get_deployment(
     .into_response()
 }
 
-async fn network_evidence_drift(
+pub(crate) async fn network_evidence_drift(
     pool: &sqlx::AnyPool,
     project_id: &str,
     evidence: &[Value],

@@ -152,5 +152,12 @@ async fn creates_a_cluster_deployment_with_an_idempotency_key() {
         .body(Body::from(payload.to_string()))
         .unwrap();
     let response = router(state).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "CLOUD_CONTROL_NOT_CONFIGURED");
 }
