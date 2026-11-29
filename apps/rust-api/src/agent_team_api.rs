@@ -868,6 +868,13 @@ fn resolve_member(
     agents: &std::collections::HashMap<String, TeamAgent>,
     used: &mut std::collections::HashSet<String>,
 ) -> Result<TeamAgent, Response> {
+    if uuid::Uuid::parse_str(agent_id).is_err() {
+        return Err(config_error(
+            "TEAM_AGENT_ID_INVALID",
+            &format!("{field} must be a valid agent id."),
+            Some(field),
+        ));
+    }
     if !used.insert(agent_id.to_string()) {
         return Err(config_error(
             "TEAM_AGENT_DUPLICATE",
