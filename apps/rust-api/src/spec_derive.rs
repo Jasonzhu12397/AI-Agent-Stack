@@ -171,6 +171,9 @@ pub fn apply(
     spec["storage_data_template"] = role_data.get("storage").cloned().unwrap_or(Value::Null);
     spec["ip_pool_manifests"] = json!(ip_pools(plan, cluster_name, namespace)?);
     spec["sriov_node_policy_manifests"] = json!(sriov_policies(plan)?);
+    if let Some(addresses) = spec.get("eph_network_addresses").and_then(Value::as_object) {
+        spec["eph_network"] = crate::eph_network::render(plan, addresses)?;
+    }
     if let Some(network) = storage_network(plan) {
         if let Some(addon) = spec.get_mut("storage_addon").and_then(Value::as_object_mut) {
             if addon.get("enabled") == Some(&json!(true))

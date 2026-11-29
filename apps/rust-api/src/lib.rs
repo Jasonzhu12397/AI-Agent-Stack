@@ -20,6 +20,7 @@ pub mod command_contracts;
 pub mod config;
 pub mod context;
 pub mod data_export_api;
+pub mod eph_network;
 pub mod etcd_api;
 pub mod fleet_api;
 pub mod fleet_boot;

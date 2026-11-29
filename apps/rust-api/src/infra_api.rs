@@ -582,7 +582,7 @@ fn by_role<'a>(plan: &'a Value, role: &str) -> Option<&'a Value> {
         .find(|network| network.get("role").and_then(Value::as_str) == Some(role))
 }
 
-fn vlan_base(plan: &Value, network: &Value) -> Result<String, String> {
+pub(crate) fn vlan_base(plan: &Value, network: &Value) -> Result<String, String> {
     let role = network.get("role").and_then(Value::as_str).unwrap_or("");
     let preferred = if ["data", "storage-internal", "storage-external", "sriov"].contains(&role) {
         ["data", "control"]
