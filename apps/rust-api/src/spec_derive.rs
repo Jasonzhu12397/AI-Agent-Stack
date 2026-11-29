@@ -291,12 +291,18 @@ pub fn apply(
         "dns_servers": plan.get("dns_servers").cloned().unwrap_or_else(|| json!([])),
     });
     spec["network_spec"] = network_spec;
-    spec["data_template"] = role_data
-        .get("control_plane")
-        .cloned()
-        .unwrap_or(Value::Null);
-    spec["worker_data_template"] = role_data.get("worker").cloned().unwrap_or(Value::Null);
-    spec["storage_data_template"] = role_data.get("storage").cloned().unwrap_or(Value::Null);
+    let template = |key: &str| {
+        json!({
+            "meta_data": {"objectNames": [
+                {"key": "machine_name", "object": "machine"},
+                {"key": "bmh_name", "object": "baremetalhost"},
+            ]},
+            "network_data": role_data.get(key).cloned().unwrap_or(Value::Null),
+        })
+    };
+    spec["data_template"] = template("control_plane");
+    spec["worker_data_template"] = template("worker");
+    spec["storage_data_template"] = template("storage");
     spec["ip_pool_manifests"] = json!(ip_pools(plan, cluster_name, namespace)?);
     spec["sriov_node_policy_manifests"] = json!(sriov_policies(plan)?);
     if let Some(addresses) = spec.get("eph_network_addresses").and_then(Value::as_object) {
@@ -366,13 +372,13 @@ mod tests {
             1
         );
         assert_eq!(
-            spec["data_template"]["networks"]["ipv4"]
+            spec["data_template"]["network_data"]["networks"]["ipv4"]
                 .as_array()
                 .map(Vec::len),
             Some(2)
         );
         assert!(
-            spec["worker_data_template"]["networks"]["ipv4"]
+            spec["worker_data_template"]["network_data"]["networks"]["ipv4"]
                 .as_array()
                 .unwrap()
                 .len()

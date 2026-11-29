@@ -150,6 +150,43 @@ async fn reports_missing_network_evidence() {
 }
 
 #[tokio::test]
+async fn rejects_a_worker_provisioning_block_without_sriov_pools() {
+    let state = state().await;
+    let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
+    let payload = serde_json::json!({
+        "eph_node_id": NODE,
+        "cluster_spec": {
+            "cluster_name": "lab-cluster",
+            "kubernetes_version": "1.30.2",
+            "control_plane_replicas": 1,
+            "worker_replicas": 1,
+            "worker_provisioning": {"sriov_device_plugin": {}},
+        },
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri(&uri)
+        .header("x-session-token", SESSION)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "cluster-plan-bad-sriov")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "INVALID_CLUSTER_SPEC");
+    assert_eq!(
+        body["error"]["message"],
+        "SRIOV_DEVICE_PLUGIN_POOLS_REQUIRED"
+    );
+}
+
+#[tokio::test]
 async fn creates_a_cluster_deployment_with_an_idempotency_key() {
     let state = state().await;
     let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");

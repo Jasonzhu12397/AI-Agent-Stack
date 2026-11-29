@@ -259,6 +259,28 @@ pub async fn create_deployment(
             )
         }
     }
+    if let Some(worker) = spec.get("worker_provisioning").cloned() {
+        if !worker.is_object() {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "INVALID_CLUSTER_SPEC",
+                "worker_provisioning must be a JSON object.",
+            );
+        }
+        if let Some(pools) = worker.get("sriov_device_plugin").cloned() {
+            match crate::sriov_plugin::validate(&pools) {
+                Ok(normalized) => {
+                    if let Some(worker) = spec
+                        .get_mut("worker_provisioning")
+                        .and_then(Value::as_object_mut)
+                    {
+                        worker.insert("sriov_device_plugin".into(), normalized);
+                    }
+                }
+                Err(code) => return fail(StatusCode::BAD_REQUEST, "INVALID_CLUSTER_SPEC", &code),
+            }
+        }
+    }
     let mut derived_plan: Option<Value> = None;
     let readiness_report = if let Some(profile) = spec
         .get("infra_network_profile")
@@ -340,6 +362,18 @@ pub async fn create_deployment(
                     Ok((fleet, _)) => fleet,
                     Err(error) => return database_error(error),
                 };
+                if spec
+                    .get("eph_network_addresses")
+                    .map(Value::is_object)
+                    .unwrap_or(false)
+                {
+                    if let Some(defaults) = spec
+                        .get_mut("network_defaults")
+                        .and_then(Value::as_object_mut)
+                    {
+                        defaults.insert("eph_network_configured".into(), json!(true));
+                    }
+                }
                 let bmc = crate::bmc_network::findings(&fleet, &plan, &spec, None);
                 if let Some(defaults) = spec
                     .get_mut("network_defaults")
