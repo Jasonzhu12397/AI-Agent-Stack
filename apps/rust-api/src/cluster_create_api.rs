@@ -217,8 +217,7 @@ pub async fn create_deployment(
             )
         }
     }
-    let mut readiness_report: Option<Value> = None;
-    if let Some(profile) = spec
+    let readiness_report = if let Some(profile) = spec
         .get("infra_network_profile")
         .filter(|value| value.is_object())
     {
@@ -254,7 +253,10 @@ pub async fn create_deployment(
                 .into_response();
         }
         spec["network_evidence"] = report.get("evidence").cloned().unwrap_or_else(|| json!([]));
-    }
+        Some(report)
+    } else {
+        None
+    };
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
