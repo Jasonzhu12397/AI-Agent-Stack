@@ -475,6 +475,17 @@ pub async fn reconciliation(
     .into_response()
 }
 
+fn order_can_transition(from: &str, to: &str) -> bool {
+    let allowed: &[&str] = match from {
+        "created" => &["pending", "failed", "closed"],
+        "pending" => &["paid", "failed", "closed"],
+        "paid" => &["partial_refunded", "refunded"],
+        "partial_refunded" => &["refunded"],
+        _ => &[],
+    };
+    allowed.contains(&to)
+}
+
 /// Provider callback: the fake adapter verifies a shared test signature and
 /// settles the order. Real WeChat/Alipay adapters report a configuration error
 /// instead of accepting an unsigned webhook.
@@ -523,10 +534,17 @@ pub async fn payment_callback(
     if !matches!(status, "paid" | "failed" | "closed") {
         return order_error(
             StatusCode::BAD_REQUEST,
-            "PAYMENT_SIGNATURE_INVALID",
+            "PAYMENT_CALLBACK_STATUS_UNKNOWN",
             &format!("unknown status: {status}"),
         );
     }
+    let Some(actual_cents) = payload.get("amount_cents").and_then(Value::as_i64) else {
+        return order_error(
+            StatusCode::BAD_REQUEST,
+            "PAYMENT_AMOUNT_MISMATCH",
+            "Callback did not include a payable amount.",
+        );
+    };
     let trade_no = payload
         .get("out_trade_no")
         .and_then(Value::as_str)
@@ -536,7 +554,8 @@ pub async fn payment_callback(
     };
     let row = match sqlx::query(
         "SELECT CAST(order_row.id AS TEXT) AS id, order_row.status, \
-         CAST(order_row.plan_id AS TEXT) AS plan_id, plan.token_quota_monthly, plan.token_quota_daily \
+         CAST(order_row.plan_id AS TEXT) AS plan_id, order_row.amount_cents, \
+         plan.token_quota_monthly, plan.token_quota_daily \
          FROM core_order order_row \
          JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(order_row.plan_id AS TEXT) \
          WHERE CAST(order_row.tenant_id AS TEXT) = ? AND order_row.channel = ? \
@@ -554,19 +573,46 @@ pub async fn payment_callback(
     };
     let order_id: String = row.try_get("id").unwrap_or_default();
     let local_status: String = row.try_get("status").unwrap_or_default();
-    if local_status == status {
-        return Json(json!({"status": status, "order_id": order_id})).into_response();
+    let expected_cents: i64 = row.try_get("amount_cents").unwrap_or(0);
+    if actual_cents != expected_cents {
+        append_audit(
+            &state,
+            &tenant_id,
+            0,
+            "billing.callback.amount_mismatch",
+            &order_id,
+            json!({"channel": channel, "expected_cents": expected_cents, "actual_cents": actual_cents}),
+        )
+        .await;
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": {
+                    "code": "PAYMENT_AMOUNT_MISMATCH",
+                    "message": "Callback amount does not match the order amount.",
+                    "details": {"expected_cents": expected_cents, "actual_cents": actual_cents},
+                }
+            })),
+        )
+            .into_response();
     }
-    // Terminal orders never move again, except that a paid order may later
-    // be refunded through the dedicated refund endpoint.
-    if matches!(
-        local_status.as_str(),
-        "refunded" | "partial_refunded" | "failed" | "closed"
-    ) && status != "paid"
-    {
+    if local_status == status {
+        return Json(json!({"status": status, "order_id": order_id, "applied": false}))
+            .into_response();
+    }
+    if !order_can_transition(&local_status, status) {
+        append_audit(
+            &state,
+            &tenant_id,
+            0,
+            "billing.callback.out_of_order",
+            &order_id,
+            json!({"channel": channel, "from_status": local_status, "to_status": status}),
+        )
+        .await;
         return order_error(
             StatusCode::CONFLICT,
-            "ORDER_STATE_CONFLICT",
+            "PAYMENT_CALLBACK_OUT_OF_ORDER",
             &format!("Order in status {local_status} cannot transition to {status}."),
         );
     }
@@ -638,5 +684,5 @@ pub async fn payment_callback(
         json!({"channel": channel, "status": status}),
     )
     .await;
-    Json(json!({"status": status, "order_id": order_id})).into_response()
+    Json(json!({"status": status, "order_id": order_id, "applied": true})).into_response()
 }

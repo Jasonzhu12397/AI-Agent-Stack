@@ -145,7 +145,7 @@ async fn fake_callback_settles_a_pending_order() {
         .header("content-type", "application/json")
         .header("x-fake-signature", "fake-ok")
         .body(Body::from(format!(
-            r#"{{"status":"paid","out_trade_no":"fake-{PENDING_ORDER}"}}"#
+            r#"{{"status":"paid","amount_cents":9900,"out_trade_no":"fake-{PENDING_ORDER}"}}"#
         )))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
@@ -157,6 +157,58 @@ async fn fake_callback_settles_a_pending_order() {
     )
     .unwrap();
     assert_eq!(body["status"], "paid");
+}
+
+#[tokio::test]
+async fn callback_rejects_an_amount_mismatch() {
+    std::env::set_var("BILLING_FAKE_PROVIDER_ENABLED", "true");
+    let app = router(state().await);
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/tenants/{TENANT}/billing/payments/wechat/callback/"
+        ))
+        .header("content-type", "application/json")
+        .header("x-fake-signature", "fake-ok")
+        .body(Body::from(format!(
+            r#"{{"status":"paid","amount_cents":1,"out_trade_no":"fake-{PENDING_ORDER}"}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "PAYMENT_AMOUNT_MISMATCH");
+}
+
+#[tokio::test]
+async fn callback_rejects_an_unknown_status() {
+    std::env::set_var("BILLING_FAKE_PROVIDER_ENABLED", "true");
+    let app = router(state().await);
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/tenants/{TENANT}/billing/payments/wechat/callback/"
+        ))
+        .header("content-type", "application/json")
+        .header("x-fake-signature", "fake-ok")
+        .body(Body::from(format!(
+            r#"{{"status":"mystery","amount_cents":9900,"out_trade_no":"fake-{PENDING_ORDER}"}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "PAYMENT_CALLBACK_STATUS_UNKNOWN");
 }
 
 #[tokio::test]
