@@ -209,7 +209,13 @@ pub async fn get_deployment(
     };
     match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
+        Ok(false) => {
+            return fail(
+                StatusCode::FORBIDDEN,
+                "PERMISSION_DENIED",
+                "Project membership required.",
+            )
+        }
         Err(error) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "DATABASE_ERROR", &error),
     }
     // Pull whatever the EPH reported since the last read before answering: a
