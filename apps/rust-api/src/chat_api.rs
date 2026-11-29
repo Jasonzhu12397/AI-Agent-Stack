@@ -697,6 +697,33 @@ struct BudgetScope<'a> {
     include_period: bool,
 }
 
+fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> Response {
+    let suffix = detail.map_or_else(String::new, |detail| format!(" Provider said: {detail}"));
+    match code {
+        401 | 403 => legacy_error(
+            &format!(
+                "{} rejected the account credential (HTTP {code}). Paste a new key from the platform's API page.{suffix}",
+                model.provider_name
+            ),
+            StatusCode::FORBIDDEN,
+            "MODEL_CREDENTIAL_REJECTED",
+        ),
+        404 => legacy_error(
+            &format!(
+                "{} returned HTTP 404 for model '{}'. The model id or endpoint path is not available to this account.{suffix}",
+                model.provider_name, model.model_name
+            ),
+            StatusCode::BAD_GATEWAY,
+            "MODEL_NOT_FOUND",
+        ),
+        _ => legacy_error(
+            &format!("The model provider returned HTTP {code}.{suffix}"),
+            StatusCode::BAD_GATEWAY,
+            "MODEL_PROVIDER_HTTP_ERROR",
+        ),
+    }
+}
+
 fn gateway_preflight(
     model: &ChatModel,
     messages: &[Value],
@@ -918,7 +945,7 @@ async fn complete_model(
             return Err(legacy_error(
                 "The model provider could not be reached.",
                 StatusCode::BAD_GATEWAY,
-                "MODEL_PROVIDER_UNREACHABLE",
+                "MODEL_PROVIDER_UNAVAILABLE",
             ));
         }
     };
@@ -927,14 +954,18 @@ async fn complete_model(
         if let (Some(pool), Some(reservation)) = (pool, reservation.as_ref()) {
             let _ = crate::token_guard::release(pool, reservation).await;
         }
-        return Err(legacy_error(
-            &format!(
-                "The model provider refused the request (HTTP {}).",
-                status.as_u16()
-            ),
-            StatusCode::BAD_GATEWAY,
-            "MODEL_PROVIDER_ERROR",
-        ));
+        let detail = response
+            .text()
+            .await
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|document| {
+                document
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(|message| message.chars().take(240).collect::<String>())
+            });
+        return Err(provider_http_error(model, status.as_u16(), detail));
     }
     let document: Value = match response.json().await {
         Ok(document) => document,
@@ -943,9 +974,9 @@ async fn complete_model(
                 let _ = crate::token_guard::release(pool, reservation).await;
             }
             return Err(legacy_error(
-                "The model provider returned an unreadable response.",
+                "The model provider returned an invalid response.",
                 StatusCode::BAD_GATEWAY,
-                "MODEL_PROVIDER_ERROR",
+                "MODEL_PROVIDER_INVALID_RESPONSE",
             ));
         }
     };
@@ -965,7 +996,7 @@ async fn complete_model(
         return Err(legacy_error(
             "The model provider returned an empty response.",
             StatusCode::BAD_GATEWAY,
-            "MODEL_PROVIDER_ERROR",
+            "MODEL_PROVIDER_INVALID_RESPONSE",
         ));
     }
     let input_tokens = document
@@ -2742,4 +2773,41 @@ pub(crate) async fn scheduled_run(
         .await
         .map_err(|error| error.to_string())?;
     Ok((thread.id, user_message_id, assistant_id, error_code))
+}
+
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
+
+    fn model() -> ChatModel {
+        ChatModel {
+            id: "m".into(),
+            provider_id: "p".into(),
+            provider_name: "Example".into(),
+            model_name: "model-1".into(),
+            provider_type: "openai".into(),
+            auth_mode: "platform_pool".into(),
+            base_url: "https://example.com".into(),
+            credential_ref: String::new(),
+            config: json!({}),
+            max_output_tokens: 1024,
+            context_window: 8192,
+            capabilities: vec!["chat".into()],
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn provider_status_maps_to_legacy_codes() {
+        assert_eq!(provider_http_error(&model(), 401, None).status(), 403);
+        assert_eq!(provider_http_error(&model(), 404, None).status(), 502);
+        assert_eq!(provider_http_error(&model(), 500, None).status(), 502);
+    }
+
+    #[test]
+    fn gateway_rejects_tools_without_the_capability() {
+        let response =
+            gateway_preflight(&model(), &[], &[json!({"type": "function"})]).unwrap_err();
+        assert_eq!(response.status(), 502);
+    }
 }
