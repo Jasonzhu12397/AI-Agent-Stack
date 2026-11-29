@@ -42,6 +42,7 @@ pub mod ops_cli;
 pub mod platform_api;
 pub mod plugin_api;
 pub mod plugin_catalog;
+pub mod plugin_host_guard;
 pub mod plugin_http;
 pub mod plugin_studio_api;
 pub mod preferences_api;

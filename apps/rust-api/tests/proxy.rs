@@ -68,5 +68,7 @@ async fn api_root_matches_the_legacy_shape() {
     let body: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(body["name"], "AI Agent Stack API");
-    assert!(body["version"].as_str().is_some_and(|value| !value.is_empty()));
+    assert!(body["version"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty()));
 }

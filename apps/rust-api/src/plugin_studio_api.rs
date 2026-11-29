@@ -309,6 +309,9 @@ async fn fetch_document(url: &str, document: Option<&Value>) -> Result<(Value, S
             "An inline document must be supplied.",
         ));
     }
+    let url = &crate::plugin_host_guard::validate_public_url(url, "document_url")
+        .await
+        .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
@@ -522,13 +525,10 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
             "base_url is required.",
         ));
     }
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err(studio_error(
-            StatusCode::BAD_REQUEST,
-            "PLUGIN_AUTH_INVALID",
-            "base_url must be an absolute HTTP(S) URL.",
-        ));
-    }
+    let base_url = crate::plugin_host_guard::validate_public_url(base_url, "base_url")
+        .await
+        .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
+    let base_url = base_url.as_str();
     if plugin_type == "mcp" {
         return discover_mcp(base_url).await;
     }
