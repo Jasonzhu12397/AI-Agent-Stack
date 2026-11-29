@@ -778,29 +778,33 @@ pub async fn create_deployment(
         }
         return database_error(message);
     }
-    let _ = crate::audit::record_event(
-        pool,
-        state.config.database_url.as_deref().unwrap_or(""),
-        crate::audit::AuditEvent {
-            tenant_id: Some(&tenant_id),
-            project_id: Some(&project_id),
-            event_type: "cluster.deployment.created",
-            resource_type: "cluster_deployment",
-            resource_id: &deployment_id,
-            outcome: "success",
-            actor_id: Some(user.id),
-            request_id: "",
-            remote_addr: None,
-            user_agent: "",
-            metadata: json!({"cluster_name": cluster_name, "kubernetes_version": kubernetes_version}),
-        },
-    )
-    .await;
     let status = "provisioning";
     let mut plan = json!({});
     let mut error_value = Value::Null;
     match crate::cloud_dispatch::dispatch(&control, &deployment_id).await {
         Ok(()) => {
+            let _ = crate::audit::record_event(
+                pool,
+                state.config.database_url.as_deref().unwrap_or(""),
+                crate::audit::AuditEvent {
+                    tenant_id: Some(&tenant_id),
+                    project_id: Some(&project_id),
+                    event_type: "cluster_deployment.created",
+                    resource_type: "cluster_deployment",
+                    resource_id: &deployment_id,
+                    outcome: "success",
+                    actor_id: Some(user.id),
+                    request_id: "",
+                    remote_addr: None,
+                    user_agent: "",
+                    metadata: json!({
+                        "cluster_name": cluster_name,
+                        "kubernetes_version": kubernetes_version,
+                        "eph_node_id": eph_node_id.to_string(),
+                    }),
+                },
+            )
+            .await;
             plan = json!({"cloud_control": control});
             let update = format!(
                 "UPDATE core_clusterdeployment SET status = 'provisioning', started_at = {now}, \
