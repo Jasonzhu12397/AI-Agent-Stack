@@ -291,7 +291,205 @@ fn build_openapi_manifest(
     })
 }
 
-async fn fetch_document(url: &str, document: Option<&Value>) -> Result<(Value, String), Response> {
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+}
+
+async fn oauth_access_token(payload: &Value, credential: &str) -> Result<String, Response> {
+    if credential.starts_with("plugin://") {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_AUTH_UNSUPPORTED",
+            "Authorize the OAuth provider before discovering with an authorization-code grant.",
+        ));
+    }
+    let config = payload.get("auth_config").cloned().unwrap_or(json!({}));
+    let token_url = config
+        .get("token_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let client_id = config
+        .get("client_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if token_url.is_empty() || client_id.is_empty() {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_AUTH_INVALID",
+            "OAuth 2.0 discovery needs token_url and client_id.",
+        ));
+    }
+    let token_url = crate::plugin_host_guard::validate_public_url(token_url, "token_url")
+        .await
+        .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
+    let grant = config
+        .get("grant")
+        .and_then(Value::as_str)
+        .unwrap_or("client_credentials");
+    let mut form = vec![
+        ("grant_type".to_string(), grant.to_string()),
+        ("client_id".to_string(), client_id.to_string()),
+        ("client_secret".to_string(), credential.to_string()),
+    ];
+    if let Some(scope) = config
+        .get("scope")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        form.push(("scope".to_string(), scope.to_string()));
+    }
+    if grant == "refresh_token" {
+        let refresh = config
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if refresh.is_empty() {
+            return Err(studio_error(
+                StatusCode::BAD_REQUEST,
+                "PLUGIN_AUTH_INVALID",
+                "The refresh_token grant needs a refresh token.",
+            ));
+        }
+        form.push(("refresh_token".to_string(), refresh.to_string()));
+    } else if grant != "client_credentials" {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_AUTH_UNSUPPORTED",
+            "OAuth 2.0 discovery supports client_credentials and refresh_token.",
+        ));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| database_error(error.to_string()))?;
+    let response = client
+        .post(token_url.as_str())
+        .form(&form)
+        .send()
+        .await
+        .map_err(|error| {
+            studio_error(
+                StatusCode::BAD_GATEWAY,
+                "PLUGIN_AUTH_FAILED",
+                &format!("The OAuth token endpoint could not be reached: {error}"),
+            )
+        })?;
+    if !response.status().is_success() {
+        return Err(studio_error(
+            StatusCode::BAD_GATEWAY,
+            "PLUGIN_AUTH_REJECTED",
+            &format!(
+                "The OAuth token endpoint returned HTTP {}.",
+                response.status()
+            ),
+        ));
+    }
+    let body: Value = response.json().await.map_err(|error| {
+        studio_error(
+            StatusCode::BAD_GATEWAY,
+            "PLUGIN_AUTH_FAILED",
+            &format!("The OAuth token response was not valid JSON: {error}"),
+        )
+    })?;
+    body.get("access_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.to_string())
+        .ok_or_else(|| {
+            studio_error(
+                StatusCode::BAD_GATEWAY,
+                "PLUGIN_AUTH_FAILED",
+                "The OAuth token response did not include access_token.",
+            )
+        })
+}
+
+/// Build the outbound authentication headers for discovery probes. Credentials
+/// only live in memory for this request and are never echoed back.
+async fn discovery_headers(payload: &Value) -> Result<Vec<(String, String)>, Response> {
+    let auth_type = payload
+        .get("auth_type")
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    if auth_type == "none" {
+        return Ok(Vec::new());
+    }
+    let credential = payload
+        .get("credential")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if credential.is_empty() {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_CREDENTIAL_REQUIRED",
+            "A credential is required for this authentication mode.",
+        ));
+    }
+    match auth_type {
+        "bearer" => Ok(vec![(
+            "authorization".to_string(),
+            format!("Bearer {credential}"),
+        )]),
+        "api_key" => {
+            let config = payload.get("auth_config").cloned().unwrap_or(json!({}));
+            let header = config
+                .get("header_name")
+                .and_then(Value::as_str)
+                .unwrap_or("X-API-Key")
+                .trim();
+            if !valid_header_name(header) {
+                return Err(studio_error(
+                    StatusCode::BAD_REQUEST,
+                    "PLUGIN_AUTH_INVALID",
+                    "The API key header name is invalid.",
+                ));
+            }
+            let prefix = config
+                .get("header_prefix")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if prefix.len() > 64 {
+                return Err(studio_error(
+                    StatusCode::BAD_REQUEST,
+                    "PLUGIN_AUTH_INVALID",
+                    "The API key prefix is invalid.",
+                ));
+            }
+            Ok(vec![(
+                header.to_ascii_lowercase(),
+                format!("{prefix}{credential}"),
+            )])
+        }
+        "oauth2" => {
+            let token = oauth_access_token(payload, &credential).await?;
+            Ok(vec![(
+                "authorization".to_string(),
+                format!("Bearer {token}"),
+            )])
+        }
+        _ => Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_AUTH_UNSUPPORTED",
+            "Unsupported authentication mode.",
+        )),
+    }
+}
+
+async fn fetch_document(
+    url: &str,
+    document: Option<&Value>,
+    auth: &[(String, String)],
+) -> Result<(Value, String), Response> {
     if let Some(document) = document {
         if !document.is_object() {
             return Err(studio_error(
@@ -317,7 +515,11 @@ async fn fetch_document(url: &str, document: Option<&Value>) -> Result<(Value, S
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|error| database_error(error.to_string()))?;
-    let response = client.get(url).send().await.map_err(|error| {
+    let mut request = client.get(url);
+    for (name, value) in auth {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request.send().await.map_err(|error| {
         studio_error(
             StatusCode::BAD_GATEWAY,
             "PLUGIN_DISCOVERY_FAILED",
@@ -348,7 +550,23 @@ async fn fetch_document(url: &str, document: Option<&Value>) -> Result<(Value, S
     Ok((document, url.to_string()))
 }
 
-async fn discover_mcp(endpoint_url: &str) -> Result<Discovered, Response> {
+fn header_map(auth: &[(String, String)]) -> reqwest::header::HeaderMap {
+    let mut map = reqwest::header::HeaderMap::new();
+    for (name, value) in auth {
+        if let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value),
+        ) {
+            map.insert(name, value);
+        }
+    }
+    map
+}
+
+async fn discover_mcp(
+    endpoint_url: &str,
+    auth: &[(String, String)],
+) -> Result<Discovered, Response> {
     use sha2::Digest;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -366,6 +584,7 @@ async fn discover_mcp(endpoint_url: &str) -> Result<Discovered, Response> {
     });
     let response = client
         .post(endpoint_url)
+        .headers(header_map(auth))
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
         .json(&initialize)
@@ -388,6 +607,7 @@ async fn discover_mcp(endpoint_url: &str) -> Result<Discovered, Response> {
     let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
     let response = client
         .post(endpoint_url)
+        .headers(header_map(auth))
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
         .json(&list)
@@ -610,7 +830,11 @@ fn endpoint_fingerprint(endpoint: &str) -> String {
     format!("{:x}", sha2::Sha256::digest(endpoint.as_bytes()))
 }
 
-async fn discover_a2a(base_url: &str, payload: &Value) -> Result<Discovered, Response> {
+async fn discover_a2a(
+    base_url: &str,
+    payload: &Value,
+    auth: &[(String, String)],
+) -> Result<Discovered, Response> {
     if let Some(card) = payload.get("agent_card").filter(|value| value.is_object()) {
         return build_a2a_manifest(base_url, card);
     }
@@ -622,7 +846,7 @@ async fn discover_a2a(base_url: &str, payload: &Value) -> Result<Discovered, Res
         ),
         format!("{}/agent-card.json", base_url.trim_end_matches('/')),
     ] {
-        match fetch_document(&candidate, None).await {
+        match fetch_document(&candidate, None, auth).await {
             Ok((card, _)) => return build_a2a_manifest(base_url, &card),
             Err(error) => last_error = Some(error),
         }
@@ -719,6 +943,7 @@ fn build_openai_compatible_manifest(
 async fn discover_openai_compatible(
     base_url: &str,
     payload: &Value,
+    auth: &[(String, String)],
 ) -> Result<Discovered, Response> {
     let path = payload
         .get("path")
@@ -734,6 +959,7 @@ async fn discover_openai_compatible(
         let (document, _) = fetch_document(
             &format!("{}/v1/models", base_url.trim_end_matches('/')),
             None,
+            auth,
         )
         .await
         .map_err(|_| {
@@ -778,14 +1004,20 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
         .await
         .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
     let base_url = base_url.as_str();
+    let pasted_document = payload.get("document").filter(|value| !value.is_null());
+    let auth = if pasted_document.is_some() && matches!(plugin_type, "openapi" | "http_api") {
+        Vec::new()
+    } else {
+        discovery_headers(payload).await?
+    };
     if plugin_type == "mcp" {
-        return discover_mcp(base_url).await;
+        return discover_mcp(base_url, &auth).await;
     }
     if plugin_type == "a2a" {
-        return discover_a2a(base_url, payload).await;
+        return discover_a2a(base_url, payload, &auth).await;
     }
     if plugin_type == "openai_compatible" {
-        return discover_openai_compatible(base_url, payload).await;
+        return discover_openai_compatible(base_url, payload, &auth).await;
     }
     if !matches!(plugin_type, "openapi" | "http_api") {
         return Err(studio_error(
@@ -800,9 +1032,9 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
         .and_then(Value::as_str)
         .unwrap_or("");
     let (document, actual_url) = if let Some(pasted) = pasted {
-        fetch_document("", Some(pasted)).await?
+        fetch_document("", Some(pasted), &[]).await?
     } else if !document_url.trim().is_empty() {
-        fetch_document(document_url, None).await?
+        fetch_document(document_url, None, &auth).await?
     } else {
         let mut last_error = None;
         for candidate in [
@@ -810,7 +1042,7 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
             format!("{}/swagger.json", base_url.trim_end_matches('/')),
             format!("{}/docs/openapi.json", base_url.trim_end_matches('/')),
         ] {
-            match fetch_document(&candidate, None).await {
+            match fetch_document(&candidate, None, &auth).await {
                 Ok(result) => {
                     return build_openapi_manifest(base_url, &result.1, &result.0, plugin_type)
                 }
@@ -1807,6 +2039,42 @@ mod tests {
             discovered.manifest["a2a"]["discovery"]["skills"],
             json!(["plan", "review"])
         );
+    }
+
+    #[tokio::test]
+    async fn discovery_headers_support_bearer_and_api_key() {
+        let bearer = json!({"auth_type": "bearer", "credential": "token-1"});
+        let headers = discovery_headers(&bearer).await.unwrap();
+        assert_eq!(
+            headers,
+            vec![("authorization".into(), "Bearer token-1".into())]
+        );
+
+        let api_key = json!({
+            "auth_type": "api_key",
+            "credential": "abc",
+            "auth_config": {"header_name": "X-Custom-Key", "header_prefix": "Token "}
+        });
+        let headers = discovery_headers(&api_key).await.unwrap();
+        assert_eq!(headers, vec![("x-custom-key".into(), "Token abc".into())]);
+
+        let invalid = json!({
+            "auth_type": "api_key",
+            "credential": "abc",
+            "auth_config": {"header_name": "Bad Header"}
+        });
+        assert!(discovery_headers(&invalid).await.is_err());
+        let missing = json!({"auth_type": "bearer"});
+        assert!(discovery_headers(&missing).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn oauth_authorization_code_discovery_is_rejected() {
+        let payload = json!({
+            "auth_type": "oauth2",
+            "credential": "plugin://credential",
+        });
+        assert!(discovery_headers(&payload).await.is_err());
     }
 
     #[test]
