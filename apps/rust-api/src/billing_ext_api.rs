@@ -224,55 +224,26 @@ pub async fn refund_order(
     } else {
         "partial_refunded"
     };
-    let replayed = sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM core_entitlementreclaim WHERE refund_reference = ? LIMIT 1",
-    )
-    .bind(&reference)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .is_some();
-    if replayed {
-        return Json(json!({
-            "id": order_id,
-            "tenant": tenant_id,
-            "status": target,
-            "amount_cents": amount,
-            "refunded_cents": after,
-            "reclaim": "existing",
-        }))
-        .into_response();
-    }
     let now = now_expr(&state);
-    let update = format!(
-        "UPDATE core_order SET refunded_cents = ?, status = ?, updated_at = {now} \
-         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
-    );
-    if let Err(error) = sqlx::query(&update)
-        .bind(after)
-        .bind(target)
-        .bind(&order_id)
-        .bind(&tenant_id)
-        .execute(pool)
-        .await
-    {
-        return database_error(error.to_string());
-    }
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error.to_string()),
+    };
     // Reclaim a proportional slice of the plan grant against the tenant budget.
     let grant: Option<(String, i64)> = match sqlx::query(
         "SELECT CAST(grant.id AS TEXT) AS grant_id, grant.tokens FROM core_entitlementgrant grant \
          WHERE CAST(grant.order_id AS TEXT) = ? LIMIT 1",
     )
     .bind(&order_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await
     {
         Ok(Some(row)) => Some((
             row.try_get("grant_id").unwrap_or_default(),
             row.try_get("tokens").unwrap_or(0),
         )),
-        _ => None,
+        Ok(None) => None,
+        Err(error) => return database_error(error.to_string()),
     };
     // Already reclaimed tokens are summed per grant, so a partial refund
     // series can never reclaim more than the grant ever issued.
@@ -282,7 +253,7 @@ pub async fn refund_order(
              WHERE CAST(grant_id AS TEXT) = ?",
         )
         .bind(grant_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *transaction)
         .await
         .unwrap_or_default(),
         None => 0,
@@ -299,18 +270,22 @@ pub async fn refund_order(
          WHERE CAST(tenant_id AS TEXT) = ? LIMIT 1",
     )
     .bind(&tenant_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await
     {
         Ok(Some(value)) => value,
-        _ => 1_000_000,
+        Ok(None) => 1_000_000,
+        Err(error) => return database_error(error.to_string()),
     };
     let limit_after = (before - tokens).max(0);
+    // The unique refund reference acts as the idempotency gate: a replay
+    // inserts nothing and must not move the order or the budget again.
     let insert = format!(
         "INSERT INTO core_entitlementreclaim \
          (id, tenant_id, grant_id, order_id, refund_reference, refund_cents, tokens, \
           monthly_limit_before, monthly_limit_after, reason, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {now})"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {now}) \
+         ON CONFLICT (refund_reference) DO NOTHING"
     );
     let inserted = match sqlx::query(&insert)
         .bind(uuid::Uuid::new_v4().simple().to_string())
@@ -323,16 +298,11 @@ pub async fn refund_order(
         .bind(before)
         .bind(limit_after)
         .bind(&reason)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await
     {
-        Ok(_) => true,
-        Err(error) => {
-            // A concurrent replay already wrote this reclaim row; its ledger
-            // entry is authoritative and the budget must not move again.
-            tracing::warn!(%error, %order_id, "refund reclaim insert failed");
-            false
-        }
+        Ok(result) => result.rows_affected() > 0,
+        Err(error) => return database_error(error.to_string()),
     };
     if !inserted {
         return Json(json!({
@@ -345,15 +315,35 @@ pub async fn refund_order(
         }))
         .into_response();
     }
+    let update = format!(
+        "UPDATE core_order SET refunded_cents = ?, status = ?, updated_at = {now} \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
+    );
+    if let Err(error) = sqlx::query(&update)
+        .bind(after)
+        .bind(target)
+        .bind(&order_id)
+        .bind(&tenant_id)
+        .execute(&mut *transaction)
+        .await
+    {
+        return database_error(error.to_string());
+    }
     let budget_update = format!(
         "UPDATE core_tenanttokenbudget SET monthly_limit = ?, updated_at = {now} \
          WHERE CAST(tenant_id AS TEXT) = ?"
     );
-    let _ = sqlx::query(&budget_update)
+    if let Err(error) = sqlx::query(&budget_update)
         .bind(limit_after)
         .bind(&tenant_id)
-        .execute(pool)
-        .await;
+        .execute(&mut *transaction)
+        .await
+    {
+        return database_error(error.to_string());
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error.to_string());
+    }
     append_audit(
         &state,
         &tenant_id,

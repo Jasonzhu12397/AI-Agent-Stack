@@ -77,7 +77,8 @@ fn with_session(builder: axum::http::request::Builder) -> Request<Body> {
 #[tokio::test]
 async fn refunds_a_paid_order_and_reclaims_quota() {
     std::env::set_var("BILLING_FAKE_PROVIDER_ENABLED", "true");
-    let app = router(state().await);
+    let state = state().await;
+    let app = router(state.clone());
     let request = with_session(
         Request::builder()
             .method("POST")
@@ -99,6 +100,20 @@ async fn refunds_a_paid_order_and_reclaims_quota() {
     .unwrap();
     assert_eq!(body["status"], "partial_refunded");
     assert_eq!(body["refunded_cents"], 4950);
+    let pool = state.identity_pool.as_ref().unwrap();
+    let budget: (i64,) = sqlx::query_as(
+        "SELECT monthly_limit FROM core_tenanttokenbudget WHERE CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(TENANT)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(budget.0, 10_000_000);
+    let reclaims: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM core_entitlementreclaim")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(reclaims.0, 1);
 }
 
 #[tokio::test]
