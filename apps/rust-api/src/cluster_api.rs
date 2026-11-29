@@ -445,7 +445,7 @@ pub async fn verify_network_evidence(
     };
     let drift = network_evidence_drift(pool, &project_id, items).await;
     if drift.is_empty() {
-        Json(json!({"status": "current", "evidence": items})).into_response()
+        Json(json!({"status": "current", "checked_machines": items.len()})).into_response()
     } else {
         (
             StatusCode::CONFLICT,

@@ -3,7 +3,7 @@ use ai_agent_stack_api::identity::session_token_hash;
 use ai_agent_stack_api::proxy::{router, AppState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const SECRET: &str = "local-only-change-before-production";
@@ -51,6 +51,19 @@ async fn state() -> AppState {
         .bind(NODE).bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_agentmachine (id, tenant_id, project_id, agent_node_id, bmh_name, bmc_endpoint, bmc_credential_ref, bmc_tls_verify, hardware_inventory, identity_status, inventory_revision, observed_at) VALUES ('machine-1', ?, ?, ?, 'node-1', 'https://10.0.0.10', 'vault://bmc/node-1', 1, '{\"nics\":[{\"name\":\"eno1\",\"mac\":\"aa:bb:cc:dd:ee:01\",\"pxe\":true}]}', 'verified', 3, datetime('now'))")
         .bind(TENANT).bind(PROJECT).bind(NODE).execute(&pool).await.unwrap();
+    let observed: String =
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%d %H:%M:%f', observed_at) FROM core_agentmachine WHERE id = 'machine-1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at) VALUES ('deploy-2', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', ?, '{}', '{}', 'provisioning', 'key-2', '', datetime('now'), datetime('now'))")
+        .bind(TENANT)
+        .bind(PROJECT)
+        .bind(NODE)
+        .bind(serde_json::json!({"cluster_name": "lab-cluster", "network_evidence": [{"machine_id": "machine-1", "inventory_revision": 3, "observed_at": observed}]}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(r#"INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at, started_at, finished_at) VALUES ('deploy-1', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', '{"cluster_name":"lab-cluster","network_spec_version":2}', '{"cloud_control":{"deployment_id":"deploy-1"}}', '{"ok":true}', 'provisioning', 'key-1', '{}', datetime('now'), datetime('now'), NULL, NULL)"#)
         .bind(TENANT).bind(PROJECT).bind(NODE).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
@@ -84,13 +97,16 @@ async fn lists_cluster_deployments() {
     let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
     let (status, body) = call(&state, "GET", &uri).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["count"], 1);
-    assert_eq!(body["results"][0]["cluster_name"], "lab-cluster");
-    assert_eq!(
-        body["results"][0]["cloud_control"]["deployment_id"],
-        "deploy-1"
-    );
-    assert_eq!(body["results"][0]["network_spec_status"]["version"], 2);
+    assert_eq!(body["count"], 2);
+    let deploy_one = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == json!("deploy-1"))
+        .expect("deploy-1 is listed");
+    assert_eq!(deploy_one["cluster_name"], json!("lab-cluster"));
+    assert_eq!(deploy_one["cloud_control"]["deployment_id"], json!("deploy-1"));
+    assert_eq!(deploy_one["network_spec_status"]["version"], json!(2));
 }
 
 #[tokio::test]
@@ -101,6 +117,20 @@ async fn reads_cluster_deployment_detail() {
     assert_eq!(body["id"], "deploy-1");
     assert_eq!(body["status"], "provisioning");
     assert_eq!(body["network_evidence_status"], "missing");
+}
+
+#[tokio::test]
+async fn reports_checked_machines_when_evidence_is_current() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "POST",
+        "/api/v1/cluster-deployments/deploy-2/network/evidence/verify/",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "current");
+    assert_eq!(body["checked_machines"], 1);
 }
 
 #[tokio::test]
