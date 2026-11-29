@@ -525,6 +525,55 @@ pub async fn put_payment_credentials(
     credentials_report(&state, &channel, &env_names, &slots).await
 }
 
+pub async fn verify_payment_credentials(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, channel)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return not_found();
+    }
+    if !tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "TENANT_ADMIN_REQUIRED", "message": "Tenant owner or admin role is required to verify payment credentials.", "details": {}}}))).into_response();
+    }
+    match crate::payments::validate_configuration(&state, &channel).await {
+        Ok(issues) => Json(json!({
+            "channel": channel,
+            "valid": issues.is_empty(),
+            "issues": issues,
+        }))
+        .into_response(),
+        Err(error) if error.code == "PAYMENT_CHANNEL_NOT_SUPPORTED" => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": error.code, "message": error.message, "details": {}}})),
+        )
+            .into_response(),
+        Err(error) if error.code == "PAYMENT_PROVIDER_NOT_CONFIGURED" => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": {"code": error.code, "message": error.message, "details": {}}})),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": {"code": error.code, "message": error.message, "details": {}}})),
+        )
+            .into_response(),
+    }
+}
+
 async fn credentials_report(
     state: &AppState,
     channel: &str,

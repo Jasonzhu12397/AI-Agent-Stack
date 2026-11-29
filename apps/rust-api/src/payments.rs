@@ -1432,6 +1432,78 @@ pub async fn refund_payment(
     }
 }
 
+/// Validate the stored provider configuration without contacting the provider.
+///
+/// Real end-to-end payments still need merchant credentials and a public
+/// callback URL, but this catches malformed keys, certificates, and URLs before
+/// an operator discovers them during checkout.
+pub async fn validate_configuration(
+    state: &AppState,
+    channel: &str,
+) -> Result<Vec<String>, ProviderError> {
+    let creds = credentials(state, channel).await?;
+    let mut issues = Vec::new();
+    match channel {
+        "wechat" => {
+            if creds.get("api_v3_key").as_bytes().len() != 32 {
+                issues.push("api_v3_key must be exactly 32 bytes.".to_string());
+            }
+            if creds.get("serial_no").trim().is_empty() {
+                issues.push("serial_no is missing.".to_string());
+            }
+            if let Err(error) = parse_private_key(creds.get("private_key")) {
+                issues.push(format!("private_key: {}", error.message));
+            }
+            match parse_platform_certificate(creds.get("platform_cert")) {
+                Ok(certificate) => {
+                    let declared = creds
+                        .get("serial_no")
+                        .chars()
+                        .filter(|ch| ch.is_ascii_hexdigit())
+                        .collect::<String>()
+                        .to_ascii_uppercase();
+                    let actual = certificate.serial_hex.to_ascii_uppercase();
+                    if !declared.is_empty() && declared != actual {
+                        issues.push(format!(
+                            "serial_no {declared} does not match the platform certificate serial {actual}."
+                        ));
+                    }
+                }
+                Err(error) => issues.push(format!("platform_cert: {}", error.message)),
+            }
+            for slot in ["notify_url", "base_url"] {
+                let value = creds.get(slot).trim();
+                if !value.is_empty() && !value.starts_with("https://") {
+                    issues.push(format!("{slot} must use https."));
+                }
+            }
+        }
+        "alipay" => {
+            if let Err(error) = parse_private_key(creds.get("private_key")) {
+                issues.push(format!("private_key: {}", error.message));
+            }
+            if let Err(error) = alipay_public_key(&creds) {
+                issues.push(format!("public_key: {}", error.message));
+            }
+            let notify = creds.get("notify_url").trim();
+            if !notify.is_empty() && !notify.starts_with("https://") {
+                issues.push("notify_url must use https.".to_string());
+            }
+            let gateway = creds.get("gateway").trim();
+            if !gateway.is_empty() && !gateway.starts_with("https://") {
+                issues.push("gateway must use https.".to_string());
+            }
+        }
+        _ => {
+            return Err(ProviderError::new(
+                "PAYMENT_CHANNEL_NOT_SUPPORTED",
+                "Unsupported payment channel.",
+            ))
+        }
+    }
+    Ok(issues)
+}
+
 pub async fn verify_callback(
     state: &AppState,
     channel: &str,

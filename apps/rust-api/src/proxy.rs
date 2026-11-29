@@ -737,6 +737,10 @@ pub fn router(state: AppState) -> Router {
                     .put(crate::billing_api::put_payment_credentials),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/billing/payments/credentials/{channel}/verify/",
+                axum::routing::post(crate::billing_api::verify_payment_credentials),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/agent-chat/threads/",
                 get(crate::chat_api::list_threads).post(crate::chat_api::create_thread),
             )

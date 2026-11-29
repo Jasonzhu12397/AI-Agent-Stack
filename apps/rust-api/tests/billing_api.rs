@@ -238,6 +238,31 @@ async fn seals_and_reports_payment_channel_credentials() {
 
     let (status, body) = request(
         &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/payments/credentials/alipay/verify/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["valid"], false);
+    let issues = body["issues"].as_array().unwrap();
+    assert!(issues.len() >= 2, "{body}");
+    assert!(issues
+        .iter()
+        .any(|issue| issue.as_str().unwrap_or_default().contains("private_key")));
+
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/payments/credentials/unknown/verify/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "PAYMENT_CHANNEL_NOT_SUPPORTED");
+
+    let (status, body) = request(
+        &state,
         "PUT",
         &format!("/api/v1/tenants/{TENANT}/billing/payments/credentials/unknown/"),
         Some(json!({"values": {"app_id": "x"}})),
