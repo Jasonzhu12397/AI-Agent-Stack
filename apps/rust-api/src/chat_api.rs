@@ -442,6 +442,31 @@ struct ChatModel {
     credential_ref: String,
     config: Value,
     max_output_tokens: i64,
+    context_window: i64,
+    capabilities: Vec<String>,
+    enabled: bool,
+}
+
+fn string_list(value: Option<String>) -> Vec<String> {
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_array().cloned())
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn boolish(value: Option<Value>) -> bool {
+    match value {
+        Some(Value::Bool(value)) => value,
+        Some(Value::Number(value)) => value.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(value)) => matches!(value.as_str(), "1" | "true" | "t"),
+        _ => false,
+    }
 }
 
 async fn chat_model(
@@ -461,7 +486,10 @@ async fn chat_model(
         "SELECT CAST(config.id AS TEXT) AS id, CAST(provider.id AS TEXT) AS provider_id, \
          provider.name AS provider_name, config.model_name, provider.provider_type, \
          provider.auth_mode, provider.base_url, provider.credential_ref, \
-         {config_text} AS config_text, config.max_output_tokens \
+         {config_text} AS config_text, config.max_output_tokens, \
+         config.context_window, CAST(config.capabilities AS TEXT) AS capabilities, \
+         CAST(config.enabled AS INTEGER) AS model_enabled, \
+         CAST(provider.enabled AS INTEGER) AS provider_enabled \
          FROM core_modelconfig config JOIN core_modelprovider provider \
            ON CAST(provider.id AS TEXT) = CAST(config.provider_id AS TEXT) \
          WHERE CAST(config.id AS TEXT) = ? AND config.enabled = {true_literal} \
@@ -492,6 +520,27 @@ async fn chat_model(
         )
         .unwrap_or_else(|| json!({})),
         max_output_tokens: row.try_get::<i64, _>("max_output_tokens").unwrap_or(4096),
+        context_window: row.try_get("context_window").unwrap_or(32768),
+        capabilities: string_list(
+            row.try_get::<Option<String>, _>("capabilities")
+                .ok()
+                .flatten(),
+        ),
+        enabled: boolish(
+            row.try_get::<bool, _>("model_enabled")
+                .ok()
+                .map(Value::Bool)
+                .or_else(|| row.try_get::<i64, _>("model_enabled").ok().map(Value::from)),
+        ) && boolish(
+            row.try_get::<bool, _>("provider_enabled")
+                .ok()
+                .map(Value::Bool)
+                .or_else(|| {
+                    row.try_get::<i64, _>("provider_enabled")
+                        .ok()
+                        .map(Value::from)
+                }),
+        ),
     }))
 }
 
@@ -648,6 +697,57 @@ struct BudgetScope<'a> {
     include_period: bool,
 }
 
+fn gateway_preflight(
+    model: &ChatModel,
+    messages: &[Value],
+    tools: &[Value],
+) -> Result<(), Response> {
+    if !model.enabled {
+        return Err(legacy_error(
+            "The selected model is disabled.",
+            StatusCode::BAD_GATEWAY,
+            "MODEL_DISABLED",
+        ));
+    }
+    if !tools.is_empty() && !model.capabilities.iter().any(|item| item == "tools") {
+        return Err(legacy_error(
+            "The selected model is not configured for tool calling.",
+            StatusCode::BAD_GATEWAY,
+            "MODEL_CAPABILITY_MISSING",
+        ));
+    }
+    let mut body = json!({
+        "model": model.model_name,
+        "messages": messages,
+        "max_tokens": model.max_output_tokens,
+    });
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+        body["tool_choice"] = json!("auto");
+    }
+    let request_bytes = serde_json::to_vec(&body)
+        .map(|bytes| bytes.len())
+        .unwrap_or(0);
+    if request_bytes > 256 * 1024 {
+        return Err(legacy_error(
+            "The serialized model request exceeded the 256 KiB context limit.",
+            StatusCode::BAD_GATEWAY,
+            "MODEL_REQUEST_CONTEXT_TOO_LARGE",
+        ));
+    }
+    let estimated_input_tokens = request_bytes.div_ceil(2) as i64;
+    if model.context_window < 1
+        || estimated_input_tokens + model.max_output_tokens > model.context_window
+    {
+        return Err(legacy_error(
+            "The estimated prompt and reserved output exceed the model context window.",
+            StatusCode::BAD_GATEWAY,
+            "MODEL_CONTEXT_WINDOW_EXCEEDED",
+        ));
+    }
+    Ok(())
+}
+
 async fn complete_model(
     state: &AppState,
     model: &ChatModel,
@@ -657,6 +757,7 @@ async fn complete_model(
     budget: BudgetScope<'_>,
     tools: &[Value],
 ) -> Result<(String, Value), Response> {
+    gateway_preflight(model, history, tools)?;
     if model.provider_type == "fake" {
         let answered = history
             .iter()
@@ -730,24 +831,25 @@ async fn complete_model(
             _ => {}
         }
     }
+    let body = {
+        let mut body = json!({
+            "model": model.model_name,
+            "messages": messages,
+            "max_tokens": model.max_output_tokens,
+        });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+            body["tool_choice"] = json!("auto");
+        }
+        body
+    };
     let url = format!("{}/chat/completions", model.base_url.trim_end_matches('/'));
     let mut request = state
         .client
         .post(&url)
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(30))
-        .json(&{
-            let mut body = json!({
-                "model": model.model_name,
-                "messages": messages,
-                "max_tokens": model.max_output_tokens,
-            });
-            if !tools.is_empty() {
-                body["tools"] = json!(tools);
-                body["tool_choice"] = json!("auto");
-            }
-            body
-        });
+        .json(&body);
     if !credential.is_empty() {
         request = request.header("Authorization", format!("Bearer {credential}"));
     }
@@ -1094,11 +1196,7 @@ pub async fn create_message(
         Err(error) => return database_error(error),
     };
     let chat_scope = format!("agent-chat:{}:{}", thread.id, user_message_id);
-    let offered = if model.provider_type == "fake" {
-        Vec::new()
-    } else {
-        crate::chat_tools::definitions_for(&thread.execution_target)
-    };
+    let offered = crate::chat_tools::definitions_for(&thread.execution_target);
     let mut tool_log: Vec<Value> = Vec::new();
     let mut reply = String::new();
     let mut usage = json!({});

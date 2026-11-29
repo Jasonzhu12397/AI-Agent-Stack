@@ -58,7 +58,7 @@ async fn state() -> AppState {
         .bind(uuid::Uuid::new_v4().to_string()).bind(PROJECT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, created_at, updated_at) VALUES ('provider-1', ?, 1, 'Local echo', 'fake', 'platform_pool', '', '', '', '{\"response\": \"Echo reply\"}', 1, '', datetime('now'), datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version) VALUES ('bbbbbbbb-1111-1111-1111-111111111111', 'provider-1', 'Echo', 'demo-echo', '[\"chat\"]', 8192, 2048, 1, 1)")
+    sqlx::query("INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version) VALUES ('bbbbbbbb-1111-1111-1111-111111111111', 'provider-1', 'Echo', 'demo-echo', '[\"chat\",\"tools\"]', 8192, 2048, 1, 1)")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at) VALUES ('node-1', ?, ?, 'eph-1', 'eph_node', 'online', CURRENT_TIMESTAMP)")
         .bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
@@ -518,6 +518,35 @@ async fn dispatches_due_scheduled_jobs_once() {
         .await
         .unwrap();
     assert_eq!(second, 0);
+}
+
+#[tokio::test]
+async fn rejects_tools_when_the_model_lacks_the_capability() {
+    let state = state().await;
+    let (status, thread) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/"),
+        Some(json!({"title": "No tools"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_modelconfig SET capabilities = ?")
+        .bind(r#"["chat"]"#)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/messages/"),
+        Some(json!({"content": "hello"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(body["error"]["code"], "MODEL_CAPABILITY_MISSING");
 }
 
 #[tokio::test]
