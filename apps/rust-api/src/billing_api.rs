@@ -2,7 +2,7 @@
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -529,6 +529,7 @@ pub async fn verify_payment_credentials(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((tenant_id, channel)): Path<(String, String)>,
+    Query(params): Query<std::collections::BTreeMap<String, String>>,
 ) -> Response {
     let user = match require_user(&state, &headers).await {
         Ok(user) => user,
@@ -548,6 +549,22 @@ pub async fn verify_payment_credentials(
         .unwrap_or(false)
     {
         return (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "TENANT_ADMIN_REQUIRED", "message": "Tenant owner or admin role is required to verify payment credentials.", "details": {}}}))).into_response();
+    }
+    if params.get("probe").map(String::as_str) == Some("1") {
+        return match crate::payments::probe_channel(&state, &channel).await {
+            Ok(()) => Json(json!({
+                "channel": channel,
+                "valid": true,
+                "probe": true,
+                "issues": [],
+            }))
+            .into_response(),
+            Err(error) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": {"code": error.code, "message": error.message, "probe": true, "details": {}}})),
+            )
+                .into_response(),
+        };
     }
     match crate::payments::validate_configuration(&state, &channel).await {
         Ok(issues) => Json(json!({

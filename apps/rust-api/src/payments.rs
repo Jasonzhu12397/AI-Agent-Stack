@@ -1437,6 +1437,41 @@ pub async fn refund_payment(
 /// Real end-to-end payments still need merchant credentials and a public
 /// callback URL, but this catches malformed keys, certificates, and URLs before
 /// an operator discovers them during checkout.
+/// Confirm that the provider accepts these merchant credentials.
+///
+/// The probe queries a random trade number: a signed request that reaches the
+/// provider returns "not found" for both WeChat Pay v3 and Alipay, which proves
+/// the key, serial number and platform certificate were accepted without
+/// creating or charging anything.
+pub async fn probe_channel(state: &AppState, channel: &str) -> Result<(), ProviderError> {
+    let order = OrderContext {
+        id: format!("probe-{}", uuid::Uuid::new_v4()),
+        amount_cents: 1,
+        currency: "CNY".to_string(),
+        plan_code: "probe".to_string(),
+    };
+    let creds = credentials(state, channel).await?;
+    let result = match channel {
+        "wechat" => wechat_query(&creds, &order).await,
+        "alipay" => alipay_query(&creds, &order).await,
+        _ => {
+            return Err(ProviderError::new(
+                "PAYMENT_CHANNEL_NOT_SUPPORTED",
+                "Unsupported payment channel.",
+            ))
+        }
+    };
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) if probe_code_is_expected(&error.upstream_code) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn probe_code_is_expected(code: &str) -> bool {
+    matches!(code, "ORDER_NOT_EXIST" | "ACQ.TRADE_NOT_EXIST")
+}
+
 pub async fn validate_configuration(
     state: &AppState,
     channel: &str,
@@ -1526,6 +1561,14 @@ pub async fn verify_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_accepts_only_not_found_responses() {
+        assert!(probe_code_is_expected("ORDER_NOT_EXIST"));
+        assert!(probe_code_is_expected("ACQ.TRADE_NOT_EXIST"));
+        assert!(!probe_code_is_expected("SIGN_ERROR"));
+        assert!(!probe_code_is_expected(""));
+    }
 
     #[test]
     fn alipay_signing_content_sorts_and_skips_signature_fields() {

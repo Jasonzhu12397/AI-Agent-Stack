@@ -104,6 +104,27 @@ async function verify(): Promise<void> {
   }
 }
 
+async function probe(): Promise<void> {
+  if (!window.confirm(t("Query a random order at the provider to verify the merchant credentials? No money is charged."))) {
+    return;
+  }
+  verifying.value = true;
+  error.value = "";
+  try {
+    const result = await request<ValidationReport>(
+      tenantPath(props.tenantId, `/billing/payments/credentials/${props.channel}/verify/?probe=1`),
+      { method: "POST" },
+    );
+    issues.value = result.issues;
+    valid.value = result.valid;
+  } catch (cause) {
+    valid.value = false;
+    error.value = cause instanceof Error ? cause.message : "The provider rejected the credentials.";
+  } finally {
+    verifying.value = false;
+  }
+}
+
 function slotLabel(slot: string): string {
   return slot.replace(/_/g, " ");
 }
@@ -158,6 +179,7 @@ function isFilled(slot: string): boolean {
     <template #footer>
       <el-button @click="visible = false">{{ t("Cancel") }}</el-button>
       <el-button :loading="verifying" @click="verify">{{ t("Validate configuration") }}</el-button>
+      <el-button :loading="verifying" @click="probe">{{ t("Test with provider") }}</el-button>
       <el-button type="primary" :loading="saving" @click="save">{{ t("Save") }}</el-button>
     </template>
   </el-dialog>
