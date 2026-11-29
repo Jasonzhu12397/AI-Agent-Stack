@@ -27,6 +27,14 @@ fn database_error(message: String) -> Response {
         .into_response()
 }
 
+fn signature(spec: &Value) -> Value {
+    let mut comparable = spec.clone();
+    if let Some(object) = comparable.as_object_mut() {
+        object.remove("network_evidence");
+    }
+    comparable
+}
+
 fn now_sql(state: &AppState) -> &'static str {
     if state
         .config
@@ -169,6 +177,83 @@ pub async fn create_deployment(
             "kubernetes_version is required.",
         );
     }
+    let mut spec = raw_spec.clone();
+    if spec
+        .get("infra_network_profile")
+        .filter(|value| value.is_object())
+        .is_none()
+    {
+        let saved: Option<String> = sqlx::query_scalar(
+            "SELECT CAST(profile AS TEXT) FROM core_infrastructurenetworkprofile \
+             WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? LIMIT 1",
+        )
+        .bind(&tenant_id)
+        .bind(&project_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(profile) = saved.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            spec["infra_network_profile"] = profile;
+        }
+    }
+    match spec.get("control_plane_replicas").and_then(Value::as_i64) {
+        Some(value) if [1, 3, 5, 7].contains(&value) => {}
+        _ => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "INVALID_CLUSTER_SPEC",
+                "control_plane_replicas must be one of 1, 3, 5, 7.",
+            )
+        }
+    }
+    match spec.get("worker_replicas").and_then(Value::as_i64) {
+        Some(value) if (0..=1000).contains(&value) && value >= 0 => {}
+        _ => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "INVALID_CLUSTER_SPEC",
+                "worker_replicas must be an integer from 0 to 1000.",
+            )
+        }
+    }
+    if let Some(profile) = spec
+        .get("infra_network_profile")
+        .filter(|value| value.is_object())
+    {
+        let machines = match crate::readiness::load_machines(pool, &project_id).await {
+            Ok(machines) => machines,
+            Err(error) => return database_error(error),
+        };
+        let report = match crate::readiness::report(profile, &spec, &machines) {
+            Ok(report) => report,
+            Err(code) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    &code,
+                    "The infrastructure network profile is not usable.",
+                )
+            }
+        };
+        if !report
+            .get("ready")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": {
+                        "code": "NETWORK_READINESS_GATE_FAILED",
+                        "message": "The project fleet does not satisfy the declared networks yet.",
+                    },
+                    "network_readiness": report,
+                })),
+            )
+                .into_response();
+        }
+        spec["network_evidence"] = report.get("evidence").cloned().unwrap_or_else(|| json!([]));
+    }
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
@@ -208,7 +293,7 @@ pub async fn create_deployment(
         let same = existing_node == eph_node_id.to_string()
             && existing_spec
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .map(|value| value == *raw_spec)
+                .map(|value| signature(&value) == signature(&spec))
                 .unwrap_or(false);
         if !same {
             return fail(
@@ -225,7 +310,7 @@ pub async fn create_deployment(
             "kubernetes_version": row.try_get::<String, _>("kubernetes_version").unwrap_or_default(),
             "eph_node_id": existing_node,
             "status": row.try_get::<String, _>("status").unwrap_or_default(),
-            "spec": raw_spec,
+            "spec": spec,
             "plan_result": {},
             "preflight_result": {},
             "cloud_control": null,
@@ -235,6 +320,26 @@ pub async fn create_deployment(
         .into_response();
     }
     let deployment_id = uuid::Uuid::new_v4().simple().to_string();
+    let control = match crate::cloud_dispatch::load_fleet(pool, &project_id).await {
+        Ok((fleet, _)) => match crate::cloud_dispatch::build_control_spec(
+            &tenant_id,
+            &project_id,
+            &eph_node_id.to_string(),
+            &spec,
+            &fleet,
+        ) {
+            Ok(control) => control,
+            Err((status, code)) => {
+                let status = StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT);
+                return fail(
+                    status,
+                    &code,
+                    "The project fleet cannot satisfy this cluster plan.",
+                );
+            }
+        },
+        Err(error) => return database_error(error),
+    };
     let insert = format!(
         "INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, \
          requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, \
@@ -249,7 +354,7 @@ pub async fn create_deployment(
         .bind(user.id)
         .bind(cluster_name)
         .bind(&kubernetes_version)
-        .bind(serde_json::to_string(raw_spec).unwrap_or_default())
+        .bind(serde_json::to_string(&spec).unwrap_or_default())
         .bind(&idempotency_key)
         .execute(pool)
         .await
@@ -282,6 +387,42 @@ pub async fn create_deployment(
         },
     )
     .await;
+    let status = "provisioning";
+    let mut plan = json!({});
+    let mut error_value = Value::Null;
+    match crate::cloud_dispatch::dispatch(&control, &deployment_id).await {
+        Ok(()) => {
+            plan = json!({"cloud_control": control});
+            let update = format!(
+                "UPDATE core_clusterdeployment SET status = 'provisioning', started_at = {now}, \
+                 plan_result = ?, error = '' WHERE CAST(id AS TEXT) = ?"
+            );
+            if let Err(error) = sqlx::query(&update)
+                .bind(serde_json::to_string(&plan).unwrap_or_default())
+                .bind(&deployment_id)
+                .execute(pool)
+                .await
+            {
+                return database_error(error.to_string());
+            }
+        }
+        Err((status_code, code)) => {
+            error_value = json!({"code": code, "retryable": true});
+            let _ = sqlx::query(
+                "UPDATE core_clusterdeployment SET error = ? WHERE CAST(id AS TEXT) = ?",
+            )
+            .bind(serde_json::to_string(&error_value).unwrap_or_default())
+            .bind(&deployment_id)
+            .execute(pool)
+            .await;
+            let status_code = StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
+            return fail(
+                status_code,
+                &code,
+                "Cloud Control did not accept the deployment.",
+            );
+        }
+    }
     (
         StatusCode::CREATED,
         Json(json!({
@@ -291,12 +432,12 @@ pub async fn create_deployment(
             "cluster_name": cluster_name,
             "kubernetes_version": kubernetes_version,
             "eph_node_id": eph_node_id.to_string(),
-            "status": "preflight_queued",
-            "spec": raw_spec,
-            "plan_result": {},
+            "status": status,
+            "spec": spec,
+            "plan_result": plan,
             "preflight_result": {},
-            "cloud_control": null,
-            "error": null,
+            "cloud_control": control,
+            "error": error_value,
             "created": true,
         })),
     )

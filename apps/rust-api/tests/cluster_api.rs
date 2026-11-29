@@ -31,8 +31,8 @@ async fn state() -> AppState {
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, inventory_revision INTEGER NOT NULL, observed_at DATETIME)",
-        "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, node_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL, last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)",
+        "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT NOT NULL, agent_node_id TEXT, bmh_name VARCHAR(120) NOT NULL DEFAULT '', bmc_endpoint VARCHAR(200) NOT NULL DEFAULT '', bmc_credential_ref VARCHAR(200) NOT NULL DEFAULT '', bmc_tls_verify INTEGER NOT NULL DEFAULT 1, hardware_inventory TEXT NOT NULL DEFAULT '{}', identity_status VARCHAR(32) NOT NULL DEFAULT 'unknown', inventory_revision INTEGER NOT NULL DEFAULT 0, observed_at DATETIME)",
+        "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, node_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL, labels TEXT NOT NULL DEFAULT '{}', last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)",
         "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, eph_node_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, cluster_name VARCHAR(120) NOT NULL, kubernetes_version VARCHAR(40) NOT NULL, spec TEXT NOT NULL, plan_result TEXT NOT NULL, preflight_result TEXT NOT NULL, status VARCHAR(32) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, error TEXT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, started_at DATETIME, finished_at DATETIME)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
@@ -49,6 +49,8 @@ async fn state() -> AppState {
         .bind(PROJECT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, 'eph-1', 'eph_node', 'online', datetime('now'), datetime('now'), datetime('now'))")
         .bind(NODE).bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_agentmachine (id, tenant_id, project_id, agent_node_id, bmh_name, bmc_endpoint, bmc_credential_ref, bmc_tls_verify, hardware_inventory, identity_status, inventory_revision, observed_at) VALUES ('machine-1', ?, ?, ?, 'node-1', 'https://10.0.0.10', 'vault://bmc/node-1', 1, '{\"nics\":[{\"name\":\"eno1\",\"mac\":\"aa:bb:cc:dd:ee:01\",\"pxe\":true}]}', 'verified', 3, datetime('now'))")
+        .bind(TENANT).bind(PROJECT).bind(NODE).execute(&pool).await.unwrap();
     sqlx::query(r#"INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at, started_at, finished_at) VALUES ('deploy-1', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', '{"cluster_name":"lab-cluster","network_spec_version":2}', '{"cloud_control":{"deployment_id":"deploy-1"}}', '{"ok":true}', 'provisioning', 'key-1', '{}', datetime('now'), datetime('now'), NULL, NULL)"#)
         .bind(TENANT).bind(PROJECT).bind(NODE).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
@@ -120,7 +122,7 @@ async fn creates_a_cluster_deployment_with_an_idempotency_key() {
     let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
     let payload = serde_json::json!({
         "eph_node_id": NODE,
-        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2"},
+        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "control_plane_replicas": 1, "worker_replicas": 0},
     });
     let request = Request::builder()
         .method("POST")
@@ -138,9 +140,8 @@ async fn creates_a_cluster_deployment_with_an_idempotency_key() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(body["status"], "preflight_queued");
-    assert_eq!(body["cluster_name"], "lab-cluster");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"]["code"], "CLOUD_CONTROL_NOT_CONFIGURED");
 
     let request = Request::builder()
         .method("POST")

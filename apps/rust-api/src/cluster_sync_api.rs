@@ -23,6 +23,10 @@ fn fail(status: StatusCode, message: &str, code: &str) -> Response {
         .into_response()
 }
 
+pub(crate) fn cloud_control_client_pub() -> Result<reqwest::Client, ()> {
+    cloud_control_client()
+}
+
 fn cloud_control_client() -> Result<reqwest::Client, ()> {
     let url = std::env::var("CLOUD_CONTROL_API_URL").unwrap_or_default();
     let ca = std::env::var("CLOUD_CONTROL_CA_FILE").unwrap_or_default();
