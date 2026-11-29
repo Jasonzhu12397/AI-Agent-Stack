@@ -265,6 +265,36 @@ async fn list_capabilities(state: &AppState, tenant: &str, project: &str) -> Res
     Ok(json!({"capabilities": capabilities}))
 }
 
+/// A concurrent uninstall or disable must not be reported as a success.
+async fn installation_still_active(
+    pool: &sqlx::AnyPool,
+    installation_id: &str,
+) -> Result<(), Value> {
+    let row = sqlx::query(
+        "SELECT installation.status, CAST(plugin.enabled AS INTEGER) AS enabled \
+         FROM core_agentplugininstallation installation \
+         JOIN core_agentplugindefinition plugin \
+           ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
+         WHERE CAST(installation.id AS TEXT) = ?",
+    )
+    .bind(installation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| rpc_error(-32603, "Internal error."))?;
+    let active = row.is_some_and(|row| {
+        row.try_get::<String, _>("status").unwrap_or_default() == "installed"
+            && row.try_get::<i64, _>("enabled").unwrap_or(0) != 0
+    });
+    if active {
+        return Ok(());
+    }
+    Err(rpc_data(
+        -32602,
+        "The agent plugin installation changed while the capability was running.",
+        json!({"code": "CAPABILITY_UNINSTALLED_IN_FLIGHT"}),
+    ))
+}
+
 pub(crate) async fn invoke(
     state: &AppState,
     tenant: &str,
@@ -327,9 +357,15 @@ pub(crate) async fn invoke(
             ));
         }
     }
-    if row.try_get::<String, _>("status").unwrap_or_default() != "installed"
-        || row.try_get::<i64, _>("enabled").unwrap_or(0) == 0
-    {
+    let status: String = row.try_get("status").unwrap_or_default();
+    if status == "uninstalled" {
+        return Err(rpc_data(
+            -32602,
+            "The agent plugin installation was uninstalled.",
+            json!({"code": "CAPABILITY_NOT_INSTALLED"}),
+        ));
+    }
+    if status != "installed" || row.try_get::<i64, _>("enabled").unwrap_or(0) == 0 {
         return Err(rpc_data(
             -32602,
             "The agent plugin installation is disabled.",
@@ -406,7 +442,10 @@ pub(crate) async fn invoke(
         .execute(pool)
         .await;
         return match outcome {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                installation_still_active(pool, &installation_id).await?;
+                Ok(result)
+            }
             Err(error) => Err(rpc_data(
                 -32602,
                 &error.message,
@@ -465,7 +504,10 @@ pub(crate) async fn invoke(
         .execute(pool)
         .await;
         return match outcome {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                installation_still_active(pool, &installation_id).await?;
+                Ok(result)
+            }
             Err(fault) => Err(rpc_data(
                 -32602,
                 &fault.message,
@@ -533,6 +575,7 @@ pub(crate) async fn invoke(
         },
     )
     .await;
+    installation_still_active(pool, &installation_id).await?;
     Ok(json!({"capability": capability, "result": result}))
 }
 
