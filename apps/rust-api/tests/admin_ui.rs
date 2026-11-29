@@ -21,6 +21,7 @@ async fn state() -> AppState {
         "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
         "CREATE TABLE core_demorecord (id TEXT PRIMARY KEY, name VARCHAR(80) NOT NULL, secret VARCHAR(80) NOT NULL, note VARCHAR(200) NOT NULL)",
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
+        "CREATE TABLE rust_admin_grant (user_id INTEGER NOT NULL, table_name VARCHAR(128) NOT NULL, can_view INTEGER NOT NULL DEFAULT 0, can_change INTEGER NOT NULL DEFAULT 0, can_delete INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, table_name))",
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(80) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(160) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(64), user_agent VARCHAR(300) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
@@ -236,4 +237,94 @@ async fn rejects_writes_without_csrf_and_deletes_in_bulk() {
         .await
         .unwrap();
     assert_eq!(count.0, 0);
+}
+
+#[tokio::test]
+async fn per_table_grants_narrow_and_block_writes() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, 'core_demorecord', 1, 0, 0), (1, 'core_tenantmembership', 1, 1, 0)")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_demorecord/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("first"));
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_auditevent/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/core_demorecord/rec-1/",
+        Some(format!(
+            "csrfmiddlewaretoken={}&name=nope&note=nope",
+            "a".repeat(64)
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/core_demorecord/",
+        Some(format!(
+            "csrfmiddlewaretoken={}&action=delete_selected&ids=rec-1",
+            "a".repeat(64)
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body, _) = call(&state, STAFF_SESSION, "GET", "/admin/permissions/", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn unrestricted_staff_can_grant_permissions() {
+    let state = state().await;
+    let (status, body, _) = call(&state, STAFF_SESSION, "GET", "/admin/permissions/", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("core_demorecord"));
+
+    let (status, _, location) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/permissions/",
+        Some(format!(
+            "csrfmiddlewaretoken={}&username=alice&table=core_demorecord&view=1",
+            "a".repeat(64)
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/admin/permissions/"));
+    let pool = state.identity_pool.as_ref().unwrap();
+    let row: (i64, i64, i64) = sqlx::query_as(
+        "SELECT can_view, can_change, can_delete FROM rust_admin_grant WHERE user_id = 1 AND table_name = 'core_demorecord'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(row, (1, 0, 0));
 }

@@ -251,8 +251,191 @@ async fn staff(
     }
 }
 
+/// Enforce a per-table grant in addition to the staff flag.
+#[allow(clippy::result_large_err)]
+async fn authorize(
+    state: &AppState,
+    pool: &sqlx::AnyPool,
+    user: &crate::context::SessionUser,
+    table: &str,
+    action: crate::admin_permissions::Action,
+) -> Result<(), Response> {
+    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let _ = state;
+    if crate::admin_permissions::allows(&grants, table, action) {
+        return Ok(());
+    }
+    Err((
+        StatusCode::FORBIDDEN,
+        Html(page_shell(
+            "Forbidden",
+            &format!(
+                "<div class=\"card\">This staff account has no {} permission on <code>{}</code>.</div>",
+                crate::admin_permissions::describe(action),
+                escape(table)
+            ),
+        )),
+    )
+        .into_response())
+}
+
+pub async fn permissions_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let user = match staff(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable("Identity pool is not configured.");
+    };
+    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    if !crate::admin_permissions::can_manage(&grants) {
+        return (
+            StatusCode::FORBIDDEN,
+            Html(page_shell(
+                "Forbidden",
+                "<div class=\"card\">Only an unrestricted staff account may manage permissions.</div>",
+            )),
+        )
+            .into_response();
+    }
+    let staff_users = sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, username FROM platform_users WHERE is_staff = TRUE AND is_active = TRUE ORDER BY username",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let tables = table_names(&state, pool).await.unwrap_or_default();
+    let all_grants = sqlx::query_as::<_, (i64, String, i64, i64, i64)>(
+        "SELECT user_id, table_name, can_view, can_change, can_delete FROM rust_admin_grant ORDER BY user_id, table_name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut body = String::from("<h2>Staff permissions</h2><div class=\"card\"><p class=\"muted\">A staff account with no rows has full access. Saving the first row switches that account to explicit permissions; use <code>*</code> to grant every table.</p><form method=\"post\" action=\"/admin/permissions/\"><div class=\"row\"><label>Staff username</label><select name=\"username\">");
+    for (_, username) in &staff_users {
+        body.push_str(&format!(
+            "<option value=\"{}\"{}>",
+            escape(username),
+            if username == &user.username {
+                " selected"
+            } else {
+                ""
+            }
+        ));
+        body.push_str(&escape(username));
+        body.push_str("</option>");
+    }
+    body.push_str("</select></div><div class=\"row\"><label>Table</label><select name=\"table\"><option value=\"*\">* (all tables)</option>");
+    for table in &tables {
+        body.push_str(&format!(
+            "<option value=\"{}\">{}</option>",
+            escape(table),
+            escape(table)
+        ));
+    }
+    body.push_str("</select></div><div class=\"row\"><label><input type=\"checkbox\" name=\"view\" value=\"1\" checked> View</label><label><input type=\"checkbox\" name=\"change\" value=\"1\"> Change</label><label><input type=\"checkbox\" name=\"delete\" value=\"1\"> Delete</label></div><p class=\"muted\">Saving with every box unchecked removes the row.</p><button class=\"primary\" type=\"submit\">Save permission</button>");
+    if let Some(token) = crate::auth::csrf_token(&headers) {
+        body.push_str(&format!(
+            "<input type=\"hidden\" name=\"csrfmiddlewaretoken\" value=\"{}\">",
+            escape(&token)
+        ));
+    }
+    body.push_str("</form></div><h2>Explicit grants</h2><div class=\"card\"><table><tr><th>User</th><th>Table</th><th>View</th><th>Change</th><th>Delete</th></tr>");
+    let names: std::collections::BTreeMap<i64, &str> = staff_users
+        .iter()
+        .map(|(id, username)| (*id, username.as_str()))
+        .collect();
+    for (user_id, table, view, change, delete) in all_grants {
+        body.push_str(&format!(
+            "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(names.get(&user_id).copied().unwrap_or("unknown")),
+            escape(&table),
+            view != 0,
+            change != 0,
+            delete != 0
+        ));
+    }
+    body.push_str("</table></div>");
+    Html(page_shell("Permissions", &body)).into_response()
+}
+
+pub async fn update_permission(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let user = match staff(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable("Identity pool is not configured.");
+    };
+    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    if !crate::admin_permissions::can_manage(&grants) {
+        return (
+            StatusCode::FORBIDDEN,
+            Html(page_shell(
+                "Forbidden",
+                "<div class=\"card\">Only an unrestricted staff account may manage permissions.</div>",
+            )),
+        )
+            .into_response();
+    }
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(&body).into_owned().collect();
+    let token = form
+        .iter()
+        .find(|(name, _)| name == "csrfmiddlewaretoken")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    if let Err(response) = crate::auth::enforce_csrf_token(&headers, token) {
+        return *response;
+    }
+    let field = |name: &str| {
+        form.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .unwrap_or("")
+    };
+    let username = field("username");
+    let table = field("table");
+    if username.is_empty() || table.is_empty() {
+        return not_found();
+    }
+    let target = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM platform_users WHERE username = ? AND is_staff = TRUE LIMIT 1",
+    )
+    .bind(username)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(target) = target else {
+        return not_found();
+    };
+    let view = !field("view").is_empty();
+    let change = !field("change").is_empty();
+    let delete = !field("delete").is_empty();
+    if let Err(error) =
+        crate::admin_permissions::replace(pool, target, table, view, change, delete).await
+    {
+        return unavailable(&error.to_string());
+    }
+    record_admin_audit(
+        &state,
+        pool,
+        user.id,
+        "rust_admin_grant",
+        &format!("{target}:{table}"),
+        "permission_update",
+        json!({"view": view, "change": change, "delete": delete, "target": target}),
+    )
+    .await;
+    Redirect::to("/admin/permissions/").into_response()
+}
+
 pub async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let _ = match staff(&state, &headers).await {
+    let user = match staff(&state, &headers).await {
         Ok(user) => user,
         Err(response) => return response,
     };
@@ -263,8 +446,21 @@ pub async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> Res
         Ok(tables) => tables,
         Err(error) => return unavailable(&error),
     };
-    let mut body = String::from("<h2>Registered tables</h2><div class=\"card\"><table><tr><th>Table</th><th>Label</th><th></th></tr>");
+    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let manageable = crate::admin_permissions::can_manage(&grants);
+    let mut body = String::from("<h2>Registered tables</h2>");
+    if manageable {
+        body.push_str("<p><a href=\"/admin/permissions/\">Manage staff permissions</a></p>");
+    }
+    body.push_str("<div class=\"card\"><table><tr><th>Table</th><th>Label</th><th></th></tr>");
     for table in tables {
+        if !crate::admin_permissions::allows(
+            &grants,
+            &table,
+            crate::admin_permissions::Action::View,
+        ) {
+            continue;
+        }
         body.push_str(&format!(
             "<tr><td><code>{}</code></td><td>{}</td><td><a href=\"/admin/{}/\">browse</a></td></tr>",
             escape(&table),
@@ -282,7 +478,7 @@ pub async fn list_rows(
     Path(table): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let _ = match staff(&state, &headers).await {
+    let user = match staff(&state, &headers).await {
         Ok(user) => user,
         Err(response) => return response,
     };
@@ -292,6 +488,17 @@ pub async fn list_rows(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::View,
+    )
+    .await
+    {
+        return response;
+    }
     let columns = match columns(&state, pool, &table).await {
         Ok(columns) => columns,
         Err(error) => return unavailable(&error),
@@ -445,7 +652,7 @@ pub async fn export_csv(
     headers: HeaderMap,
     Path(table): Path<String>,
 ) -> Response {
-    let _ = match staff(&state, &headers).await {
+    let user = match staff(&state, &headers).await {
         Ok(user) => user,
         Err(response) => return response,
     };
@@ -455,6 +662,17 @@ pub async fn export_csv(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::View,
+    )
+    .await
+    {
+        return response;
+    }
     let columns = match columns(&state, pool, &table).await {
         Ok(columns) => columns,
         Err(error) => return unavailable(&error),
@@ -537,6 +755,17 @@ pub async fn bulk(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::Change,
+    )
+    .await
+    {
+        return response;
+    }
     let columns = match columns(&state, pool, &table).await {
         Ok(columns) => columns,
         Err(error) => return unavailable(&error),
@@ -560,6 +789,17 @@ pub async fn bulk(
         .unwrap_or("");
     if action != "delete_selected" {
         return Redirect::to(&format!("/admin/{table}/")).into_response();
+    }
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::Delete,
+    )
+    .await
+    {
+        return response;
     }
     let ids: Vec<String> = form
         .iter()
@@ -599,7 +839,7 @@ pub async fn detail(
     headers: HeaderMap,
     Path((table, id)): Path<(String, String)>,
 ) -> Response {
-    let _ = match staff(&state, &headers).await {
+    let user = match staff(&state, &headers).await {
         Ok(user) => user,
         Err(response) => return response,
     };
@@ -609,6 +849,17 @@ pub async fn detail(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::View,
+    )
+    .await
+    {
+        return response;
+    }
     let columns = match columns(&state, pool, &table).await {
         Ok(columns) => columns,
         Err(error) => return unavailable(&error),
@@ -736,6 +987,17 @@ pub async fn update(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
+    if let Err(response) = authorize(
+        &state,
+        pool,
+        &user,
+        &table,
+        crate::admin_permissions::Action::Change,
+    )
+    .await
+    {
+        return response;
+    }
     let columns = match columns(&state, pool, &table).await {
         Ok(columns) => columns,
         Err(error) => return unavailable(&error),

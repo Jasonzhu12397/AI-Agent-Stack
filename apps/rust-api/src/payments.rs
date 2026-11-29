@@ -1445,7 +1445,7 @@ pub async fn validate_configuration(
     let mut issues = Vec::new();
     match channel {
         "wechat" => {
-            if creds.get("api_v3_key").as_bytes().len() != 32 {
+            if creds.get("api_v3_key").len() != 32 {
                 issues.push("api_v3_key must be exactly 32 bytes.".to_string());
             }
             if creds.get("serial_no").trim().is_empty() {

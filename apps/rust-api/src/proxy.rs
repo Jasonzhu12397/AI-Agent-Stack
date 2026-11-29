@@ -73,6 +73,10 @@ impl AppState {
             .await
             .map_err(|error| format!("failed to migrate legacy SQLite identity: {error}"))?;
         }
+        sqlx::raw_sql(include_str!("../migrations/0006_admin_grants.sql"))
+            .execute(pool)
+            .await
+            .map_err(|error| format!("failed to apply admin grant schema: {error}"))?;
         // Fresh databases need the retired ORM's business schema exactly once.
         // Existing deployments already own these tables, so the probe keeps the
         // baseline idempotent without rewriting every historical ALTER.
@@ -120,6 +124,10 @@ pub fn router(state: AppState) -> Router {
         .route("/health/live", get(edge_liveness))
         .route("/health/ready", get(health))
         .route("/admin/", get(crate::admin_ui::dashboard))
+        .route(
+            "/admin/permissions/",
+            get(crate::admin_ui::permissions_page).post(crate::admin_ui::update_permission),
+        )
         .route(
             "/admin/{table}/",
             get(crate::admin_ui::list_rows).post(crate::admin_ui::bulk),

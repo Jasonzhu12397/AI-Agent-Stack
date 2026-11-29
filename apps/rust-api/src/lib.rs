@@ -1,4 +1,5 @@
 pub mod account_api;
+pub mod admin_permissions;
 pub mod admin_ui;
 pub mod agent_api;
 pub mod agent_runner;
