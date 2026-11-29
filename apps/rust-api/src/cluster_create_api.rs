@@ -27,12 +27,54 @@ fn database_error(message: String) -> Response {
         .into_response()
 }
 
+fn vlan_link_base(value: &str) -> Option<String> {
+    let (base, suffix) = value.split_once('.')?;
+    if base.is_empty() || base.len() > 16 || suffix.is_empty() || suffix.len() > 5 {
+        return None;
+    }
+    if !base
+        .chars()
+        .next()
+        .map(|ch| ch.is_ascii_alphabetic())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if !base
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return None;
+    }
+    if !suffix.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+fn normalize_link_names(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .map(|(key, item)| (key.clone(), normalize_link_names(item)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(normalize_link_names).collect()),
+        Value::String(text) => vlan_link_base(text)
+            .map(Value::String)
+            .unwrap_or_else(|| value.clone()),
+        _ => value.clone(),
+    }
+}
+
 fn signature(spec: &Value) -> Value {
     let mut comparable = spec.clone();
     if let Some(object) = comparable.as_object_mut() {
         object.remove("network_evidence");
+        object.remove("network_spec_version");
     }
-    comparable
+    normalize_link_names(&comparable)
 }
 
 fn now_sql(state: &AppState) -> &'static str {
@@ -495,4 +537,31 @@ pub async fn create_deployment(
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vlan_sub_interface_matches_its_physical_name() {
+        let old =
+            json!({"network_spec": {"data_plane_interface": "eno2"}, "network_spec_version": 1});
+        let new = json!({"network_spec": {"data_plane_interface": "eno2.100"}});
+        assert_eq!(signature(&old), signature(&new));
+    }
+
+    #[test]
+    fn bound_network_evidence_does_not_change_the_plan() {
+        let left = json!({"cluster_name": "lab", "network_evidence": [{"machine_id": "m1"}]});
+        let right = json!({"cluster_name": "lab", "network_evidence": [{"machine_id": "m2"}]});
+        assert_eq!(signature(&left), signature(&right));
+    }
+
+    #[test]
+    fn different_plans_stay_different() {
+        let left = json!({"cluster_name": "lab"});
+        let right = json!({"cluster_name": "prod"});
+        assert_ne!(signature(&left), signature(&right));
+    }
 }
