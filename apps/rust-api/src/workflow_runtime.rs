@@ -772,12 +772,29 @@ async fn execute_node(
                 );
             }
             messages.push(json!({"role":"user","content":source_text.chars().take(16000).collect::<String>()}));
-            let max_tokens = snapshot
+            let serialized = serde_json::to_vec(&messages).unwrap_or_default();
+            if serialized.len() > MAX_WORKFLOW_RUN_INPUT_BYTES {
+                return Err("WORKFLOW_AGENT_INPUT_BUDGET_EXCEEDED".to_string());
+            }
+            let estimated_input = serde_json::to_vec(&json!({"messages": messages, "tools": []}))
+                .map(|bytes| bytes.len() as i64)
+                .unwrap_or(0);
+            let (used_input, used_output) = token_usage(run_state)?;
+            let configured = snapshot
                 .get("max_tokens")
                 .and_then(Value::as_i64)
-                .unwrap_or(model.max_output_tokens)
-                .min(model.max_output_tokens)
-                .max(1);
+                .unwrap_or(model.max_output_tokens);
+            let allowed_output = workflow_output_budget(
+                configured,
+                model.max_output_tokens,
+                used_input,
+                used_output,
+                estimated_input,
+            );
+            if allowed_output < 1 {
+                return Err("WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".to_string());
+            }
+            let max_tokens = allowed_output;
             let timeout = snapshot
                 .get("timeout_seconds")
                 .and_then(Value::as_i64)
@@ -797,6 +814,12 @@ async fn execute_node(
             )
             .await?;
             bump_usage(run_state, completion.input_tokens, completion.output_tokens);
+            let (total_input, total_output) = token_usage(run_state)?;
+            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+                || completion.output_tokens > max_tokens
+            {
+                return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
+            }
             Ok(json!({
                 "content": completion.content,
                 "input_tokens": completion.input_tokens,
