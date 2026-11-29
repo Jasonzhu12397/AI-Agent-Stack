@@ -9,7 +9,8 @@ const TARGET: &str = "44444444-4444-4444-4444-444444444444";
 const CLUSTER: &str = "55555555-5555-5555-5555-555555555555";
 
 async fn pool() -> sqlx::AnyPool {
-    let path = std::env::temp_dir().join(format!("rust-chat-tools-{}.sqlite3", uuid::Uuid::new_v4()));
+    let path =
+        std::env::temp_dir().join(format!("rust-chat-tools-{}.sqlite3", uuid::Uuid::new_v4()));
     std::fs::File::create(&path).unwrap();
     let url = format!("sqlite://{}", path.display());
     sqlx::any::install_default_drivers();
@@ -34,9 +35,17 @@ async fn pool() -> sqlx::AnyPool {
 #[tokio::test]
 async fn lists_nodes_in_project_scope() {
     let pool = pool().await;
-    let value = chat_tools::execute(&pool, TENANT, PROJECT, THREAD, 1, "stack_list_nodes", &json!({"limit": 1}))
-        .await
-        .unwrap();
+    let value = chat_tools::execute(
+        &pool,
+        TENANT,
+        PROJECT,
+        THREAD,
+        1,
+        "stack_list_nodes",
+        &json!({"limit": 1}),
+    )
+    .await
+    .unwrap();
     assert_eq!(value["count"], 1);
     assert_eq!(value["nodes"][0]["name"], "eph-1");
 }
@@ -44,16 +53,33 @@ async fn lists_nodes_in_project_scope() {
 #[tokio::test]
 async fn creates_approval_gated_commands_idempotently() {
     let pool = pool().await;
-    let arguments = json!({"node_id": CLUSTER, "command_type": "cluster.scale", "payload": {"replicas": 5}});
-    let first = chat_tools::execute(&pool, TENANT, PROJECT, THREAD, 1, "stack_create_command", &arguments)
-        .await
-        .unwrap();
+    let arguments =
+        json!({"node_id": CLUSTER, "command_type": "cluster.scale", "payload": {"replicas": 5}});
+    let first = chat_tools::execute(
+        &pool,
+        TENANT,
+        PROJECT,
+        THREAD,
+        1,
+        "stack_create_command",
+        &arguments,
+    )
+    .await
+    .unwrap();
     assert_eq!(first["created"], true);
     assert_eq!(first["command"]["status"], "waiting_approval");
     assert_eq!(first["command"]["requires_approval"], true);
-    let second = chat_tools::execute(&pool, TENANT, PROJECT, THREAD, 1, "stack_create_command", &arguments)
-        .await
-        .unwrap();
+    let second = chat_tools::execute(
+        &pool,
+        TENANT,
+        PROJECT,
+        THREAD,
+        1,
+        "stack_create_command",
+        &arguments,
+    )
+    .await
+    .unwrap();
     assert_eq!(second["created"], false);
     assert_eq!(second["command"]["id"], first["command"]["id"]);
 

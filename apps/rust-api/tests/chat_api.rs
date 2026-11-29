@@ -34,6 +34,10 @@ async fn state() -> AppState {
         "CREATE TABLE core_modelconfig (id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, display_name VARCHAR(160) NOT NULL, model_name VARCHAR(160) NOT NULL, capabilities TEXT NOT NULL, context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL, enabled BOOLEAN NOT NULL, version INTEGER NOT NULL)",
         "CREATE TABLE core_agentchatthread (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, title VARCHAR(200) NOT NULL, model_config_id TEXT, archived BOOLEAN NOT NULL, execution_target VARCHAR(16) NOT NULL, effort VARCHAR(16) NOT NULL, goal VARCHAR(500) NOT NULL, plan_first BOOLEAN NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentchatmessage (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, author_id INTEGER, context TEXT NOT NULL, usage TEXT NOT NULL, tool_calls TEXT NOT NULL, error_code VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
+        "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, node_type TEXT NOT NULL, status TEXT NOT NULL, cluster_name TEXT, agent_version TEXT, labels TEXT NOT NULL DEFAULT '{}', last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)",
+        "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, node_id TEXT NOT NULL, requested_by_id INTEGER NOT NULL, command_type TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, idempotency_key TEXT NOT NULL, plan_hash TEXT NOT NULL, approved_plan_hash TEXT NOT NULL, approved_at DATETIME, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, lease_token TEXT, lease_expires_at DATETIME, result TEXT, error TEXT, started_at DATETIME, finished_at DATETIME, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, UNIQUE(tenant_id, idempotency_key))",
+        "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, eph_node_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, cluster_name TEXT NOT NULL, kubernetes_version TEXT NOT NULL, spec TEXT NOT NULL, plan_result TEXT NOT NULL, preflight_result TEXT NOT NULL, status TEXT NOT NULL, idempotency_key TEXT NOT NULL, error TEXT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_infrastructurenetworkprofile (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, profile TEXT NOT NULL)",
         "CREATE TABLE core_agentchatattachment (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, uploaded_by_id INTEGER NOT NULL, filename VARCHAR(255) NOT NULL, content_type VARCHAR(128) NOT NULL, size_bytes INTEGER NOT NULL, file VARCHAR(100) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentplugindefinition (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, plugin_key VARCHAR(100) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, version VARCHAR(40) NOT NULL, protocol VARCHAR(32) NOT NULL, endpoint_url VARCHAR(500) NOT NULL, auth_required BOOLEAN NOT NULL, credential_ref VARCHAR(2048) NOT NULL, capabilities TEXT NOT NULL, manifest TEXT NOT NULL, input_schema TEXT NOT NULL, output_schema TEXT NOT NULL, timeout_seconds INTEGER NOT NULL, max_concurrency INTEGER NOT NULL, enabled BOOLEAN NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_scheduledchatjob (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, name VARCHAR(160) NOT NULL, prompt TEXT NOT NULL, cadence VARCHAR(16) NOT NULL, hour INTEGER NOT NULL, weekday INTEGER NOT NULL, execution_target VARCHAR(16) NOT NULL, effort VARCHAR(16) NOT NULL, status VARCHAR(16) NOT NULL, next_run_at DATETIME NOT NULL, last_run_at DATETIME, last_error_code VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, model_config_id TEXT, thread_id TEXT)",
@@ -56,6 +60,8 @@ async fn state() -> AppState {
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version) VALUES ('bbbbbbbb-1111-1111-1111-111111111111', 'provider-1', 'Echo', 'demo-echo', '[\"chat\"]', 8192, 2048, 1, 1)")
         .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at) VALUES ('node-1', ?, ?, 'eph-1', 'eph_node', 'online', CURRENT_TIMESTAMP)")
+        .bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).execute(&pool).await.unwrap();
     pool.close().await;
@@ -512,4 +518,41 @@ async fn dispatches_due_scheduled_jobs_once() {
         .await
         .unwrap();
     assert_eq!(second, 0);
+}
+
+#[tokio::test]
+async fn executes_platform_tools_selected_by_the_model() {
+    let state = state().await;
+    let (status, thread) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/"),
+        Some(json!({"title": "Tools"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "UPDATE core_modelprovider SET config = ? WHERE id = 'provider-1'",
+    )
+    .bind(r#"{"response":"Tool answer","final_response":"Tool answer","tool_calls":[{"id":"call-1","type":"function","function":{"name":"stack_list_nodes","arguments":"{}"}}]}"#)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/messages/"),
+        Some(json!({"content": "list nodes"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["assistant"]["content"], "Tool answer");
+    assert_eq!(
+        body["assistant"]["tool_calls"][0]["name"],
+        "stack_list_nodes"
+    );
+    assert_eq!(body["assistant"]["tool_calls"][0]["ok"], true);
+    assert_eq!(body["assistant"]["usage"]["tool_calls"], 1);
 }

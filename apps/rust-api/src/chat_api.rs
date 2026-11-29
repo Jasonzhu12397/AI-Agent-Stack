@@ -658,12 +658,37 @@ async fn complete_model(
     tools: &[Value],
 ) -> Result<(String, Value), Response> {
     if model.provider_type == "fake" {
-        let content = model
-            .config
-            .get("response")
-            .and_then(Value::as_str)
-            .unwrap_or("Fake model response")
-            .to_string();
+        let answered = history
+            .iter()
+            .any(|message| message.get("role").and_then(Value::as_str) == Some("tool"));
+        let calls = if answered {
+            json!([])
+        } else {
+            model
+                .config
+                .get("tool_calls")
+                .filter(|value| value.as_array().is_some_and(|items| !items.is_empty()))
+                .cloned()
+                .unwrap_or_else(|| json!([]))
+        };
+        let content = if answered {
+            model
+                .config
+                .get("final_response")
+                .or_else(|| model.config.get("response"))
+                .and_then(Value::as_str)
+                .unwrap_or("Fake model response")
+                .to_string()
+        } else if calls.as_array().is_some_and(|items| !items.is_empty()) {
+            String::new()
+        } else {
+            model
+                .config
+                .get("response")
+                .and_then(Value::as_str)
+                .unwrap_or("Fake model response")
+                .to_string()
+        };
         let usage = json!({
             "content": content,
             "input_tokens": 0,
@@ -671,7 +696,7 @@ async fn complete_model(
             "provider": model.provider_name,
             "model": model.model_name,
             "latency_ms": 0,
-            "tool_calls": [],
+            "tool_calls": calls,
             "fallback_attempts": [],
         });
         return Ok((content, usage));
@@ -882,6 +907,7 @@ fn new_message_json(
     author: Option<&str>,
     context: &Value,
     usage: &Value,
+    tool_calls: &Value,
 ) -> Value {
     json!({
         "id": id,
@@ -889,7 +915,7 @@ fn new_message_json(
         "content": content,
         "context": context,
         "usage": usage,
-        "tool_calls": [],
+        "tool_calls": tool_calls,
         "error_code": "",
         "created_at": normalize_timestamp(&Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false)),
         "author": author,
@@ -1242,8 +1268,8 @@ pub async fn create_message(
     }
     let reply_context = json!({});
     let response = json!({
-        "user": new_message_json(&user_message_id, "user", &content, Some(&user.username), &context, &json!({})),
-        "assistant": new_message_json(&assistant_id, "assistant", &reply, None, &reply_context, &usage),
+        "user": new_message_json(&user_message_id, "user", &content, Some(&user.username), &context, &json!({}), &json!([])),
+        "assistant": new_message_json(&assistant_id, "assistant", &reply, None, &reply_context, &usage, &json!(tool_log)),
     });
     (StatusCode::CREATED, Json(response)).into_response()
 }
