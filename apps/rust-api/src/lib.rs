@@ -12,6 +12,7 @@ pub mod billing_api;
 pub mod billing_ext_api;
 pub mod bmc_network;
 pub mod chat_api;
+pub mod chat_tools;
 pub mod cloud_dispatch;
 pub mod cloud_vm_api;
 pub mod cluster_api;
