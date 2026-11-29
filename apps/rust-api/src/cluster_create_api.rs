@@ -323,7 +323,8 @@ pub async fn create_deployment(
         .into_response();
     }
     let deployment_id = uuid::Uuid::new_v4().simple().to_string();
-    let control = match crate::cloud_dispatch::load_fleet(pool, &project_id).await {
+    let ports = crate::cloud_dispatch::pxe_ports(&spec);
+    let control = match crate::cloud_dispatch::load_fleet(pool, &project_id, &ports).await {
         Ok((fleet, _)) => match crate::cloud_dispatch::build_control_spec(
             &tenant_id,
             &project_id,

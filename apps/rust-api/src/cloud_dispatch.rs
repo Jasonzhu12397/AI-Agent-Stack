@@ -76,7 +76,7 @@ fn hardware_facts(inventory: &Value) -> (i64, i64, i64) {
     (cpu, ram, disk)
 }
 
-fn boot_mac(inventory: &Value) -> String {
+fn boot_mac(inventory: &Value, preferred_ports: &[String]) -> String {
     let direct = text(inventory.get("boot_mac"));
     if !direct.is_empty() {
         return direct.to_lowercase();
@@ -85,6 +85,17 @@ fn boot_mac(inventory: &Value) -> String {
         let Some(items) = inventory.get(key).and_then(Value::as_array) else {
             continue;
         };
+        for nic in items {
+            let name = text(nic.get("name"));
+            let mac = text(nic.get("mac")).to_lowercase();
+            if !mac.is_empty()
+                && preferred_ports
+                    .iter()
+                    .any(|port| port.eq_ignore_ascii_case(&name))
+            {
+                return mac;
+            }
+        }
         for nic in items {
             let mac = text(nic.get("mac")).to_lowercase();
             if mac.is_empty() {
@@ -133,6 +144,7 @@ fn slug(value: &str) -> String {
 pub async fn load_fleet(
     pool: &sqlx::AnyPool,
     project_id: &str,
+    preferred_ports: &[String],
 ) -> Result<(Vec<Value>, Vec<String>), String> {
     let rows = sqlx::query(
         "SELECT CAST(machine.id AS TEXT) AS id, machine.bmh_name, machine.bmc_endpoint, \
@@ -182,7 +194,7 @@ pub async fn load_fleet(
             .flatten()
             .and_then(|text: String| serde_json::from_str(&text).ok())
             .unwrap_or_else(|| json!({}));
-        let boot = boot_mac(&inventory);
+        let boot = boot_mac(&inventory, preferred_ports);
         if boot.is_empty() {
             skipped.push(format!(
                 "{name}: hardware_inventory has no unambiguous boot NIC"
@@ -235,8 +247,48 @@ pub fn identity(
     (installation.to_string(), cluster.to_string())
 }
 
+/// The physical ports on the PXE link, taken from the deployment's profile.
+pub fn pxe_ports(spec: &Value) -> Vec<String> {
+    let Some(profile) = spec
+        .get("infra_network_profile")
+        .filter(|value| value.is_object())
+    else {
+        return Vec::new();
+    };
+    let Ok(plan) = crate::infra_api::plan(profile) else {
+        return Vec::new();
+    };
+    let mut ports = Vec::new();
+    for network in plan
+        .get("networks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
+        if network.get("role").and_then(Value::as_str) != Some("provisioning") {
+            continue;
+        }
+        if let Some(bond) = network.get("bond").filter(|bond| bond.is_object()) {
+            for port in bond
+                .get("interfaces")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                if let Some(text) = port.as_str() {
+                    ports.push(text.to_string());
+                }
+            }
+        } else if let Some(text) = network.get("interface").and_then(Value::as_str) {
+            ports.push(text.to_string());
+        }
+    }
+    ports
+}
+
 /// Build the control-plane spec for a deployment or explain why it cannot be
-/// built.
+/// built. The spec is the cluster request itself, extended with the fleet and
+/// the defaults the install path relies on.
 pub fn build_control_spec(
     tenant_id: &str,
     project_id: &str,
@@ -247,6 +299,11 @@ pub fn build_control_spec(
     if fleet.is_empty() {
         return Err((409, "FLEET_INVENTORY_EMPTY".into()));
     }
+    let cluster_name = spec
+        .get("cluster_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let control_plane_count = spec
         .get("control_plane_replicas")
         .and_then(Value::as_i64)
@@ -258,33 +315,23 @@ pub fn build_control_spec(
     if (fleet.len() as i64) < control_plane_count + worker_replicas {
         return Err((409, "FLEET_INVENTORY_INSUFFICIENT".into()));
     }
-    let cluster_name = spec
-        .get("cluster_name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
     let (installation_id, cluster_id) = identity(tenant_id, project_id, eph_node, &cluster_name);
-    let machines = fleet
-        .iter()
-        .take((control_plane_count + worker_replicas) as usize)
-        .cloned()
-        .collect::<Vec<Value>>();
-    let mut control = json!({
-        "installation_id": installation_id,
-        "cluster_id": cluster_id,
-        "namespace": "metal3",
-        "cluster_name": cluster_name,
-        "k8s_version": spec.get("kubernetes_version").cloned().unwrap_or(Value::Null),
-        "control_plane_count": control_plane_count,
-        "worker_replicas": worker_replicas,
-        "bmc_credential_mode": "preprovisioned",
-        "machines": machines,
-    });
-    for key in ["network_evidence", "ironic"] {
-        if let Some(value) = spec.get(key) {
-            control[key] = value.clone();
-        }
+    let mut control = spec.clone();
+    control["cluster_name"] = json!(cluster_name);
+    control["installation_id"] = json!(installation_id);
+    control["cluster_id"] = json!(cluster_id);
+    if control.get("namespace").is_none() {
+        control["namespace"] = json!("metal3");
     }
+    if control.get("k8s_version").is_none() {
+        control["k8s_version"] = control
+            .get("kubernetes_version")
+            .cloned()
+            .unwrap_or_else(|| json!("v1.37.2"));
+    }
+    control["control_plane_count"] = json!(control_plane_count);
+    control["fleet"] = json!(fleet);
+    control["bmc_credential_mode"] = json!("preprovisioned");
     Ok(control)
 }
 
@@ -327,7 +374,8 @@ pub async fn hand_off(
     deployment_id: &str,
 ) -> Result<Value, (u16, String)> {
     let _ = state;
-    let (fleet, skipped) = load_fleet(pool, project_id)
+    let ports = pxe_ports(spec);
+    let (fleet, skipped) = load_fleet(pool, project_id, &ports)
         .await
         .map_err(|e| (500u16, e))?;
     let control = build_control_spec(tenant_id, project_id, eph_node, spec, &fleet)?;
@@ -383,7 +431,9 @@ mod tests {
         let control = build_control_spec("t", "p", "n", &spec, &fleet(3)).unwrap();
         assert_eq!(control["namespace"], json!("metal3"));
         assert_eq!(control["bmc_credential_mode"], json!("preprovisioned"));
-        assert_eq!(control["machines"].as_array().unwrap().len(), 2);
+        assert_eq!(control["control_plane_count"], json!(1));
+        assert_eq!(control["fleet"].as_array().unwrap().len(), 3);
         assert_eq!(control["network_evidence"][0]["machine_id"], json!("0"));
+        assert_eq!(control["installation_id"].as_str().unwrap().len(), 36);
     }
 }
