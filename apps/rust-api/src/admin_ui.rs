@@ -360,9 +360,10 @@ pub async fn list_rows(
         escape(&title_case(table.trim_start_matches("core_")))
     );
     body.push_str(&format!(
-        "<form class=\"card\" method=\"get\" action=\"/admin/{}/\"><label>Search</label><input name=\"q\" value=\"{}\"><div style=\"margin-top:8px\"><button class=\"primary\">Search</button> <span class=\"muted\">{} rows</span></div></form>",
+        "<form class=\"card\" method=\"get\" action=\"/admin/{}/\"><label>Search</label><input name=\"q\" value=\"{}\"><div style=\"margin-top:8px\"><button class=\"primary\">Search</button> <a href=\"/admin/{}/export/\">Export CSV</a> <span class=\"muted\">{} rows</span></div></form>",
         table,
         escape(&search),
+        table,
         total
     ));
     let csrf = crate::auth::csrf_token(&headers).unwrap_or_default();
@@ -437,6 +438,87 @@ pub async fn list_rows(
         links.join(" ")
     ));
     Html(page_shell(&table, &body)).into_response()
+}
+
+pub async fn export_csv(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(table): Path<String>,
+) -> Response {
+    let _ = match staff(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if sensitive_table(&table) {
+        return not_found();
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable("Identity pool is not configured.");
+    };
+    let columns = match columns(&state, pool, &table).await {
+        Ok(columns) => columns,
+        Err(error) => return unavailable(&error),
+    };
+    if columns.is_empty() {
+        return unavailable("Unknown table.");
+    }
+    let sql = format!("SELECT * FROM {table} ORDER BY 1 DESC LIMIT 5000");
+    let rows: Vec<AnyRow> = match sqlx::query(&sql).fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(error) => return unavailable(&error.to_string()),
+    };
+    let mut csv = String::new();
+    csv.push_str(
+        &columns
+            .iter()
+            .map(|column| csv_cell(&column.name))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    csv.push('\n');
+    for row in rows {
+        let cells = columns
+            .iter()
+            .map(|column| {
+                if sensitive_column(&column.name) {
+                    return "[redacted]".to_string();
+                }
+                row.try_get::<Option<String>, _>(column.name.as_str())
+                    .ok()
+                    .flatten()
+                    .or_else(|| {
+                        row.try_get::<Option<i64>, _>(column.name.as_str())
+                            .ok()
+                            .flatten()
+                            .map(|value| value.to_string())
+                    })
+                    .unwrap_or_default()
+            })
+            .map(|value| csv_cell(&value))
+            .collect::<Vec<_>>();
+        csv.push_str(&cells.join(","));
+        csv.push('\n');
+    }
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/csv; charset=utf-8"),
+            (
+                "content-disposition",
+                &format!("attachment; filename=\"{}.csv\"", table),
+            ),
+        ],
+        csv,
+    )
+        .into_response()
+}
+
+fn csv_cell(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
 }
 
 pub async fn bulk(
@@ -595,7 +677,47 @@ pub async fn detail(
         }
     }
     body.push_str("<button class=\"primary\">Save</button> <button class=\"danger\" name=\"action\" value=\"delete\" onclick=\"return confirm('Delete this record?')\">Delete</button></form></div>");
+    body.push_str(&history_card(pool, &table, &id).await);
     Html(page_shell(&table, &body)).into_response()
+}
+
+async fn history_card(pool: &sqlx::AnyPool, table: &str, id: &str) -> String {
+    let rows: Vec<AnyRow> = match sqlx::query(
+        "SELECT event_type, actor_id, metadata, CAST(created_at AS TEXT) AS created_at FROM core_auditevent \
+         WHERE resource_type = ? AND resource_id = ? ORDER BY created_at DESC LIMIT 20",
+    )
+    .bind(table)
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return format!("<div class=\"card\">history error: {error}</div>"),
+    };
+    if rows.is_empty() {
+        return "<div class=\"card\"><h3>History</h3><p class=\"muted\">No recorded changes.</p></div>".into();
+    }
+    let mut body = String::from("<div class=\"card\"><h3>History</h3><table><tr><th>Event</th><th>Actor</th><th>Metadata</th><th>When</th></tr>");
+    for row in rows {
+        let event: String = row.try_get("event_type").unwrap_or_default();
+        let actor: Option<i64> = row.try_get("actor_id").ok();
+        let metadata: String = row.try_get("metadata").unwrap_or_default();
+        let created: String = row.try_get("created_at").unwrap_or_default();
+        let metadata = if metadata.chars().count() > 300 {
+            format!("{}…", metadata.chars().take(300).collect::<String>())
+        } else {
+            metadata
+        };
+        body.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(&event),
+            actor.map(|value| value.to_string()).unwrap_or_default(),
+            escape(&metadata),
+            escape(&created)
+        ));
+    }
+    body.push_str("</table></div>");
+    body
 }
 
 pub async fn update(

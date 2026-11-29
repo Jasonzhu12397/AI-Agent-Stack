@@ -138,6 +138,31 @@ async fn lists_masks_and_edits_records() {
         row,
         ("updated".into(), "super-secret".into(), "changed".into())
     );
+    let (status, detail, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_demorecord/rec-1/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(detail.contains("admin.record.changed"));
+    assert!(detail.contains("History"));
+
+    let (status, csv, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_demorecord/export/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(csv.starts_with("id,name,secret,note"));
+    assert!(csv.contains("[redacted]"));
+    assert!(!csv.contains("super-secret"));
+
     let audit: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM core_auditevent WHERE event_type = 'admin.record.changed'",
     )

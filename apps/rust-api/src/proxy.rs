@@ -124,6 +124,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/{table}/",
             get(crate::admin_ui::list_rows).post(crate::admin_ui::bulk),
         )
+        .route("/admin/{table}/export/", get(crate::admin_ui::export_csv))
         .route(
             "/admin/{table}/{id}/",
             get(crate::admin_ui::detail).post(crate::admin_ui::update),
