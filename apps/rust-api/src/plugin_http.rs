@@ -52,7 +52,7 @@ fn valid_header_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "-_.!#$%&'*+^\`|~".contains(ch))
+            .all(|ch| ch.is_ascii_alphanumeric() || "-_.!#$%&'*+^`|~".contains(ch))
 }
 
 fn valid_credential_header(name: &str, value: &str) -> bool {
