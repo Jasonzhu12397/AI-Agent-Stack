@@ -25,6 +25,7 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   OAUTH_REDIRECT_INVALID: "OAuth 回调地址不合法。",
   OAUTH_PRESET_UNSUPPORTED: "该服务商不支持账号授权登录。",
   TENANT_ADMIN_REQUIRED: "需要租户管理员权限。",
+  MODEL_PROVIDER_RATE_LIMITED: "模型服务触发速率限制或账户额度限制（HTTP 429）。请检查服务商的调用频率、账户额度和付款状态，稍后重试。",
   MODEL_PROVIDER_HTTP_ERROR: "模型服务返回 HTTP {status}。",
   MODEL_PROVIDER_UNAVAILABLE: "无法连接到模型服务，请稍后重试。",
   MODEL_PROVIDER_INVALID_RESPONSE: "模型服务返回了无法解析的内容。",

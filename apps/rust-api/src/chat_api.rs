@@ -692,6 +692,14 @@ fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> 
             StatusCode::BAD_GATEWAY,
             "MODEL_NOT_FOUND",
         ),
+        429 => legacy_error(
+            &format!(
+                "{} reached its provider rate limit or account quota (HTTP 429). Check the provider's usage limits and billing before retrying.{suffix}",
+                model.provider_name
+            ),
+            StatusCode::TOO_MANY_REQUESTS,
+            "MODEL_PROVIDER_RATE_LIMITED",
+        ),
         _ => legacy_error(
             &format!("The model provider returned HTTP {code}.{suffix}"),
             StatusCode::BAD_GATEWAY,
@@ -2869,5 +2877,42 @@ mod gateway_tests {
         let response =
             gateway_preflight(&model(), &[], &[json!({"type": "function"})]).unwrap_err();
         assert_eq!(response.status(), 502);
+    }
+}
+
+
+#[cfg(test)]
+mod provider_http_error_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn provider_rate_limit_preserves_http_429_and_stable_error_code() {
+        let model = ChatModel {
+            id: "model-1".to_string(),
+            provider_id: "provider-1".to_string(),
+            provider_name: "Example provider".to_string(),
+            model_name: "example-model".to_string(),
+            provider_type: "openai_compatible".to_string(),
+            auth_mode: "platform_pool".to_string(),
+            base_url: "https://api.example.test/v1".to_string(),
+            credential_ref: String::new(),
+            config: json!({}),
+            max_output_tokens: 1024,
+            context_window: 8192,
+            capabilities: vec!["chat".to_string()],
+            enabled: true,
+        };
+        let response = provider_http_error(&model, 429, Some("rate limit exceeded".to_string()));
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["error"]["code"], "MODEL_PROVIDER_RATE_LIMITED");
+        assert!(payload["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("HTTP 429"));
     }
 }
