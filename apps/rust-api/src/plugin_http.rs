@@ -219,6 +219,19 @@ async fn resolve_auth(
     }
 }
 
+fn oauth_expires_in(body: &Value) -> Result<i64, HttpFault> {
+    let Some(value) = body.get("expires_in") else {
+        return Ok(3600);
+    };
+    let expires_in = value.as_i64().filter(|seconds| (1..=31_536_000).contains(seconds));
+    expires_in.ok_or_else(|| {
+        HttpFault::new(
+            "CAPABILITY_UPSTREAM_ERROR",
+            "The token endpoint returned an invalid expiration interval.",
+        )
+    })
+}
+
 /// Refresh an OAuth contract when its access token is missing or about to
 /// expire, and persist the renewed contract so the next call reuses it.
 async fn refresh_oauth(
@@ -309,7 +322,7 @@ async fn refresh_oauth(
         .map_err(|error| {
             HttpFault::new(
                 "CAPABILITY_UPSTREAM_UNREACHABLE",
-                format!("The token endpoint could not be reached: {error}"),
+                "The token endpoint could not be reached.",
             )
         })?;
     let status = response.status();
@@ -333,13 +346,11 @@ async fn refresh_oauth(
     let new_token = body
         .get("access_token")
         .and_then(Value::as_str)
+        .filter(|token| !token.is_empty() && !token.chars().any(char::is_control))
         .ok_or_else(|| {
-            HttpFault::new("CAPABILITY_UPSTREAM_ERROR", "No access token was issued.")
+            HttpFault::new("CAPABILITY_UPSTREAM_ERROR", "The token endpoint returned an invalid access token.")
         })?;
-    let expires_in = body
-        .get("expires_in")
-        .and_then(Value::as_i64)
-        .unwrap_or(3600);
+    let expires_in = oauth_expires_in(&body)?;
     let mut updated = contract.clone();
     if let Some(object) = updated.as_object_mut() {
         object.insert("access_token".into(), json!(new_token));
@@ -347,6 +358,13 @@ async fn refresh_oauth(
             "access_token_expires_at".into(),
             json!((chrono::Utc::now() + chrono::Duration::seconds(expires_in)).to_rfc3339()),
         );
+        if let Some(refresh_token) = body
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && !token.chars().any(char::is_control))
+        {
+            object.insert("refresh_token".into(), json!(refresh_token));
+        }
     }
     let contract_text = serde_json::to_string(&updated).map_err(|_| {
         HttpFault::new(
@@ -735,6 +753,16 @@ mod tests {
         assert!(has_operations(&json!({
             "http": {"operations": {"ping": {"method": "GET", "path": "/ping"}}}
         })));
+    }
+
+    #[test]
+    fn oauth_expiration_defaults_and_rejects_invalid_intervals() {
+        assert_eq!(oauth_expires_in(&json!({})).unwrap(), 3600);
+        assert_eq!(oauth_expires_in(&json!({"expires_in": 7200})).unwrap(), 7200);
+        assert!(oauth_expires_in(&json!({"expires_in": 0})).is_err());
+        assert!(oauth_expires_in(&json!({"expires_in": -1})).is_err());
+        assert!(oauth_expires_in(&json!({"expires_in": 31_536_001})).is_err());
+        assert!(oauth_expires_in(&json!({"expires_in": "3600"})).is_err());
     }
 
     #[test]
