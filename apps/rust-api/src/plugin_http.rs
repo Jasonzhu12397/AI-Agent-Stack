@@ -319,7 +319,7 @@ async fn refresh_oauth(
         .form(&form)
         .send()
         .await
-        .map_err(|error| {
+        .map_err(|_error| {
             HttpFault::new(
                 "CAPABILITY_UPSTREAM_UNREACHABLE",
                 "The token endpoint could not be reached.",
