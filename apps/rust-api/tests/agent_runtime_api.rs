@@ -58,6 +58,10 @@ async fn state() -> AppState {
         .await
         .unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', 'tenant', 1, 'owner', datetime('now'))").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (3, 'dave', 'dave@example.com', 0, 1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m3', 'tenant', 3, 'member', datetime('now'))").execute(&pool).await.unwrap();
+    let outsider = session_token_hash("outsider-session");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 3, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(outsider).execute(&pool).await.unwrap();
     let session = session_token_hash("approver-session");
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(session).execute(&pool).await.unwrap();
     pool.close().await;
@@ -870,4 +874,20 @@ async fn concurrent_polls_issue_one_lease_for_one_queued_command() {
     .unwrap();
     assert_eq!(attempts, 1);
     assert_eq!(status, "running");
+}
+
+#[tokio::test]
+async fn tenant_members_outside_the_project_cannot_list_its_commands() {
+    let state = state().await;
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/tenants/tenant/projects/project/agent-commands/?limit=10")
+        .header(
+            "cookie",
+            "sessionid=outsider-session; csrftoken=0123456789abcdef0123456789abcdef",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

@@ -1849,11 +1849,8 @@ pub async fn list_project_commands(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    if !crate::billing_api::tenant_member(pool, &tenant_id, user.id)
-        .await
-        .unwrap_or(false)
-    {
-        return approval_error("Not found.", 404);
+    if let Err(response) = tenant_project_scope(pool, &tenant_id, &project_id, user.id).await {
+        return response;
     }
     let limit = params
         .get("limit")
@@ -2406,19 +2403,10 @@ pub async fn collect_fleet_network(
     {
         return approval_error("Not found.", 404);
     }
-    let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
+    if !crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
         .await
-        .unwrap_or(false);
-    let editor: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM core_projectmembership WHERE CAST(project_id AS TEXT) = ? AND user_id = ? LIMIT 1",
-    )
-    .bind(&project_id)
-    .bind(user.id)
-    .fetch_optional(pool)
-    .await
-    .unwrap_or(None);
-    let can_edit = admin || matches!(editor.as_deref(), Some("admin" | "editor"));
-    if !can_edit {
+        .unwrap_or(false)
+    {
         return approval_error("Project editor permission required.", 403);
     }
     let idempotency = headers
