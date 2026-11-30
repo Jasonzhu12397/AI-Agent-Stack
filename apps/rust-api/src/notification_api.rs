@@ -88,13 +88,14 @@ pub async fn create_endpoint(
     if name.is_empty() || url.is_empty() {
         return invalid_endpoint("name and webhook_url are required.");
     }
-    if !url.starts_with("https://") {
-        return invalid_endpoint("webhook_url must be an https URL.");
-    }
+    let url = match crate::plugin_host_guard::validate_public_endpoint(url, "webhook_url").await {
+        Ok((url, _)) => url,
+        Err((_code, message)) => return invalid_endpoint(&message),
+    };
     let Some(secret_key) = state.config.platform_secret_key.as_deref() else {
         return unavailable();
     };
-    let sealed_url = match seal(secret_key, url, SCOPE) {
+    let sealed_url = match seal(secret_key, &url, SCOPE) {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -191,16 +192,19 @@ pub async fn update_endpoint(
     let Some(secret_key) = state.config.platform_secret_key.as_deref() else {
         return unavailable();
     };
-    if let Some(url) = payload
+    if let Some(raw_url) = payload
         .get("webhook_url")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|url| !url.is_empty())
     {
-        if !url.starts_with("https://") {
-            return invalid_endpoint("webhook_url must be an https URL.");
-        }
-        match seal(secret_key, url, SCOPE) {
+        let url = match crate::plugin_host_guard::validate_public_endpoint(raw_url, "webhook_url")
+            .await
+        {
+            Ok((url, _)) => url,
+            Err((_code, message)) => return invalid_endpoint(&message),
+        };
+        match seal(secret_key, &url, SCOPE) {
             Ok(sealed) => statements.push(("sealed_url", FieldValue::Text(sealed))),
             Err(response) => return response,
         }
@@ -307,16 +311,27 @@ pub async fn test_endpoint(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
+    let (url, addresses) =
+        match crate::plugin_host_guard::validate_public_endpoint(&url, "webhook_url").await {
+            Ok(endpoint) => endpoint,
+            Err((_code, message)) => {
+                return error("ENDPOINT_REJECTED", &message, StatusCode::BAD_REQUEST)
+            }
+        };
     let (url, payload) = build_delivery(&row.2, url, secret, title, &body, timestamp);
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-    {
+    let client = match crate::plugin_host_guard::pinned_client_builder(&url, &addresses).and_then(
+        |builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(8))
+                .build()
+                .map_err(|error| error.to_string())
+        },
+    ) {
         Ok(client) => client,
         Err(transport_error) => {
             return error(
                 "CHANNEL_TRANSPORT_ERROR",
-                &transport_error.to_string(),
+                &transport_error,
                 StatusCode::BAD_REQUEST,
             )
         }
@@ -327,7 +342,12 @@ pub async fn test_endpoint(
         match client.post(&url).json(&payload).send().await {
             Ok(response) => {
                 let status = response.status();
-                let decoded: Value = response.json().await.unwrap_or_else(|_| json!({}));
+                let decoded: Value =
+                    crate::plugin_host_guard::read_limited_bytes(response, 512 * 1024)
+                        .await
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                        .unwrap_or_else(|| json!({}));
                 if status.as_u16() >= 500 && attempt == 0 {
                     result = (
                         false,

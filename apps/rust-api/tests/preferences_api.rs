@@ -223,7 +223,7 @@ async fn manages_notification_endpoints_without_exposing_secrets() {
         &state,
         "POST",
         base,
-        Some(json!({"channel": "dingtalk", "name": "Ops", "webhook_url": "https://example.invalid/robot", "secret": "sign-key"})),
+        Some(json!({"channel": "dingtalk", "name": "Ops", "webhook_url": "https://example.com/robot", "secret": "sign-key"})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{}", body);
@@ -240,7 +240,7 @@ async fn manages_notification_endpoints_without_exposing_secrets() {
         &state,
         "POST",
         base,
-        Some(json!({"channel": "slack", "name": "Bad", "webhook_url": "https://example.invalid"})),
+        Some(json!({"channel": "slack", "name": "Bad", "webhook_url": "https://example.com"})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -257,23 +257,20 @@ async fn manages_notification_endpoints_without_exposing_secrets() {
     assert_eq!(body["name"], json!("Renamed"));
     assert_eq!(body["enabled"], json!(false));
 
-    let (status, _) = call(
+    let (status, body) = call(
         &state,
         "PATCH",
         &detail,
         Some(json!({"webhook_url": "https://127.0.0.1:9/hook"})),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let test_uri = format!("{base}{id}/test/");
-    let (status, body) = call(&state, "POST", &test_uri, Some(json!({}))).await;
-    // A failed delivery is reported as a bad gateway, not as a successful test.
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(body["ok"], json!(false));
-    assert!(body["message"]
+    // Loopback webhooks are rejected at write time; the old behaviour accepted
+    // them and only failed later during delivery.
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("transport error"));
+        .contains("public"));
 
     let (status, _) = call(&state, "DELETE", &detail, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

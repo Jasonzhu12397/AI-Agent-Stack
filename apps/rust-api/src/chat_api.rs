@@ -709,6 +709,14 @@ fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> 
 }
 
 pub(crate) fn model_endpoint_is_allowed(base_url: &str) -> bool {
+    model_endpoint_in_allowlist(
+        base_url,
+        &std::env::var("MODEL_PROVIDER_ALLOWED_HOSTS").unwrap_or_default(),
+        &std::env::var("LOCAL_MODEL_ALLOWED_HOSTS").unwrap_or_default(),
+    )
+}
+
+fn model_endpoint_in_allowlist(base_url: &str, remote: &str, local: &str) -> bool {
     let Ok(parsed) = url::Url::parse(base_url) else {
         return false;
     };
@@ -716,20 +724,16 @@ pub(crate) fn model_endpoint_is_allowed(base_url: &str) -> bool {
     if host.is_empty() {
         return false;
     }
-    let allowlisted = |variable: &str| {
-        std::env::var(variable)
-            .map(|allowlist| {
-                allowlist
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|entry| !entry.is_empty())
-                    .any(|entry| entry.eq_ignore_ascii_case(&host))
-            })
-            .unwrap_or(false)
+    let listed = |allowlist: &str| {
+        allowlist
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .any(|entry| entry.eq_ignore_ascii_case(&host))
     };
     match parsed.scheme() {
-        "https" => allowlisted("MODEL_PROVIDER_ALLOWED_HOSTS"),
-        "http" => allowlisted("LOCAL_MODEL_ALLOWED_HOSTS"),
+        "https" => listed(remote),
+        "http" => listed(local),
         _ => false,
     }
 }
@@ -2915,13 +2919,33 @@ mod gateway_tests {
 
     #[test]
     fn model_endpoints_require_https_or_an_allowlisted_host() {
-        assert!(model_endpoint_is_allowed("https://api.example.com/v1"));
-        assert!(!model_endpoint_is_allowed(
-            "http://169.254.169.254/latest/meta-data"
+        assert!(model_endpoint_in_allowlist(
+            "https://api.example.com/v1",
+            "api.example.com",
+            ""
         ));
-        assert!(!model_endpoint_is_allowed("http://127.0.0.1:8080/v1"));
-        assert!(!model_endpoint_is_allowed("file:///etc/passwd"));
-        assert!(!model_endpoint_is_allowed("not a url"));
+        assert!(!model_endpoint_in_allowlist(
+            "https://169.254.169.254/latest/meta-data",
+            "",
+            ""
+        ));
+        assert!(!model_endpoint_in_allowlist(
+            "https://internal.example.com/v1",
+            "api.example.com",
+            ""
+        ));
+        assert!(model_endpoint_in_allowlist(
+            "http://127.0.0.1:11434/v1",
+            "",
+            "127.0.0.1"
+        ));
+        assert!(!model_endpoint_in_allowlist(
+            "http://169.254.169.254/latest/meta-data",
+            "",
+            ""
+        ));
+        assert!(!model_endpoint_in_allowlist("file:///etc/passwd", "", ""));
+        assert!(!model_endpoint_in_allowlist("not a url", "", ""));
     }
 
     #[test]
