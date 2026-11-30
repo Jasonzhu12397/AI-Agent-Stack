@@ -195,3 +195,26 @@ async fn agent_run_resumes_from_persisted_state() {
     assert!(state_json["total_tool_calls"].as_i64().unwrap() >= 1);
     let _ = path;
 }
+
+#[tokio::test]
+async fn cancel_requested_task_is_not_claimed_for_execution() {
+    let (state, _path) = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, status, idempotency_key, attempts, max_attempts, available_at, lease_owner, lease_token, lease_expires_at, created_at, updated_at) VALUES ('task-cancel', ?, ?, 1, 'agent.run', '{}', 'cancel_requested', 'key-cancel', 1, 3, datetime('now'), 'old-worker', 'old-lease', datetime('now', '-5 minutes'), datetime('now'), datetime('now'))")
+        .bind(TENANT).bind(PROJECT).execute(pool).await.unwrap();
+    let executed = ai_agent_stack_api::worker::run_once(&state, "test-worker")
+        .await
+        .unwrap();
+    assert!(!executed);
+    let row = sqlx::query(
+        "SELECT status, lease_token FROM core_task WHERE CAST(id AS TEXT) = 'task-cancel'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(row.try_get::<String, _>("status").unwrap(), "cancelled");
+    assert!(row
+        .try_get::<Option<String>, _>("lease_token")
+        .unwrap()
+        .is_none());
+}
