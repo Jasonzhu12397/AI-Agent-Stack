@@ -35,6 +35,20 @@ fn tools() -> Value {
     ]})
 }
 
+fn granted_capability_set(raw: Option<String>) -> BTreeSet<String> {
+    raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|value| {
+            value
+                .as_str()
+                .filter(|name| !name.is_empty() && name.trim() == *name && name.len() <= 100)
+                .map(str::to_string)
+        })
+        .collect()
+}
+
 fn text_result(payload: Value) -> Value {
     let encoded = serde_json::to_string(&payload).unwrap_or_else(|_| "null".into());
     if encoded.len() > 65536 {
@@ -229,6 +243,7 @@ async fn list_capabilities(state: &AppState, tenant: &str, project: &str) -> Res
     ).bind(tenant).bind(project).fetch_all(pool).await.map_err(|_| rpc_error(-32603, "Internal error."))?;
     let mut capabilities = Vec::new();
     for row in rows {
+        let granted = granted_capability_set(row.try_get("granted").ok());
         let definitions = crate::plugin_api::capability_definitions(
             row.try_get("capabilities").ok(),
             row.try_get("manifest").ok(),
@@ -238,7 +253,7 @@ async fn list_capabilities(state: &AppState, tenant: &str, project: &str) -> Res
         );
         for definition in definitions {
             let name = definition.get("name").and_then(Value::as_str).unwrap_or("");
-            if name.is_empty() {
+            if name.is_empty() || !granted.contains(name) {
                 continue;
             }
             capabilities.push(json!({
@@ -372,21 +387,7 @@ pub(crate) async fn invoke(
             json!({"code": "CAPABILITY_DISABLED"}),
         ));
     }
-    let granted: Vec<String> = row
-        .try_get::<Option<String>, _>("granted")
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_array().cloned())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let granted_set: BTreeSet<String> = granted.into_iter().collect();
+    let granted_set = granted_capability_set(row.try_get("granted").ok().flatten());
     if !granted_set.contains(capability) {
         return Err(rpc_data(
             -32602,
@@ -833,5 +834,33 @@ pub async fn serve(
             error["id"] = id;
             Json(error).into_response()
         }
+    }
+}
+
+
+#[cfg(test)]
+mod granted_capability_tests {
+    use super::granted_capability_set;
+
+    #[test]
+    fn parses_only_valid_granted_capability_names() {
+        let granted = granted_capability_set(Some(
+            r#"["weather.lookup","maps.route","", " padded ", 7, null, "weather.lookup"]"#
+                .to_string(),
+        ));
+        assert_eq!(
+            granted,
+            ["weather.lookup".to_string(), "maps.route".to_string()]
+                .into_iter()
+                .collect()
+        );
+    }
+
+    #[test]
+    fn malformed_or_missing_grants_fail_closed() {
+        assert!(granted_capability_set(None).is_empty());
+        assert!(granted_capability_set(Some("not-json".to_string())).is_empty());
+        assert!(granted_capability_set(Some("{}".to_string())).is_empty());
+        assert!(granted_capability_set(Some(r#"["x".repeat(101)]"#.to_string())).is_empty());
     }
 }
