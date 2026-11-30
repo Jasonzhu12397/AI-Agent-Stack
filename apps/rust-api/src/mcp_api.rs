@@ -35,6 +35,15 @@ fn tools() -> Value {
     ]})
 }
 
+fn append_query_parameter(endpoint: &str, name: &str, value: &str) -> String {
+    let encoded_name: String =
+        url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+    let encoded_value: String =
+        url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    let separator = if endpoint.contains('?') { '&' } else { '?' };
+    format!("{endpoint}{separator}{encoded_name}={encoded_value}")
+}
+
 fn granted_capability_set(raw: Option<String>) -> BTreeSet<String> {
     raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())
@@ -487,10 +496,7 @@ pub(crate) async fn invoke(
                 Ok((resolved, query, _token)) => {
                     headers = resolved;
                     if let Some((name, value)) = query {
-                        let separator = if endpoint.contains('?') { '&' } else { '?' };
-                        let encoded: String =
-                            url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
-                        endpoint = format!("{endpoint}{separator}{name}={encoded}");
+                        endpoint = append_query_parameter(&endpoint, &name, &value);
                     }
                 }
                 Err(fault) => {
@@ -882,6 +888,19 @@ mod granted_capability_tests {
     };
     use serde_json::json;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn query_credentials_encode_parameter_names_and_values() {
+        let endpoint = append_query_parameter(
+            "https://example.com/mcp?existing=1",
+            "api key&scope",
+            "secret/value+one",
+        );
+        assert_eq!(
+            endpoint,
+            "https://example.com/mcp?existing=1&api%20key%26scope=secret%2Fvalue%2Bone"
+        );
+    }
 
     #[test]
     fn parses_only_valid_granted_capability_names() {
