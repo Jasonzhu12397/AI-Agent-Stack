@@ -264,6 +264,34 @@ async fn authorize(
     Ok((pool, deployment))
 }
 
+async fn authorize_editor(
+    state: &AppState,
+    headers: &HeaderMap,
+    deployment_id: &str,
+) -> Result<(sqlx::AnyPool, DeploymentRow), Response> {
+    let user = crate::billing_api::require_user(state, headers).await?;
+    let Some(pool) = state.identity_pool.clone() else {
+        return Err(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "UNAVAILABLE",
+            "Database unavailable.",
+        ));
+    };
+    let (tenant_id, project_id) = deployment_scope(state, &pool, deployment_id).await?;
+    if !crate::tenancy::project_editor(&pool, &tenant_id, &project_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            "PERMISSION_DENIED",
+            "Project editor permission required.",
+        ));
+    }
+    let deployment = load_deployment(state, &pool, deployment_id).await?;
+    Ok((pool, deployment))
+}
+
 fn payload_hash(command_type: &str, payload: &Value) -> String {
     let canonical = json!({"command_type": command_type, "payload": payload});
     let encoded = serde_json::to_string(&canonical).unwrap_or_default();
@@ -528,7 +556,7 @@ pub async fn update_policy(
     Path(deployment_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let (pool, deployment) = match authorize(&state, &headers, &deployment_id).await {
+    let (pool, deployment) = match authorize_editor(&state, &headers, &deployment_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -772,7 +800,7 @@ async fn queue_endpoint(
     bucket: String,
     already_code: &'static str,
 ) -> Response {
-    let (pool, deployment) = match authorize(&state, &headers, &deployment_id).await {
+    let (pool, deployment) = match authorize_editor(&state, &headers, &deployment_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
