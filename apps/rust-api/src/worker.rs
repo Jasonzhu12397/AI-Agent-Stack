@@ -269,13 +269,13 @@ async fn claim(
              lease_token = ?, lease_expires_at = ?::timestamptz, heartbeat_at = ?::timestamptz, \
              started_at = COALESCE(started_at, ?::timestamptz), updated_at = ?::timestamptz \
              WHERE CAST(id AS TEXT) = ? AND ((status = 'queued' AND available_at <= ?::timestamptz) \
-               OR ((status = 'running' OR status = 'cancel_requested') AND lease_expires_at < ?::timestamptz))"
+               OR (status = 'running' AND lease_expires_at < ?::timestamptz))"
         } else {
             "UPDATE core_task SET status = 'running', attempts = attempts + 1, lease_owner = ?, \
              lease_token = ?, lease_expires_at = ?, heartbeat_at = ?, \
              started_at = COALESCE(started_at, ?), updated_at = ? \
              WHERE CAST(id AS TEXT) = ? AND ((status = 'queued' AND available_at <= ?) \
-               OR ((status = 'running' OR status = 'cancel_requested') AND lease_expires_at < ?))"
+               OR (status = 'running' AND lease_expires_at < ?))"
         };
         let updated = sqlx::query(update)
             .bind(worker_id)
@@ -504,10 +504,12 @@ async fn mark_cancelled(pool: &AnyPool, state: &AppState, task_id: &str) -> Resu
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let sql = if postgres {
         "UPDATE core_task SET status = 'cancelled', finished_at = ?::timestamptz, lease_owner = NULL, \
-         lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
+         lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
+         WHERE CAST(id AS TEXT) = ? AND status = 'cancel_requested'"
     } else {
         "UPDATE core_task SET status = 'cancelled', finished_at = ?, lease_owner = NULL, \
-         lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE CAST(id AS TEXT) = ?"
+         lease_token = NULL, lease_expires_at = NULL, updated_at = ? \
+         WHERE CAST(id AS TEXT) = ? AND status = 'cancel_requested'"
     };
     sqlx::query(sql)
         .bind(&now)
@@ -540,16 +542,19 @@ async fn mark_lease_expired(pool: &AnyPool, state: &AppState, task_id: &str) -> 
     let payload = json!({"code": "LEASE_EXPIRED", "message": "The task lease expired after the maximum number of attempts.", "retryable": false}).to_string();
     let sql = if postgres {
         "UPDATE core_task SET status = 'failed', error = ?::jsonb, finished_at = ?::timestamptz, \
-         lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
+         lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
+         WHERE CAST(id AS TEXT) = ? AND status = 'running' AND lease_expires_at < ?::timestamptz"
     } else {
         "UPDATE core_task SET status = 'failed', error = ?, finished_at = ?, \
-         lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE CAST(id AS TEXT) = ?"
+         lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ? \
+         WHERE CAST(id AS TEXT) = ? AND status = 'running' AND lease_expires_at < ?"
     };
     sqlx::query(sql)
         .bind(payload)
         .bind(&now)
         .bind(&now)
         .bind(task_id)
+        .bind(&now)
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
