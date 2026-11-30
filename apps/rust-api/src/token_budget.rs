@@ -352,7 +352,7 @@ async fn period_usage(
     now: chrono::DateTime<Utc>,
 ) -> Result<i64, String> {
     let settled_sql = if postgres {
-        "SELECT COALESCE(SUM(consumed_tokens), 0) FROM core_tenanttokenusage \
+        "SELECT CAST(COALESCE(SUM(consumed_tokens), 0) AS BIGINT) FROM core_tenanttokenusage \
          WHERE CAST(tenant_id AS TEXT) = ? AND status = 'settled' \
          AND settled_at >= ?::timestamptz AND settled_at <= ?::timestamptz"
     } else {
@@ -370,7 +370,7 @@ async fn period_usage(
         .await
         .map_err(|error| error.to_string())?;
     let reserved_sql = if postgres {
-        "SELECT COALESCE(SUM(reserved_tokens), 0) FROM core_tenanttokenusage \
+        "SELECT CAST(COALESCE(SUM(reserved_tokens), 0) AS BIGINT) FROM core_tenanttokenusage \
          WHERE CAST(tenant_id AS TEXT) = ? AND status = 'reserved' AND expires_at > ?::timestamptz"
     } else {
         "SELECT COALESCE(SUM(reserved_tokens), 0) FROM core_tenanttokenusage \

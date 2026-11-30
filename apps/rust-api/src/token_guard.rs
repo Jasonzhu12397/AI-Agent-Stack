@@ -281,8 +281,8 @@ async fn period_usage_in_tx(
     now: &str,
 ) -> Result<i64, String> {
     let sql = if postgres {
-        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
-         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) \
+        "SELECT CAST(COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
+         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) AS BIGINT) \
          FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = $2 AND created_at >= $3::timestamptz"
     } else {
         "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \

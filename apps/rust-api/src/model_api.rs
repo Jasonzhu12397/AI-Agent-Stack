@@ -920,8 +920,8 @@ async fn consumed_today(
     };
     let now_text = now.to_rfc3339_opts(SecondsFormat::Micros, false);
     let sql = if postgres {
-        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
-         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) \
+        "SELECT CAST(COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
+         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) AS BIGINT) \
          FROM core_provideraccountusage WHERE user_id = $2 AND CAST(provider_id AS TEXT) = $3 \
            AND created_at >= $4::timestamptz"
     } else {

@@ -1515,28 +1515,38 @@ async fn period_usage(
     };
     let start_text = format!("{}", start.format("%Y-%m-%d %H:%M:%S"));
     let now_text = format!("{}", now.format("%Y-%m-%d %H:%M:%S"));
-    let settled = sqlx::query_scalar::<_, Option<i64>>(
+    let postgres = is_postgres(state);
+    let settled_sql = if postgres {
+        "SELECT CAST(SUM(consumed_tokens) AS BIGINT) FROM core_tenanttokenusage \
+         WHERE CAST(tenant_id AS TEXT) = ? AND status = 'settled' \
+         AND settled_at >= ?::timestamptz AND settled_at <= ?::timestamptz"
+    } else {
         "SELECT SUM(consumed_tokens) FROM core_tenanttokenusage \
          WHERE CAST(tenant_id AS TEXT) = ? AND status = 'settled' \
-         AND settled_at >= ? AND settled_at <= ?",
-    )
-    .bind(tenant_id)
-    .bind(&start_text)
-    .bind(&now_text)
-    .fetch_one(pool)
-    .await
-    .map_err(|error| database_error(error.to_string()))?
-    .unwrap_or(0);
-    let reserved = sqlx::query_scalar::<_, Option<i64>>(
+         AND settled_at >= ? AND settled_at <= ?"
+    };
+    let settled = sqlx::query_scalar::<_, Option<i64>>(settled_sql)
+        .bind(tenant_id)
+        .bind(&start_text)
+        .bind(&now_text)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| database_error(error.to_string()))?
+        .unwrap_or(0);
+    let reserved_sql = if postgres {
+        "SELECT CAST(SUM(reserved_tokens) AS BIGINT) FROM core_tenanttokenusage \
+         WHERE CAST(tenant_id AS TEXT) = ? AND status = 'reserved' AND expires_at > ?::timestamptz"
+    } else {
         "SELECT SUM(reserved_tokens) FROM core_tenanttokenusage \
-         WHERE CAST(tenant_id AS TEXT) = ? AND status = 'reserved' AND expires_at > ?",
-    )
-    .bind(tenant_id)
-    .bind(&now_text)
-    .fetch_one(pool)
-    .await
-    .map_err(|error| database_error(error.to_string()))?
-    .unwrap_or(0);
+         WHERE CAST(tenant_id AS TEXT) = ? AND status = 'reserved' AND expires_at > ?"
+    };
+    let reserved = sqlx::query_scalar::<_, Option<i64>>(reserved_sql)
+        .bind(tenant_id)
+        .bind(&now_text)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| database_error(error.to_string()))?
+        .unwrap_or(0);
     Ok(settled + reserved)
 }
 
@@ -1551,9 +1561,14 @@ async fn usage_history(state: &AppState, tenant_id: &str) -> Result<Value, Respo
     };
     let source_expr = "CASE WHEN scope_ref IS NOT NULL AND scope_ref <> '' THEN scope_ref \
          WHEN agent_run_id IS NOT NULL THEN 'agent' ELSE 'workflow' END";
+    let sum_expr = if is_postgres(state) {
+        "CAST(SUM(consumed_tokens) AS BIGINT)"
+    } else {
+        "SUM(consumed_tokens)"
+    };
     let sql = format!(
         "SELECT {period_expr} AS period, {source_expr} AS source, \
-         SUM(consumed_tokens) AS consumed_tokens FROM core_tenanttokenusage \
+         {sum_expr} AS consumed_tokens FROM core_tenanttokenusage \
          WHERE CAST(tenant_id AS TEXT) = ? AND status = 'settled' AND settled_at IS NOT NULL \
          GROUP BY period, source ORDER BY period DESC, source ASC"
     );

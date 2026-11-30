@@ -247,15 +247,19 @@ pub async fn refund_order(
     };
     // Already reclaimed tokens are summed per grant, so a partial refund
     // series can never reclaim more than the grant ever issued.
+    let reclaim_sum = if crate::tenancy::is_postgres(&state) {
+        "SELECT CAST(COALESCE(SUM(tokens), 0) AS BIGINT) FROM core_entitlementreclaim \
+         WHERE CAST(grant_id AS TEXT) = ?"
+    } else {
+        "SELECT COALESCE(SUM(tokens), 0) FROM core_entitlementreclaim \
+         WHERE CAST(grant_id AS TEXT) = ?"
+    };
     let already: i64 = match grant.as_ref() {
-        Some((grant_id, _)) => sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(SUM(tokens), 0) FROM core_entitlementreclaim \
-             WHERE CAST(grant_id AS TEXT) = ?",
-        )
-        .bind(grant_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .unwrap_or_default(),
+        Some((grant_id, _)) => sqlx::query_scalar::<_, i64>(reclaim_sum)
+            .bind(grant_id)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap_or_default(),
         None => 0,
     };
     let tokens = match grant.as_ref() {
