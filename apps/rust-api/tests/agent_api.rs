@@ -268,3 +268,78 @@ async fn tenant_admin_cannot_create_agent_in_another_tenants_project() {
             .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn project_viewers_cannot_start_agent_runs() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agents/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({
+            "name": "Viewer target",
+            "slug": "viewer-target",
+            "description": "Should not run for viewers",
+            "draft_config": {
+                "model_config_id": "bbbbbbbb-1111-1111-1111-111111111111",
+                "system_prompt": "Be brief."
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let agent = body["id"].as_str().unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agents/{agent}/publish/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'viewer', 'viewer@example.com', 0, 1)")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+         VALUES (?, ?, 2, 'viewer', datetime('now'))",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+         VALUES (?, ?, 2, 'viewer', datetime('now'))",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(PROJECT)
+    .execute(pool)
+    .await
+    .unwrap();
+    let viewer_session = "viewer-session";
+    let hash = session_token_hash(viewer_session);
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
+        .bind(hash)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/agents/{agent}/runs/"))
+        .header("x-session-token", viewer_session)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "viewer-agent-run")
+        .body(Body::from(
+            json!({"input": "viewer should not run agents"}).to_string(),
+        ))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
