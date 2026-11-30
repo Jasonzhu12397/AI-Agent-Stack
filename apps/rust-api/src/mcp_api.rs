@@ -49,6 +49,15 @@ fn granted_capability_set(raw: Option<String>) -> BTreeSet<String> {
         .collect()
 }
 
+fn installation_grants_capability(
+    status: &str,
+    enabled: bool,
+    granted: &BTreeSet<String>,
+    capability: &str,
+) -> bool {
+    status == "installed" && enabled && granted.contains(capability)
+}
+
 fn granted_capability_definitions(
     definitions: Vec<Value>,
     granted: &BTreeSet<String>,
@@ -349,6 +358,8 @@ pub(crate) async fn invoke(
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? AND (? IS NULL OR CAST(plugin.id AS TEXT) = ?)",
     ).bind(tenant).bind(project).bind(plugin_id).bind(plugin_id).fetch_all(pool).await.map_err(|_| rpc_error(-32603, "Internal error."))?;
     let mut selected = None;
+    let mut capability_declared = false;
+    let mut disabled_installation = false;
     for row in rows {
         let definitions = crate::plugin_api::capability_definitions(
             row.try_get("capabilities").ok(),
@@ -361,16 +372,31 @@ pub(crate) async fn invoke(
             .iter()
             .find(|definition| definition.get("name").and_then(Value::as_str) == Some(capability))
         {
+            capability_declared = true;
+            let status: String = row.try_get("status").unwrap_or_default();
+            let enabled = row.try_get::<i64, _>("enabled").unwrap_or(0) != 0;
+            if !installation_grants_capability(
+                &status,
+                enabled,
+                &granted_capability_set(row.try_get("granted").ok().flatten()),
+                capability,
+            ) {
+                disabled_installation |= status != "installed" || !enabled;
+                continue;
+            }
             selected = Some((row, definition.clone()));
             break;
         }
     }
     let Some((row, definition)) = selected else {
-        return Err(rpc_data(
-            -32602,
-            "The capability is not installed in this project.",
-            json!({"code": "CAPABILITY_NOT_DECLARED"}),
-        ));
+        let (message, code) = if !capability_declared {
+            ("The capability is not installed in this project.", "CAPABILITY_NOT_DECLARED")
+        } else if disabled_installation {
+            ("The agent plugin installation is disabled.", "CAPABILITY_DISABLED")
+        } else {
+            ("The capability is not granted to an installation.", "CAPABILITY_NOT_INSTALLED")
+        };
+        return Err(rpc_data(-32602, message, json!({"code": code})));
     };
     if let Some(schema) = definition
         .get("input_schema")
@@ -851,7 +877,7 @@ pub async fn serve(
 
 #[cfg(test)]
 mod granted_capability_tests {
-    use super::{granted_capability_definitions, granted_capability_set};
+    use super::{\n        granted_capability_definitions, granted_capability_set, installation_grants_capability,\n    };
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -867,6 +893,36 @@ mod granted_capability_tests {
                 .into_iter()
                 .collect()
         );
+    }
+
+    #[test]
+    fn invocation_skips_ungranted_installations_and_accepts_another_granted_installation() {
+        let granted: BTreeSet<String> = ["maps.route".to_string()].into_iter().collect();
+
+        assert!(!installation_grants_capability(
+            "installed",
+            true,
+            &BTreeSet::new(),
+            "maps.route",
+        ));
+        assert!(installation_grants_capability(
+            "installed",
+            true,
+            &granted,
+            "maps.route",
+        ));
+        assert!(!installation_grants_capability(
+            "uninstalled",
+            true,
+            &granted,
+            "maps.route",
+        ));
+        assert!(!installation_grants_capability(
+            "installed",
+            false,
+            &granted,
+            "maps.route",
+        ));
     }
 
     #[test]
