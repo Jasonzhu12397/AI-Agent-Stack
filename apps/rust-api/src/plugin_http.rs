@@ -396,21 +396,13 @@ async fn refresh_oauth(
             "The refreshed OAuth contract could not be serialized.",
         )
     })?;
-    sealed_update(
-        pool,
-        crate::tenancy::is_postgres(state),
-        tenant_id,
-        credential_id,
-        secret,
-        &contract_text,
-    )
+    sealed_update(pool, tenant_id, credential_id, secret, &contract_text)
     .await?;
     Ok(new_token.to_string())
 }
 
 async fn sealed_update(
     pool: &sqlx::AnyPool,
-    postgres: bool,
     tenant_id: &str,
     credential_id: &str,
     secret: &str,
@@ -423,27 +415,19 @@ async fn sealed_update(
                 "The refreshed OAuth contract could not be sealed.",
             )
         })?;
-    let now = if postgres {
-        "NOW()".to_string()
-    } else {
-        "datetime('now')".to_string()
-    };
-    let result = sqlx::query(sqlx::AssertSqlSafe(
-        (format!(
-            "UPDATE core_agentplugincredential SET sealed_value = ?, created_at = {now} \
-         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
-        ))
-        .to_string(),
-    ))
+    let result = sqlx::query(
+        "UPDATE core_agentplugincredential SET sealed_value = ? \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
     .bind(&sealed)
     .bind(credential_id)
     .bind(tenant_id)
     .execute(pool)
     .await
-    .map_err(|error| {
+    .map_err(|_| {
         HttpFault::new(
             "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
-            format!("The refreshed OAuth contract could not be stored: {error}"),
+            "The refreshed OAuth contract could not be stored.",
         )
     })?;
     if result.rows_affected() != 1 {
