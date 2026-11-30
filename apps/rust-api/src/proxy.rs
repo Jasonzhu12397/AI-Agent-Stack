@@ -60,19 +60,6 @@ impl AppState {
                 .await
                 .map_err(|error| format!("failed to apply Rust identity migration: {error}"))?;
         }
-        if sqlite
-            && sqlx::query("SELECT 1 FROM auth_user LIMIT 1")
-                .execute(pool)
-                .await
-                .is_ok()
-        {
-            sqlx::raw_sql(include_str!(
-                "../migrations/0002_platform_identity_legacy.sqlite.sql"
-            ))
-            .execute(pool)
-            .await
-            .map_err(|error| format!("failed to migrate legacy SQLite identity: {error}"))?;
-        }
         sqlx::raw_sql(include_str!("../migrations/0007_login_throttle.sql"))
             .execute(pool)
             .await

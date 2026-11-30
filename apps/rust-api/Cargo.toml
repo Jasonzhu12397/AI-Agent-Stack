@@ -13,6 +13,7 @@ hex = "0.4"
 pbkdf2 = "0.12"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 hmac = "0.12"
+ipnet = "2"
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "sqlite-bundled", "postgres", "any"] }
 axum = { version = "0.8", features = ["http1", "tokio", "ws"] }

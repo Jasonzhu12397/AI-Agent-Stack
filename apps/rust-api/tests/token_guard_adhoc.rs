@@ -269,3 +269,30 @@ async fn concurrent_first_use_creates_one_budget_row() {
     .unwrap();
     assert_eq!(rows, 1);
 }
+
+#[tokio::test]
+async fn expired_reservation_cannot_be_settled() {
+    let pool = pool().await;
+    let reservation = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-expired",
+            idempotency_key: "agent-chat:thread-expired:message-1",
+            requested_tokens: 25,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_tenanttokenusage SET expires_at = datetime('now', '-1 minute') WHERE CAST(id AS TEXT) = ?")
+        .bind(&reservation.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = settle(&pool, &reservation, 20).await.unwrap_err();
+    assert!(
+        error.starts_with("TOKEN_RESERVATION_NOT_SETTLEABLE"),
+        "{error}"
+    );
+}

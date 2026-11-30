@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};
@@ -56,6 +56,35 @@ pub async fn csrf(State(state): State<AppState>, headers: HeaderMap) -> Response
     response
 }
 
+fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    trusted_client_ip(peer, headers, &state.config.trusted_proxy_cidrs)
+}
+
+fn trusted_client_ip(peer: SocketAddr, headers: &HeaderMap, cidrs: &[ipnet::IpNet]) -> IpAddr {
+    let trusted = cidrs.iter().any(|network| network.contains(&peer.ip()));
+    if trusted {
+        if let Some(value) = headers
+            .get("x-real-ip")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Ok(address) = value.trim().parse::<IpAddr>() {
+                return address;
+            }
+        }
+        if let Some(value) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Some(address) = value.split(',').next() {
+                if let Ok(address) = address.trim().parse::<IpAddr>() {
+                    return address;
+                }
+            }
+        }
+    }
+    peer.ip()
+}
+
 /// Native `POST /api/v1/auth/login/`.
 pub async fn login(
     State(state): State<AppState>,
@@ -66,6 +95,7 @@ pub async fn login(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("The Rust identity pool is not configured.");
     };
+    let client_ip = client_ip(&state, peer, &headers);
     if let Err(response) = enforce_csrf(&headers) {
         return *response;
     }
@@ -73,7 +103,7 @@ pub async fn login(
     let payload: LoginPayload = match serde_json::from_slice(&body) {
         Ok(payload) => payload,
         Err(_) => {
-            let keys = crate::login_rate_limit::keys(&peer.ip().to_string(), "");
+            let keys = crate::login_rate_limit::keys(&client_ip.to_string(), "");
             if let Err(error) = crate::login_rate_limit::record_failure(
                 pool,
                 crate::tenancy::is_postgres(&state),
@@ -83,14 +113,14 @@ pub async fn login(
             {
                 tracing::warn!(%error, "rust auth could not record a throttle failure");
             }
-            audit_denied(&state, &headers, peer, "invalid_payload", None).await;
+            audit_denied(&state, &headers, client_ip, "invalid_payload", None).await;
             return bad_request("Username and password are required.");
         }
     };
-    let keys = crate::login_rate_limit::keys(&peer.ip().to_string(), &payload.username);
+    let keys = crate::login_rate_limit::keys(&client_ip.to_string(), &payload.username);
     match crate::login_rate_limit::check(pool, &keys).await {
         Ok(Some(retry_after)) => {
-            audit_denied(&state, &headers, peer, "rate_limited", None).await;
+            audit_denied(&state, &headers, client_ip, "rate_limited", None).await;
             return rate_limited(retry_after as u64);
         }
         Ok(None) => {}
@@ -121,7 +151,7 @@ pub async fn login(
             {
                 tracing::warn!(%error, "rust auth could not record a throttle failure");
             }
-            audit_denied(&state, &headers, peer, "invalid_credentials", None).await;
+            audit_denied(&state, &headers, client_ip, "invalid_credentials", None).await;
             return bad_request("Invalid username or password.");
         }
         Err(error) => {
@@ -139,7 +169,14 @@ pub async fn login(
         {
             tracing::warn!(%error, "rust auth could not record a throttle failure");
         }
-        audit_denied(&state, &headers, peer, "invalid_credentials", Some(user_id)).await;
+        audit_denied(
+            &state,
+            &headers,
+            client_ip,
+            "invalid_credentials",
+            Some(user_id),
+        )
+        .await;
         return bad_request("Invalid username or password.");
     }
     if let Err(error) = crate::login_rate_limit::clear(pool, &keys).await {
@@ -148,7 +185,7 @@ pub async fn login(
 
     let session_key = new_session_key();
     let request_id = header_string(&headers, "x-request-id");
-    let remote = peer.ip().to_string();
+    let remote = client_ip.to_string();
     let user_agent = header_string(&headers, "user-agent");
     let audit = AuthAudit {
         event_type: "auth.login.succeeded",
@@ -335,12 +372,12 @@ fn rate_limited(retry_after: u64) -> Response {
 async fn audit_denied(
     state: &AppState,
     headers: &HeaderMap,
-    peer: SocketAddr,
+    client_ip: IpAddr,
     reason: &str,
     actor_id: Option<i64>,
 ) {
     let request_id = header_string(headers, "x-request-id");
-    let remote = peer.ip().to_string();
+    let remote = client_ip.to_string();
     let user_agent = header_string(headers, "user-agent");
     let audit = AuthAudit {
         event_type: "auth.login.denied",
@@ -948,4 +985,31 @@ async fn unique_tenant_slug(pool: &sqlx::AnyPool, name: &str) -> String {
         );
     }
     candidate.chars().take(80).collect()
+}
+
+#[cfg(test)]
+mod proxy_ip_tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_client_ip_is_only_used_for_trusted_proxies() {
+        let trusted: Vec<ipnet::IpNet> = vec!["172.30.240.2/32".parse().unwrap()];
+        let peer: SocketAddr = "172.30.240.2:34567".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", "203.0.113.9".parse().unwrap());
+        assert_eq!(
+            trusted_client_ip(peer, &headers, &trusted),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+
+        let untrusted_peer: SocketAddr = "198.51.100.7:34567".parse().unwrap();
+        assert_eq!(
+            trusted_client_ip(untrusted_peer, &headers, &trusted),
+            untrusted_peer.ip()
+        );
+        assert_eq!(
+            trusted_client_ip(peer, &HeaderMap::new(), &trusted),
+            peer.ip()
+        );
+    }
 }

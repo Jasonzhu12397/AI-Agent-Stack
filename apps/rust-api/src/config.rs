@@ -11,6 +11,7 @@ pub struct Config {
     pub media_root: String,
     pub worker_enabled: bool,
     pub worker_poll_seconds: u64,
+    pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
 }
 
 impl Config {
@@ -28,6 +29,7 @@ impl Config {
             media_root: ".testdata/media".into(),
             worker_enabled: false,
             worker_poll_seconds: 2,
+            trusted_proxy_cidrs: Vec::new(),
         }
     }
 
@@ -61,6 +63,18 @@ impl Config {
             return Err("PLATFORM_SECRET_KEY is required in production".into());
         }
 
+        let trusted_proxy_cidrs = env::var("TRUSTED_PROXY_CIDRS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                value
+                    .parse::<ipnet::IpNet>()
+                    .map_err(|_| format!("TRUSTED_PROXY_CIDRS contains an invalid CIDR: {value}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(Self {
             listen,
             database_url: Some(database_url),
@@ -74,6 +88,7 @@ impl Config {
                 .and_then(|value| value.parse::<u64>().ok())
                 .filter(|value| (1..=60).contains(value))
                 .unwrap_or(2),
+            trusted_proxy_cidrs,
         })
     }
 }
@@ -93,4 +108,10 @@ mod tests {
     fn rejects_invalid_external_scheme() {
         assert!(!matches!("ftp", "http" | "https"));
     }
+}
+
+#[test]
+fn trusted_proxy_cidrs_must_parse() {
+    assert!("172.31.240.2/32".parse::<ipnet::IpNet>().is_ok());
+    assert!("not-a-cidr".parse::<ipnet::IpNet>().is_err());
 }

@@ -67,6 +67,24 @@ def validate(values: dict[str, str]) -> None:
     for key in ("DATABASE_URL", "REDIS_URL", "QDRANT_URL"):
         if "example.net" in values[key] or "replace-me" in values[key]:
             fail("CLOUD_ENDPOINT_PLACEHOLDER:" + key)
+    for cidr in [
+        item.strip()
+        for item in values.get("TRUSTED_PROXY_CIDRS", "172.30.240.2/32").split(",")
+        if item.strip()
+    ]:
+        try:
+            ipaddress.ip_network(cidr, strict=True)
+        except ValueError:
+            fail("TRUSTED_PROXY_CIDRS_INVALID")
+    cloud_subnet = ipaddress.ip_network(
+        values.get("CLOUD_NETWORK_SUBNET", "172.30.240.0/24"), strict=True
+    )
+    web_ip = ipaddress.ip_address(values.get("WEB_INTERNAL_IP", "172.30.240.2"))
+    if web_ip not in cloud_subnet or web_ip in {
+        cloud_subnet.network_address,
+        cloud_subnet.broadcast_address,
+    }:
+        fail("WEB_INTERNAL_IP_MUST_BE_USABLE_IN_CLOUD_NETWORK_SUBNET")
     profiles = [item.strip() for item in values.get("COMPOSE_PROFILES", "").split(",")]
     mtls_required = values.get("AGENT_MTLS_REQUIRED", "true").lower() == "true"
     if "agent-mtls" in profiles and not mtls_required:

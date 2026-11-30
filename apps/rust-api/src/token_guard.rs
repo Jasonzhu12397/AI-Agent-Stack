@@ -449,12 +449,14 @@ pub async fn settle(
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
     let result = sqlx::query(
         "UPDATE core_tenanttokenusage SET status = 'settled', consumed_tokens = ?, reserved_tokens = 0, \
-         settled_at = ?, updated_at = ? WHERE CAST(id AS TEXT) = ? AND status = 'reserved'",
+         settled_at = ?, updated_at = ? WHERE CAST(id AS TEXT) = ? AND status = 'reserved' \
+         AND expires_at >= ?",
     )
     .bind(consumed_tokens)
     .bind(&now)
     .bind(&now)
     .bind(&reservation.id)
+    .bind(&now)
     .execute(pool)
     .await
     .map_err(|error| error.to_string())?;

@@ -175,7 +175,8 @@ fn job_select(state: &AppState) -> String {
     };
     format!(
         "SELECT CAST(job.id AS TEXT) AS id, job.status, {scope_text} AS scope_text, \
-         job.row_count, job.file_ref, job.error_code, {} AS expires, {} AS created \
+         job.row_count, job.file_ref, job.error_code, {} AS expires, {} AS created, \
+         CAST(job.requested_by_id AS BIGINT) AS requested_by_id \
          FROM core_dataexportjob job",
         timestamp(state, "job", "expires_at"),
         timestamp(state, "job", "created_at")
@@ -493,6 +494,14 @@ pub async fn detail(
     }
     match fetch_job(pool, &state, &tenant_id, &job_id).await {
         Ok(Some(row)) => {
+            let requested_by: i64 = row.try_get("requested_by_id").unwrap_or_default();
+            if requested_by != user.id
+                && !tenant_admin(pool, &tenant_id, user.id)
+                    .await
+                    .unwrap_or(false)
+            {
+                return error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found.");
+            }
             if row.try_get::<String, _>("status").unwrap_or_default() != "succeeded" {
                 return error_json(
                     StatusCode::CONFLICT,
@@ -500,7 +509,7 @@ pub async fn detail(
                     "Export content is not available until the job succeeds.",
                 );
             }
-            Json(job_payload(&row, true)).into_response()
+            Json(job_payload(&row, false)).into_response()
         }
         Ok(None) => error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
         Err(response) => response,

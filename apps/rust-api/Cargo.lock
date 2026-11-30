@@ -58,6 +58,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http-body-util",
+ "ipnet",
  "pbkdf2",
  "rand 0.10.4",
  "reqwest",

@@ -325,9 +325,10 @@ async fn oauth_access_token(payload: &Value, credential: &str) -> Result<String,
             "OAuth 2.0 discovery needs token_url and client_id.",
         ));
     }
-    let token_url = crate::plugin_host_guard::validate_public_url(token_url, "token_url")
-        .await
-        .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
+    let (token_url, addresses) =
+        crate::plugin_host_guard::validate_public_endpoint(token_url, "token_url")
+            .await
+            .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
     let grant = config
         .get("grant")
         .and_then(Value::as_str)
@@ -365,9 +366,17 @@ async fn oauth_access_token(payload: &Value, credential: &str) -> Result<String,
             "OAuth 2.0 discovery supports client_credentials and refresh_token.",
         ));
     }
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(address) = addresses.first() {
+        let host = url::Url::parse(&token_url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_string))
+            .unwrap_or_default();
+        builder = builder.resolve(&host, *address);
+    }
+    let client = builder
         .build()
         .map_err(|error| database_error(error.to_string()))?;
     let response = client
@@ -1678,6 +1687,20 @@ pub async fn oauth_authorize(
     let redirect_uri = field("redirect_uri");
     let token_url =
         match crate::plugin_host_guard::validate_public_url(&token_url, "token_url").await {
+            Ok(url) => url,
+            Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
+        };
+    let authorization_url = match crate::plugin_host_guard::validate_public_url(
+        &authorization_url,
+        "authorization_url",
+    )
+    .await
+    {
+        Ok(url) => url,
+        Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
+    };
+    let redirect_uri =
+        match crate::plugin_host_guard::validate_public_url(&redirect_uri, "redirect_uri").await {
             Ok(url) => url,
             Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
         };

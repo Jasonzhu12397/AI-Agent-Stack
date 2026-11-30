@@ -1,4 +1,4 @@
--- SQLite keeps legacy auth tables untouched; Rust owns the activity ledger.
+-- Rust owns the identity and session activity ledger.
 CREATE TABLE IF NOT EXISTS platform_session_activity (
     token_hash TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES platform_users(id) ON DELETE CASCADE,

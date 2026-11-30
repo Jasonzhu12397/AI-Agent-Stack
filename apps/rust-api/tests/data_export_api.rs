@@ -9,6 +9,7 @@ use tower::ServiceExt;
 const SECRET: &str = "local-only-change-before-production";
 const TENANT: &str = "11111111-1111-1111-1111-111111111111";
 const SESSION: &str = "owner-session";
+const MEMBER_SESSION: &str = "member-session";
 
 async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-export-{}.sqlite3", uuid::Uuid::new_v4()));
@@ -35,7 +36,11 @@ async fn state() -> AppState {
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?, 'Acme', 'acme', datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'bob', 'bob@example.com', 0, 1)")
+        .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', ?, 1, 'owner', datetime('now'))")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m2', ?, 2, 'member', datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES ('p1', ?, 'Console', 'console', datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
@@ -44,6 +49,9 @@ async fn state() -> AppState {
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
         .bind(&data).execute(&pool).await.unwrap();
+    let member = session_token_hash(MEMBER_SESSION);
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
+        .bind(&member).execute(&pool).await.unwrap();
     pool.close().await;
     let mut config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     config.media_root = std::env::temp_dir()
@@ -51,6 +59,35 @@ async fn state() -> AppState {
         .to_string_lossy()
         .to_string();
     AppState::new(config).unwrap()
+}
+
+async fn call_as(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-session-token", token);
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        None => request.body(Body::empty()).unwrap(),
+    };
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn call(
@@ -126,7 +163,7 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["file_ref"], file_ref);
+    assert_eq!(body["file_ref"], Value::Null);
 
     let (status, body) = call(
         &state,
@@ -137,4 +174,23 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "expired");
+}
+
+#[tokio::test]
+async fn another_tenant_member_cannot_read_export_details() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/data-controls/exports/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({"idempotency_key": "export-private", "scope": {"kinds": ["tasks"]}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let job_id = body["id"].as_str().unwrap();
+    let detail = format!("/api/v1/tenants/{TENANT}/data-controls/exports/{job_id}/");
+    let (status, body) = call_as(&state, MEMBER_SESSION, "GET", &detail, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body["file_ref"].is_null());
 }

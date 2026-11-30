@@ -141,6 +141,8 @@ jobs:
           docker compose --env-file .env -f deploy/docker-compose.yml config --quiet
           cp .env.cloud.example .env.cloud
           docker compose --env-file .env.cloud -f deploy/docker-compose.cloud.yml config --quiet
+      - name: Validate cloud web to Rust API ingress contract
+        run: python3 tests/integration/test_cloud_ingress_contract.py
       - name: Validate Agent mTLS HAProxy configuration
         run: |
           tmp_dir="$(mktemp -d)"
