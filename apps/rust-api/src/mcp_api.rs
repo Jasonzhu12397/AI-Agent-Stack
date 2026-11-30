@@ -35,9 +35,24 @@ fn tools() -> Value {
     ]})
 }
 
+fn encode_query_component(value: &str) -> String {
+    // RFC 3986 unreserved characters only. `form_urlencoded` encodes spaces as
+    // `+`, which MCP servers read as a literal plus in a query value.
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
 fn append_query_parameter(endpoint: &str, name: &str, value: &str) -> String {
-    let encoded_name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-    let encoded_value: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    let encoded_name = encode_query_component(name);
+    let encoded_value = encode_query_component(value);
     let separator = if endpoint.contains('?') { '&' } else { '?' };
     format!("{endpoint}{separator}{encoded_name}={encoded_value}")
 }
@@ -891,7 +906,8 @@ pub async fn serve(
 #[cfg(test)]
 mod granted_capability_tests {
     use super::{
-        granted_capability_definitions, granted_capability_set, installation_grants_capability,
+        append_query_parameter, granted_capability_definitions, granted_capability_set,
+        installation_grants_capability,
     };
     use serde_json::json;
     use std::collections::BTreeSet;
