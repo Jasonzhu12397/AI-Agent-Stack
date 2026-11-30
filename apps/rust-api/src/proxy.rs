@@ -89,7 +89,12 @@ impl AppState {
             .await
             .is_err()
         {
-            sqlx::raw_sql(include_str!("../migrations/0004_platform_schema.sql"))
+            let baseline = if sqlite {
+                include_str!("../migrations/0004_platform_schema.sql")
+            } else {
+                include_str!("../migrations/0004_platform_schema.postgres.sql")
+            };
+            sqlx::raw_sql(baseline)
                 .execute(pool)
                 .await
                 .map_err(|error| format!("failed to apply platform schema baseline: {error}"))?;
