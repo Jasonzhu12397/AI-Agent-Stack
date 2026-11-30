@@ -10,7 +10,6 @@ on:
       - ".github/workflows/metal3-lab-contract.yml"
       - "tools/metal3_lab_readiness.py"
       - "tools/metal3_acceptance.py"
-      - "tests/test_metal3_lab_workflow_contract.py"
       - "tests/test_metal3_lab_contract_workflow.py"
       - "pyproject.toml"
   pull_request:
@@ -19,7 +18,6 @@ on:
       - ".github/workflows/metal3-lab-contract.yml"
       - "tools/metal3_lab_readiness.py"
       - "tools/metal3_acceptance.py"
-      - "tests/test_metal3_lab_workflow_contract.py"
       - "tests/test_metal3_lab_contract_workflow.py"
       - "pyproject.toml"
   workflow_dispatch:
