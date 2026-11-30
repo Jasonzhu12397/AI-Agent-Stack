@@ -1,9 +1,8 @@
 import { locale } from "../i18n";
 
-// Backend runtime failures travel in English because they are built in Python.
-// The API already tags them with a stable code, so the UI translates through
-// that code instead of matching prose. Values pulled out of the English
-// message (provider name, HTTP status) are reused inside the Chinese text.
+// Backend runtime failures are returned in English with a stable error code.
+// The UI translates by code instead of matching backend prose. Values pulled
+// from the English message (provider name, HTTP status) are reused in Chinese.
 const SERVER_ERROR_ZH: Record<string, string> = {
   MODEL_CREDENTIAL_REJECTED: "{provider} 拒绝了该账号凭据（HTTP {status}）。请在平台的 API 页面粘贴新的密钥。",
   MODEL_CREDENTIAL_MISSING: "该模型缺少凭据。请先授权一个平台账号，或粘贴自己的密钥。",
@@ -25,6 +24,7 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   OAUTH_REDIRECT_INVALID: "OAuth 回调地址不合法。",
   OAUTH_PRESET_UNSUPPORTED: "该服务商不支持账号授权登录。",
   TENANT_ADMIN_REQUIRED: "需要租户管理员权限。",
+  MODEL_PROVIDER_RATE_LIMITED: "模型服务触发速率限制或账户额度限制（HTTP 429）。请检查服务商的调用频率、账户额度和付款状态，稍后重试。",
   MODEL_PROVIDER_HTTP_ERROR: "模型服务返回 HTTP {status}。",
   MODEL_PROVIDER_UNAVAILABLE: "无法连接到模型服务，请稍后重试。",
   MODEL_PROVIDER_INVALID_RESPONSE: "模型服务返回了无法解析的内容。",
