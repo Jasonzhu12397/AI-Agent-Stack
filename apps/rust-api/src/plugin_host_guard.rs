@@ -80,6 +80,26 @@ pub async fn validate_public_endpoint(
     Ok((value.trim_end_matches('/').to_string(), resolved))
 }
 
+/// Read a response body with a hard byte cap. The cap is enforced while the
+/// body is still streaming, so a hostile upstream cannot force the process to
+/// buffer an unbounded response before the size check runs.
+pub async fn read_limited_bytes(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    use futures_util::StreamExt;
+    let mut stream = response.bytes_stream();
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| error.to_string())?;
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("response exceeds {max_bytes} bytes"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// Build an HTTP client that connects only to the addresses already validated
 /// for this URL, ignores proxy configuration, and never follows redirects.
 /// Callers must reuse this client for every hop of one discovery operation.

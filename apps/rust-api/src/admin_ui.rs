@@ -106,7 +106,7 @@ fn cast_placeholder(column: &Column, index: usize) -> String {
 
 async fn table_names(state: &AppState, pool: &sqlx::AnyPool) -> Result<Vec<String>, String> {
     let rows = if is_postgres(state) {
-        sqlx::query("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")
+        sqlx::query("SELECT CAST(table_name AS TEXT) AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'")
             .fetch_all(pool)
             .await
     } else {
@@ -133,8 +133,9 @@ async fn columns(
     }
     if is_postgres(state) {
         let rows = sqlx::query(
-            "SELECT column_name AS name, data_type FROM information_schema.columns \
-             WHERE table_schema = 'public' AND table_name = ? ORDER BY ordinal_position",
+            "SELECT CAST(column_name AS TEXT) AS name, CAST(data_type AS TEXT) AS data_type \
+             FROM information_schema.columns WHERE table_schema = current_schema() \
+             AND CAST(table_name AS TEXT) = ? ORDER BY ordinal_position",
         )
         .bind(table)
         .fetch_all(pool)
@@ -259,7 +260,14 @@ async fn authorize(
     table: &str,
     action: crate::admin_permissions::Action,
 ) -> Result<(), Response> {
-    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let grants = match crate::admin_permissions::grants(pool, user.id).await {
+        Ok(grants) => grants,
+        Err(error) => {
+            return Err(unavailable(&format!(
+                "Permission store unavailable: {error}"
+            )));
+        }
+    };
     let _ = state;
     if crate::admin_permissions::allows(&grants, table, action) {
         return Ok(());
@@ -286,7 +294,10 @@ pub async fn permissions_page(State(state): State<AppState>, headers: HeaderMap)
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
-    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let grants = match crate::admin_permissions::grants(pool, user.id).await {
+        Ok(grants) => grants,
+        Err(error) => return unavailable(&format!("Permission store unavailable: {error}")),
+    };
     if !crate::admin_permissions::can_manage(&grants) {
         return (
             StatusCode::FORBIDDEN,
@@ -370,7 +381,10 @@ pub async fn update_permission(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable("Identity pool is not configured.");
     };
-    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let grants = match crate::admin_permissions::grants(pool, user.id).await {
+        Ok(grants) => grants,
+        Err(error) => return unavailable(&format!("Permission store unavailable: {error}")),
+    };
     if !crate::admin_permissions::can_manage(&grants) {
         return (
             StatusCode::FORBIDDEN,
@@ -445,7 +459,10 @@ pub async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> Res
         Ok(tables) => tables,
         Err(error) => return unavailable(&error),
     };
-    let grants = crate::admin_permissions::grants(pool, user.id).await;
+    let grants = match crate::admin_permissions::grants(pool, user.id).await {
+        Ok(grants) => grants,
+        Err(error) => return unavailable(&format!("Permission store unavailable: {error}")),
+    };
     let manageable = crate::admin_permissions::can_manage(&grants);
     let mut body = String::from("<h2>Registered tables</h2>");
     if manageable {
@@ -1025,6 +1042,17 @@ pub async fn update(
         return *response;
     }
     if form.get("action").map(String::as_str) == Some("delete") {
+        if let Err(response) = authorize(
+            &state,
+            pool,
+            &user,
+            &table,
+            crate::admin_permissions::Action::Delete,
+        )
+        .await
+        {
+            return response;
+        }
         let sql = format!(
             "DELETE FROM {table} WHERE CAST({} AS TEXT) = ?",
             primary.name

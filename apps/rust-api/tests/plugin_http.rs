@@ -83,3 +83,43 @@ async fn renders_an_operation_from_the_manifest() {
     assert_eq!(result["query"], json!("q=%E8%A5%BF%E5%AE%89"));
     assert_eq!(result["body"], json!({"hello": "world"}));
 }
+
+#[tokio::test]
+async fn rejects_oversized_connector_response_while_streaming() {
+    let oversized = axum::Router::new().route(
+        "/big",
+        axum::routing::get(|| async { "x".repeat(2 * 1024 * 1024) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, oversized).await.unwrap();
+    });
+
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let manifest = json!({
+        "http": {
+            "base_url": format!("http://{address}"),
+            "operations": {
+                "big": {"method": "GET", "path": "/big"}
+            }
+        }
+    });
+    let error = invoke_operation(
+        ai_agent_stack_api::plugin_http::ConnectorAuth {
+            state: &state,
+            pool,
+            tenant_id: TENANT,
+            credential_ref: "",
+            auth_required: false,
+        },
+        &manifest,
+        "big",
+        &json!({}),
+        30,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "CAPABILITY_UPSTREAM_INVALID_RESPONSE");
+}

@@ -837,3 +837,37 @@ async fn creates_node_commands_idempotently_and_rejects_forbidden_payloads() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["code"], "VERSION_STEP_INVALID");
 }
+
+#[tokio::test]
+async fn concurrent_polls_issue_one_lease_for_one_queued_command() {
+    let state = state().await;
+    let first = post(
+        &state,
+        "/api/v1/agent-runtime/commands/poll/",
+        json!({"node_id": NODE}),
+        None,
+    );
+    let second = post(
+        &state,
+        "/api/v1/agent-runtime/commands/poll/",
+        json!({"node_id": NODE}),
+        None,
+    );
+    let ((status_a, body_a), (status_b, body_b)) = tokio::join!(first, second);
+    assert_eq!(status_a, StatusCode::OK, "{body_a}");
+    assert_eq!(status_b, StatusCode::OK, "{body_b}");
+    let issued = [&body_a, &body_b]
+        .iter()
+        .filter(|body| body.get("command").is_some_and(|value| !value.is_null()))
+        .count();
+    assert_eq!(issued, 1, "{body_a} {body_b}");
+    let pool = state.identity_pool.as_ref().unwrap();
+    let (attempts, status): (i64, String) = sqlx::query_as(
+        "SELECT attempts, status FROM core_agentcommand WHERE id = '44444444444444444444444444444444'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(attempts, 1);
+    assert_eq!(status, "running");
+}

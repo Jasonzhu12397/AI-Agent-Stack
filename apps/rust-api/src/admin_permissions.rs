@@ -47,31 +47,30 @@ impl Grant {
     }
 }
 
-/// Load every grant for one account. A missing table (older database) is
-/// treated as "no explicit grants", which keeps legacy staff working.
-pub async fn grants(pool: &AnyPool, user_id: i64) -> Vec<Grant> {
+/// Load every grant for one account. An empty result means the account has no
+/// explicit grants and keeps the legacy unrestricted behaviour. A failed read
+/// is returned as an error so callers can fail closed instead of accidentally
+/// granting every table to a restricted account.
+pub async fn grants(pool: &AnyPool, user_id: i64) -> Result<Vec<Grant>, sqlx::Error> {
     let rows = sqlx::query_as::<_, (i64, String, i64, i64, i64)>(
         "SELECT user_id, table_name, can_view, can_change, can_delete \
          FROM rust_admin_grant WHERE user_id = ? ORDER BY table_name",
     )
     .bind(user_id)
     .fetch_all(pool)
-    .await;
-    match rows {
-        Ok(rows) => rows
-            .into_iter()
-            .map(
-                |(user_id, table_name, can_view, can_change, can_delete)| Grant {
-                    user_id,
-                    table_name,
-                    can_view,
-                    can_change,
-                    can_delete,
-                },
-            )
-            .collect(),
-        Err(_) => Vec::new(),
-    }
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(user_id, table_name, can_view, can_change, can_delete)| Grant {
+                user_id,
+                table_name,
+                can_view,
+                can_change,
+                can_delete,
+            },
+        )
+        .collect())
 }
 
 pub fn allows(grants: &[Grant], table: &str, action: Action) -> bool {

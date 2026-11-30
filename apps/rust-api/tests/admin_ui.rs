@@ -328,3 +328,56 @@ async fn unrestricted_staff_can_grant_permissions() {
     .unwrap();
     assert_eq!(row, (1, 0, 0));
 }
+
+#[tokio::test]
+async fn change_permission_without_delete_cannot_delete_record() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, 'core_demorecord', 1, 1, 0)")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "POST",
+        "/admin/core_demorecord/rec-1/",
+        Some(format!(
+            "csrfmiddlewaretoken={}&action=delete",
+            "a".repeat(64)
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_demorecord")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn grant_store_failure_denies_access_instead_of_widening_it() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, 'core_demorecord', 1, 1, 1)")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE rust_admin_grant")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_demorecord/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(!body.contains("first"));
+}

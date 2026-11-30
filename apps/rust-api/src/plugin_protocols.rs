@@ -109,16 +109,14 @@ async fn post_json(
         }
     })?;
     let status = response.status().as_u16();
-    let bytes = response
-        .bytes()
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
         .await
-        .map_err(|error| ProtocolFault::invocation(error.to_string()))?;
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err(ProtocolFault::new(
-            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
-            format!("{label} response exceeds 16 MiB."),
-        ));
-    }
+        .map_err(|error| {
+            ProtocolFault::new(
+                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                format!("{label} response rejected: {error}"),
+            )
+        })?;
     if !(200..300).contains(&status) {
         return Err(status_fault(status, label));
     }

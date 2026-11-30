@@ -661,7 +661,12 @@ pub(crate) async fn invoke(
             ));
         }
     };
-    let mut result: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let mut result: Value =
+        crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(|| json!({}));
     // Studio plugins declare a single free-form ``text`` output: the platform
     // handed the model the JSON body as text so the schema stayed honest.
     let studio = row

@@ -313,7 +313,11 @@ async fn refresh_oauth(
             )
         })?;
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let body: Value = crate::plugin_host_guard::read_limited_bytes(response, 1024 * 1024)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({}));
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(HttpFault::new(
             "CAPABILITY_UPSTREAM_AUTH_REJECTED",
@@ -686,18 +690,14 @@ pub async fn invoke_operation(
             "Connector response content type must be JSON.",
         ));
     }
-    let bytes = response.bytes().await.map_err(|_| {
-        HttpFault::new(
-            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
-            "Connector response could not be read.",
-        )
-    })?;
-    if bytes.len() > 1_048_576 {
-        return Err(HttpFault::new(
-            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
-            "Connector response exceeds 1 MiB.",
-        ));
-    }
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 1_048_576)
+        .await
+        .map_err(|error| {
+            HttpFault::new(
+                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                format!("Connector response rejected: {error}"),
+            )
+        })?;
     let result: Value = serde_json::from_slice(&bytes).map_err(|_| {
         HttpFault::new(
             "CAPABILITY_UPSTREAM_INVALID_RESPONSE",

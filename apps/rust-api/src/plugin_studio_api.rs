@@ -397,7 +397,16 @@ async fn oauth_access_token(payload: &Value, credential: &str) -> Result<String,
             ),
         ));
     }
-    let body: Value = response.json().await.map_err(|error| {
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 1024 * 1024)
+        .await
+        .map_err(|error| {
+            studio_error(
+                StatusCode::BAD_GATEWAY,
+                "PLUGIN_AUTH_FAILED",
+                &format!("The OAuth token response was rejected: {error}"),
+            )
+        })?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|error| {
         studio_error(
             StatusCode::BAD_GATEWAY,
             "PLUGIN_AUTH_FAILED",
@@ -1937,7 +1946,11 @@ async fn complete_oauth(
         }
     };
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let body: Value = crate::plugin_host_guard::read_limited_bytes(response, 1024 * 1024)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({}));
     if !status.is_success() {
         return studio_error(
             StatusCode::BAD_GATEWAY,

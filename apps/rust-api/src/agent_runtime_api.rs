@@ -906,21 +906,30 @@ pub async fn poll_commands(
     let update = format!(
         "UPDATE core_agentcommand SET status = 'running', attempts = ?, lease_token = ?, \
          lease_expires_at = {expires_expr}, started_at = {started_expr}, updated_at = {now_expr} \
-         WHERE CAST(id AS TEXT) = ? AND (status = 'queued' OR status = 'running')",
+         WHERE CAST(id AS TEXT) = ? AND attempts = ? \
+         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?))",
         now_expr = if postgres {
             "NOW()".to_string()
         } else {
             format!("'{now}'")
         }
     );
-    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+    let claimed = match sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(attempts + 1)
         .bind(&lease)
         .bind(&command_id)
+        .bind(attempts)
+        .bind(&now)
         .execute(pool)
         .await
     {
-        return database_error(value.to_string());
+        Ok(result) => result.rows_affected() == 1,
+        Err(value) => return database_error(value.to_string()),
+    };
+    if !claimed {
+        // Another Agent won the same queued row, renewed the lease, or the
+        // command reached a terminal state between the SELECT and this UPDATE.
+        return Json(json!({"command": null})).into_response();
     }
     Json(json!({"command": {
         "id": command_id,
@@ -950,11 +959,14 @@ async fn fail_command(
     };
     let sql = format!(
         "UPDATE core_agentcommand SET status = 'failed', error = ?, finished_at = {now_expr}, \
-         lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?"
+         lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} \
+         WHERE CAST(id AS TEXT) = ? \
+         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?))"
     );
     sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(error)
         .bind(id)
+        .bind(now)
         .execute(pool)
         .await?;
     Ok(())
