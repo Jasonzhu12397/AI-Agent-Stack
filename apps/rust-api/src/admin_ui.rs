@@ -69,7 +69,6 @@ fn sensitive_table(name: &str) -> bool {
         name,
         "rust_sessions"
             | "platform_credentials"
-            | "django_session"
             | "core_agentplugincredential"
             | "core_paymentchannelsecret"
             | "core_providercredential"

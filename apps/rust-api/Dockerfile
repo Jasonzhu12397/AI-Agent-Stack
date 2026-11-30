@@ -4,6 +4,7 @@ COPY apps/rust-api/Cargo.toml apps/rust-api/Cargo.lock ./
 RUN mkdir src && printf 'fn main() {}\n' > src/main.rs && cargo build --release --locked
 COPY apps/rust-api/src ./src
 COPY apps/rust-api/tests ./tests
+COPY apps/rust-api/migrations ./migrations
 RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
