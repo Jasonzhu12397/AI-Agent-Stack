@@ -122,6 +122,28 @@ test("plugin connection references are validated before submission", () => {
   assert.match(validatePluginConnectionInput("Maps", "none", "vault://maps/key") ?? "", /not allowed/i);
 });
 
+test("Open-Meteo air quality connector exposes bounded PM and AQI forecasts", () => {
+  const template = byId("open-meteo-air-quality");
+  const http = template.payload.manifest.http;
+  const operation = http.operations["read-hourly-air-quality"];
+  const tool = toolByName(template, "read-hourly-air-quality");
+  const schema = tool.input_schema;
+
+  assert.equal(template.host, "air-quality-api.open-meteo.com");
+  assert.equal(template.auth, "none");
+  assert.equal(http.base_url, "https://air-quality-api.open-meteo.com");
+  assert.equal(operation.path, "/v1/air-quality");
+  assert.equal(operation.method, "GET");
+  assert.deepEqual(schema.required, ["latitude", "longitude", "hourly"]);
+  assert.equal(schema.properties.forecast_hours.minimum, 1);
+  assert.equal(schema.properties.forecast_hours.maximum, 384);
+  assert.equal(schema.properties.forecast_days.maximum, 5);
+  assert.ok(schema.properties.hourly.enum.some((value) => value.includes("pm2_5") && value.includes("pm10") && value.includes("us_aqi") && value.includes("european_aqi")));
+  assert.deepEqual(tool.required_permissions, ["weather:air-quality:read"]);
+  assert.equal(tool.risk_level, "low");
+  assert.equal(tool.idempotency_mode, "read_only");
+});
+
 test("installed connector guidance resolves only by exact plugin key", () => {
   assert.equal(findConnectorTemplate("amap-places")?.id, "amap-places");
   assert.equal(findConnectorTemplate("open-meteo-weather")?.auth, "none");
