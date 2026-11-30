@@ -132,9 +132,12 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["status"], "succeeded");
     assert_eq!(body["row_count"], 1);
-    let file_ref = body["file_ref"].as_str().unwrap();
-    let content = std::fs::read_to_string(file_ref).unwrap();
-    assert!(content.contains("\"tasks\""));
+    assert!(body["file_ref"].is_null());
+    let job_id = body["id"].as_str().unwrap().to_string();
+    let download = format!("/api/v1/tenants/{TENANT}/data-controls/exports/{job_id}/download/");
+    let (status, content) = call(&state, "GET", &download, None).await;
+    assert_eq!(status, StatusCode::OK, "{content}");
+    assert!(content["tasks"].as_array().unwrap().len() == 1);
 
     let (status, body) = call(
         &state,
@@ -144,6 +147,7 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["file_ref"].is_null());
     assert_eq!(
         body["id"],
         "export-1".replace("export-1", body["id"].as_str().unwrap())
@@ -188,9 +192,14 @@ async fn another_tenant_member_cannot_read_export_details() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body["file_ref"].is_null());
     let job_id = body["id"].as_str().unwrap();
     let detail = format!("/api/v1/tenants/{TENANT}/data-controls/exports/{job_id}/");
     let (status, body) = call_as(&state, MEMBER_SESSION, "GET", &detail, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body["file_ref"].is_null());
+    let download = format!("/api/v1/tenants/{TENANT}/data-controls/exports/{job_id}/download/");
+    let (status, body) = call_as(&state, MEMBER_SESSION, "GET", &download, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body["file_ref"].is_null());
 }

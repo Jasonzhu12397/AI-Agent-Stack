@@ -1,5 +1,6 @@
 FROM rust:1.94-bookworm AS build
 WORKDIR /src
+COPY vendor /vendor
 COPY apps/rust-api/Cargo.toml apps/rust-api/Cargo.lock ./
 RUN mkdir src && printf 'fn main() {}\n' > src/main.rs && cargo build --release --locked
 COPY apps/rust-api/src ./src

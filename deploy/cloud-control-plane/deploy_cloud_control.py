@@ -85,6 +85,9 @@ def validate(values: dict[str, str]) -> None:
         cloud_subnet.broadcast_address,
     }:
         fail("WEB_INTERNAL_IP_MUST_BE_USABLE_IN_CLOUD_NETWORK_SUBNET")
+    legacy = values.get("LEGACY_IDENTITY_SQLITE", "")
+    if legacy and not Path(legacy).is_file():
+        fail("LEGACY_IDENTITY_SQLITE_NOT_FOUND")
     profiles = [item.strip() for item in values.get("COMPOSE_PROFILES", "").split(",")]
     mtls_required = values.get("AGENT_MTLS_REQUIRED", "true").lower() == "true"
     if "agent-mtls" in profiles and not mtls_required:
@@ -175,6 +178,22 @@ def main() -> None:
 
     with urllib.request.urlopen(f"http://127.0.0.1:{web_port}/", timeout=8):
         pass
+    legacy = values.get("LEGACY_IDENTITY_SQLITE", "")
+    if legacy:
+        subprocess.run(
+            compose(
+                "run",
+                "--rm",
+                "-v",
+                f"{Path(legacy).resolve()}:/legacy.sqlite3:ro",
+                "api",
+                "migrate-legacy-identity",
+                "--source",
+                "/legacy.sqlite3",
+            ),
+            check=True,
+        )
+        print("LEGACY_IDENTITY_MIGRATED")
     subprocess.run(compose("ps"), check=True)
     print("CLOUD_CONTROL_PLANE_DEPLOYED")
 

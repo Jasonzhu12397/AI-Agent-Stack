@@ -811,6 +811,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::get(crate::data_export_api::detail),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/data-controls/exports/{job_id}/download/",
+                axum::routing::get(crate::data_export_api::download),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/data-controls/exports/{job_id}/expire/",
                 axum::routing::post(crate::data_export_api::expire),
             )

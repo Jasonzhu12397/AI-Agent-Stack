@@ -2,8 +2,9 @@
 
 //! Native tenant data export jobs backed by `core_dataexportjob`.
 
+use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{Duration, SecondsFormat, Utc};
@@ -207,6 +208,46 @@ async fn fetch_job(
         })
 }
 
+/// Resolve a stored file reference to a path that must stay inside the tenant export directory.
+fn export_file_path(
+    state: &AppState,
+    tenant_id: &str,
+    file_ref: &str,
+) -> Result<std::path::PathBuf, Response> {
+    if file_ref.trim().is_empty() {
+        return Err(error_json(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Export content is not available.",
+        ));
+    }
+    let root = std::path::Path::new(&state.config.media_root)
+        .join("exports")
+        .join(tenant_id);
+    let root = root.canonicalize().map_err(|_| {
+        error_json(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Export content is not available.",
+        )
+    })?;
+    let candidate = std::path::Path::new(file_ref).canonicalize().map_err(|_| {
+        error_json(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Export content is not available.",
+        )
+    })?;
+    if !candidate.starts_with(&root) || !candidate.is_file() {
+        return Err(error_json(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Export content is not available.",
+        ));
+    }
+    Ok(candidate)
+}
+
 /// `GET|POST /api/v1/tenants/{tenant}/data-controls/exports/`
 pub async fn list_or_create(
     State(state): State<AppState>,
@@ -312,7 +353,7 @@ pub async fn list_or_create(
         .fetch_optional(pool)
         .await;
     match existing {
-        Ok(Some(row)) => return Json(job_payload(&row, true)).into_response(),
+        Ok(Some(row)) => return Json(job_payload(&row, false)).into_response(),
         Ok(None) => {}
         Err(error) => {
             return error_json(
@@ -390,7 +431,7 @@ pub async fn list_or_create(
                 .fetch_optional(pool)
                 .await
             {
-                return Json(job_payload(&row, true)).into_response();
+                return Json(job_payload(&row, false)).into_response();
             }
         }
         return error_json(
@@ -446,7 +487,7 @@ pub async fn list_or_create(
                 .await
             {
                 Ok(Some(row)) => {
-                    (StatusCode::CREATED, Json(job_payload(&row, true))).into_response()
+                    (StatusCode::CREATED, Json(job_payload(&row, false))).into_response()
                 }
                 _ => error_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -514,6 +555,100 @@ pub async fn detail(
         Ok(None) => error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
         Err(response) => response,
     }
+}
+
+/// `GET /api/v1/tenants/{tenant}/data-controls/exports/{job}/download/`
+pub async fn download(
+    State(state): State<AppState>,
+    request_headers: HeaderMap,
+    Path((tenant_id, job_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &request_headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let pool = match pool(&state) {
+        Ok(pool) => pool,
+        Err(response) => return response,
+    };
+    if !tenant_exists(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found.");
+    }
+    let row = match fetch_job(pool, &state, &tenant_id, &job_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
+        Err(response) => return response,
+    };
+    let requested_by: i64 = row.try_get("requested_by_id").unwrap_or_default();
+    if requested_by != user.id
+        && !tenant_admin(pool, &tenant_id, user.id)
+            .await
+            .unwrap_or(false)
+    {
+        return error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found.");
+    }
+    if row.try_get::<String, _>("status").unwrap_or_default() != "succeeded" {
+        return error_json(
+            StatusCode::CONFLICT,
+            "EXPORT_NOT_READY",
+            "Export content is not available until the job succeeds.",
+        );
+    }
+    let file_ref: String = row.try_get("file_ref").unwrap_or_default();
+    let path = match export_file_path(&state, &tenant_id, &file_ref) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return error_json(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Export content is not available.",
+            )
+        }
+    };
+    let mut response = Response::new(Body::from(bytes));
+    *response.status_mut() = StatusCode::OK;
+    let response_headers = response.headers_mut();
+    response_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let disposition = format!("attachment; filename=\"data-export-{job_id}.json\"");
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        response_headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    let _ = crate::audit::record_event(
+        pool,
+        state.config.database_url.as_deref().unwrap_or_default(),
+        crate::audit::AuditEvent {
+            tenant_id: Some(&tenant_id),
+            project_id: None,
+            event_type: "data.export.downloaded",
+            resource_type: "data_export_job",
+            resource_id: &job_id,
+            outcome: "success",
+            actor_id: Some(user.id),
+            request_id: request_headers
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default(),
+            remote_addr: None,
+            user_agent: request_headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default(),
+            metadata: json!({}),
+        },
+    )
+    .await;
+    response
 }
 
 /// `POST /api/v1/tenants/{tenant}/data-controls/exports/{job}/expire/`
