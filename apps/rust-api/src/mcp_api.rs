@@ -36,10 +36,8 @@ fn tools() -> Value {
 }
 
 fn append_query_parameter(endpoint: &str, name: &str, value: &str) -> String {
-    let encoded_name: String =
-        url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-    let encoded_value: String =
-        url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    let encoded_name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+    let encoded_value: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
     let separator = if endpoint.contains('?') { '&' } else { '?' };
     format!("{endpoint}{separator}{encoded_name}={encoded_value}")
 }
@@ -399,11 +397,20 @@ pub(crate) async fn invoke(
     }
     let Some((row, definition)) = selected else {
         let (message, code) = if !capability_declared {
-            ("The capability is not installed in this project.", "CAPABILITY_NOT_DECLARED")
+            (
+                "The capability is not installed in this project.",
+                "CAPABILITY_NOT_DECLARED",
+            )
         } else if disabled_installation {
-            ("The agent plugin installation is disabled.", "CAPABILITY_DISABLED")
+            (
+                "The agent plugin installation is disabled.",
+                "CAPABILITY_DISABLED",
+            )
         } else {
-            ("The capability is not granted to an installation.", "CAPABILITY_NOT_INSTALLED")
+            (
+                "The capability is not granted to an installation.",
+                "CAPABILITY_NOT_INSTALLED",
+            )
         };
         return Err(rpc_data(-32602, message, json!({"code": code})));
     };
@@ -948,9 +955,7 @@ mod granted_capability_tests {
 
     #[test]
     fn capability_listing_exposes_only_granted_definitions() {
-        let granted: BTreeSet<String> = ["weather.lookup".to_string()]
-            .into_iter()
-            .collect();
+        let granted: BTreeSet<String> = ["weather.lookup".to_string()].into_iter().collect();
         let visible = granted_capability_definitions(
             vec![
                 json!({"name": "weather.lookup"}),
