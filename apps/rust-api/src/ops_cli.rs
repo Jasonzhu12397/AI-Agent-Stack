@@ -164,7 +164,7 @@ async fn last_report(
          AND event.resource_type = 'cluster_deployment' AND CAST(event.resource_id AS TEXT) = ? \
          ORDER BY event.created_at DESC, CAST(event.id AS TEXT) DESC LIMIT 1"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(PROBLEM_EVENT)
         .bind(RECOVERED_EVENT)
@@ -771,8 +771,8 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
     let postgres = crate::tenancy::is_postgres(state);
     let tenant_column = "CAST(id AS TEXT) AS id";
     let tenant = match flags.value("--tenant") {
-        Some(slug) => sqlx::query(&format!(
-            "SELECT {tenant_column} FROM core_tenant WHERE slug = ? LIMIT 1"
+        Some(slug) => sqlx::query(sqlx::AssertSqlSafe(
+            (format!("SELECT {tenant_column} FROM core_tenant WHERE slug = ? LIMIT 1")).to_string(),
         ))
         .bind(&slug)
         .fetch_optional(pool)
@@ -783,8 +783,9 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
     };
     let tenant = match tenant {
         Some(tenant) => tenant,
-        None => sqlx::query(&format!(
-            "SELECT {tenant_column} FROM core_tenant ORDER BY created_at LIMIT 1"
+        None => sqlx::query(sqlx::AssertSqlSafe(
+            (format!("SELECT {tenant_column} FROM core_tenant ORDER BY created_at LIMIT 1"))
+                .to_string(),
         ))
         .fetch_optional(pool)
         .await
@@ -884,9 +885,12 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
             .unwrap_or_default();
             if credential != digest {
                 let caps = if postgres { "?::jsonb" } else { "?" };
-                sqlx::query(&format!(
-                    "UPDATE core_agentnode SET credential_hash = ?, capabilities = {caps}, \
+                sqlx::query(sqlx::AssertSqlSafe(
+                    (format!(
+                        "UPDATE core_agentnode SET credential_hash = ?, capabilities = {caps}, \
                      updated_at = {now} WHERE CAST(id AS TEXT) = ?"
+                    ))
+                    .to_string(),
                 ))
                 .bind(&digest)
                 .bind(LOCAL_RUNNER_CAPABILITIES)
@@ -900,10 +904,13 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
         None => {
             let id = uuid::Uuid::new_v4().simple().to_string();
             let json = if postgres { "?::jsonb" } else { "?" };
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(
+                (format!(
                 "INSERT INTO core_agentnode (id, tenant_id, project_id, created_by_id, name, \
                  node_type, capabilities, labels, credential_hash, status, created_at, updated_at) \
                  VALUES (?, ?, ?, ?, ?, 'local_runner', {json}, {json}, ?, 'pending', {now}, {now})"
+            ))
+                .to_string(),
             ))
             .bind(&id)
             .bind(&tenant)

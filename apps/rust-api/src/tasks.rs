@@ -372,7 +372,7 @@ pub async fn cancel_task(
             "core_workflowrun"
         };
         let update = format!("UPDATE {table} SET finished_at = ? WHERE CAST(task_id AS TEXT) = ?");
-        let _ = sqlx::query(&update)
+        let _ = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
             .bind(&now)
             .bind(&task_id)
             .execute(&mut *transaction)
@@ -490,7 +490,7 @@ pub(crate) async fn task_rows(
         c = crate::tenancy::timestamp_expr(postgres, "core_task"),
         u = crate::tenancy::timestamp_field_expr(postgres, "core_task", "updated_at"),
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id.unwrap_or_default())
         .bind(project_id.unwrap_or_default())
         .bind(limit)
@@ -524,7 +524,7 @@ pub(crate) async fn fetch_task(
         c = crate::tenancy::timestamp_expr(postgres, "core_task"),
         u = crate::tenancy::timestamp_field_expr(postgres, "core_task", "updated_at"),
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(task_id)
         .fetch_optional(pool)
         .await
@@ -592,7 +592,7 @@ async fn find_task_by_key(
         c = crate::tenancy::timestamp_expr(postgres, "core_task"),
         u = crate::tenancy::timestamp_field_expr(postgres, "core_task", "updated_at"),
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(key)
         .fetch_optional(pool)

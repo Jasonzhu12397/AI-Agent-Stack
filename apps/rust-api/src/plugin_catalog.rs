@@ -289,7 +289,7 @@ pub async fn sync_tenant_catalog(
                          auth_required = ?, capabilities = ?, manifest = ?, enabled = ?, \
                          updated_at = {now} WHERE CAST(id AS TEXT) = ?"
                     );
-                    sqlx::query(&sql)
+                    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                         .bind(owner)
                         .bind(&name)
                         .bind(&description)
@@ -315,7 +315,7 @@ pub async fn sync_tenant_catalog(
                          updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 30, 1, ?, \
                          {now}, {now})"
                     );
-                    sqlx::query(&sql)
+                    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                         .bind(&id)
                         .bind(&tenant_id)
                         .bind(owner)
@@ -426,7 +426,7 @@ pub async fn install_builtin_connectors(
                                 "UPDATE core_agentplugininstallation SET status = 'installed', \
                                  updated_at = {now} WHERE CAST(id AS TEXT) = ?"
                             );
-                            sqlx::query(&sql)
+                            sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                                 .bind(&id)
                                 .execute(pool)
                                 .await
@@ -441,7 +441,7 @@ pub async fn install_builtin_connectors(
                              installed_by_id, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, \
                              'installed', ?, '', ?, 0, {now}, {now})"
                         );
-                        sqlx::query(&sql)
+                        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                             .bind(&id)
                             .bind(&tenant_id)
                             .bind(&project_id)

@@ -208,7 +208,7 @@ async fn load_deployment(
          FROM core_clusterdeployment deployment WHERE CAST(deployment.id AS TEXT) = ? LIMIT 1",
         text
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(deployment_id)
         .fetch_optional(pool)
         .await
@@ -317,7 +317,7 @@ async fn command_rows(
          FROM core_agentcommand command WHERE CAST(command.deployment_id AS TEXT) = ? AND {filter} \
          ORDER BY command.created_at DESC LIMIT {HISTORY_LIMIT}"
     );
-    let mut query = sqlx::query(&sql).bind(deployment_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string())).bind(deployment_id);
     query = query.bind(RUN_ACTION);
     if !run_only {
         query = query.bind(STATUS_ACTION);
@@ -364,7 +364,7 @@ async fn scheduler_last_run(
          WHERE event.event_type = ? AND event.resource_type = 'etcd_backup_scheduler' \
          AND CAST(event.resource_id AS TEXT) = ? ORDER BY event.created_at DESC LIMIT 1"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(crate::backup_queue::SCHEDULER_EVENT)
         .bind(deployment_id)
         .fetch_optional(pool)

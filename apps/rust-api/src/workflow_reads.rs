@@ -92,7 +92,11 @@ pub async fn list_runs(
         created = timestamp_alias(postgres, "r", "created_at", "created"),
         finished = timestamp_alias(postgres, "r", "finished_at", "finished"),
     );
-    let rows = match sqlx::query(&sql).bind(&workflow_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&workflow_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error_message(error.to_string()),
     };
@@ -142,7 +146,7 @@ async fn catalog_models(
            AND provider.enabled = {true_literal} AND config.enabled = {true_literal} \
          ORDER BY config.display_name"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(user_id)
         .fetch_all(pool)
@@ -173,7 +177,7 @@ async fn catalog_knowledge_bases(
          WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
            AND is_archived = {false_literal} ORDER BY name"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)
@@ -212,7 +216,7 @@ async fn catalog_tools(
            AND installation.plugin_version = plugin.version \
          ORDER BY plugin.name"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)
@@ -329,7 +333,7 @@ async fn catalog_agents(
          ORDER BY version.published_at DESC",
         false_literal = if postgres { "FALSE" } else { "0" },
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)
@@ -360,7 +364,7 @@ async fn run_steps(pool: &AnyPool, state: &AppState, run_id: &str) -> Result<Vec
         finished =
             crate::tenancy::timestamp_field_expr(postgres, "core_workflowsteprun", "finished_at"),
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(run_id)
         .fetch_all(pool)
         .await
@@ -525,7 +529,7 @@ pub async fn create_run(
          task_type, {payload_column} AS payload_text FROM core_task \
          WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ?"
     );
-    let existing = sqlx::query(&existing_sql)
+    let existing = sqlx::query(sqlx::AssertSqlSafe((existing_sql).to_string()))
         .bind(&workflow.tenant_id)
         .bind(idempotency_key)
         .fetch_optional(&mut *transaction)
@@ -708,7 +712,7 @@ pub(crate) async fn fetch_run(
         created = timestamp_alias(postgres, "r", "created_at", "created"),
         finished = timestamp_alias(postgres, "r", "finished_at", "finished"),
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(run_id)
         .fetch_optional(pool)
         .await

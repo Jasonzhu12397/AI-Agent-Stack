@@ -192,7 +192,7 @@ async fn list_events(
     };
     let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
     let count_sql = format!("SELECT COUNT(*) FROM {table} WHERE {tenant_filter}{project_filter}");
-    let mut count = sqlx::query_scalar::<_, i64>(&count_sql);
+    let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).to_string()));
     if let Some(tenant_id) = tenant_id {
         count = count.bind(tenant_id);
     }
@@ -212,7 +212,7 @@ async fn list_events(
          ORDER BY e.created_at DESC, e.id DESC LIMIT ? OFFSET ?",
         created = created_expr(postgres, "e"),
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     if let Some(tenant_id) = tenant_id {
         query = query.bind(tenant_id);
     }
@@ -281,7 +281,7 @@ async fn verify_chain(
          FROM core_auditevent WHERE {filter} ORDER BY created_at ASC, id ASC",
         created = created_expr(postgres, "core_auditevent"),
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     if let Some(tenant_id) = tenant_id {
         query = query.bind(tenant_id);
     }

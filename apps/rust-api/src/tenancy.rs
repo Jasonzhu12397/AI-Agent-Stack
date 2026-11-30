@@ -70,12 +70,13 @@ pub async fn list_tenants(
          WHERE m.user_id = ? ORDER BY t.name LIMIT ? OFFSET ?",
         timestamp_expr(postgres, "t")
     );
-    let rows = sqlx::query_as::<_, (String, String, String, String)>(&sql)
-        .bind(user.id)
-        .bind(page.page_size)
-        .bind((page.page - 1) * page.page_size)
-        .fetch_all(pool)
-        .await;
+    let rows =
+        sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(user.id)
+            .bind(page.page_size)
+            .bind((page.page - 1) * page.page_size)
+            .fetch_all(pool)
+            .await;
     match rows {
         Ok(rows) => {
             let results: Vec<Value> = rows
@@ -240,7 +241,8 @@ pub async fn list_projects(
         )
     };
     let mut rows_query =
-        sqlx::query_as::<_, (String, String, String, String)>(&sql).bind(&tenant_id);
+        sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&tenant_id);
     if !admin {
         rows_query = rows_query.bind(user.id);
     }

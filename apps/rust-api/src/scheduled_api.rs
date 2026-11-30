@@ -344,7 +344,7 @@ async fn jobs(
     project_id: &str,
 ) -> Result<Vec<Value>, String> {
     let sql = job_sql(state);
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)
@@ -364,7 +364,7 @@ async fn job(
         "{} AND CAST(job.id AS TEXT) = ? ORDER BY job.next_run_at, job.created_at LIMIT 1",
         job_sql(state)
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .bind(job_id)
@@ -436,7 +436,7 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
         "?".to_string()
     };
     let due_sql = due_sql.replace("{now}", &now_expr);
-    let rows = sqlx::query(&due_sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((due_sql).to_string()))
         .bind(&now_text)
         .bind(limit)
         .fetch_all(pool)

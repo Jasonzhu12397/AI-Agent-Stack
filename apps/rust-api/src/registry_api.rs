@@ -136,7 +136,7 @@ async fn log_event(
         "INSERT INTO core_registryevent (id, image_id, action, detail, created_at, actor_id) \
          VALUES (?, ?, ?, ?, {now}, ?)"
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(image_id)
         .bind(action)
@@ -205,7 +205,7 @@ pub async fn list_images(
         }
     }
     sql.push_str(" ORDER BY image.category, image.name, image.created_at DESC");
-    let mut request = sqlx::query(&sql).bind(&project_id);
+    let mut request = sqlx::query(sqlx::AssertSqlSafe((sql).to_string())).bind(&project_id);
     for filter in &filters {
         request = request.bind(filter);
     }
@@ -316,7 +316,7 @@ pub async fn create_image(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scanning', 'dev', 'pending', 0, '', false, NULL, \
          {now}, {now})"
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&image_id)
         .bind(&tenant_id)
         .bind(&project_id)
@@ -421,7 +421,7 @@ pub async fn scan(
          sbom_ref = CASE WHEN ? = '' THEN sbom_ref ELSE ? END, status = ?, updated_at = {now} \
          WHERE CAST(id AS TEXT) = ?"
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&scan_status)
         .bind(findings)
         .bind(&sbom)
@@ -483,7 +483,11 @@ pub async fn sign(
         "UPDATE core_registryimage SET signed = true, updated_at = {now} \
          WHERE CAST(id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&sql).bind(&image_id).execute(&pool).await {
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&image_id)
+        .execute(&pool)
+        .await
+    {
         return fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             "DATABASE_ERROR",
@@ -586,7 +590,7 @@ pub async fn promote(
         "UPDATE core_registryimage SET stage = ?, promoted_at = {now}, \
          updated_at = {now} WHERE CAST(id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&sql)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&target)
         .bind(&image_id)
         .execute(&pool)
@@ -695,7 +699,7 @@ pub async fn pull_plan(
     if !category.is_empty() {
         sql.push_str(" AND category = ?");
     }
-    let mut request = sqlx::query(&sql).bind(&project_id);
+    let mut request = sqlx::query(sqlx::AssertSqlSafe((sql).to_string())).bind(&project_id);
     if !category.is_empty() {
         request = request.bind(category);
     }

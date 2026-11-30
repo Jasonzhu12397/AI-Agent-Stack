@@ -11,10 +11,10 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["clock"] }
 hex = "0.4"
 pbkdf2 = "0.12"
-rsa = { version = "0.9", features = ["sha2", "pem"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 hmac = "0.12"
 sha2 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "postgres", "any"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "sqlite-bundled", "postgres", "any"] }
 axum = { version = "0.8", features = ["http1", "tokio", "ws"] }
 futures-util = "0.3"
 http-body-util = "0.1"
@@ -30,6 +30,7 @@ uuid = { version = "1", features = ["v4", "v5"] }
 url = "2"
 
 [dev-dependencies]
+rand = "0.10"
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]

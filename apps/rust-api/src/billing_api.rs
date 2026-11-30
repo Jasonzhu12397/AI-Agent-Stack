@@ -44,7 +44,10 @@ pub async fn list_plans(
          CAST(plan.active AS INTEGER) AS active_int FROM core_plan plan \
          WHERE plan.active = {true_literal} ORDER BY plan.price_cents, plan.code"
     );
-    let rows = match sqlx::query(&sql).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
     };
@@ -103,7 +106,7 @@ pub async fn get_subscription(
          WHERE CAST(subscription.tenant_id AS TEXT) = ? \
          ORDER BY subscription.created_at DESC LIMIT 1"
     );
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .fetch_optional(pool)
         .await
@@ -328,7 +331,11 @@ pub async fn list_orders(
         return not_found();
     }
     let sql = order_select(&state, "ORDER BY order_row.created_at DESC");
-    let rows = match sqlx::query(&sql).bind(&tenant_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
     };
@@ -355,7 +362,7 @@ pub async fn get_order(
         return not_found();
     }
     let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&order_id)
         .fetch_optional(pool)
@@ -727,7 +734,7 @@ async fn upsert_secret(
         "UPDATE core_paymentchannelsecret SET sealed_value = ?, updated_by_id = ?, updated_at = {now} \
          WHERE channel = ? AND slot = ?"
     );
-    let updated = sqlx::query(&update)
+    let updated = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(sealed)
         .bind(user_id)
         .bind(channel)
@@ -743,7 +750,7 @@ async fn upsert_secret(
         "INSERT INTO core_paymentchannelsecret (id, channel, slot, sealed_value, updated_by_id, updated_at) \
          VALUES (?, ?, ?, ?, ?, {now})"
     );
-    sqlx::query(&insert)
+    sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(channel)
         .bind(slot)
@@ -975,7 +982,11 @@ pub async fn cancel_subscription(
             "UPDATE core_subscription SET status = 'cancelled', updated_at = {now_expr} \
              WHERE CAST(id AS TEXT) = ?"
         );
-        if let Err(error) = sqlx::query(&sql).bind(&subscription.id).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&subscription.id)
+            .execute(pool)
+            .await
+        {
             return database_error(error.to_string());
         }
     } else {
@@ -984,7 +995,11 @@ pub async fn cancel_subscription(
              WHERE CAST(id AS TEXT) = ?",
             if is_postgres(&state) { "TRUE" } else { "1" }
         );
-        if let Err(error) = sqlx::query(&sql).bind(&subscription.id).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&subscription.id)
+            .execute(pool)
+            .await
+        {
             return database_error(error.to_string());
         }
     }
@@ -1076,7 +1091,11 @@ pub async fn resume_subscription(
          WHERE CAST(id AS TEXT) = ?",
         if is_postgres(&state) { "FALSE" } else { "0" }
     );
-    if let Err(error) = sqlx::query(&sql).bind(&subscription.id).execute(pool).await {
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&subscription.id)
+        .execute(pool)
+        .await
+    {
         return database_error(error.to_string());
     }
     let metadata = json!({"plan_code": subscription.plan_code, "current_period_end": subscription.current_period_end});
@@ -1183,7 +1202,11 @@ pub async fn settle_subscriptions(
             target,
             if is_postgres(&state) { "NOW()" } else { "datetime('now')" }
         );
-        if let Err(error) = sqlx::query(&update).bind(&id).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+            .bind(&id)
+            .execute(pool)
+            .await
+        {
             return database_error(error.to_string());
         }
         let event_type = if cancel {
@@ -1293,7 +1316,7 @@ async fn latest_subscription(
          JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(subscription.plan_id AS TEXT) \
          WHERE CAST(subscription.tenant_id AS TEXT) = ? ORDER BY subscription.created_at DESC LIMIT 1"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_optional(pool)
         .await
@@ -1323,7 +1346,7 @@ async fn subscription_payload(
          JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(subscription.plan_id AS TEXT) \
          WHERE CAST(subscription.id AS TEXT) = ? LIMIT 1"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -1370,7 +1393,7 @@ async fn set_budget_limits(
         "UPDATE core_tenanttokenbudget SET daily_limit = ?, monthly_limit = ?, updated_at = {now_expr} \
          WHERE CAST(tenant_id AS TEXT) = ?"
     );
-    let updated = sqlx::query(&update)
+    let updated = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(daily)
         .bind(monthly)
         .bind(tenant_id)
@@ -1385,7 +1408,7 @@ async fn set_budget_limits(
         "INSERT INTO core_tenanttokenbudget (id, tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
          VALUES (?, ?, ?, ?, {now_expr}, {now_expr})"
     );
-    sqlx::query(&insert)
+    sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(tenant_id)
         .bind(daily)
@@ -1472,7 +1495,7 @@ async fn ensure_budget(state: &AppState, tenant_id: &str) -> Result<(i64, i64), 
         "INSERT INTO core_tenanttokenbudget (id, tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
          VALUES (?, ?, 100000, 1000000, {now}, {now})"
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(id)
         .bind(tenant_id)
         .execute(pool)
@@ -1534,7 +1557,7 @@ async fn usage_history(state: &AppState, tenant_id: &str) -> Result<Value, Respo
          WHERE CAST(tenant_id AS TEXT) = ? AND status = 'settled' AND settled_at IS NOT NULL \
          GROUP BY period, source ORDER BY period DESC, source ASC"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_all(pool)
         .await
@@ -1564,7 +1587,7 @@ async fn grant_history(state: &AppState, tenant_id: &str) -> Result<Value, Respo
          FROM core_entitlementgrant grant WHERE CAST(grant.tenant_id AS TEXT) = ? \
          ORDER BY grant.created_at DESC"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_all(pool)
         .await
@@ -1837,7 +1860,7 @@ pub async fn renew_subscription(
          WHERE CAST(subscription.tenant_id AS TEXT) = ? \
          ORDER BY subscription.created_at DESC LIMIT 1"
     );
-    let subscription = match sqlx::query(&sql)
+    let subscription = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .fetch_optional(pool)
         .await
@@ -2126,7 +2149,7 @@ pub async fn create_order(
         "SELECT CAST(plan.id AS TEXT) AS id, plan.price_cents, plan.currency, plan.region_scope \
          FROM core_plan plan WHERE plan.code = ? AND plan.active = {true_literal} LIMIT 1"
     );
-    let plan = match sqlx::query(&plan_sql)
+    let plan = match sqlx::query(sqlx::AssertSqlSafe((plan_sql).to_string()))
         .bind(&plan_code)
         .fetch_optional(pool)
         .await
@@ -2155,7 +2178,7 @@ pub async fn create_order(
         Err(error) => return database_error(error),
     }
     let existing_sql = order_select(&state, "AND order_row.idempotency_key = ? LIMIT 1");
-    let existing = match sqlx::query(&existing_sql)
+    let existing = match sqlx::query(sqlx::AssertSqlSafe((existing_sql).to_string()))
         .bind(&tenant_id)
         .bind(&idempotency_key)
         .fetch_optional(pool)
@@ -2235,7 +2258,7 @@ pub async fn create_order(
          created_by_id, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, \
          NULL, ?, ?, {now}, {now})"
     );
-    if let Err(error) = sqlx::query(&insert)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&order_id)
         .bind(&tenant_id)
         .bind(&plan_id)
@@ -2270,7 +2293,7 @@ pub async fn create_order(
     )
     .await;
     let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&order_id)
         .fetch_optional(pool)
@@ -2291,7 +2314,7 @@ async fn region_gate(pool: &AnyPool, tenant_id: &str, true_literal: &str) -> Res
         "SELECT COUNT(*) FROM core_modelprovider provider WHERE CAST(provider.tenant_id AS TEXT) = ? \
          AND provider.enabled = {true_literal} AND TRIM(COALESCE(provider.deployment_region, '')) <> 'domestic'"
     );
-    let count = sqlx::query_scalar::<_, i64>(&sql)
+    let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_one(pool)
         .await
@@ -2355,7 +2378,7 @@ pub async fn record_paid_order(
          updated_at = {now} WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? \
          AND status IN ('created', 'pending')"
     );
-    let affected = sqlx::query(&update)
+    let affected = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(order_id)
         .bind(tenant_id)
         .execute(&mut *transaction)
@@ -2385,7 +2408,7 @@ pub async fn record_paid_order(
              period, tokens, expires_at, reason, created_at) \
              VALUES (?, ?, ?, NULL, 'monthly', ?, {expires}, ?, {now})"
         );
-        sqlx::query(&insert_grant)
+        sqlx::query(sqlx::AssertSqlSafe((insert_grant).to_string()))
             .bind(&grant_id)
             .bind(tenant_id)
             .bind(order_id)
@@ -2402,7 +2425,7 @@ pub async fn record_paid_order(
              daily_limit = CASE WHEN daily_limit < ? THEN ? ELSE daily_limit END, \
              updated_at = {now} WHERE CAST(tenant_id AS TEXT) = ?"
         );
-        sqlx::query(&budget)
+        sqlx::query(sqlx::AssertSqlSafe((budget).to_string()))
             .bind(tokens)
             .bind(daily)
             .bind(daily)
@@ -2455,7 +2478,7 @@ pub async fn get_order_status(
         return not_found();
     }
     let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&order_id)
         .fetch_optional(pool)
@@ -2545,7 +2568,7 @@ pub async fn close_order(
         Err(error) => return database_error(error),
     }
     let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&order_id)
         .fetch_optional(pool)
@@ -2656,7 +2679,7 @@ pub async fn close_order(
         "UPDATE core_order SET status = 'closed', updated_at = {now} \
          WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&update)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(&order_id)
         .bind(&tenant_id)
         .execute(pool)

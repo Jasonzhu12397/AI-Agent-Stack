@@ -177,10 +177,10 @@ async fn lock_budget_row(
         } else {
             "datetime('now'), datetime('now')"
         };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe((format!(
             "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
              VALUES (?, 100000, 1000000, {now_expr})"
-        ))
+        )).to_string()))
         .bind(tenant_id)
         .execute(&mut **transaction)
         .await

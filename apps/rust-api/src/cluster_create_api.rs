@@ -206,7 +206,7 @@ pub async fn create_deployment(
         "SELECT CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= {freshness} \
          THEN 1 ELSE 0 END AS fresh FROM core_agentnode WHERE CAST(id AS TEXT) = ?"
     );
-    let fresh: i64 = sqlx::query_scalar(&fresh_sql)
+    let fresh: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe((fresh_sql).to_string()))
         .bind(eph_node_id.to_string())
         .fetch_optional(pool)
         .await
@@ -595,7 +595,7 @@ pub async fn create_deployment(
         text("plan_result"),
         text("preflight_result")
     );
-    if let Ok(Some(row)) = sqlx::query(&existing_sql)
+    if let Ok(Some(row)) = sqlx::query(sqlx::AssertSqlSafe((existing_sql).to_string()))
         .bind(&tenant_id)
         .bind(&idempotency_key)
         .fetch_optional(pool)
@@ -640,7 +640,7 @@ pub async fn create_deployment(
                 "UPDATE core_clusterdeployment SET preflight_result = ?, updated_at = {now} \
                  WHERE CAST(id AS TEXT) = ?"
             );
-            let _ = sqlx::query(&update)
+            let _ = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
                 .bind(serde_json::to_string(&merged_preflight).unwrap_or_default())
                 .bind(&existing_id)
                 .execute(pool)
@@ -718,7 +718,7 @@ pub async fn create_deployment(
                      started_at = COALESCE(started_at, {now}), plan_result = ?, error = '' \
                      WHERE CAST(id AS TEXT) = ?"
                 );
-                if let Err(error) = sqlx::query(&update)
+                if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
                     .bind(serde_json::to_string(&plan).unwrap_or_default())
                     .bind(&existing_id)
                     .execute(pool)
@@ -801,7 +801,7 @@ pub async fn create_deployment(
          idempotency_key, error, created_at, updated_at) \
          VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{{}}', ?, 'preflight_queued', ?, '', {now}, {now})"
     );
-    if let Err(error) = sqlx::query(&insert)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&deployment_id)
         .bind(&tenant_id)
         .bind(&project_id)
@@ -857,7 +857,7 @@ pub async fn create_deployment(
                 "UPDATE core_clusterdeployment SET status = 'provisioning', started_at = {now}, \
                  plan_result = ?, error = '' WHERE CAST(id AS TEXT) = ?"
             );
-            if let Err(error) = sqlx::query(&update)
+            if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
                 .bind(serde_json::to_string(&plan).unwrap_or_default())
                 .bind(&deployment_id)
                 .execute(pool)

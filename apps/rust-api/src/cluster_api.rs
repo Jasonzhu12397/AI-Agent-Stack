@@ -120,7 +120,7 @@ pub async fn list_deployments(
         text("preflight_result", "deployment"),
         text("error", "deployment"),
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -252,7 +252,7 @@ pub async fn get_deployment(
         text("preflight_result"),
         text("error"),
     );
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&deployment_id)
         .fetch_optional(pool)
         .await

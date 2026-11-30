@@ -406,7 +406,11 @@ pub async fn list_agent_runs(
          JOIN core_agentdefinition definition ON CAST(definition.id AS TEXT) = CAST(version.agent_id AS TEXT) \
          WHERE CAST(definition.id AS TEXT) = ? ORDER BY run.created_at DESC LIMIT 100"
     );
-    let rows = match sqlx::query(&sql).bind(&agent.id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&agent.id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
     };
@@ -755,7 +759,7 @@ async fn agent_run_row(
          JOIN core_task task ON CAST(task.id AS TEXT) = CAST(run.task_id AS TEXT) \
          WHERE CAST(run.id AS TEXT) = ?"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(run_id)
         .fetch_optional(pool)
         .await
@@ -925,7 +929,7 @@ pub async fn publish_agent(
                AND CAST(kb.project_id AS TEXT) = ? AND kb.is_archived = {false_literal} \
                AND model.enabled = {true_literal} AND provider.enabled = {true_literal}"
         );
-        let available = sqlx::query_scalar::<_, i64>(&query)
+        let available = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((query).to_string()))
             .bind(id)
             .bind(&agent.tenant_id)
             .bind(&agent.project_id)
@@ -945,7 +949,7 @@ pub async fn publish_agent(
     } else {
         "config.capabilities"
     };
-    let model = sqlx::query(&format!(
+    let model = sqlx::query(sqlx::AssertSqlSafe((format!(
         "SELECT CAST(config.id AS TEXT) AS id, {capabilities_sql} AS capabilities, \
          config.max_output_tokens FROM core_modelconfig config \
          JOIN core_modelprovider provider ON CAST(provider.id AS TEXT) = CAST(config.provider_id AS TEXT) \
@@ -953,7 +957,7 @@ pub async fn publish_agent(
            AND provider.enabled = {true_literal} \
            AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)"
-    ))
+    )).to_string()))
     .bind(model_config_id)
     .bind(&agent.tenant_id)
     .bind(user.id)
@@ -1200,13 +1204,16 @@ async fn resolve_capability_risk(
     name: &str,
 ) -> Result<Option<String>, String> {
     let capabilities_text = "plugin.capabilities";
-    let rows = sqlx::query(&format!(
-        "SELECT {capabilities_text} AS capabilities, installation.status, plugin.enabled \
+    let rows = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
+            "SELECT {capabilities_text} AS capabilities, installation.status, plugin.enabled \
          FROM core_agentplugininstallation installation \
          JOIN core_agentplugindefinition plugin \
            ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
          WHERE CAST(installation.tenant_id AS TEXT) = ? \
            AND CAST(installation.project_id AS TEXT) = ? ORDER BY installation.created_at DESC"
+        ))
+        .to_string(),
     ))
     .bind(tenant_id)
     .bind(project_id)
@@ -1290,7 +1297,7 @@ async fn agent_rows(
     );
     let rows = if let Some(id) = agent_id {
         let sql = format!("{base} AND CAST(agent.id AS TEXT) = ?");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .bind(id)
@@ -1298,7 +1305,7 @@ async fn agent_rows(
             .await
     } else {
         let sql = format!("{base} ORDER BY agent.name");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .fetch_all(pool)

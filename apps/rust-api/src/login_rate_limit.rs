@@ -83,7 +83,7 @@ pub async fn record_failure(
            updated_at = ?"
     );
     for key in keys {
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(key)
             .bind(reset)
             .bind(now)

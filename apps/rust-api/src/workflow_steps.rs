@@ -209,10 +209,12 @@ async fn decide(
     let deadline_sql = format!(
         "SELECT {deadline_expr} AS deadline FROM core_workflowrun WHERE CAST(id AS TEXT) = ?"
     );
-    let deadline_text = match sqlx::query_scalar::<_, Option<String>>(&deadline_sql)
-        .bind(&run_id)
-        .fetch_optional(&mut *transaction)
-        .await
+    let deadline_text = match sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(
+        (deadline_sql).to_string(),
+    ))
+    .bind(&run_id)
+    .fetch_optional(&mut *transaction)
+    .await
     {
         Ok(Some(value)) => value,
         Ok(None) => {
@@ -424,7 +426,7 @@ async fn run_deadline(
         "strftime('%Y-%m-%dT%H:%M:%fZ', deadline_at)".to_string()
     };
     let sql = format!("SELECT {expr} AS deadline FROM core_workflowrun WHERE CAST(id AS TEXT) = ?");
-    let value = sqlx::query_scalar::<_, Option<String>>(&sql)
+    let value = sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(run_id)
         .fetch_optional(pool)
         .await

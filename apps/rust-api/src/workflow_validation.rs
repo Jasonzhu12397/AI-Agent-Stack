@@ -704,7 +704,7 @@ async fn validate_node_references(
                 if postgres { "TRUE" } else { "1" },
                 if postgres { "TRUE" } else { "1" },
             );
-            let row = sqlx::query(&sql)
+            let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                 .bind(id)
                 .bind(tenant_id)
                 .bind(project_id)
@@ -765,7 +765,7 @@ async fn validate_node_references(
                AND plugin.enabled = {} AND installation.plugin_version = plugin.version",
             if postgres { "TRUE" } else { "1" }
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .fetch_all(pool)
@@ -849,7 +849,7 @@ async fn validate_node_references(
                AND CAST(agent.project_id AS TEXT) = ? AND agent.is_archived = {}",
             if postgres { "FALSE" } else { "0" }
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(version_id)
             .bind(tenant_id)
             .bind(project_id)
@@ -922,7 +922,7 @@ async fn validate_node_references(
                    AND CAST(kb.project_id AS TEXT) = ? AND kb.is_archived = {false_value} \
                    AND config.enabled = {true_value} AND provider.enabled = {true_value}"
             );
-            let available = sqlx::query_scalar::<_, i64>(&sql)
+            let available = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((sql).to_string()))
                 .bind(id)
                 .bind(tenant_id)
                 .bind(project_id)
@@ -1007,7 +1007,7 @@ async fn model_row(
         if postgres { "TRUE" } else { "1" },
         if postgres { "TRUE" } else { "1" }
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(model_id)
         .fetch_optional(pool)
         .await

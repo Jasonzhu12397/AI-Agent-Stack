@@ -144,7 +144,11 @@ pub async fn renew_lease(
         "UPDATE core_agentcommand SET lease_expires_at = {expires}, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ?"
     );
-    if let Err(value) = sqlx::query(&update).bind(&command_id).execute(pool).await {
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+        .bind(&command_id)
+        .execute(pool)
+        .await
+    {
         return database_error(value.to_string());
     }
     Json(json!({"id": command_id, "lease_expires_at": expires_text(&state, &now)})).into_response()
@@ -202,7 +206,7 @@ pub async fn command_result(
          {lease_time} AS lease_text, CAST(deployment_id AS TEXT) AS deployment_id \
          FROM core_agentcommand WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? LIMIT 1"
     );
-    let row = match sqlx::query(&select)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
         .bind(&command_id)
         .bind(&node.id)
         .fetch_optional(pool)
@@ -791,7 +795,7 @@ pub async fn poll_commands(
          AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?)) \
          ORDER BY created_at, CAST(id AS TEXT) LIMIT 20"
     );
-    let rows = match sqlx::query(&select)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
         .bind(&node.id)
         .bind(&now)
         .fetch_all(pool)
@@ -905,7 +909,7 @@ pub async fn poll_commands(
             format!("'{now}'")
         }
     );
-    if let Err(value) = sqlx::query(&update)
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(attempts + 1)
         .bind(&lease)
         .bind(&command_id)
@@ -944,7 +948,11 @@ async fn fail_command(
         "UPDATE core_agentcommand SET status = 'failed', error = ?, finished_at = {now_expr}, \
          lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?"
     );
-    sqlx::query(&sql).bind(error).bind(id).execute(pool).await?;
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(error)
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -1041,7 +1049,7 @@ pub async fn approve_command(
         "UPDATE core_agentcommand SET status = 'queued', approved_plan_hash = ?, approved_by_id = ?, \
          approved_at = {now_expr}, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ? AND status = 'waiting_approval'"
     );
-    if let Err(error) = sqlx::query(&sql)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&current_hash)
         .bind(user.id)
         .bind(&command_id)
@@ -1174,7 +1182,11 @@ pub async fn list_node_commands(
          CAST(error AS TEXT) AS error_text, {columns} \
          FROM core_agentcommand WHERE CAST(node_id AS TEXT) = ? ORDER BY created_at DESC LIMIT 100"
     );
-    let rows = match sqlx::query(&select).bind(&node_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
+        .bind(&node_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
     };
@@ -1539,7 +1551,11 @@ pub async fn create_node_command(
          CAST(error AS TEXT) AS error_text, {columns} FROM core_agentcommand WHERE CAST(id AS TEXT) = ? \
          LIMIT 1"
     );
-    let row = match sqlx::query(&select).bind(&command_id).fetch_one(pool).await {
+    let row = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
+        .bind(&command_id)
+        .fetch_one(pool)
+        .await
+    {
         Ok(row) => row,
         Err(error) => return database_error(error.to_string()),
     };
@@ -1576,7 +1592,7 @@ pub async fn list_agent_nodes(
         "UPDATE core_agentnode SET status = 'offline' WHERE CAST(tenant_id AS TEXT) = ? \
          AND CAST(project_id AS TEXT) = ? AND status = 'online' AND last_seen_at < '{cutoff}'"
     );
-    if let Err(error) = sqlx::query(&update)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .execute(pool)
@@ -1673,7 +1689,7 @@ pub async fn create_agent_node(
          labels, credential_hash, status, created_at, updated_at, created_by_id, tenant_id, project_id) \
          VALUES (?, ?, ?, ?, '', ?, ?, ?, 'offline', {now_expr}, {now_expr}, ?, ?, ?)"
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&node_id)
         .bind(&name)
         .bind(node_type)
@@ -1795,7 +1811,7 @@ async fn load_nodes(
          FROM core_agentnode WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
          ORDER BY created_at DESC"
     );
-    let rows = sqlx::query(&select)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)
@@ -1879,9 +1895,10 @@ pub async fn list_project_commands(
     let count_sql = format!(
         "SELECT COUNT(*) FROM core_agentcommand WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?{filters}"
     );
-    let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql)
-        .bind(&tenant_id)
-        .bind(&project_id);
+    let mut count_query =
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).to_string()))
+            .bind(&tenant_id)
+            .bind(&project_id);
     if !status.is_empty() {
         count_query = count_query.bind(&status);
     }
@@ -1897,7 +1914,9 @@ pub async fn list_project_commands(
     };
     let list_sql =
         format!("{base}{filters} ORDER BY created_at DESC, CAST(id AS TEXT) DESC LIMIT ? OFFSET ?");
-    let mut list_query = sqlx::query(&list_sql).bind(&tenant_id).bind(&project_id);
+    let mut list_query = sqlx::query(sqlx::AssertSqlSafe((list_sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&project_id);
     if !status.is_empty() {
         list_query = list_query.bind(&status);
     }
@@ -2070,7 +2089,7 @@ pub async fn revoke_agent_node(
              lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} \
              WHERE CAST(id AS TEXT) = ?"
         );
-        if let Err(value) = sqlx::query(&sql)
+        if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(status_value)
             .bind(error_value)
             .bind(id)
@@ -2084,7 +2103,11 @@ pub async fn revoke_agent_node(
         "UPDATE core_agentnode SET status = 'revoked', revoked_at = {now_expr}, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ?"
     );
-    if let Err(value) = sqlx::query(&sql).bind(&node_id).execute(pool).await {
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&node_id)
+        .execute(pool)
+        .await
+    {
         return database_error(value.to_string());
     }
     let _ = crate::audit::record_event(
@@ -2105,7 +2128,7 @@ pub async fn revoke_agent_node(
         },
     )
     .await;
-    match sqlx::query(&node_select(&state))
+    match sqlx::query(sqlx::AssertSqlSafe((node_select(&state)).to_string()))
         .bind(&node_id)
         .fetch_optional(pool)
         .await
@@ -2161,7 +2184,7 @@ pub async fn rotate_agent_credential(
         "UPDATE core_agentnode SET credential_hash = ?, status = 'offline', last_seen_at = NULL, \
          last_seen_ip = NULL, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?"
     );
-    if let Err(value) = sqlx::query(&sql)
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&hash)
         .bind(&node_id)
         .execute(pool)
@@ -2187,7 +2210,7 @@ pub async fn rotate_agent_credential(
         },
     )
     .await;
-    let mut data = match sqlx::query(&node_select(&state))
+    let mut data = match sqlx::query(sqlx::AssertSqlSafe((node_select(&state)).to_string()))
         .bind(&node_id)
         .fetch_optional(pool)
         .await
@@ -2259,7 +2282,7 @@ pub async fn bound_client_certificate(
              client_certificate_bound_at = {now_expr}, client_certificate_revoked_at = NULL, \
              updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?"
         );
-        if let Err(value) = sqlx::query(&sql)
+        if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(&fingerprint)
             .bind(&node_id)
             .execute(pool)
@@ -2311,7 +2334,11 @@ pub async fn bound_client_certificate(
              client_certificate_revoked_at = {now_expr}, status = 'offline', last_seen_at = NULL, \
              last_seen_ip = NULL, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?"
         );
-        if let Err(value) = sqlx::query(&sql).bind(&node_id).execute(pool).await {
+        if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&node_id)
+            .execute(pool)
+            .await
+        {
             return database_error(value.to_string());
         }
         let _ = crate::audit::record_event(
@@ -2333,7 +2360,7 @@ pub async fn bound_client_certificate(
         )
         .await;
     }
-    match sqlx::query(&node_select(&state))
+    match sqlx::query(sqlx::AssertSqlSafe((node_select(&state)).to_string()))
         .bind(&node_id)
         .fetch_optional(pool)
         .await
@@ -2451,7 +2478,7 @@ pub async fn collect_fleet_network(
              requested_by_id) VALUES (?, 'host.network.observe', '{{}}', 'queued', ?, ?, 0, 3, \
              {now_expr}, {now_expr}, ?, ?, ?, ?)"
         );
-        match sqlx::query(&sql)
+        match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(&command_id)
             .bind(&key)
             .bind(&plan_hash)
@@ -2609,8 +2636,12 @@ pub async fn fleet_machines(
          ON CAST(machine.agent_node_id AS TEXT) = CAST(node.id AS TEXT) \
          WHERE {where_clause} ORDER BY node.name, CAST(node.id AS TEXT) LIMIT ? OFFSET ?"
     );
-    let mut count_query = sqlx::query(&count_sql).bind(&tenant_id).bind(&project_id);
-    let mut list_query = sqlx::query(&sql).bind(&tenant_id).bind(&project_id);
+    let mut count_query = sqlx::query(sqlx::AssertSqlSafe((count_sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&project_id);
+    let mut list_query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&project_id);
     for value in [&node_type, &search] {
         if value == &node_type && node_type.is_empty() {
             continue;

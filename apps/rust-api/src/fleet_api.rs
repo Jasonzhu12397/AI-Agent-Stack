@@ -564,7 +564,7 @@ pub(crate) async fn merge_host(
         "UPDATE core_agentmachine SET {} WHERE CAST(id AS TEXT) = ?",
         sets.join(", ")
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     for value in params {
         query = query.bind(value);
     }

@@ -497,7 +497,7 @@ async fn knowledge_base_rows(
     );
     let rows = if let Some(id) = knowledge_base_id {
         let sql = format!("{base} AND CAST(kb.id AS TEXT) = ?");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .bind(id)
@@ -505,7 +505,7 @@ async fn knowledge_base_rows(
             .await
     } else {
         let sql = format!("{base} ORDER BY kb.name LIMIT 100");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .fetch_all(pool)
@@ -581,14 +581,14 @@ async fn document_rows(
     );
     let rows = if let Some(id) = document_id {
         let sql = format!("{base} AND CAST(doc.id AS TEXT) = ?");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(knowledge_base_id)
             .bind(id)
             .fetch_all(pool)
             .await
     } else {
         let sql = format!("{base} ORDER BY doc.created_at DESC LIMIT 100");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(knowledge_base_id)
             .fetch_all(pool)
             .await
@@ -649,7 +649,7 @@ async fn embedding_model(
            AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(model_id)
         .bind(tenant_id)
         .bind(user_id)
@@ -1135,7 +1135,7 @@ async fn running_tasks(pool: &AnyPool, state: &AppState, document_id: &str) -> R
         "json_extract(payload, '$.knowledge_document_id') = ?"
     };
     let sql = format!("SELECT COUNT(*) FROM core_task WHERE {filter} AND status = 'running'");
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(document_id)
         .fetch_one(pool)
         .await
@@ -1151,7 +1151,7 @@ async fn active_tasks(pool: &AnyPool, state: &AppState, document_id: &str) -> Re
     let sql = format!(
         "SELECT COUNT(*) FROM core_task WHERE {filter} AND status IN ('queued', 'running')"
     );
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(document_id)
         .fetch_one(pool)
         .await
@@ -1176,7 +1176,7 @@ async fn cancel_queued_tasks(
          error = {error}, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL \
          WHERE {filter} AND status = 'queued'"
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(json!({"code": "KNOWLEDGE_DOCUMENT_DELETED", "message": "The source document was deleted before ingestion.", "retryable": false}).to_string())
         .bind(document_id)
         .execute(pool)

@@ -335,7 +335,7 @@ pub async fn update_workflow(
         set_parts.join(", "),
         if postgres { "?::timestamptz" } else { "?" }
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     for (field, value) in &changes {
         if field == "draft_definition" {
             query = query.bind(value.to_string());
@@ -406,7 +406,7 @@ async fn workflow_rows(
     );
     let rows = if let Some(workflow_id) = workflow_id {
         let sql = format!("{columns} WHERE CAST(id AS TEXT) = ?");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(workflow_id)
             .fetch_all(pool)
             .await
@@ -417,7 +417,7 @@ async fn workflow_rows(
             "{columns} WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
              AND is_archived = {archived} ORDER BY name"
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id.unwrap_or_default())
             .bind(project_id.unwrap_or_default())
             .fetch_all(pool)

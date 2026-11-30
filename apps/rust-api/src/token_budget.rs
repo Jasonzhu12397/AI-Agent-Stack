@@ -201,7 +201,7 @@ async fn update_budget_field(
         )
     };
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(value)
         .bind(&now)
         .bind(tenant_id)

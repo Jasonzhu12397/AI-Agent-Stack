@@ -550,7 +550,7 @@ async fn capability_tools(
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? \
            AND installation.status = 'active'"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(project_id)
         .fetch_all(pool)

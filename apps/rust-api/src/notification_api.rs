@@ -221,7 +221,7 @@ pub async fn update_endpoint(
             "UPDATE core_notificationendpoint SET {column} = ?, updated_at = {now} \
              WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
         );
-        let statement = sqlx::query(&sql);
+        let statement = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
         let statement = match value {
             FieldValue::Bool(value) => statement.bind(value),
             FieldValue::Text(value) => statement.bind(value),
@@ -383,7 +383,7 @@ pub async fn test_endpoint(
     } else {
         format!("UPDATE core_notificationendpoint SET last_error = ?, updated_at = {now} WHERE CAST(id AS TEXT) = ?")
     };
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     if !ok {
         query = query.bind(truncate(&message, 200));
     }

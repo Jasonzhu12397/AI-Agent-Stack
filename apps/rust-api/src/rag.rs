@@ -97,7 +97,7 @@ async fn ingest_inner(
            ON CAST(base.id AS TEXT) = CAST(document.knowledge_base_id AS TEXT) \
          WHERE CAST(document.id AS TEXT) = ?"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(document_id)
         .fetch_optional(pool)
         .await
@@ -300,7 +300,7 @@ pub async fn retrieve(
          CAST(base.tenant_id AS TEXT) AS tenant_id, CAST(base.project_id AS TEXT) AS project_id \
          FROM core_knowledgebase base WHERE CAST(base.id AS TEXT) = ? AND base.is_archived = {true_literal}"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(knowledge_base_id)
         .fetch_optional(pool)
         .await

@@ -477,7 +477,7 @@ async fn create_command(
          created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, 0, 3, NULL, NULL, \
          NULL, NULL, NULL, NULL, {now}, {now})"
     );
-    if let Err(error) = sqlx::query(&sql)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&id)
         .bind(tenant_id)
         .bind(project_id)

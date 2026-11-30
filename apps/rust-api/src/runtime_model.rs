@@ -60,7 +60,7 @@ pub async fn load(
            AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(model_id)
         .bind(tenant_id)
         .bind(user_id)

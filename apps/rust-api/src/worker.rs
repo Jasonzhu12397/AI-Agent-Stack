@@ -524,7 +524,7 @@ async fn mark_cancelled(pool: &AnyPool, state: &AppState, task_id: &str) -> Resu
         } else {
             format!("UPDATE {table} SET finished_at = ? WHERE CAST(task_id AS TEXT) = ?")
         };
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(&now)
             .bind(task_id)
             .execute(pool)

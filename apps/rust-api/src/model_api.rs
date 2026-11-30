@@ -784,7 +784,7 @@ async fn provider_rows(
     );
     let rows = if let Some(provider_id) = provider_id {
         let sql = format!("{base} AND CAST(id AS TEXT) = ? ORDER BY name");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(user_id)
             .bind(provider_id)
@@ -792,7 +792,7 @@ async fn provider_rows(
             .await
     } else {
         let sql = format!("{base} ORDER BY name");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(user_id)
             .fetch_all(pool)
@@ -875,7 +875,7 @@ async fn account_payload(
          FROM core_provideraccountlink WHERE user_id = ? AND CAST(provider_id AS TEXT) = ? \
            AND status = 'linked' ORDER BY linked_at DESC LIMIT 1"
     );
-    let link = sqlx::query(&sql)
+    let link = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(user_id)
         .bind(provider_id)
         .fetch_optional(pool)
@@ -1010,14 +1010,17 @@ async fn config_rows(
     );
     let rows = if let Some(config_id) = config_id {
         let sql = format!("{base} AND CAST(config.id AS TEXT) = ?");
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(provider_id)
             .bind(config_id)
             .fetch_all(pool)
             .await
     } else {
         let sql = format!("{base} ORDER BY config.display_name, config.version DESC");
-        sqlx::query(&sql).bind(provider_id).fetch_all(pool).await
+        sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(provider_id)
+            .fetch_all(pool)
+            .await
     }
     .map_err(|error| error.to_string())?;
     rows.iter()

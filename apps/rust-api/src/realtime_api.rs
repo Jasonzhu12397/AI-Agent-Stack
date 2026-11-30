@@ -135,10 +135,13 @@ async fn collect_events(
     state: &StreamState,
 ) -> Result<(Vec<(String, String, Value)>, String), String> {
     let ts = timestamp_column("updated_at", state.postgres);
-    let tasks = sqlx::query(&format!(
-        "SELECT CAST(id AS TEXT) AS id, status, task_type, attempts, {ts} \
+    let tasks = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
+            "SELECT CAST(id AS TEXT) AS id, status, task_type, attempts, {ts} \
          FROM core_task WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
          AND updated_at > ? ORDER BY updated_at, CAST(id AS TEXT) LIMIT 50"
+        ))
+        .to_string(),
     ))
     .bind(&state.tenant_id)
     .bind(&state.project_id)
@@ -162,11 +165,11 @@ async fn collect_events(
     }
     if state.audit_visible {
         let created = timestamp_column("created_at", state.postgres);
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe((format!(
             "SELECT CAST(id AS TEXT) AS id, event_type, resource_type, resource_id, outcome, {created} \
              FROM core_auditevent WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
              AND created_at > ? ORDER BY created_at, CAST(id AS TEXT) LIMIT 50"
-        ))
+        )).to_string()))
         .bind(&state.tenant_id)
         .bind(&state.project_id)
         .bind(&state.cursor)

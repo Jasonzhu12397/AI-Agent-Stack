@@ -138,7 +138,7 @@ pub async fn list_teams(
          AND NOT is_archived ORDER BY name",
         team_columns(&state)
     );
-    let rows = match sqlx::query(&select)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -216,7 +216,7 @@ pub async fn create_team(
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("");
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&id)
         .bind(&tenant_id)
         .bind(&project_id)
@@ -259,7 +259,11 @@ pub async fn create_team(
         "SELECT {} FROM core_agentteam WHERE CAST(id AS TEXT) = ? LIMIT 1",
         team_columns(&state)
     );
-    match sqlx::query(&select).bind(&id).fetch_optional(pool).await {
+    match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+    {
         Ok(Some(row)) => (StatusCode::CREATED, Json(team_json(&row))).into_response(),
         Ok(None) => error("Team not found.", 404),
         Err(value) => database_error(value.to_string()),
@@ -304,7 +308,7 @@ pub async fn team_detail(
             "SELECT {} FROM core_agentteam WHERE CAST(id AS TEXT) = ? LIMIT 1",
             team_columns(&state)
         );
-        return match sqlx::query(&select)
+        return match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
             .bind(&team_id)
             .fetch_optional(pool)
             .await
@@ -369,7 +373,7 @@ pub async fn team_detail(
         "UPDATE core_agentteam SET {}, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?",
         updates.join(", ")
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     for value in &bindings {
         query = query.bind(value);
     }
@@ -398,7 +402,7 @@ pub async fn team_detail(
         "SELECT {} FROM core_agentteam WHERE CAST(id AS TEXT) = ? LIMIT 1",
         team_columns(&state)
     );
-    match sqlx::query(&select)
+    match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
         .bind(&team_id)
         .fetch_optional(pool)
         .await
@@ -502,7 +506,11 @@ pub async fn list_team_runs(
          LEFT JOIN core_task task ON task.id = workflow.task_id \
          WHERE CAST(version.team_id AS TEXT) = ? ORDER BY run.created_at DESC"
     );
-    let rows = match sqlx::query(&sql).bind(&team_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&team_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(value) => return database_error(value.to_string()),
     };
@@ -665,7 +673,11 @@ pub async fn create_team_run(
              LEFT JOIN core_task task ON task.id = workflow.task_id \
              WHERE CAST(workflow.task_id AS TEXT) = ? LIMIT 1"
         );
-        return match sqlx::query(&sql).bind(&task_id).fetch_optional(pool).await {
+        return match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&task_id)
+            .fetch_optional(pool)
+            .await
+        {
             Ok(Some(row)) => (StatusCode::OK, Json(run_json(&row))).into_response(),
             Ok(None) => error("Not found.", 404),
             Err(value) => database_error(value.to_string()),
@@ -751,7 +763,7 @@ pub async fn create_team_run(
          LEFT JOIN core_task task ON task.id = workflow.task_id \
          WHERE CAST(run.id AS TEXT) = ? LIMIT 1"
     );
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&team_run_id)
         .fetch_optional(pool)
         .await
@@ -810,7 +822,11 @@ pub async fn team_run_detail(
          LEFT JOIN core_task task ON task.id = workflow.task_id \
          WHERE CAST(run.id AS TEXT) = ? LIMIT 1"
     );
-    match sqlx::query(&sql).bind(&run_id).fetch_optional(pool).await {
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&run_id)
+        .fetch_optional(pool)
+        .await
+    {
         Ok(Some(row)) => Json(run_json(&row)).into_response(),
         Ok(None) => error("Not found.", 404),
         Err(value) => database_error(value.to_string()),

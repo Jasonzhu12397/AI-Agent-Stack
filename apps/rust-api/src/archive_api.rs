@@ -127,7 +127,7 @@ pub async fn list_archive_items(
              AND CAST(item.project_id AS TEXT) = ? AND item.is_archived = 1 \
              AND (? = '' OR LOWER(item.name) LIKE '%' || LOWER(?) || '%')"
         );
-        let rows = match sqlx::query(&sql)
+        let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(&tenant_id)
             .bind(&project_id)
             .bind(&q)
@@ -227,7 +227,7 @@ pub async fn restore_archive_item(
          FROM {table} item WHERE CAST(item.tenant_id AS TEXT) = ? \
          AND CAST(item.project_id AS TEXT) = ? AND CAST(item.id AS TEXT) = ? LIMIT 1"
     );
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .bind(&item_id)
@@ -263,9 +263,9 @@ pub async fn restore_archive_item(
     if !archived {
         return Json(json!({"already_restored": true, "item": payload})).into_response();
     }
-    if let Err(error) = sqlx::query(&format!(
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((format!(
         "UPDATE {table} SET is_archived = 0, updated_at = datetime('now') WHERE CAST(id AS TEXT) = ?"
-    ))
+    )).to_string()))
     .bind(&item_id)
     .execute(pool)
     .await
@@ -338,10 +338,13 @@ pub async fn purge_archive_item(
             &format!("Unknown archive item type: {item_type}"),
         );
     };
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
         "SELECT CAST(item.id AS TEXT) AS id, CAST(item.is_archived AS INTEGER) AS archived_int \
          FROM {table} item WHERE CAST(item.tenant_id AS TEXT) = ? \
          AND CAST(item.project_id AS TEXT) = ? AND CAST(item.id AS TEXT) = ? LIMIT 1"
+    ))
+        .to_string(),
     ))
     .bind(&tenant_id)
     .bind(&project_id)
@@ -378,10 +381,12 @@ pub async fn purge_archive_item(
     .bind(uuid::Uuid::new_v4().to_string())
     .execute(pool)
     .await;
-    match sqlx::query(&format!("DELETE FROM {table} WHERE CAST(id AS TEXT) = ?"))
-        .bind(&item_id)
-        .execute(pool)
-        .await
+    match sqlx::query(sqlx::AssertSqlSafe(
+        (format!("DELETE FROM {table} WHERE CAST(id AS TEXT) = ?")).to_string(),
+    ))
+    .bind(&item_id)
+    .execute(pool)
+    .await
     {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => fail(

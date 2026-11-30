@@ -287,7 +287,7 @@ pub async fn refund_order(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {now}) \
          ON CONFLICT (refund_reference) DO NOTHING"
     );
-    let inserted = match sqlx::query(&insert)
+    let inserted = match sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(uuid::Uuid::new_v4().simple().to_string())
         .bind(&tenant_id)
         .bind(grant.as_ref().map(|(id, _)| id.clone()))
@@ -319,7 +319,7 @@ pub async fn refund_order(
         "UPDATE core_order SET refunded_cents = ?, status = ?, updated_at = {now} \
          WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&update)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(after)
         .bind(target)
         .bind(&order_id)
@@ -333,7 +333,7 @@ pub async fn refund_order(
         "UPDATE core_tenanttokenbudget SET monthly_limit = ?, updated_at = {now} \
          WHERE CAST(tenant_id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&budget_update)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((budget_update).to_string()))
         .bind(limit_after)
         .bind(&tenant_id)
         .execute(&mut *transaction)
@@ -687,7 +687,7 @@ pub async fn payment_callback(
         "UPDATE core_order SET status = ?, paid_at = CASE WHEN ? = 'paid' THEN {now} ELSE paid_at END, \
          updated_at = {now} WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
     );
-    if let Err(error) = sqlx::query(&update)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(&status)
         .bind(&status)
         .bind(&order_id)
@@ -722,7 +722,7 @@ pub async fn payment_callback(
                  period, tokens, expires_at, reason, created_at) \
                  VALUES (?, ?, ?, NULL, 'monthly', ?, {expires}, ?, {now})"
             );
-            if let Err(error) = sqlx::query(&insert_grant)
+            if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert_grant).to_string()))
                 .bind(&grant_id)
                 .bind(&tenant_id)
                 .bind(&order_id)
@@ -743,7 +743,7 @@ pub async fn payment_callback(
                  daily_limit = CASE WHEN daily_limit < ? THEN ? ELSE daily_limit END, updated_at = {now} \
                  WHERE CAST(tenant_id AS TEXT) = ?"
             );
-            if let Err(error) = sqlx::query(&budget)
+            if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((budget).to_string()))
                 .bind(tokens)
                 .bind(daily)
                 .bind(daily)

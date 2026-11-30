@@ -60,11 +60,14 @@ pub async fn sweep(state: &AppState, ttl_seconds: i64) -> Result<usize, String> 
     } else {
         format!("datetime('now', '-{ttl_seconds} seconds')")
     };
-    let rows = sqlx::query(&format!(
-        "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, channel, \
+    let rows = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
+            "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, channel, \
          amount_cents, currency, provider_trade_no, CAST(created_at AS TEXT) AS created \
          FROM core_order WHERE status IN ('created', 'pending') AND created_at < {cutoff} \
          ORDER BY created_at LIMIT 200"
+        ))
+        .to_string(),
     ))
     .fetch_all(pool)
     .await
@@ -137,9 +140,12 @@ pub async fn sweep(state: &AppState, ttl_seconds: i64) -> Result<usize, String> 
             continue;
         }
         let now = if postgres { "NOW()" } else { "datetime('now')" };
-        let result = sqlx::query(&format!(
-            "UPDATE core_order SET status = 'closed', updated_at = {now} \
+        let result = sqlx::query(sqlx::AssertSqlSafe(
+            (format!(
+                "UPDATE core_order SET status = 'closed', updated_at = {now} \
              WHERE CAST(id AS TEXT) = ? AND status IN ('created', 'pending')"
+            ))
+            .to_string(),
         ))
         .bind(&order_id)
         .execute(pool)

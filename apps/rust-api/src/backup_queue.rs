@@ -285,7 +285,7 @@ async fn command_values(
         "SELECT CAST({column} AS TEXT) AS value FROM core_agentcommand \
          WHERE CAST(deployment_id AS TEXT) = ? AND command_type = ?"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(deployment_id)
         .bind(command_type)
         .fetch_all(pool)
@@ -943,10 +943,13 @@ pub async fn release_expired_rollback_protection(
         } else {
             format!("'{now}'")
         };
-        let updated = sqlx::query(&format!(
-            "UPDATE core_agentcommand SET status = 'expired', finished_at = {now_expr}, \
+        let updated = sqlx::query(sqlx::AssertSqlSafe(
+            (format!(
+                "UPDATE core_agentcommand SET status = 'expired', finished_at = {now_expr}, \
              lease_token = NULL, lease_expires_at = NULL, error = ?, updated_at = {now_expr} \
              WHERE CAST(id AS TEXT) = ? AND status = 'queued' AND lease_token IS NULL"
+            ))
+            .to_string(),
         ))
         .bind(error.to_string())
         .bind(&command_id)

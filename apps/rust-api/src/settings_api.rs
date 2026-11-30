@@ -390,7 +390,10 @@ async fn write_values(
              updated_by_id = excluded.updated_by_id, updated_at = {now}"
         )
     };
-    let query = sqlx::query(&sql).bind(&id).bind(&text).bind(&scope.tenant);
+    let query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&id)
+        .bind(&text)
+        .bind(&scope.tenant);
     let query = if let Some(project) = &scope.project {
         query.bind(project)
     } else {

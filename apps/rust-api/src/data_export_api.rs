@@ -125,7 +125,7 @@ async fn data_control_settings(pool: &AnyPool, tenant_id: &str, state: &AppState
         "SELECT {text} AS values_text FROM core_tenantsetting setting \
          WHERE CAST(setting.tenant_id AS TEXT) = ? AND setting.section = 'data-controls' LIMIT 1"
     );
-    let values: Value = sqlx::query(&sql)
+    let values: Value = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_optional(pool)
         .await
@@ -192,7 +192,7 @@ async fn fetch_job(
         "{} WHERE CAST(job.tenant_id AS TEXT) = ? AND CAST(job.id AS TEXT) = ? LIMIT 1",
         job_select(state)
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(job_id)
         .fetch_optional(pool)
@@ -243,7 +243,11 @@ pub async fn list_or_create(
             "{} WHERE CAST(job.tenant_id AS TEXT) = ? ORDER BY job.created_at DESC",
             job_select(&state)
         );
-        let rows = match sqlx::query(&sql).bind(&tenant_id).fetch_all(pool).await {
+        let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&tenant_id)
+            .fetch_all(pool)
+            .await
+        {
             Ok(rows) => rows,
             Err(error) => {
                 return error_json(
@@ -301,7 +305,7 @@ pub async fn list_or_create(
         "{} WHERE CAST(job.tenant_id AS TEXT) = ? AND job.idempotency_key = ? LIMIT 1",
         job_select(&state)
     );
-    let existing = sqlx::query(&existing_sql)
+    let existing = sqlx::query(sqlx::AssertSqlSafe((existing_sql).to_string()))
         .bind(&tenant_id)
         .bind(&key)
         .fetch_optional(pool)
@@ -379,7 +383,7 @@ pub async fn list_or_create(
                 "{} WHERE CAST(job.tenant_id AS TEXT) = ? AND job.idempotency_key = ? LIMIT 1",
                 job_select(&state)
             );
-            if let Ok(Some(row)) = sqlx::query(&retry_sql)
+            if let Ok(Some(row)) = sqlx::query(sqlx::AssertSqlSafe((retry_sql).to_string()))
                 .bind(&tenant_id)
                 .bind(&key)
                 .fetch_optional(pool)
@@ -434,7 +438,7 @@ pub async fn list_or_create(
                 "{} WHERE CAST(job.tenant_id AS TEXT) = ? AND CAST(job.id AS TEXT) = ? LIMIT 1",
                 job_select(&state)
             );
-            match sqlx::query(&sql)
+            match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
                 .bind(&tenant_id)
                 .bind(&job_id)
                 .fetch_optional(pool)
@@ -608,7 +612,7 @@ async fn generate_export(
              {started} AS started, {finished} AS finished FROM core_task task \
              WHERE CAST(task.tenant_id AS TEXT) = ? AND (? IS NULL OR CAST(task.project_id AS TEXT) = ?)"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .bind(project_id)
@@ -644,7 +648,7 @@ async fn generate_export(
              JOIN core_task task ON CAST(task.id AS TEXT) = CAST(run.task_id AS TEXT) \
              WHERE CAST(task.tenant_id AS TEXT) = ? AND (? IS NULL OR CAST(task.project_id AS TEXT) = ?)"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .bind(project_id)
             .bind(project_id)
@@ -682,7 +686,7 @@ async fn generate_export(
              event.resource_id, event.outcome, {metadata_text} AS metadata_text, {created} AS created \
              FROM core_auditevent event WHERE CAST(event.tenant_id AS TEXT) = ?"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(tenant_id)
             .fetch_all(pool)
             .await

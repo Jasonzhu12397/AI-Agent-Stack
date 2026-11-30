@@ -214,7 +214,7 @@ async fn record_session_activity(
          ON CONFLICT(token_hash) DO UPDATE SET user_id = excluded.user_id, \
          last_activity = excluded.last_activity, revoked_at = NULL"
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(session_token_hash(session_key))
         .bind(user_id)
         .execute(pool)
@@ -230,7 +230,7 @@ async fn mark_session_revoked(pool: &sqlx::AnyPool, session_key: &str, postgres:
         "UPDATE platform_session_activity SET revoked_at = {now} \
          WHERE token_hash = ? AND revoked_at IS NULL"
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(session_token_hash(session_key))
         .execute(pool)
         .await;

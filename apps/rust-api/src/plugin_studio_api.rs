@@ -1459,7 +1459,7 @@ pub async fn studio_publish(
              manifest, input_schema, output_schema, timeout_seconds, max_concurrency, enabled, \
              created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, '{{}}', '{{}}', 30, 4, 1, {now}, {now})"
         );
-        if let Err(error) = sqlx::query(&insert)
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
             .bind(&id)
             .bind(&tenant_id)
             .bind(user_id)
@@ -1529,7 +1529,7 @@ pub async fn studio_publish(
             .execute(pool)
             .await;
         } else {
-            let _ = sqlx::query(&update)
+            let _ = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
                 .bind(&plugin_id)
                 .bind(&version)
                 .bind(serde_json::to_string(&selected).unwrap_or_else(|_| "[]".into()))
@@ -1940,7 +1940,7 @@ async fn complete_oauth(
         "INSERT INTO core_agentplugincredential (id, tenant_id, created_by_id, name, sealed_value, created_at) \
          VALUES (?, ?, ?, 'OAuth plugin credential', ?, {now})"
     );
-    if let Err(error) = sqlx::query(&insert)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&credential_id)
         .bind(tenant_id)
         .bind(user_id)
@@ -2059,7 +2059,7 @@ pub async fn discover_published_plugin(
             "UPDATE core_agentplugindefinition SET capabilities = ?, manifest = ?, updated_at = {now} \
              WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
         );
-        if let Err(error) = sqlx::query(&update)
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
             .bind(serde_json::to_string(&capabilities).unwrap_or_else(|_| "[]".into()))
             .bind(serde_json::to_string(&discovered.manifest).unwrap_or_default())
             .bind(&plugin_id)

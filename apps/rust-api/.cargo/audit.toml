@@ -1,0 +1,5 @@
+[advisories]
+# sqlx 0.9 pins libsqlite3-sys 0.30 and ships SQLite only for local/test databases.
+# The platform stores all tenant data in PostgreSQL, and the pinned sqlx release has
+# no patched libsqlite3-sys upgrade available yet. Re-evaluate when sqlx moves to 0.39.
+ignore = ["RUSTSEC-2026-0459"]

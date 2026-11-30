@@ -14,7 +14,7 @@ use rsa::pkcs1v15::{Signature, SigningKey, VerifyingKey};
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use rsa::sha2::Sha256;
 use rsa::signature::{SignatureEncoding, Signer, Verifier};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256 as DigestSha256};
 
@@ -266,14 +266,14 @@ fn pem_body(pem: &str) -> String {
         .join("")
 }
 
-fn parse_private_key(pem: &str) -> Result<RsaPrivateKey, ProviderError> {
+fn parse_private_key(pem: &str) -> Result<PrivateKey, ProviderError> {
     let normalized = if pem.contains("BEGIN") {
         pem.trim().to_string()
     } else {
         format!("-----BEGIN PRIVATE KEY-----\n{pem}\n-----END PRIVATE KEY-----")
     };
-    RsaPrivateKey::from_pkcs8_pem(&normalized)
-        .or_else(|_| RsaPrivateKey::from_pkcs1_pem(&normalized))
+    PrivateKey::from_pkcs8_pem(&normalized)
+        .or_else(|_| PrivateKey::from_pkcs1_pem(&normalized))
         .map_err(|_| {
             ProviderError::new(
                 "PAYMENT_PROVIDER_NOT_CONFIGURED",
@@ -282,17 +282,17 @@ fn parse_private_key(pem: &str) -> Result<RsaPrivateKey, ProviderError> {
         })
 }
 
-fn parse_public_key(pem: &str) -> Result<RsaPublicKey, ProviderError> {
+fn parse_public_key(pem: &str) -> Result<PublicKey, ProviderError> {
     let normalized = if pem.contains("BEGIN") {
         pem.trim().to_string()
     } else {
         format!("-----BEGIN PUBLIC KEY-----\n{pem}\n-----END PUBLIC KEY-----")
     };
-    RsaPublicKey::from_public_key_pem(&normalized)
+    PublicKey::from_public_key_pem(&normalized)
         .map_err(|_| ProviderError::new("PAYMENT_PROVIDER_NOT_CONFIGURED", "Invalid public key."))
 }
 
-fn sign_sha256(key: &RsaPrivateKey, message: &[u8]) -> Result<Vec<u8>, ProviderError> {
+fn sign_sha256(key: &PrivateKey, message: &[u8]) -> Result<Vec<u8>, ProviderError> {
     let signing_key = SigningKey::<Sha256>::new(key.clone());
     signing_key
         .try_sign(message)
@@ -305,7 +305,7 @@ fn sign_sha256(key: &RsaPrivateKey, message: &[u8]) -> Result<Vec<u8>, ProviderE
         })
 }
 
-fn verify_sha256(key: &RsaPublicKey, message: &[u8], signature: &[u8]) -> bool {
+fn verify_sha256(key: &PublicKey, message: &[u8], signature: &[u8]) -> bool {
     let verifying_key = VerifyingKey::<Sha256>::new(key.clone());
     Signature::try_from(signature)
         .ok()
@@ -1015,7 +1015,7 @@ fn alipay_key_text(value: &str, private: bool) -> String {
     format!("-----BEGIN {header}-----\n{value}\n-----END {header}-----\n")
 }
 
-fn alipay_public_key(creds: &Credentials) -> Result<RsaPublicKey, ProviderError> {
+fn alipay_public_key(creds: &Credentials) -> Result<PublicKey, ProviderError> {
     parse_public_key(&alipay_key_text(creds.get("public_key"), false))
 }
 
@@ -1599,7 +1599,7 @@ mod tests {
 
     #[test]
     fn der_parser_reads_a_generated_rsa_public_key() {
-        let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).unwrap();
+        let key = PrivateKey::new(&mut rand::rngs::SysRng, 1024).unwrap();
         let der = rsa::pkcs8::EncodePublicKey::to_public_key_der(&key.to_public_key())
             .unwrap()
             .as_bytes()

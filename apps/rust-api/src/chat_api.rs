@@ -43,7 +43,7 @@ pub async fn list_threads(
          WHERE CAST(thread.tenant_id AS TEXT) = ? AND CAST(thread.project_id AS TEXT) = ? \
            AND thread.archived = {false_literal} ORDER BY thread.updated_at DESC LIMIT 50"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -497,7 +497,7 @@ async fn chat_model(
            AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(model_id)
         .bind(tenant_id)
         .bind(user_id)
@@ -1689,7 +1689,7 @@ async fn thread_row(
          {created} AS created, {updated} AS updated FROM core_agentchatthread thread \
          WHERE CAST(thread.id AS TEXT) = ?"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(thread_id)
         .fetch_optional(pool)
         .await
@@ -1727,7 +1727,7 @@ async fn messages(pool: &AnyPool, state: &AppState, thread_id: &str) -> Result<V
            ON author.id = message.author_id \
          WHERE CAST(message.thread_id AS TEXT) = ? ORDER BY message.created_at"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(thread_id)
         .fetch_all(pool)
         .await
@@ -1762,7 +1762,7 @@ async fn last_message(
          FROM core_agentchatmessage message WHERE CAST(message.thread_id AS TEXT) = ? \
          ORDER BY message.created_at DESC LIMIT 1"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(thread_id)
         .fetch_optional(pool)
         .await
@@ -1790,7 +1790,7 @@ async fn attachments(
          FROM core_agentchatattachment attachment \
          WHERE CAST(attachment.thread_id AS TEXT) = ? ORDER BY attachment.created_at"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(thread_id)
         .fetch_all(pool)
         .await
@@ -1835,7 +1835,7 @@ async fn visible_models(
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?) \
          ORDER BY provider.name, config.model_name"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .bind(user_id)
         .fetch_all(pool)
@@ -1873,7 +1873,7 @@ async fn visible_model(
            AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
            AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)"
     );
-    let count = sqlx::query_scalar::<_, i64>(&sql)
+    let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(model_id)
         .bind(tenant_id)
         .bind(user_id)
@@ -2462,7 +2462,7 @@ async fn attachment_owner(
          JOIN core_agentchatthread thread ON CAST(thread.id AS TEXT) = CAST(attachment.thread_id AS TEXT) \
          WHERE CAST(attachment.id AS TEXT) = ?"
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(attachment_id)
         .fetch_optional(pool)
         .await

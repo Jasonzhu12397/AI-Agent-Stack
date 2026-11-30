@@ -158,7 +158,7 @@ async fn columns(
         return Ok(columns);
     }
     let pragma = format!("PRAGMA table_info(\"{table}\")");
-    let rows = sqlx::query(&pragma)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((pragma).to_string()))
         .fetch_all(pool)
         .await
         .map_err(|error| error.to_string())?;
@@ -533,7 +533,8 @@ pub async fn list_rows(
         where_sql = format!(" WHERE ({clauses})");
     }
     let count_sql = format!("SELECT COUNT(*) FROM {table}{where_sql}");
-    let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
+    let mut count_query =
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).to_string()));
     if !search.is_empty() && !searchable.is_empty() {
         for _ in searchable.iter() {
             count_query = count_query.bind(format!("%{search}%"));
@@ -545,7 +546,7 @@ pub async fn list_rows(
         "SELECT * FROM {table}{where_sql} ORDER BY 1 DESC LIMIT {PAGE_SIZE} OFFSET {}",
         (page - 1) * PAGE_SIZE
     );
-    let mut select_query = sqlx::query(&select_sql);
+    let mut select_query = sqlx::query(sqlx::AssertSqlSafe((select_sql).to_string()));
     if !search.is_empty() && !searchable.is_empty() {
         for _ in searchable.iter() {
             select_query = select_query.bind(format!("%{search}%"));
@@ -680,7 +681,10 @@ pub async fn export_csv(
         return unavailable("Unknown table.");
     }
     let sql = format!("SELECT * FROM {table} ORDER BY 1 DESC LIMIT 5000");
-    let rows: Vec<AnyRow> = match sqlx::query(&sql).fetch_all(pool).await {
+    let rows: Vec<AnyRow> = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return unavailable(&error.to_string()),
     };
@@ -815,7 +819,11 @@ pub async fn bulk(
     );
     let mut deleted = 0_i64;
     for id in &ids {
-        match sqlx::query(&sql).bind(id).execute(pool).await {
+        match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(id)
+            .execute(pool)
+            .await
+        {
             Ok(result) => deleted += result.rows_affected() as i64,
             Err(error) => return unavailable(&error.to_string()),
         }
@@ -871,7 +879,11 @@ pub async fn detail(
         return unavailable("Unknown table.");
     };
     let sql = format!("SELECT * FROM {table} WHERE CAST({primary} AS TEXT) = ? LIMIT 1");
-    let row = match sqlx::query(&sql).bind(&id).fetch_optional(pool).await {
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+    {
         Ok(Some(row)) => row,
         Ok(None) => return unavailable("Record not found."),
         Err(error) => return unavailable(&error.to_string()),
@@ -1017,7 +1029,11 @@ pub async fn update(
             "DELETE FROM {table} WHERE CAST({} AS TEXT) = ?",
             primary.name
         );
-        match sqlx::query(&sql).bind(&id).execute(pool).await {
+        match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+            .bind(&id)
+            .execute(pool)
+            .await
+        {
             Ok(_) => {}
             Err(error) => return unavailable(&error.to_string()),
         }
@@ -1049,7 +1065,7 @@ pub async fn update(
     sql.push_str(" WHERE CAST(");
     sql.push_str(&primary.name);
     sql.push_str(" AS TEXT) = ?");
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
     for value in &values {
         query = query.bind(value);
     }

@@ -48,7 +48,11 @@ pub async fn list_plugins(
          {created} AS created, {updated} AS updated FROM core_agentplugindefinition plugin \
          WHERE CAST(plugin.tenant_id AS TEXT) = ? ORDER BY plugin.name, plugin.created_at DESC"
     );
-    let rows = match sqlx::query(&sql).bind(&tenant_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
     };
@@ -292,7 +296,7 @@ pub async fn create_plugin(
             .unwrap_or_else(|| json!({})),
     )
     .unwrap_or_else(|_| "{}".into());
-    if let Err(error) = sqlx::query(&insert)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&plugin_id)
         .bind(&tenant_id)
         .bind(user.id)
@@ -347,7 +351,11 @@ pub async fn create_plugin(
          {created} AS created, {updated} AS updated FROM core_agentplugindefinition plugin \
          WHERE CAST(plugin.id AS TEXT) = ? LIMIT 1"
     );
-    match sqlx::query(&sql).bind(&plugin_id).fetch_one(pool).await {
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&plugin_id)
+        .fetch_one(pool)
+        .await
+    {
         Ok(row) => (StatusCode::CREATED, Json(plugin_json(&row))).into_response(),
         Err(error) => database_error(error.to_string()),
     }
@@ -419,7 +427,7 @@ pub async fn list_installations(
          WHERE CAST(installation.tenant_id AS TEXT) = ? \
            AND CAST(installation.project_id AS TEXT) = ? ORDER BY plugin.name"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -573,7 +581,7 @@ pub async fn create_installation(
                  granted_capabilities = ?, credential_ref = ?, installed_by_id = ?, \
                  updated_at = {now} WHERE CAST(id AS TEXT) = ?"
             );
-            if let Err(error) = sqlx::query(&update)
+            if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
                 .bind(&plugin_version)
                 .bind(serde_json::to_string(&granted).unwrap_or_else(|_| "[]".into()))
                 .bind(&credential_ref)
@@ -600,7 +608,7 @@ pub async fn create_installation(
              plugin_version, status, granted_capabilities, credential_ref, installed_by_id, \
              revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'installed', ?, ?, ?, 0, {now}, {now})"
         );
-        if let Err(error) = sqlx::query(&insert)
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
             .bind(&id)
             .bind(&tenant_id)
             .bind(&project_id)
@@ -686,7 +694,7 @@ pub async fn create_installation(
         timestamp(&state, "plugin", "created_at"),
         timestamp(&state, "plugin", "updated_at"),
     );
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&installation_id)
         .fetch_one(pool)
         .await
@@ -845,7 +853,7 @@ pub async fn update_installation_status(
         json_text(&state, "plugin.input_schema"),
         json_text(&state, "plugin.output_schema"),
     );
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&installation_id)
         .fetch_one(pool)
         .await
@@ -1364,7 +1372,7 @@ async fn latest_plugins(
          FROM core_agentplugindefinition plugin WHERE CAST(plugin.tenant_id AS TEXT) = ? \
          ORDER BY plugin.created_at DESC"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(tenant_id)
         .fetch_all(pool)
         .await
@@ -1632,7 +1640,7 @@ pub async fn plugin_detail(
             "UPDATE core_agentplugindefinition SET enabled = ?, updated_at = {now_expr} \
              WHERE CAST(id AS TEXT) = ?"
         );
-        if let Err(error) = sqlx::query(&sql)
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(i64::from(enabled))
             .bind(&plugin_id)
             .execute(pool)
@@ -1677,7 +1685,7 @@ pub async fn plugin_detail(
          CAST(plugin.enabled AS INTEGER) AS enabled_int, {created} AS created, {updated} AS updated \
          FROM core_agentplugindefinition plugin WHERE CAST(plugin.id AS TEXT) = ? LIMIT 1"
     );
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&plugin_id)
         .fetch_optional(pool)
         .await
@@ -1737,7 +1745,7 @@ pub async fn list_capabilities(
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? \
          AND installation.status = 'installed' ORDER BY plugin.name, CAST(installation.id AS TEXT)"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -1774,11 +1782,11 @@ pub async fn list_capabilities(
             let Some(name) = definition.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            let last = sqlx::query(&format!(
+            let last = sqlx::query(sqlx::AssertSqlSafe((format!(
                 "SELECT status, error_code, {created} AS created FROM core_agentcapabilityinvocation \
                  WHERE CAST(installation_id AS TEXT) = ? AND capability = ? \
                  ORDER BY created_at DESC LIMIT 1"
-            ))
+            )).to_string()))
             .bind(&installation_id)
             .bind(name)
             .fetch_optional(pool)
@@ -1857,7 +1865,7 @@ pub async fn list_marketplace_agents(
          WHERE CAST(agent.tenant_id AS TEXT) = ? AND CAST(agent.project_id AS TEXT) = ? \
          AND NOT agent.is_archived ORDER BY agent.name"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)
@@ -2002,7 +2010,7 @@ pub async fn list_plugin_versions(
          WHERE CAST(plugin.tenant_id AS TEXT) = ? AND plugin.plugin_key = ? \
          ORDER BY plugin.created_at DESC"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&plugin_key)
         .fetch_all(pool)
@@ -2097,9 +2105,12 @@ pub async fn activate_plugin_version(
     } else {
         format!("'{now}'")
     };
-    if let Err(error) = sqlx::query(&format!(
-        "UPDATE core_agentplugindefinition SET enabled = 0, updated_at = {now_expr} \
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
+            "UPDATE core_agentplugindefinition SET enabled = 0, updated_at = {now_expr} \
          WHERE CAST(tenant_id AS TEXT) = ? AND plugin_key = ? AND CAST(id AS TEXT) <> ?"
+        ))
+        .to_string(),
     ))
     .bind(&tenant_id)
     .bind(&plugin_key)
@@ -2109,9 +2120,12 @@ pub async fn activate_plugin_version(
     {
         return database_error(error.to_string());
     }
-    if let Err(error) = sqlx::query(&format!(
-        "UPDATE core_agentplugindefinition SET enabled = 1, updated_at = {now_expr} \
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(
+        (format!(
+            "UPDATE core_agentplugindefinition SET enabled = 1, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ?"
+        ))
+        .to_string(),
     ))
     .bind(&plugin_id)
     .execute(pool)
@@ -2124,14 +2138,14 @@ pub async fn activate_plugin_version(
     } else {
         "installation.granted_capabilities"
     };
-    let installations = sqlx::query(&format!(
+    let installations = sqlx::query(sqlx::AssertSqlSafe((format!(
         "SELECT CAST(installation.id AS TEXT) AS id, CAST(installation.project_id AS TEXT) AS project_id, \
          CAST(installation.plugin_id AS TEXT) AS current_plugin_id, installation.status, \
          installation.plugin_version, {grant_text} AS grants FROM core_agentplugininstallation installation \
          JOIN core_agentplugindefinition source ON source.id = installation.plugin_id \
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND source.plugin_key = ? \
          ORDER BY installation.project_id, CAST(installation.id AS TEXT)"
-    ))
+    )).to_string()))
     .bind(&tenant_id)
     .bind(&plugin_key)
     .fetch_all(pool)
@@ -2264,7 +2278,7 @@ pub async fn activate_plugin_version(
          CAST(plugin.enabled AS INTEGER) AS enabled_int, {created} AS created, {updated} AS updated \
          FROM core_agentplugindefinition plugin WHERE CAST(plugin.id AS TEXT) = ? LIMIT 1"
     );
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&plugin_id)
         .fetch_optional(pool)
         .await
@@ -2318,7 +2332,7 @@ pub(crate) async fn installation_response(
         json_text(state, "plugin.input_schema"),
         json_text(state, "plugin.output_schema"),
     );
-    match sqlx::query(&sql)
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(installation_id)
         .fetch_one(pool)
         .await
@@ -2732,7 +2746,7 @@ pub async fn bind_installation_agents(
            ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
          WHERE CAST(installation.id AS TEXT) = ?"
     );
-    let row = match sqlx::query(&sql)
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&installation_id)
         .fetch_optional(pool)
         .await

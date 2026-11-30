@@ -175,7 +175,7 @@ pub async fn update_profile(
             "UPDATE platform_user_profiles SET {}, updated_by_id = ?, updated_at = {now} WHERE user_id = ?",
             assignments.join(", ")
         );
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
         for value in values {
             query = query.bind(value);
         }
@@ -516,7 +516,7 @@ async fn ensure_profile(
         "INSERT INTO platform_user_profiles          (id, user_id, display_name, timezone, locale, updated_by_id, created_at, updated_at)          VALUES (?, ?, '', 'UTC', 'zh-hans', ?, {now}, {now})          ON CONFLICT(user_id) DO NOTHING"
     );
     let id = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = sqlx::query(&sql)
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&id)
         .bind(user.id)
         .bind(user.id)

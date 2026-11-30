@@ -145,7 +145,11 @@ pub async fn get_instance(
          {metadata_text} AS metadata_text, {created} AS created, {updated} AS updated \
          FROM core_cloudvminstance vm WHERE CAST(vm.id AS TEXT) = ? LIMIT 1"
     );
-    match sqlx::query(&sql).bind(&vm_id).fetch_optional(pool).await {
+    match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&vm_id)
+        .fetch_optional(pool)
+        .await
+    {
         Ok(Some(row)) => {
             let networks: Value = row
                 .try_get::<String, _>("network_text")
@@ -228,7 +232,7 @@ pub async fn list_instances(
          FROM core_cloudvminstance vm WHERE CAST(vm.tenant_id AS TEXT) = ? \
          AND CAST(vm.project_id AS TEXT) = ? ORDER BY vm.created_at DESC LIMIT 100"
     );
-    let rows = match sqlx::query(&sql)
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&tenant_id)
         .bind(&project_id)
         .fetch_all(pool)

@@ -62,7 +62,11 @@ pub async fn list_grants(
          FROM core_agentplugininstallation i JOIN core_agentplugin p ON p.id = i.plugin_id \
          WHERE CAST(i.tenant_id AS TEXT) = ? ORDER BY i.created_at DESC"
     );
-    let rows = match sqlx::query(&sql).bind(&tenant_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(value) => return database_error(value.to_string()),
     };
@@ -148,7 +152,7 @@ pub async fn revoke_grant(
             "UPDATE core_agentplugininstallation SET status = 'disabled', updated_at = {now_expr} \
              WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
         );
-        if let Err(value) = sqlx::query(&sql)
+        if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
             .bind(&grant_id)
             .bind(&tenant_id)
             .execute(pool)
@@ -275,7 +279,7 @@ pub async fn deletion_requests(
          idempotency_key, audit_ref, created_at, updated_at) \
          VALUES (?, ?, NULL, ?, 'requested', ?, ?, '', {now_expr}, {now_expr})"
     );
-    if let Err(value) = sqlx::query(&sql)
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&id)
         .bind(&tenant_id)
         .bind(json!({"scope": scope}).to_string())
@@ -343,7 +347,11 @@ async fn list_deletion_requests(
          {columns} FROM core_deletionrequest WHERE CAST(tenant_id AS TEXT) = ? \
          ORDER BY created_at DESC"
     );
-    let rows = match sqlx::query(&select).bind(tenant_id).fetch_all(pool).await {
+    let rows = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
+        .bind(tenant_id)
+        .fetch_all(pool)
+        .await
+    {
         Ok(rows) => rows,
         Err(value) => return database_error(value.to_string()),
     };
