@@ -228,8 +228,7 @@ async fn resolve_auth(
             ))
         }
         "oauth2" => {
-            let token =
-                refresh_oauth(pool, tenant_id, id, secret, credential.clone()).await?;
+            let token = refresh_oauth(pool, tenant_id, id, secret, credential.clone()).await?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
@@ -247,7 +246,9 @@ fn oauth_expires_in(body: &Value) -> Result<i64, HttpFault> {
     let Some(value) = body.get("expires_in") else {
         return Ok(3600);
     };
-    let expires_in = value.as_i64().filter(|seconds| (1..=31_536_000).contains(seconds));
+    let expires_in = value
+        .as_i64()
+        .filter(|seconds| (1..=31_536_000).contains(seconds));
     expires_in.ok_or_else(|| {
         HttpFault::new(
             "CAPABILITY_UPSTREAM_ERROR",
@@ -371,7 +372,10 @@ async fn refresh_oauth(
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty() && !token.chars().any(char::is_control))
         .ok_or_else(|| {
-            HttpFault::new("CAPABILITY_UPSTREAM_ERROR", "The token endpoint returned an invalid access token.")
+            HttpFault::new(
+                "CAPABILITY_UPSTREAM_ERROR",
+                "The token endpoint returned an invalid access token.",
+            )
         })?;
     let expires_in = oauth_expires_in(&body)?;
     let mut updated = contract.clone();
@@ -395,8 +399,7 @@ async fn refresh_oauth(
             "The refreshed OAuth contract could not be serialized.",
         )
     })?;
-    sealed_update(pool, tenant_id, credential_id, secret, &contract_text)
-    .await?;
+    sealed_update(pool, tenant_id, credential_id, secret, &contract_text).await?;
     Ok(new_token.to_string())
 }
 
@@ -765,7 +768,10 @@ mod tests {
     #[test]
     fn oauth_expiration_defaults_and_rejects_invalid_intervals() {
         assert_eq!(oauth_expires_in(&json!({})).unwrap(), 3600);
-        assert_eq!(oauth_expires_in(&json!({"expires_in": 7200})).unwrap(), 7200);
+        assert_eq!(
+            oauth_expires_in(&json!({"expires_in": 7200})).unwrap(),
+            7200
+        );
         assert!(oauth_expires_in(&json!({"expires_in": 0})).is_err());
         assert!(oauth_expires_in(&json!({"expires_in": -1})).is_err());
         assert!(oauth_expires_in(&json!({"expires_in": 31_536_001})).is_err());
@@ -779,7 +785,10 @@ mod tests {
         assert!(!valid_credential_header("Host", "internal.example"));
         assert!(!valid_credential_header("Cookie", "session=secret"));
         assert!(!valid_credential_header("Content-Length", "0"));
-        assert!(!valid_credential_header("X-API-Key", "secret\r\nHost: internal"));
+        assert!(!valid_credential_header(
+            "X-API-Key",
+            "secret\r\nHost: internal"
+        ));
         assert!(!valid_credential_header("X-API-Key", ""));
         assert!(!valid_credential_header("X-API-Key", &"x".repeat(8193)));
     }
