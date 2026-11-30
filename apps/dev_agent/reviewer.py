@@ -301,7 +301,7 @@ def _review_tree(path: str, source: str) -> list[ReviewFinding]:
                         )
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type == tokenize.COMMENT and re.search(
-            r"\\b(TODO|FIXME|XXX)\\b", token.string
+            r"\b(TODO|FIXME|XXX)\b", token.string
         ):
             findings.append(
                 ReviewFinding(
