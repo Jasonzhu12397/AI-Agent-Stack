@@ -120,21 +120,6 @@ pub async fn renew_lease(
     };
     let now = timestamp();
     let expires = sql_expression_after(&state, 90);
-    let select = "SELECT CAST(id AS TEXT) AS id FROM core_agentcommand WHERE CAST(id AS TEXT) = ? \
-         AND CAST(node_id AS TEXT) = ? AND status = 'running' AND lease_token = ? \
-         AND lease_expires_at >= ? LIMIT 1";
-    match sqlx::query(select)
-        .bind(&command_id)
-        .bind(&node.id)
-        .bind(&lease)
-        .bind(&now)
-        .fetch_optional(pool)
-        .await
-    {
-        Ok(Some(_)) => {}
-        Ok(None) => return error(StatusCode::NOT_FOUND, "Command not found."),
-        Err(value) => return database_error(value.to_string()),
-    }
     let now_expr = if is_postgres(&state) {
         "NOW()".to_string()
     } else {
@@ -142,14 +127,20 @@ pub async fn renew_lease(
     };
     let update = format!(
         "UPDATE core_agentcommand SET lease_expires_at = {expires}, updated_at = {now_expr} \
-         WHERE CAST(id AS TEXT) = ?"
+         WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
+         AND lease_token = ? AND lease_expires_at >= ?"
     );
-    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+    match sqlx::query(sqlx::AssertSqlSafe(update))
         .bind(&command_id)
+        .bind(&node.id)
+        .bind(&lease)
+        .bind(&now)
         .execute(pool)
         .await
     {
-        return database_error(value.to_string());
+        Ok(result) if result.rows_affected() == 1 => {}
+        Ok(_) => return error(StatusCode::NOT_FOUND, "Command not found."),
+        Err(value) => return database_error(value.to_string()),
     }
     Json(json!({"id": command_id, "lease_expires_at": expires_text(&state, &now)})).into_response()
 }
@@ -360,19 +351,32 @@ pub async fn command_result(
     } else {
         None
     };
-    let update = "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = ?, \
-                  lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE CAST(id AS TEXT) = ?";
-    if let Err(value) = sqlx::query(update)
+    let update =
+        "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = ?, \
+                  lease_token = NULL, lease_expires_at = NULL, updated_at = ? \
+                  WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
+                  AND lease_token = ? AND lease_expires_at >= ?";
+    match sqlx::query(update)
         .bind(status_value)
         .bind(result_text)
         .bind(error_text)
         .bind(&now)
         .bind(&now)
         .bind(&command_id)
+        .bind(&node.id)
+        .bind(&lease)
+        .bind(&now)
         .execute(pool)
         .await
     {
-        return database_error(value.to_string());
+        Ok(result) if result.rows_affected() == 1 => {}
+        Ok(_) => {
+            return error(
+                StatusCode::CONFLICT,
+                "Command was taken over by another Agent.",
+            )
+        }
+        Err(value) => return database_error(value.to_string()),
     }
     let deployment_id: Option<String> = row.try_get("deployment_id").ok().flatten();
     // A real change made every older snapshot describe a past state. Queue the

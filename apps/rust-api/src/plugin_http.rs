@@ -222,7 +222,7 @@ async fn resolve_auth(
 /// Refresh an OAuth contract when its access token is missing or about to
 /// expire, and persist the renewed contract so the next call reuses it.
 async fn refresh_oauth(
-    _state: &AppState,
+    state: &AppState,
     pool: &sqlx::AnyPool,
     tenant_id: &str,
     credential_id: &str,
@@ -345,23 +345,45 @@ async fn refresh_oauth(
             json!((chrono::Utc::now() + chrono::Duration::seconds(expires_in)).to_rfc3339()),
         );
     }
-    if let Ok(contract_text) = serde_json::to_string(&updated) {
-        let _ = sealed_update(pool, tenant_id, credential_id, secret, &contract_text).await;
-    }
+    let contract_text = serde_json::to_string(&updated).map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
+            "The refreshed OAuth contract could not be serialized.",
+        )
+    })?;
+    sealed_update(
+        pool,
+        crate::tenancy::is_postgres(state),
+        tenant_id,
+        credential_id,
+        secret,
+        &contract_text,
+    )
+    .await?;
     Ok(new_token.to_string())
 }
 
 async fn sealed_update(
     pool: &sqlx::AnyPool,
+    postgres: bool,
     tenant_id: &str,
     credential_id: &str,
     secret: &str,
     plaintext: &str,
-) -> Result<(), ()> {
+) -> Result<(), HttpFault> {
     let sealed = crate::plugin_studio_api::seal_scope(secret, "agent-plugin-credential", plaintext)
-        .map_err(|_| ())?;
-    let now = "datetime('now')";
-    sqlx::query(sqlx::AssertSqlSafe(
+        .map_err(|_| {
+            HttpFault::new(
+                "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
+                "The refreshed OAuth contract could not be sealed.",
+            )
+        })?;
+    let now = if postgres {
+        "NOW()".to_string()
+    } else {
+        "datetime('now')".to_string()
+    };
+    let result = sqlx::query(sqlx::AssertSqlSafe(
         (format!(
             "UPDATE core_agentplugincredential SET sealed_value = ?, created_at = {now} \
          WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
@@ -373,8 +395,19 @@ async fn sealed_update(
     .bind(tenant_id)
     .execute(pool)
     .await
-    .map(|_| ())
-    .map_err(|_| ())
+    .map_err(|error| {
+        HttpFault::new(
+            "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
+            format!("The refreshed OAuth contract could not be stored: {error}"),
+        )
+    })?;
+    if result.rows_affected() != 1 {
+        return Err(HttpFault::new(
+            "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
+            "The OAuth credential disappeared before the refreshed contract was stored.",
+        ));
+    }
+    Ok(())
 }
 
 /// How a connector authenticates: the tenant that owns the credential, the

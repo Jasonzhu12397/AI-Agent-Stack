@@ -409,7 +409,7 @@ pub async fn settle(
         return Err("Consumed tokens exceed the reserved provider-call ceiling.".into());
     }
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE core_tenanttokenusage SET status = 'settled', consumed_tokens = ?, reserved_tokens = 0, \
          settled_at = ?, updated_at = ? WHERE CAST(id AS TEXT) = ? AND status = 'reserved'",
     )
@@ -419,13 +419,16 @@ pub async fn settle(
     .bind(&reservation.id)
     .execute(pool)
     .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if result.rows_affected() != 1 {
+        return Err("TOKEN_RESERVATION_NOT_SETTLEABLE: reservation is missing, expired or already released.".into());
+    }
+    Ok(())
 }
 
 pub async fn release(pool: &AnyPool, reservation: &Reservation) -> Result<(), String> {
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE core_tenanttokenusage SET status = 'released', reserved_tokens = 0, updated_at = ? \
          WHERE CAST(id AS TEXT) = ? AND status = 'reserved'",
     )
@@ -433,6 +436,12 @@ pub async fn release(pool: &AnyPool, reservation: &Reservation) -> Result<(), St
     .bind(&reservation.id)
     .execute(pool)
     .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if result.rows_affected() != 1 {
+        return Err(
+            "TOKEN_RESERVATION_NOT_RELEASABLE: reservation is missing, expired or already settled."
+                .into(),
+        );
+    }
+    Ok(())
 }

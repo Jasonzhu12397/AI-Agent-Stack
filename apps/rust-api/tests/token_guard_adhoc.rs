@@ -149,3 +149,45 @@ async fn concurrent_reservations_cannot_exceed_daily_budget() {
     .unwrap();
     assert_eq!(used, 80);
 }
+
+#[tokio::test]
+async fn settlement_and_release_require_the_reserved_row() {
+    let pool = pool().await;
+    let first = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-c",
+            idempotency_key: "agent-chat:thread-c:message-1",
+            requested_tokens: 20,
+        },
+    )
+    .await
+    .unwrap();
+    settle(&pool, &first, 10).await.unwrap();
+    let replay = settle(&pool, &first, 10).await.unwrap_err();
+    assert!(
+        replay.starts_with("TOKEN_RESERVATION_NOT_SETTLEABLE"),
+        "{replay}"
+    );
+
+    let second = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-d",
+            idempotency_key: "agent-chat:thread-d:message-1",
+            requested_tokens: 20,
+        },
+    )
+    .await
+    .unwrap();
+    release(&pool, &second).await.unwrap();
+    let replay = release(&pool, &second).await.unwrap_err();
+    assert!(
+        replay.starts_with("TOKEN_RESERVATION_NOT_RELEASABLE"),
+        "{replay}"
+    );
+}
