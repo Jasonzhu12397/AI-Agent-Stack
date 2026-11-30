@@ -1,9 +1,8 @@
 import { locale } from "../i18n";
 
-// Backend runtime failures travel in English because they are built in Python.
-// The API already tags them with a stable code, so the UI translates through
-// that code instead of matching prose. Values pulled out of the English
-// message (provider name, HTTP status) are reused inside the Chinese text.
+// Backend runtime failures are returned in English with a stable error code.
+// The UI translates by code instead of matching backend prose. Values pulled
+// from the English message (provider name, HTTP status) are reused in Chinese.
 const SERVER_ERROR_ZH: Record<string, string> = {
   MODEL_CREDENTIAL_REJECTED: "{provider} 拒绝了该账号凭据（HTTP {status}）。请在平台的 API 页面粘贴新的密钥。",
   MODEL_CREDENTIAL_MISSING: "该模型缺少凭据。请先授权一个平台账号，或粘贴自己的密钥。",
