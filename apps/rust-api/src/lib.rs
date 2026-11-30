@@ -37,6 +37,7 @@ pub mod ironic_spec;
 pub mod knowledge_api;
 pub mod knowledge_ops;
 pub mod lab_api;
+pub mod login_rate_limit;
 pub mod mcp_api;
 pub mod metrics;
 pub mod model_api;

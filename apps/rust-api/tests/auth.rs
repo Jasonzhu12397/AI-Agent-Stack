@@ -263,3 +263,48 @@ async fn does_not_record_a_successful_login_when_session_persistence_fails() {
     assert_eq!(count, 0);
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test]
+async fn blocks_password_guessing_after_repeated_failures() {
+    let (state, path) = state().await;
+    let secret = "a".repeat(32);
+    let token = "a".repeat(64);
+    for _ in 0..10 {
+        let response = router(state.clone())
+            .oneshot(with_peer(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login/")
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("csrftoken={secret}"))
+                    .header("x-csrftoken", &token)
+                    .body(Body::from(
+                        serde_json::json!({"username": "bruteforce@example.com", "password": "wrong"})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = router(state.clone())
+        .oneshot(with_peer(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login/")
+                .header("content-type", "application/json")
+                .header("cookie", format!("csrftoken={secret}"))
+                .header("x-csrftoken", &token)
+                .body(Body::from(
+                    serde_json::json!({"username": "bruteforce@example.com", "password": "wrong"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().get("retry-after").is_some());
+    let _ = std::fs::remove_file(path);
+}

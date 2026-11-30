@@ -35,6 +35,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   full-access behaviour.
 - A2A agent cards expose one capability per declared skill, and invocation
   forwards the selected skill in the message metadata.
+- Password sign-in is rate limited in process: ten failures per username or
+  thirty per client IP inside five minutes return `429 AUTH_RATE_LIMITED` with
+  `Retry-After`; a successful login clears both counters.
 - A background sweeper closes abandoned unpaid orders after a configurable
   TTL. It queries the provider before closing, never touches a paid trade, and
   records `billing.order.expired` in the audit chain.
