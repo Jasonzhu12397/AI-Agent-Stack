@@ -2880,7 +2880,6 @@ mod gateway_tests {
     }
 }
 
-
 #[cfg(test)]
 mod provider_http_error_tests {
     use super::*;
