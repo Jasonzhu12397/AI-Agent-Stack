@@ -674,6 +674,16 @@ async fn tenant_member_cannot_read_another_projects_chat() {
     let detail = format!("/api/v1/agent-chat/threads/{thread}/");
     let messages = format!("/api/v1/agent-chat/threads/{thread}/messages/");
     let attachments = format!("/api/v1/agent-chat/threads/{thread}/attachments/");
+    let attachment_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO core_agentchatattachment (id, thread_id, uploaded_by_id, filename, content_type, size_bytes, file, created_at) VALUES (?, ?, 1, 'private.txt', 'text/plain', 7, 'private.txt', datetime('now'))",
+    )
+    .bind(&attachment_id)
+    .bind(&thread)
+    .execute(state.identity_pool.as_ref().unwrap())
+    .await
+    .unwrap();
+    let attachment = format!("/api/v1/agent-chat/attachments/{attachment_id}/");
 
     for (method, uri, payload) in [
         ("GET", detail.as_str(), None),
@@ -686,6 +696,9 @@ async fn tenant_member_cannot_read_another_projects_chat() {
             Some(json!({"content": "Hijacked"})),
         ),
         ("GET", attachments.as_str(), None),
+        ("POST", attachments.as_str(), Some(json!({}))),
+        ("GET", attachment.as_str(), None),
+        ("DELETE", attachment.as_str(), None),
     ] {
         let (status, body) = call_as(&state, OUTSIDER_SESSION, method, uri, payload).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");

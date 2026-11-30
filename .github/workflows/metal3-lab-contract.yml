@@ -51,9 +51,7 @@ jobs:
 
       - name: Workflow contract tests
         run: |
-          python -m pytest -o addopts="" -q \
-            tests/test_metal3_lab_workflow_contract.py \
-            tests/test_metal3_lab_contract_workflow.py
+          python -m pytest -o addopts="" -q tests/test_metal3_lab_contract_workflow.py
 
       - name: Readiness gate semantics
         run: |
