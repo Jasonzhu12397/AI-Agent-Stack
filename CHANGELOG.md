@@ -35,6 +35,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   full-access behaviour.
 - A2A agent cards expose one capability per declared skill, and invocation
   forwards the selected skill in the message metadata.
+- A background sweeper closes abandoned unpaid orders after a configurable
+  TTL. It queries the provider before closing, never touches a paid trade, and
+  records `billing.order.expired` in the audit chain.
 - `/metrics` serves low-cardinality Prometheus counters, in-flight requests and
   average latency; a nightly workflow runs the ignored public-service tests.
 

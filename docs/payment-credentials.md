@@ -153,8 +153,8 @@ operator sees which merchant credential is missing rather than a generic
 
 ## Boundaries
 
-- Overseas models stay unpurchasable: `core/billing_views.py` reads
-  `ModelProvider.deployment_region`, treats an empty value as fail-closed and
+- Overseas models stay unpurchasable: `apps/rust-api/src/billing_api.rs` reads
+  `core_modelprovider.deployment_region`, treats an empty value as fail-closed and
   refuses `overseas` with `PURCHASE_REGION_NOT_SUPPORTED` plus an audit event.
   The region gate is not bypassable by asking for a different channel.
 - No third channel exists. A request naming any other channel is refused with
@@ -162,3 +162,10 @@ operator sees which merchant credential is missing rather than a generic
 - The test double (`FakeProvider`) is registered only when
   `BILLING_FAKE_PROVIDER_ENABLED` is explicitly set by a test, never by a
   deployment default.
+- Pending orders older than `BILLING_ORDER_TTL_SECONDS` (default 3600) are
+  swept every `BILLING_ORDER_SWEEP_SECONDS` (default 900; `0` disables the
+  sweeper). The sweeper asks the provider first: a paid trade is never closed
+  locally, a provider error leaves the order untouched, and only a confirmed
+  unpaid trade moves to `closed` with a `billing.order.expired` audit event.
+  Fake orders (`provider_trade_no` starting with `fake-`) are closed without a
+  provider call because no merchant account exists behind them.

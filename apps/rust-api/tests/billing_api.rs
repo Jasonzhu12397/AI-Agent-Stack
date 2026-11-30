@@ -482,3 +482,32 @@ async fn reports_order_status_and_refuses_unconfigured_close() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "PAYMENT_PROVIDER_NOT_CONFIGURED");
 }
+
+#[tokio::test]
+async fn expires_abandoned_fake_orders_and_keeps_real_ones() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, created_at, updated_at) VALUES ('fake-stale', ?, 'plan-1', 'pending', 9900, 0, 'CNY', 'wechat', 'fake-stale', '{}', NULL, 'idem-fake', datetime('now', '-2 hours'), datetime('now', '-2 hours'))")
+        .bind(TENANT).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, created_at, updated_at) VALUES ('real-stale', ?, 'plan-1', 'pending', 9900, 0, 'CNY', 'alipay', 'trade-real', '{}', NULL, 'idem-real', datetime('now', '-2 hours'), datetime('now', '-2 hours'))")
+        .bind(TENANT).execute(pool).await.unwrap();
+    let expired = ai_agent_stack_api::billing_expiry::sweep(&state, 3600)
+        .await
+        .unwrap();
+    assert_eq!(expired, 1);
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, status FROM core_order WHERE id IN ('fake-stale', 'real-stale') ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(statuses[0], ("fake-stale".into(), "closed".into()));
+    assert_eq!(statuses[1], ("real-stale".into(), "pending".into()));
+    let audits: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM core_auditevent WHERE event_type = 'billing.order.expired'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(audits.0, 1);
+}
