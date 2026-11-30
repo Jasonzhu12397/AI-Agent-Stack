@@ -228,7 +228,8 @@ async fn resolve_auth(
             ))
         }
         "oauth2" => {
-            let token = refresh_oauth(pool, tenant_id, id, secret, &sealed, credential.clone()).await?;
+            let token =
+                refresh_oauth(pool, tenant_id, id, secret, &sealed, credential.clone()).await?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
@@ -400,7 +401,15 @@ async fn refresh_oauth(
             "The refreshed OAuth contract could not be serialized.",
         )
     })?;
-    sealed_update(pool, tenant_id, credential_id, secret, expected_sealed, &contract_text).await?;
+    sealed_update(
+        pool,
+        tenant_id,
+        credential_id,
+        secret,
+        expected_sealed,
+        &contract_text,
+    )
+    .await?;
     Ok(new_token.to_string())
 }
 
