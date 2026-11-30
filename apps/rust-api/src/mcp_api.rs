@@ -49,6 +49,21 @@ fn granted_capability_set(raw: Option<String>) -> BTreeSet<String> {
         .collect()
 }
 
+fn granted_capability_definitions(
+    definitions: Vec<Value>,
+    granted: &BTreeSet<String>,
+) -> Vec<Value> {
+    definitions
+        .into_iter()
+        .filter(|definition| {
+            definition
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| !name.is_empty() && granted.contains(name))
+        })
+        .collect()
+}
+
 fn text_result(payload: Value) -> Value {
     let encoded = serde_json::to_string(&payload).unwrap_or_else(|_| "null".into());
     if encoded.len() > 65536 {
@@ -251,11 +266,8 @@ async fn list_capabilities(state: &AppState, tenant: &str, project: &str) -> Res
             row.try_get("output_schema").ok(),
             row.try_get("timeout_seconds").unwrap_or(30),
         );
-        for definition in definitions {
+        for definition in granted_capability_definitions(definitions, &granted) {
             let name = definition.get("name").and_then(Value::as_str).unwrap_or("");
-            if name.is_empty() || !granted.contains(name) {
-                continue;
-            }
             capabilities.push(json!({
                 "capability": name,
                 "plugin_key": row.try_get::<String, _>("plugin_key").unwrap_or_default(),
@@ -839,7 +851,9 @@ pub async fn serve(
 
 #[cfg(test)]
 mod granted_capability_tests {
-    use super::granted_capability_set;
+    use super::{granted_capability_definitions, granted_capability_set};
+    use serde_json::json;
+    use std::collections::BTreeSet;
 
     #[test]
     fn parses_only_valid_granted_capability_names() {
@@ -853,6 +867,24 @@ mod granted_capability_tests {
                 .into_iter()
                 .collect()
         );
+    }
+
+    #[test]
+    fn capability_listing_exposes_only_granted_definitions() {
+        let granted: BTreeSet<String> = ["weather.lookup".to_string()]
+            .into_iter()
+            .collect();
+        let visible = granted_capability_definitions(
+            vec![
+                json!({"name": "weather.lookup"}),
+                json!({"name": "maps.route"}),
+                json!({"description": "missing capability name"}),
+                json!({"name": ""}),
+            ],
+            &granted,
+        );
+
+        assert_eq!(visible, vec![json!({"name": "weather.lookup"})]);
     }
 
     #[test]
