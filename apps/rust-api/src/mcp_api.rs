@@ -861,6 +861,7 @@ mod granted_capability_tests {
         assert!(granted_capability_set(None).is_empty());
         assert!(granted_capability_set(Some("not-json".to_string())).is_empty());
         assert!(granted_capability_set(Some("{}".to_string())).is_empty());
-        assert!(granted_capability_set(Some(r#"["x".repeat(101)]"#.to_string())).is_empty());
+        let oversized = format!(r#"["{}"]"#, "x".repeat(101));
+        assert!(granted_capability_set(Some(oversized)).is_empty());
     }
 }
