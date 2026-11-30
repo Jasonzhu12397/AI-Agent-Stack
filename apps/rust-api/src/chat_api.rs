@@ -712,19 +712,24 @@ pub(crate) fn model_endpoint_is_allowed(base_url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(base_url) else {
         return false;
     };
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let allowlisted = |variable: &str| {
+        std::env::var(variable)
+            .map(|allowlist| {
+                allowlist
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .any(|entry| entry.eq_ignore_ascii_case(&host))
+            })
+            .unwrap_or(false)
+    };
     match parsed.scheme() {
-        "https" => true,
-        "http" => parsed.host_str().is_some_and(|host| {
-            std::env::var("LOCAL_MODEL_ALLOWED_HOSTS")
-                .map(|allowlist| {
-                    allowlist
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|entry| !entry.is_empty())
-                        .any(|entry| entry.eq_ignore_ascii_case(host))
-                })
-                .unwrap_or(false)
-        }),
+        "https" => allowlisted("MODEL_PROVIDER_ALLOWED_HOSTS"),
+        "http" => allowlisted("LOCAL_MODEL_ALLOWED_HOSTS"),
         _ => false,
     }
 }
@@ -882,9 +887,56 @@ async fn complete_model(
         }
         body
     };
-    let url = format!("{}/chat/completions", model.base_url.trim_end_matches('/'));
-    let mut request = state
-        .client
+    let local_model =
+        model.base_url.starts_with("http://") && model_endpoint_is_allowed(&model.base_url);
+    let (call_base, call_client) = if model.provider_type == "fake" || local_model {
+        (
+            model.base_url.trim_end_matches('/').to_string(),
+            state.client.clone(),
+        )
+    } else {
+        // Re-validate at call time (not only on save) and pin the resolved
+        // public address so a rewritten row or DNS rebinding cannot reach an
+        // internal service through the model gateway.
+        let (base, addresses) = match crate::plugin_host_guard::validate_public_endpoint(
+            &model.base_url,
+            "model base_url",
+        )
+        .await
+        {
+            Ok(endpoint) => endpoint,
+            Err((code, message)) => {
+                return Err(legacy_error(
+                    &message,
+                    StatusCode::BAD_GATEWAY,
+                    if code == "PLUGIN_HOST_REJECTED" {
+                        "MODEL_ENDPOINT_PRIVATE_ADDRESS"
+                    } else {
+                        "MODEL_ENDPOINT_INVALID"
+                    },
+                ));
+            }
+        };
+        let client = match crate::plugin_host_guard::pinned_client_builder(&base, &addresses)
+            .and_then(|builder| {
+                builder
+                    .timeout(std::time::Duration::from_secs(30))
+                    .build()
+                    .map_err(|error| error.to_string())
+            }) {
+            Ok(client) => client,
+            Err(error) => {
+                return Err(legacy_error(
+                    &error,
+                    StatusCode::BAD_GATEWAY,
+                    "MODEL_ENDPOINT_INVALID",
+                ));
+            }
+        };
+        (base, client)
+    };
+    let url = format!("{call_base}/chat/completions");
+    let mut request = call_client
         .post(&url)
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(30))

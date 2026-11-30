@@ -1909,17 +1909,13 @@ async fn complete_oauth(
             Ok(endpoint) => endpoint,
             Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
         };
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(address) = addresses.first() {
-        let host = url::Url::parse(&token_url)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(str::to_string))
-            .unwrap_or_default();
-        builder = builder.resolve(&host, *address);
-    }
-    let client = match builder.build() {
+    let client = match crate::plugin_host_guard::pinned_client_builder(&token_url, &addresses)
+        .and_then(|builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|error| error.to_string())
+        }) {
         Ok(client) => client,
         Err(error) => return database_error(error.to_string()),
     };
