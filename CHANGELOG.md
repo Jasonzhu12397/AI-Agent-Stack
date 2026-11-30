@@ -42,6 +42,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 - A background sweeper closes abandoned unpaid orders after a configurable
   TTL. It queries the provider before closing, never touches a paid trade, and
   records `billing.order.expired` in the audit chain.
+- HTTP clients trust the host's native CA store instead of a bundled Mozilla
+  list, so deployments behind a corporate or cluster TLS proxy can reach
+  geocoding, routing, weather and payment endpoints. Connector errors now
+  include the full source chain, and the public-service integration test passes
+  locally as well as in CI.
 - `/metrics` serves low-cardinality Prometheus counters, in-flight requests and
   average latency; a nightly workflow runs the ignored public-service tests.
 

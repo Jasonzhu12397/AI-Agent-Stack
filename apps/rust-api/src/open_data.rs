@@ -194,7 +194,15 @@ async fn fetch_json(url: &str, params: &[(&str, String)]) -> Result<Value, Conne
                 }
                 last_error = format!("HTTP {status}");
             }
-            Err(error) => last_error = error.to_string(),
+            Err(error) => {
+                let mut message = error.to_string();
+                let mut source = std::error::Error::source(&error);
+                while let Some(cause) = source {
+                    message.push_str(&format!(" <- {cause}"));
+                    source = cause.source();
+                }
+                last_error = message;
+            }
         }
         if attempt + 1 < FETCH_ATTEMPTS {
             tokio::time::sleep(FETCH_BACKOFF * ((attempt + 1) as u32)).await;
