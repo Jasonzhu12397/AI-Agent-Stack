@@ -877,7 +877,9 @@ pub async fn serve(
 
 #[cfg(test)]
 mod granted_capability_tests {
-    use super::{\n        granted_capability_definitions, granted_capability_set, installation_grants_capability,\n    };
+    use super::{
+        granted_capability_definitions, granted_capability_set, installation_grants_capability,
+    };
     use serde_json::json;
     use std::collections::BTreeSet;
 
