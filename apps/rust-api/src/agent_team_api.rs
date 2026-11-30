@@ -548,6 +548,14 @@ pub async fn create_team_run(
         Ok(None) => return error("Not found.", 404),
         Err(value) => return database_error(value.to_string()),
     };
+    let tenant_id: String = team.try_get("tenant_id").unwrap_or_default();
+    let project_id: String = team.try_get("project_id").unwrap_or_default();
+    if !crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return error("Project editor permission required.", 403);
+    }
     let current_version: i64 = team.try_get("current_version").unwrap_or(0);
     let archived: i64 = team.try_get("is_archived").unwrap_or(0);
     if archived != 0 || current_version <= 0 {

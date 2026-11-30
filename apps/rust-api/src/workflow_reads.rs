@@ -9,7 +9,7 @@ use sqlx::{AnyPool, Row};
 
 use crate::context::{authenticate, AuthError};
 use crate::proxy::AppState;
-use crate::tenancy::{is_postgres, normalize_timestamp, project_access};
+use crate::tenancy::{is_postgres, normalize_timestamp, project_access, project_editor};
 
 /// Native replacement for the workflow catalog.
 pub async fn catalog(
@@ -460,6 +460,16 @@ pub async fn create_run(
             Ok(None) => return not_found(),
             Err(error) => return database_error_message(error),
         };
+    if !project_editor(pool, &workflow.tenant_id, &workflow.project_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Project editor permission required."})),
+        )
+            .into_response();
+    }
     if workflow.is_archived || workflow.current_version <= 0 {
         return (
             StatusCode::CONFLICT,

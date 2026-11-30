@@ -2553,13 +2553,13 @@ pub async fn invoke_project_capability(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    if !crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id)
+    if !crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
         .await
         .unwrap_or(false)
     {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"detail": "Project access required."})),
+            Json(json!({"detail": "Project editor permission required."})),
         )
             .into_response();
     }

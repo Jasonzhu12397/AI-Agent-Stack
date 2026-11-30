@@ -48,9 +48,9 @@ pub async fn create_job(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return not_found(),
+        Ok(false) => return forbidden(),
         Err(error) => return database_error(error),
     }
     let name = payload
@@ -165,9 +165,9 @@ pub async fn update_job(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return not_found(),
+        Ok(false) => return forbidden(),
         Err(error) => return database_error(error),
     }
     let current = match job(pool, &state, &tenant_id, &project_id, &job_id).await {
@@ -313,9 +313,9 @@ pub async fn delete_job(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return not_found(),
+        Ok(false) => return forbidden(),
         Err(error) => return database_error(error),
     }
     let deleted = match sqlx::query(
@@ -643,6 +643,14 @@ async fn require_user(
     }
 }
 
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"detail": "Project editor permission required."})),
+    )
+        .into_response()
+}
+
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"detail": "Not found."}))).into_response()
 }
@@ -672,9 +680,9 @@ pub async fn run_job_now(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return not_found(),
+        Ok(false) => return forbidden(),
         Err(error) => return database_error(error),
     }
     let current = match job(pool, &state, &tenant_id, &project_id, &job_id).await {

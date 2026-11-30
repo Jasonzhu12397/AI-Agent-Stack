@@ -708,3 +708,90 @@ async fn tenant_member_cannot_read_another_projects_chat() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["title"], "Owner only");
 }
+
+#[tokio::test]
+async fn project_viewers_cannot_create_threads_or_messages() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+         VALUES (?, ?, 2, 'viewer', datetime('now'))",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(PROJECT)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/");
+    let (status, body) = call_as(
+        &state,
+        OUTSIDER_SESSION,
+        "POST",
+        &collection,
+        Some(json!({"title": "Viewer thread"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = call_as(
+        &state,
+        SESSION,
+        "POST",
+        &collection,
+        Some(json!({"title": "Owner thread"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let thread = body["id"].as_str().unwrap();
+    let messages = format!("/api/v1/agent-chat/threads/{thread}/messages/");
+    let (status, body) = call_as(
+        &state,
+        OUTSIDER_SESSION,
+        "POST",
+        &messages,
+        Some(json!({"content": "viewer should not send"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn project_viewers_cannot_mutate_scheduled_jobs() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+         VALUES (?, ?, 2, 'viewer', datetime('now'))",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(PROJECT)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/");
+    let (status, body) = call_as(
+        &state,
+        OUTSIDER_SESSION,
+        "POST",
+        &collection,
+        Some(json!({"name": "Viewer job", "prompt": "should not exist"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = call_as(
+        &state,
+        SESSION,
+        "POST",
+        &collection,
+        Some(json!({"name": "Owner job", "prompt": "run the report"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let job = body["id"].as_str().unwrap();
+    let detail = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/{job}/");
+    let (status, body) = call_as(&state, OUTSIDER_SESSION, "DELETE", &detail, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::proxy::AppState;
-use crate::tenancy::{project_access, tenant_role};
+use crate::tenancy::{project_editor, tenant_role};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -865,17 +865,16 @@ pub async fn serve(
         )
             .into_response();
     };
-    if !project_access(pool, &tenant_id, &project_id, user.id)
+    if !project_editor(pool, &tenant_id, &project_id, user.id)
         .await
         .unwrap_or(false)
     {
         return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"detail": "Project not found."})),
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Project editor permission required."})),
         )
             .into_response();
     }
-    let _role = tenant_role(pool, &tenant_id, user.id).await.unwrap_or(None);
     if body.is_empty() || body.len() > 1024 * 1024 {
         return Json(rpc_error(
             -32600,

@@ -11,7 +11,7 @@ use sqlx::{AnyPool, Row};
 
 use crate::context::{authenticate, AuthError};
 use crate::proxy::AppState;
-use crate::tenancy::{is_postgres, normalize_timestamp, project_access};
+use crate::tenancy::{is_postgres, normalize_timestamp, project_access, project_editor};
 
 pub async fn list_threads(
     State(state): State<AppState>,
@@ -78,9 +78,9 @@ pub async fn create_thread(
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    match project_access(pool, &tenant_id, &project_id, user.id).await {
+    match project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
-        Ok(false) => return not_found(),
+        Ok(false) => return forbidden(),
         Err(error) => return database_error(error),
     }
     let payload = match parse_object(&body) {
@@ -238,7 +238,7 @@ pub async fn update_thread(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
+        Ok(Some(record)) if chat_thread_editable(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -355,7 +355,7 @@ pub async fn delete_thread(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
+        Ok(Some(record)) if chat_thread_editable(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -1167,7 +1167,7 @@ pub async fn create_message(
         return unavailable();
     };
     let thread = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(thread)) if chat_thread_allowed(pool, &thread, user.id).await => thread,
+        Ok(Some(thread)) if chat_thread_editable(pool, &thread, user.id).await => thread,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -2020,6 +2020,21 @@ async fn chat_thread_allowed(pool: &AnyPool, record: &ThreadRecord, user_id: i64
         .unwrap_or(false)
 }
 
+async fn chat_thread_editable(pool: &AnyPool, record: &ThreadRecord, user_id: i64) -> bool {
+    if !tenant_member(pool, &record.tenant_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if record.project_id.is_empty() {
+        return false;
+    }
+    project_editor(pool, &record.tenant_id, &record.project_id, user_id)
+        .await
+        .unwrap_or(false)
+}
+
 async fn tenant_member(pool: &AnyPool, tenant_id: &str, user_id: i64) -> Result<bool, String> {
     let count = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_tenantmembership \
@@ -2067,6 +2082,14 @@ fn legacy_error(message: &str, status: StatusCode, code: &str) -> Response {
     (
         status,
         Json(json!({"error": {"code": code, "message": message, "details": {}}})),
+    )
+        .into_response()
+}
+
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"detail": "Project editor permission required."})),
     )
         .into_response()
 }
@@ -2300,7 +2323,7 @@ pub async fn upload_attachment(
         return unavailable();
     };
     let thread = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(thread)) if chat_thread_allowed(pool, &thread, user.id).await => thread,
+        Ok(Some(thread)) if chat_thread_editable(pool, &thread, user.id).await => thread,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -2443,7 +2466,7 @@ pub async fn delete_attachment(
         Ok(None) => return not_found(),
         Err(error) => return database_error(error),
     };
-    if !chat_attachment_allowed(pool, &owner, user.id).await {
+    if !chat_attachment_editable(pool, &owner, user.id).await {
         return not_found();
     }
     if let Err(error) =
@@ -2487,6 +2510,21 @@ async fn chat_attachment_allowed(pool: &AnyPool, owner: &AttachmentOwner, user_i
         return false;
     }
     project_access(pool, &owner.tenant_id, &owner.project_id, user_id)
+        .await
+        .unwrap_or(false)
+}
+
+async fn chat_attachment_editable(pool: &AnyPool, owner: &AttachmentOwner, user_id: i64) -> bool {
+    if !tenant_member(pool, &owner.tenant_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if owner.project_id.is_empty() {
+        return false;
+    }
+    project_editor(pool, &owner.tenant_id, &owner.project_id, user_id)
         .await
         .unwrap_or(false)
 }

@@ -458,6 +458,16 @@ pub async fn create_agent_run(
         Ok(None) => return not_found(),
         Err(error) => return database_error(error),
     };
+    if !crate::tenancy::project_editor(pool, &agent.tenant_id, &agent.project_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return legacy_error(
+            "Project editor permission required.",
+            StatusCode::FORBIDDEN,
+            "PERMISSION_DENIED",
+        );
+    }
     if agent.is_archived || agent.current_version <= 0 {
         return legacy_error(
             "Agent must have a published version before it can run.",
