@@ -99,7 +99,7 @@ jobs:
         run: ruff check .
       - name: Python Dev Agent reviewer tests
         run: |
-          python -m pip install "pytest>=8.3,<9.0" "httpx>=0.27,<1.0" "PyYAML>=6.0,<7.0"
+          python -m pip install "pytest>=8.3,<9.0"
           python -m pytest -o addopts="" -q tests/test_dev_agent.py tests/test_target_agent_kubectl_output.py
       - name: Workflow lint
         run: |

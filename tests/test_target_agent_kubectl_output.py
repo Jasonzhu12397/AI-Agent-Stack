@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from apps.target_agent.main import _kubectl  # noqa: E402
+from apps.target_agent.kubectl_runner import run_kubectl  # noqa: E402
 
 
 def fake_kubectl(directory: str, body: str) -> None:
@@ -22,7 +22,7 @@ def test_large_stdout_is_rejected_while_the_process_is_running(monkeypatch):
             'exec python3 -c \'import sys; sys.stdout.buffer.write(b"x" * 5000000)\'\n',
         )
         monkeypatch.setenv("PATH", f"{directory}:{os.environ['PATH']}")
-        result = _kubectl(["get", "pods"], timeout=30, max_output_bytes=64 * 1024)
+        result = run_kubectl(["get", "pods"], timeout=30, max_output_bytes=64 * 1024)
         assert result["error"] == "KUBECTL_OUTPUT_LIMIT_EXCEEDED"
         assert result["output_bytes"] > 64 * 1024
 
@@ -34,7 +34,7 @@ def test_large_stderr_is_rejected_too(monkeypatch):
             'exec python3 -c \'import sys; sys.stderr.buffer.write(b"y" * 5000000)\'\n',
         )
         monkeypatch.setenv("PATH", f"{directory}:{os.environ['PATH']}")
-        result = _kubectl(["get", "pods"], timeout=30, max_output_bytes=64 * 1024)
+        result = run_kubectl(["get", "pods"], timeout=30, max_output_bytes=64 * 1024)
         assert result["error"] == "KUBECTL_OUTPUT_LIMIT_EXCEEDED"
         assert result["output_bytes"] > 64 * 1024
 
@@ -43,10 +43,10 @@ def test_normal_output_and_timeout_still_work(monkeypatch):
     with tempfile.TemporaryDirectory() as directory:
         fake_kubectl(directory, "printf 'ok'\n")
         monkeypatch.setenv("PATH", f"{directory}:{os.environ['PATH']}")
-        result = _kubectl(["get", "pods"], timeout=5, max_output_bytes=4096)
+        result = run_kubectl(["get", "pods"], timeout=5, max_output_bytes=4096)
         assert result["available"] is True
         assert result["stdout"] == "ok"
 
         fake_kubectl(directory, "sleep 10\n")
-        result = _kubectl(["get", "pods"], timeout=1, max_output_bytes=4096)
+        result = run_kubectl(["get", "pods"], timeout=1, max_output_bytes=4096)
         assert result["error"] == "TimeoutExpired"
