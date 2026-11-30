@@ -135,9 +135,9 @@ test("Open-Meteo air quality connector exposes bounded PM and AQI forecasts", ()
   assert.equal(operation.path, "/v1/air-quality");
   assert.equal(operation.method, "GET");
   assert.deepEqual(schema.required, ["latitude", "longitude", "hourly"]);
-  assert.equal(schema.properties.forecast_hours.minimum, 1);
-  assert.equal(schema.properties.forecast_hours.maximum, 384);
+  assert.equal(schema.properties.forecast_days.minimum, 1);
   assert.equal(schema.properties.forecast_days.maximum, 5);
+  assert.equal(Object.hasOwn(schema.properties, "forecast_hours"), false);
   assert.ok(schema.properties.hourly.enum.some((value) => value.includes("pm2_5") && value.includes("pm10") && value.includes("us_aqi") && value.includes("european_aqi")));
   assert.deepEqual(tool.required_permissions, ["weather:air-quality:read"]);
   assert.equal(tool.risk_level, "low");
