@@ -57,6 +57,11 @@ async fn state() -> AppState {
     sqlx::query("INSERT INTO core_agentteamrun (id, team_version_id, workflow_run_id, input_text, output_text, created_at, finished_at) VALUES ('run-1', 'version-1', 'workflow-run-1', 'investigate', NULL, datetime('now'), NULL)").execute(&pool).await.unwrap();
     let session = session_token_hash("team-session");
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(session).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'carol', 'carol@example.com', 0, 1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m2', 'tenant', 2, 'viewer', datetime('now'))").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm2', 'project', 2, 'viewer', datetime('now'))").execute(&pool).await.unwrap();
+    let viewer = session_token_hash("viewer-session");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(viewer).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     AppState::new(config).unwrap()
@@ -68,12 +73,22 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    call_session(state, method, uri, "team-session", body).await
+}
+
+async fn call_session(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    session: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
         .header(
             "cookie",
-            "sessionid=team-session; csrftoken=0123456789abcdef0123456789abcdef",
+            format!("sessionid={session}; csrftoken=0123456789abcdef0123456789abcdef"),
         )
         .header(
             "x-csrftoken",
@@ -194,12 +209,23 @@ async fn call_with_key(
     key: &str,
     body: Value,
 ) -> (StatusCode, Value) {
+    call_with_key_session(state, method, uri, "team-session", key, body).await
+}
+
+async fn call_with_key_session(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    session: &str,
+    key: &str,
+    body: Value,
+) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(method)
         .uri(uri)
         .header(
             "cookie",
-            "sessionid=team-session; csrftoken=0123456789abcdef0123456789abcdef",
+            format!("sessionid={session}; csrftoken=0123456789abcdef0123456789abcdef"),
         )
         .header(
             "x-csrftoken",
@@ -270,4 +296,27 @@ async fn creates_team_run_once_per_idempotency_key() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn read_only_project_viewers_cannot_create_team_runs() {
+    let state = state().await;
+    let (status, body) = call_with_key_session(
+        &state,
+        "POST",
+        "/api/v1/agent-teams/team-1/runs/",
+        "viewer-session",
+        "viewer-team-run-key",
+        json!({"input": "Investigate the incident"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let database = state.identity_pool.clone().expect("identity pool");
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_task WHERE idempotency_key = 'viewer-team-run-key'",
+    )
+    .fetch_one(&database)
+    .await
+    .unwrap();
+    assert_eq!(queued, 0);
 }

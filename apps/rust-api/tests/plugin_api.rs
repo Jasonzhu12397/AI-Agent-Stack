@@ -12,6 +12,7 @@ const PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 const PLUGIN: &str = "33333333-3333-3333-3333-333333333333";
 const INSTALLATION: &str = "44444444-4444-4444-4444-444444444444";
 const SESSION: &str = "owner-session";
+const VIEWER_SESSION: &str = "viewer-session";
 
 async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-plugin-{}.sqlite3", uuid::Uuid::new_v4()));
@@ -92,6 +93,18 @@ async fn state() -> AppState {
         .execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'bob', 'bob@example.com', 0, 1)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES (?, ?, 2, 'viewer', datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(TENANT)
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES (?, ?, 2, 'viewer', datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(PROJECT)
+        .execute(&pool).await.unwrap();
+    let viewer = session_token_hash(VIEWER_SESSION);
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&viewer).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     AppState::new(config).unwrap()
@@ -103,10 +116,20 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    call_as(state, method, uri, SESSION, body).await
+}
+
+async fn call_as(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    session: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(method)
         .uri(uri)
-        .header("x-session-token", SESSION);
+        .header("x-session-token", session);
     let request = match body {
         Some(body) => request
             .header("content-type", "application/json")
@@ -541,4 +564,21 @@ async fn registers_plugin_definitions_and_installations() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn read_only_project_viewers_cannot_invoke_plugin_capabilities() {
+    let state = state().await;
+    let uri = format!(
+        "/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-plugins/{PLUGIN}/capabilities/weather.lookup/invoke/"
+    );
+    let (status, body) = call_as(
+        &state,
+        "POST",
+        &uri,
+        VIEWER_SESSION,
+        Some(json!({"arguments": {"city": "Xi'an"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }

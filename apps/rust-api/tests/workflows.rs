@@ -308,3 +308,41 @@ async fn rejects_invalid_graphs_and_non_editors() {
     let (status, _) = call(&state, "POST", &publish_uri, VIEWER_SESSION, json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn project_viewers_cannot_start_workflow_runs() {
+    let (state, _path) = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/");
+    let definition = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "end", "type": "end", "config": {"source_node": "start"}}
+        ],
+        "edges": [{"source": "start", "target": "end"}]
+    });
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        OWNER_SESSION,
+        json!({"name": "Runnable", "slug": "runnable", "draft_definition": definition}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let workflow_id = body["id"].as_str().unwrap().to_string();
+    let publish_uri = format!("/api/v1/workflows/{workflow_id}/publish/");
+    let (status, body) = call(&state, "POST", &publish_uri, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let run_uri = format!("/api/v1/workflows/{workflow_id}/runs/");
+    let request = Request::builder()
+        .method("POST")
+        .uri(&run_uri)
+        .header("x-session-token", VIEWER_SESSION)
+        .header("idempotency-key", "viewer-run-key")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"input": {}}).to_string()))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

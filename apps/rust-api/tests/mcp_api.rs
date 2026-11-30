@@ -36,12 +36,21 @@ async fn state() -> AppState {
         .unwrap();
     let session = session_token_hash("session-1");
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(session).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'bob', 'bob@example.com', 0, 1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m2', 'tenant', 2, 'viewer', datetime('now'))").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm2', 'project', 2, 'viewer', datetime('now'))").execute(&pool).await.unwrap();
+    let viewer = session_token_hash("viewer-session");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(viewer).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some("secret".to_string()));
     AppState::new(config).unwrap()
 }
 
 async fn rpc(state: &AppState, payload: Value) -> (StatusCode, Value) {
+    rpc_as(state, "session-1", payload).await
+}
+
+async fn rpc_as(state: &AppState, session: &str, payload: Value) -> (StatusCode, Value) {
     let response = router(state.clone())
         .oneshot(
             Request::builder()
@@ -49,7 +58,7 @@ async fn rpc(state: &AppState, payload: Value) -> (StatusCode, Value) {
                 .uri("/api/v1/tenants/tenant/projects/project/mcp/")
                 .header(
                     "cookie",
-                    "sessionid=session-1; csrftoken=0123456789abcdef0123456789abcdef",
+                    format!("sessionid={session}; csrftoken=0123456789abcdef0123456789abcdef"),
                 )
                 .header(
                     "x-csrftoken",
@@ -117,4 +126,15 @@ async fn rejects_batch_requests() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["error"]["code"], -32600);
+}
+
+#[tokio::test]
+async fn read_only_project_viewers_cannot_use_the_mcp_endpoint() {
+    let state = state().await;
+    let payload = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list"});
+    let (status, body) = rpc_as(&state, "viewer-session", payload.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = rpc_as(&state, "session-1", payload).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 5);
 }

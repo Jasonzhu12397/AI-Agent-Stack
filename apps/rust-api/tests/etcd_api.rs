@@ -11,6 +11,7 @@ const TENANT: &str = "11111111-1111-1111-1111-111111111111";
 const PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 const NODE: &str = "33333333-3333-3333-3333-333333333333";
 const SESSION: &str = "owner-session";
+const VIEWER_SESSION: &str = "viewer-session";
 
 async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-etcd-{}.sqlite3", uuid::Uuid::new_v4()));
@@ -49,6 +50,14 @@ async fn state() -> AppState {
         .bind(TENANT).bind(PROJECT).bind(NODE).bind(NODE).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'bob', 'bob@example.com', 0, 1)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES (?, ?, 2, 'viewer', datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES (?, ?, 2, 'viewer', datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(PROJECT).execute(&pool).await.unwrap();
+    let viewer = session_token_hash(VIEWER_SESSION);
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&viewer).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     AppState::new(config).unwrap()
@@ -60,10 +69,20 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    call_as(state, method, uri, SESSION, body).await
+}
+
+async fn call_as(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    session: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(method)
         .uri(uri)
-        .header("x-session-token", SESSION)
+        .header("x-session-token", session)
         .header("content-type", "application/json")
         .body(
             body.map(|value| Body::from(value.to_string()))
@@ -123,6 +142,37 @@ async fn updates_backup_policy() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["policy"]["keep_count"], 7);
     assert_eq!(body["policy"]["enabled"], false);
+}
+
+#[tokio::test]
+async fn read_only_project_viewers_cannot_mutate_backup_policy_or_queue_runs() {
+    let state = state().await;
+    for (uri, body) in [
+        (
+            "/api/v1/cluster-deployments/deploy-1/etcd-backup/policy/",
+            json!({"keep_count": 7, "enabled": false}),
+        ),
+        (
+            "/api/v1/cluster-deployments/deploy-1/etcd-backup/run/",
+            json!({}),
+        ),
+        (
+            "/api/v1/cluster-deployments/deploy-1/etcd-backup/check/",
+            json!({}),
+        ),
+    ] {
+        let (status, response) = call_as(&state, "POST", uri, VIEWER_SESSION, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+    }
+    let (status, body) = call_as(
+        &state,
+        "GET",
+        "/api/v1/cluster-deployments/deploy-1/etcd-backup/",
+        VIEWER_SESSION,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]
