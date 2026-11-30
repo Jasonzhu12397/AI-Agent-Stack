@@ -404,7 +404,7 @@ ALTER TABLE "core_tenanttokenusage" ADD COLUMN "settled_at" TIMESTAMP NULL;
 --
 -- Remove index tenant_token_usage_period_idx from tenanttokenusage
 --
-DROP INDEX "tenant_token_usage_period_idx";
+DROP INDEX IF EXISTS "tenant_token_usage_period_idx_pg3";
 --
 -- Create index tenant_token_settled_idx on field(s) tenant, status, settled_at of model tenanttokenusage
 --
