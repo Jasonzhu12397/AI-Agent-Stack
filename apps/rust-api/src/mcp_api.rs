@@ -837,7 +837,6 @@ pub async fn serve(
     }
 }
 
-
 #[cfg(test)]
 mod granted_capability_tests {
     use super::granted_capability_set;
