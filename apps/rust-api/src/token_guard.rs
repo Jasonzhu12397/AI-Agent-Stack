@@ -73,6 +73,7 @@ pub async fn reserve(
         .to_string();
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
     lock_budget_row(&mut transaction, postgres, tenant_id).await?;
+    let mut reusable_id: Option<String> = None;
     let existing = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, status, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
          FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
@@ -86,6 +87,7 @@ pub async fn reserve(
         let status: String = row.try_get("status").unwrap_or_default();
         let reserved: i64 = row.try_get("reserved_tokens").unwrap_or(0);
         if status == "settled" {
+            let _ = transaction.rollback().await;
             return Err(
                 "A settled provider call cannot be replayed with the same idempotency key.".into(),
             );
@@ -101,6 +103,9 @@ pub async fn reserve(
                 id: row.try_get("id").unwrap_or_default(),
                 reserved_tokens: reserved,
             });
+        }
+        if status == "released" || status == "expired" {
+            reusable_id = Some(row.try_get("id").unwrap_or_default());
         }
     }
     let (daily_limit, monthly_limit) = budget_limits(&mut transaction, tenant_id).await?;
@@ -122,7 +127,7 @@ pub async fn reserve(
         let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: monthly token budget would be exceeded.".into());
     }
-    let id = uuid::Uuid::new_v4().to_string();
+    let mut id = uuid::Uuid::new_v4().to_string();
     let expires =
         (now + chrono::Duration::minutes(10)).to_rfc3339_opts(SecondsFormat::Micros, false);
     let sql = if postgres {
@@ -134,20 +139,47 @@ pub async fn reserve(
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id) VALUES \
          (?, ?, 'reserved', ?, 0, ?, ?, ?, ?, ?, ?, ?)"
     };
-    sqlx::query(sql)
-        .bind(&id)
-        .bind(&key)
-        .bind(requested_tokens)
-        .bind(&expires)
-        .bind(&now_text)
-        .bind(&now_text)
-        .bind(agent_run_id)
-        .bind(task_id)
-        .bind(tenant_id)
-        .bind(workflow_run_id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| error.to_string())?;
+    if let Some(existing_id) = reusable_id {
+        let sql = if postgres {
+            "UPDATE core_tenanttokenusage SET status = 'reserved', reserved_tokens = ?, consumed_tokens = 0, \
+             expires_at = ?::timestamptz, updated_at = ?::timestamptz, settled_at = NULL \
+             WHERE CAST(id AS TEXT) = ? AND status IN ('released', 'expired')"
+        } else {
+            "UPDATE core_tenanttokenusage SET status = 'reserved', reserved_tokens = ?, consumed_tokens = 0, \
+             expires_at = ?, updated_at = ?, settled_at = NULL \
+             WHERE CAST(id AS TEXT) = ? AND status IN ('released', 'expired')"
+        };
+        let updated = sqlx::query(sql)
+            .bind(requested_tokens)
+            .bind(&expires)
+            .bind(&now_text)
+            .bind(&existing_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        if updated.rows_affected() != 1 {
+            let _ = transaction.rollback().await;
+            return Err(
+                "TOKEN_RESERVATION_NOT_REUSABLE: reservation state changed concurrently.".into(),
+            );
+        }
+        id = existing_id;
+    } else {
+        sqlx::query(sql)
+            .bind(&id)
+            .bind(&key)
+            .bind(requested_tokens)
+            .bind(&expires)
+            .bind(&now_text)
+            .bind(&now_text)
+            .bind(agent_run_id)
+            .bind(task_id)
+            .bind(tenant_id)
+            .bind(workflow_run_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     transaction
         .commit()
         .await
@@ -164,28 +196,26 @@ async fn lock_budget_row(
     postgres: bool,
     tenant_id: &str,
 ) -> Result<(), String> {
-    let result = sqlx::query(
+    let now_expr = if postgres {
+        "NOW(), NOW()"
+    } else {
+        "datetime('now'), datetime('now')"
+    };
+    sqlx::query(sqlx::AssertSqlSafe((format!(
+        "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
+         VALUES (?, 100000, 1000000, {now_expr}) ON CONFLICT (tenant_id) DO NOTHING"
+    )).to_string()))
+    .bind(tenant_id)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| error.to_string())?;
+    sqlx::query(
         "UPDATE core_tenanttokenbudget SET updated_at = updated_at WHERE CAST(tenant_id AS TEXT) = ?",
     )
-        .bind(tenant_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| error.to_string())?;
-    if result.rows_affected() == 0 {
-        let now_expr = if postgres {
-            "NOW(), NOW()"
-        } else {
-            "datetime('now'), datetime('now')"
-        };
-        sqlx::query(sqlx::AssertSqlSafe((format!(
-            "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
-             VALUES (?, 100000, 1000000, {now_expr})"
-        )).to_string()))
-        .bind(tenant_id)
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| error.to_string())?;
-    }
+    .bind(tenant_id)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -287,6 +317,7 @@ pub async fn reserve_adhoc(
         .to_string();
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
     lock_budget_row(&mut transaction, postgres, tenant_id).await?;
+    let mut reusable_id: Option<String> = None;
     let existing = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, status, scope_ref, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
          FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
@@ -323,6 +354,9 @@ pub async fn reserve_adhoc(
                 reserved_tokens: reserved,
             });
         }
+        if status == "released" || status == "expired" {
+            reusable_id = Some(row.try_get("id").unwrap_or_default());
+        }
     }
     let (daily_limit, monthly_limit) = budget_limits(&mut transaction, tenant_id).await?;
     let daily_used =
@@ -343,7 +377,7 @@ pub async fn reserve_adhoc(
         let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: monthly token budget would be exceeded.".into());
     }
-    let id = uuid::Uuid::new_v4().to_string();
+    let mut id = uuid::Uuid::new_v4().to_string();
     let expires =
         (now + chrono::Duration::minutes(10)).to_rfc3339_opts(SecondsFormat::Micros, false);
     let sql = if postgres {
@@ -355,41 +389,45 @@ pub async fn reserve_adhoc(
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id, scope_ref) VALUES \
          (?, ?, 'reserved', ?, 0, ?, ?, ?, NULL, NULL, ?, NULL, ?)"
     };
-    if let Some(row) = existing.as_ref() {
-        sqlx::query(
+    if let Some(existing_id) = reusable_id {
+        let sql = if postgres {
             "UPDATE core_tenanttokenusage SET status = 'reserved', reserved_tokens = ?, consumed_tokens = 0, \
-             expires_at = ?, updated_at = ?, created_at = ?, scope_ref = ? WHERE CAST(id AS TEXT) = ?",
-        )
-        .bind(requested_tokens)
-        .bind(&expires)
-        .bind(&now_text)
-        .bind(&now_text)
-        .bind(trimmed)
-        .bind(row.try_get::<String, _>("id").unwrap_or_default())
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| error.to_string())?;
-        transaction
-            .commit()
+             expires_at = ?::timestamptz, updated_at = ?::timestamptz, settled_at = NULL \
+             WHERE CAST(id AS TEXT) = ? AND status IN ('released', 'expired')"
+        } else {
+            "UPDATE core_tenanttokenusage SET status = 'reserved', reserved_tokens = ?, consumed_tokens = 0, \
+             expires_at = ?, updated_at = ?, settled_at = NULL \
+             WHERE CAST(id AS TEXT) = ? AND status IN ('released', 'expired')"
+        };
+        let updated = sqlx::query(sql)
+            .bind(requested_tokens)
+            .bind(&expires)
+            .bind(&now_text)
+            .bind(&existing_id)
+            .execute(&mut *transaction)
             .await
             .map_err(|error| error.to_string())?;
-        return Ok(Reservation {
-            id: row.try_get::<String, _>("id").unwrap_or_default(),
-            reserved_tokens: requested_tokens,
-        });
+        if updated.rows_affected() != 1 {
+            let _ = transaction.rollback().await;
+            return Err(
+                "TOKEN_RESERVATION_NOT_REUSABLE: reservation state changed concurrently.".into(),
+            );
+        }
+        id = existing_id;
+    } else {
+        sqlx::query(sql)
+            .bind(&id)
+            .bind(idempotency_key)
+            .bind(requested_tokens)
+            .bind(&expires)
+            .bind(&now_text)
+            .bind(&now_text)
+            .bind(tenant_id)
+            .bind(trimmed)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
     }
-    sqlx::query(sql)
-        .bind(&id)
-        .bind(idempotency_key)
-        .bind(requested_tokens)
-        .bind(&expires)
-        .bind(&now_text)
-        .bind(&now_text)
-        .bind(tenant_id)
-        .bind(trimmed)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| error.to_string())?;
     transaction
         .commit()
         .await

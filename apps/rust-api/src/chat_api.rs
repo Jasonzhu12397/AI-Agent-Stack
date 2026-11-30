@@ -208,13 +208,7 @@ pub async fn get_thread(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record))
-            if tenant_member(pool, &record.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            record
-        }
+        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -244,13 +238,7 @@ pub async fn update_thread(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record))
-            if tenant_member(pool, &record.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            record
-        }
+        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -367,13 +355,7 @@ pub async fn delete_thread(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record))
-            if tenant_member(pool, &record.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            record
-        }
+        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -414,13 +396,7 @@ pub async fn list_messages(
         return unavailable();
     };
     let record = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(record))
-            if tenant_member(pool, &record.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            record
-        }
+        Ok(Some(record)) if chat_thread_allowed(pool, &record, user.id).await => record,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -1127,13 +1103,7 @@ pub async fn create_message(
         return unavailable();
     };
     let thread = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(thread))
-            if tenant_member(pool, &thread.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            thread
-        }
+        Ok(Some(thread)) if chat_thread_allowed(pool, &thread, user.id).await => thread,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -1971,6 +1941,21 @@ fn timestamp(state: &AppState, alias: &str, field: &str) -> String {
     }
 }
 
+async fn chat_thread_allowed(pool: &AnyPool, record: &ThreadRecord, user_id: i64) -> bool {
+    if !tenant_member(pool, &record.tenant_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if record.project_id.is_empty() {
+        return false;
+    }
+    project_access(pool, &record.tenant_id, &record.project_id, user_id)
+        .await
+        .unwrap_or(false)
+}
+
 async fn tenant_member(pool: &AnyPool, tenant_id: &str, user_id: i64) -> Result<bool, String> {
     let count = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_tenantmembership \
@@ -2227,13 +2212,7 @@ pub async fn list_attachments(
         return unavailable();
     };
     let thread = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(thread))
-            if tenant_member(pool, &thread.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            thread
-        }
+        Ok(Some(thread)) if chat_thread_allowed(pool, &thread, user.id).await => thread,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -2257,13 +2236,7 @@ pub async fn upload_attachment(
         return unavailable();
     };
     let thread = match thread_row(pool, &state, &thread_id).await {
-        Ok(Some(thread))
-            if tenant_member(pool, &thread.tenant_id, user.id)
-                .await
-                .unwrap_or(false) =>
-        {
-            thread
-        }
+        Ok(Some(thread)) if chat_thread_allowed(pool, &thread, user.id).await => thread,
         Ok(_) => return not_found(),
         Err(error) => return database_error(error),
     };
@@ -2356,10 +2329,7 @@ pub async fn download_attachment(
         Ok(None) => return not_found(),
         Err(error) => return database_error(error),
     };
-    if !tenant_member(pool, &owner.tenant_id, user.id)
-        .await
-        .unwrap_or(false)
-    {
+    if !chat_attachment_allowed(pool, &owner, user.id).await {
         return not_found();
     }
     let bytes =
@@ -2409,10 +2379,7 @@ pub async fn delete_attachment(
         Ok(None) => return not_found(),
         Err(error) => return database_error(error),
     };
-    if !tenant_member(pool, &owner.tenant_id, user.id)
-        .await
-        .unwrap_or(false)
-    {
+    if !chat_attachment_allowed(pool, &owner, user.id).await {
         return not_found();
     }
     if let Err(error) =
@@ -2434,6 +2401,7 @@ pub async fn delete_attachment(
 
 struct AttachmentOwner {
     tenant_id: String,
+    project_id: String,
     file: String,
     filename: String,
     content_type: String,
@@ -2444,6 +2412,21 @@ enum AttachmentKind {
     Delete,
 }
 
+async fn chat_attachment_allowed(pool: &AnyPool, owner: &AttachmentOwner, user_id: i64) -> bool {
+    if !tenant_member(pool, &owner.tenant_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if owner.project_id.is_empty() {
+        return false;
+    }
+    project_access(pool, &owner.tenant_id, &owner.project_id, user_id)
+        .await
+        .unwrap_or(false)
+}
+
 async fn attachment_owner(
     pool: &AnyPool,
     kind: &AttachmentKind,
@@ -2451,10 +2434,10 @@ async fn attachment_owner(
 ) -> Result<Option<AttachmentOwner>, String> {
     let columns = match kind {
         AttachmentKind::File => {
-            "attachment.file, attachment.filename, attachment.content_type, thread.tenant_id"
+            "attachment.file, attachment.filename, attachment.content_type, thread.tenant_id, thread.project_id"
         }
         AttachmentKind::Delete => {
-            "attachment.file, attachment.filename, attachment.content_type, thread.tenant_id"
+            "attachment.file, attachment.filename, attachment.content_type, thread.tenant_id, thread.project_id"
         }
     };
     let sql = format!(
@@ -2469,6 +2452,7 @@ async fn attachment_owner(
         .map_err(|error| error.to_string())?;
     Ok(row.map(|row| AttachmentOwner {
         tenant_id: row.try_get("tenant_id").unwrap_or_default(),
+        project_id: row.try_get("project_id").unwrap_or_default(),
         file: row.try_get("file").unwrap_or_default(),
         filename: row.try_get("filename").unwrap_or_default(),
         content_type: row.try_get("content_type").unwrap_or_default(),

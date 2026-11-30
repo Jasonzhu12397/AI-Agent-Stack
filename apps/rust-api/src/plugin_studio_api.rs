@@ -1676,6 +1676,11 @@ pub async fn oauth_authorize(
     let authorization_url = field("authorization_url");
     let token_url = field("token_url");
     let redirect_uri = field("redirect_uri");
+    let token_url =
+        match crate::plugin_host_guard::validate_public_url(&token_url, "token_url").await {
+            Ok(url) => url,
+            Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
+        };
     let client_id = field("client_id");
     if authorization_url.is_empty()
         || token_url.is_empty()
@@ -1836,15 +1841,27 @@ async fn complete_oauth(
         .get("code_verifier")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let client = match reqwest::Client::builder()
+    let (token_url, addresses) =
+        match crate::plugin_host_guard::validate_public_endpoint(token_url, "token_url").await {
+            Ok(endpoint) => endpoint,
+            Err((code, message)) => return studio_error(StatusCode::BAD_REQUEST, code, &message),
+        };
+    let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
-        .build()
-    {
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(address) = addresses.first() {
+        let host = url::Url::parse(&token_url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_string))
+            .unwrap_or_default();
+        builder = builder.resolve(&host, *address);
+    }
+    let client = match builder.build() {
         Ok(client) => client,
         Err(error) => return database_error(error.to_string()),
     };
     let response = match client
-        .post(token_url)
+        .post(&token_url)
         .form(&[
             ("grant_type", "authorization_code"),
             ("code", code.trim()),

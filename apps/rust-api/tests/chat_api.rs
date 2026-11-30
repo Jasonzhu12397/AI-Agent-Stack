@@ -10,6 +10,7 @@ const SECRET: &str = "local-only-change-before-production";
 const TENANT: &str = "11111111-1111-1111-1111-111111111111";
 const PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 const SESSION: &str = "owner-session";
+const OUTSIDER_SESSION: &str = "tenant-member-session";
 
 async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-chat-{}.sqlite3", uuid::Uuid::new_v4()));
@@ -52,6 +53,10 @@ async fn state() -> AppState {
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES (?, ?, 1, 'owner', datetime('now'))")
         .bind(uuid::Uuid::new_v4().to_string()).bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'bob', 'bob@example.com', 0, 1)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES (?, ?, 2, 'member', datetime('now'))")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, ?, 'Console', 'console', datetime('now'))")
         .bind(PROJECT).bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES (?, ?, 1, 'admin', datetime('now'))")
@@ -64,9 +69,47 @@ async fn state() -> AppState {
         .bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).execute(&pool).await.unwrap();
+    let outsider = session_token_hash(OUTSIDER_SESSION);
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&outsider).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     AppState::new(config).unwrap()
+}
+
+async fn call_as(
+    state: &AppState,
+    session: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(
+            "cookie",
+            format!("sessionid={session}; csrftoken=0123456789abcdef0123456789abcdef"),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        );
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        None => request.body(Body::empty()).unwrap(),
+    };
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn call(
@@ -613,4 +656,42 @@ async fn executes_platform_tools_selected_by_the_model() {
     );
     assert_eq!(body["assistant"]["tool_calls"][0]["ok"], true);
     assert_eq!(body["assistant"]["usage"]["tool_calls"], 1);
+}
+
+#[tokio::test]
+async fn tenant_member_cannot_read_another_projects_chat() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({"title": "Owner only"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let thread = body["id"].as_str().unwrap().to_string();
+    let detail = format!("/api/v1/agent-chat/threads/{thread}/");
+    let messages = format!("/api/v1/agent-chat/threads/{thread}/messages/");
+    let attachments = format!("/api/v1/agent-chat/threads/{thread}/attachments/");
+
+    for (method, uri, payload) in [
+        ("GET", detail.as_str(), None),
+        ("PATCH", detail.as_str(), Some(json!({"title": "Hijacked"}))),
+        ("DELETE", detail.as_str(), None),
+        ("GET", messages.as_str(), None),
+        (
+            "POST",
+            messages.as_str(),
+            Some(json!({"content": "Hijacked"})),
+        ),
+        ("GET", attachments.as_str(), None),
+    ] {
+        let (status, body) = call_as(&state, OUTSIDER_SESSION, method, uri, payload).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");
+    }
+
+    let (status, body) = call(&state, "GET", &detail, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], "Owner only");
 }

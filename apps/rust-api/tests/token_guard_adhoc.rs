@@ -191,3 +191,81 @@ async fn settlement_and_release_require_the_reserved_row() {
         "{replay}"
     );
 }
+
+#[tokio::test]
+async fn released_reservation_can_be_reused_without_unique_conflict() {
+    let pool = pool().await;
+    let first = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-retry",
+            idempotency_key: "agent-chat:thread-retry:message-1",
+            requested_tokens: 40,
+        },
+    )
+    .await
+    .unwrap();
+    release(&pool, &first).await.unwrap();
+    let replay = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-retry",
+            idempotency_key: "agent-chat:thread-retry:message-1",
+            requested_tokens: 40,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.id, first.id);
+    settle(&pool, &replay, 30).await.unwrap();
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM core_tenanttokenusage WHERE CAST(id AS TEXT) = ?")
+            .bind(&first.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "settled");
+}
+
+#[tokio::test]
+async fn concurrent_first_use_creates_one_budget_row() {
+    let pool = pool().await;
+    sqlx::query("DELETE FROM core_tenanttokenbudget")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let first = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "new-tenant",
+            scope_ref: "agent-chat:thread-first-a",
+            idempotency_key: "agent-chat:thread-first-a:message-1",
+            requested_tokens: 10,
+        },
+    );
+    let second = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "new-tenant",
+            scope_ref: "agent-chat:thread-first-b",
+            idempotency_key: "agent-chat:thread-first-b:message-1",
+            requested_tokens: 10,
+        },
+    );
+    let (first, second) = tokio::join!(first, second);
+    assert!(first.is_ok(), "{first:?}");
+    assert!(second.is_ok(), "{second:?}");
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_tenanttokenbudget WHERE tenant_id = 'new-tenant'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1);
+}

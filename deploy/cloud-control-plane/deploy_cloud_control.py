@@ -26,13 +26,10 @@ ENV_FILE = ROOT_DIR / ".env.cloud"
 COMPOSE_FILE = ROOT_DIR / "deploy" / "docker-compose.cloud.yml"
 
 REQUIRED_VALUES = (
-    "SECRET_KEY",
+    "PLATFORM_SECRET_KEY",
     "DATABASE_URL",
     "REDIS_URL",
     "QDRANT_URL",
-    "ALLOWED_HOSTS",
-    "CSRF_TRUSTED_ORIGINS",
-    "CORS_ALLOWED_ORIGINS",
 )
 
 
@@ -60,24 +57,16 @@ def validate(values: dict[str, str]) -> None:
         fail("APP_ENV_MUST_BE_PRODUCTION")
     if values.get("DEBUG", "false").lower() != "false":
         fail("DEBUG_MUST_BE_FALSE")
-    secret = values["SECRET_KEY"]
+    secret = values["PLATFORM_SECRET_KEY"]
     if (
         secret.startswith("replace-")
         or secret == "local-only-change-before-production"
         or len(secret) < 32
     ):
-        fail("PRODUCTION_SECRET_KEY_INVALID")
+        fail("PLATFORM_SECRET_KEY_INVALID")
     for key in ("DATABASE_URL", "REDIS_URL", "QDRANT_URL"):
         if "example.net" in values[key] or "replace-me" in values[key]:
             fail("CLOUD_ENDPOINT_PLACEHOLDER:" + key)
-    if "example.com" in values["ALLOWED_HOSTS"]:
-        fail("ALLOWED_HOSTS_PLACEHOLDER")
-    for key in ("CSRF_TRUSTED_ORIGINS", "CORS_ALLOWED_ORIGINS"):
-        origins = [origin.strip() for origin in values[key].split(",")]
-        if not all(origin.startswith("https://") for origin in origins):
-            fail("HTTPS_ORIGINS_REQUIRED:" + key)
-        if any("example.com" in origin for origin in origins):
-            fail("HTTPS_ORIGIN_PLACEHOLDER:" + key)
     profiles = [item.strip() for item in values.get("COMPOSE_PROFILES", "").split(",")]
     mtls_required = values.get("AGENT_MTLS_REQUIRED", "true").lower() == "true"
     if "agent-mtls" in profiles and not mtls_required:
