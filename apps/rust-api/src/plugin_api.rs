@@ -1061,22 +1061,7 @@ async fn can_edit(
     project_id: &str,
     user_id: i64,
 ) -> Result<bool, String> {
-    if crate::tenancy::tenant_admin(pool, tenant_id, user_id)
-        .await
-        .unwrap_or(false)
-    {
-        return Ok(true);
-    }
-    let role = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM core_projectmembership \
-         WHERE CAST(project_id AS TEXT) = ? AND user_id = ?",
-    )
-    .bind(project_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    Ok(matches!(role.as_deref(), Some("editor" | "admin")))
+    crate::tenancy::project_editor(pool, tenant_id, project_id, user_id).await
 }
 
 fn timestamp(state: &AppState, alias: &str, column: &str) -> String {
@@ -2763,22 +2748,9 @@ pub async fn bind_installation_agents(
     {
         return not_found();
     }
-    let editable = sqlx::query(
-        "SELECT 1 FROM core_tenantmembership \
-         WHERE CAST(tenant_id AS TEXT) = ? AND user_id = ? AND role IN ('owner', 'admin') \
-         UNION SELECT 1 FROM core_projectmembership \
-         WHERE CAST(project_id AS TEXT) = ? AND user_id = ? AND role IN ('admin', 'editor') \
-         LIMIT 1",
-    )
-    .bind(&tenant_id)
-    .bind(user.id)
-    .bind(&project_id)
-    .bind(user.id)
-    .fetch_optional(pool)
-    .await;
-    match editable {
-        Ok(Some(_)) => {}
-        Ok(None) => {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => {
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({"detail": "Project editor permission required."})),

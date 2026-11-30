@@ -23,6 +23,7 @@ use sqlx::Row;
 use crate::audit::{record_event, AuditEvent};
 use crate::context::{authenticate, AuthError, SessionUser};
 use crate::proxy::AppState;
+use crate::tenancy::project_access;
 
 const HOST_ROLES: [&str; 3] = ["control_plane", "worker", "storage"];
 const SUPPORTED_VENDORS: [&str; 5] = ["HPE", "Dell", "Inspur", "H3C", "Lenovo"];
@@ -100,6 +101,22 @@ async fn roles(
     project_id: &str,
 ) -> Result<(bool, bool, bool), Response> {
     let pool = state.identity_pool.as_ref().ok_or_else(unavailable)?;
+    // A project id only has meaning inside its own tenant. Without this check a
+    // tenant administrator could combine their own tenant id with a project id
+    // from another tenant and pass the role test, leaving the handlers to fall
+    // back on whatever row lookup happened next.
+    let project_belongs = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_project \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(project_id)
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|value| db_error("project membership lookup failed", value))?;
+    if project_belongs == 0 {
+        return Ok((false, false, false));
+    }
     let tenant_admin = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_tenantmembership \
          WHERE CAST(tenant_id AS TEXT) = ? AND user_id = ? AND role IN ('owner', 'admin')",
@@ -1855,8 +1872,24 @@ pub async fn list_firmware(
         Ok(user) => user,
         Err(response) => return response,
     };
-    if let Err(response) = roles(&state, user.id, &tenant_id, &project_id).await {
-        return response;
+    match project_access(
+        state.identity_pool.as_ref().unwrap(),
+        &tenant_id,
+        &project_id,
+        user.id,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                "MACHINE_NOT_FOUND",
+                "Machine not found.",
+                json!({}),
+            )
+        }
+        Err(message) => return db_error("project access lookup failed", message),
     }
     let machine = match machine(&state, &tenant_id, &project_id, &machine_id).await {
         Ok(machine) => machine,
@@ -2443,8 +2476,24 @@ pub async fn firmware_upgrade_detail(
         Ok(user) => user,
         Err(response) => return response,
     };
-    if let Err(response) = roles(&state, user.id, &tenant_id, &project_id).await {
-        return response;
+    match project_access(
+        state.identity_pool.as_ref().unwrap(),
+        &tenant_id,
+        &project_id,
+        user.id,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                "MACHINE_NOT_FOUND",
+                "Machine not found.",
+                json!({}),
+            )
+        }
+        Err(message) => return db_error("project access lookup failed", message),
     }
     let machine = match machine(&state, &tenant_id, &project_id, &machine_id).await {
         Ok(machine) => machine,

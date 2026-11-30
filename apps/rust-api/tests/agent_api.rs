@@ -233,3 +233,38 @@ async fn creates_lists_and_patches_agent_drafts() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn tenant_admin_cannot_create_agent_in_another_tenants_project() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let foreign_project = "33333333-3333-3333-3333-333333333333";
+    sqlx::query(
+        "INSERT INTO core_tenant (id, name, slug, created_at) VALUES ('tenant-other', 'Other', 'other', datetime('now'))",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, 'tenant-other', 'Elsewhere', 'elsewhere', datetime('now'))",
+    )
+    .bind(foreign_project)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{foreign_project}/agents/"),
+        Some(json!({"name": "Escalated", "slug": "escalated"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "PERMISSION_DENIED");
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_agentdefinition WHERE slug = 'escalated'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+}

@@ -1508,6 +1508,42 @@ pub(crate) async fn tenant_admin(
     ))
 }
 
+/// Project editor permission, scoped to the project's own tenant. A tenant
+/// administrator only counts inside that tenant, and the project id must
+/// actually belong to the tenant in the path.
+pub(crate) async fn project_editor(
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    user_id: i64,
+) -> Result<bool, String> {
+    let belongs = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_project \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(project_id)
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    if belongs == 0 {
+        return Ok(false);
+    }
+    if tenant_admin(pool, tenant_id, user_id).await? {
+        return Ok(true);
+    }
+    let role = sqlx::query_scalar::<_, String>(
+        "SELECT role FROM core_projectmembership \
+         WHERE CAST(project_id AS TEXT) = ? AND user_id = ?",
+    )
+    .bind(project_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(matches!(role.as_deref(), Some("admin") | Some("editor")))
+}
+
 pub(crate) async fn project_access(
     pool: &sqlx::AnyPool,
     tenant_id: &str,

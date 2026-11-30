@@ -34,6 +34,7 @@ async fn state() -> AppState {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'mallory', 'mallory@example.com', 0, 1)").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenant (id, name) VALUES ('tenant', 'Acme')")
         .execute(&pool)
         .await
@@ -51,6 +52,8 @@ async fn state() -> AppState {
     sqlx::query("INSERT INTO core_agentmachine (id, tenant_id, project_id, agent_node_id, vendor, product_name, lifecycle_state, created_at, updated_at) VALUES ('machine-1', 'tenant', 'project', 1, 'Supermicro', 'SYS-1', 'discovered', datetime('now'), datetime('now'))").execute(&pool).await.unwrap();
     let session = session_token_hash("session-1");
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(session).execute(&pool).await.unwrap();
+    let outsider = session_token_hash("session-2");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(outsider).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some("secret".to_string()));
     AppState::new(config).unwrap()
@@ -62,12 +65,22 @@ async fn send(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    send_as(state, "session-1", method, path, body).await
+}
+
+async fn send_as(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(method)
         .uri(path)
         .header(
             "cookie",
-            "sessionid=session-1; csrftoken=0123456789abcdef0123456789abcdef",
+            format!("sessionid={token}; csrftoken=0123456789abcdef0123456789abcdef"),
         )
         .header(
             "x-csrftoken",
@@ -238,4 +251,24 @@ async fn firmware_inventory_returns_jobs_when_bmc_is_not_configured() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["bmc_configured"], false);
     assert!(body["jobs"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn firmware_inventory_is_hidden_from_non_members() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_agentmachine SET vendor = 'Dell', product_name = 'R750' WHERE id = 'machine-1'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = send_as(
+        &state,
+        "session-2",
+        "GET",
+        "/api/v1/tenants/tenant/projects/project/fleet/machines/machine-1/firmware/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "MACHINE_NOT_FOUND");
 }

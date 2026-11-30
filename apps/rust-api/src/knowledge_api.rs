@@ -720,18 +720,7 @@ async fn can_edit(
     project_id: &str,
     user_id: i64,
 ) -> Result<bool, String> {
-    if tenant_admin(pool, tenant_id, user_id).await? {
-        return Ok(true);
-    }
-    let role = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM core_projectmembership WHERE CAST(project_id AS TEXT) = ? AND user_id = ?",
-    )
-    .bind(project_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    Ok(matches!(role.as_deref(), Some("admin") | Some("editor")))
+    crate::tenancy::project_editor(pool, tenant_id, project_id, user_id).await
 }
 
 fn timestamp(state: &AppState, alias: &str, field: &str) -> String {
