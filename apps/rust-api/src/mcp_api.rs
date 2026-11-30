@@ -633,10 +633,18 @@ pub(crate) async fn invoke(
             )),
         };
     }
-    let endpoint = row.try_get::<String, _>("endpoint_url").unwrap_or_default();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
+    let stored_endpoint = row.try_get::<String, _>("endpoint_url").unwrap_or_default();
+    let (endpoint, addresses) =
+        crate::plugin_host_guard::validate_public_endpoint(&stored_endpoint, "endpoint_url")
+            .await
+            .map_err(|(code, message)| rpc_data(-32602, &message, json!({"code": code})))?;
+    let client = crate::plugin_host_guard::pinned_client_builder(&endpoint, &addresses)
+        .and_then(|builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|error| error.to_string())
+        })
         .map_err(|_| rpc_error(-32603, "Internal error."))?;
     let started = std::time::Instant::now();
     let response = client.post(&endpoint).json(&json!({"capability": capability, "arguments": invocation_args, "plugin_key": row.try_get::<String, _>("plugin_key").unwrap_or_default()})).send().await;

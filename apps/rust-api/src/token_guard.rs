@@ -74,15 +74,23 @@ pub async fn reserve(
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
     lock_budget_row(&mut transaction, postgres, tenant_id).await?;
     let mut reusable_id: Option<String> = None;
-    let existing = sqlx::query(
-        "SELECT CAST(id AS TEXT) AS id, status, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
-         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(&key)
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(|error| error.to_string())?;
+    let still_valid = if postgres {
+        "CASE WHEN expires_at > ?::timestamptz THEN 1 ELSE 0 END"
+    } else {
+        "CASE WHEN expires_at > ? THEN 1 ELSE 0 END"
+    };
+    let existing_sql = format!(
+        "SELECT CAST(id AS TEXT) AS id, status, CAST(reserved_tokens AS BIGINT) AS reserved_tokens, \
+         {still_valid} AS still_valid \
+         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1"
+    );
+    let existing = sqlx::query(sqlx::AssertSqlSafe(existing_sql))
+        .bind(&now_text)
+        .bind(tenant_id)
+        .bind(&key)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
     if let Some(row) = existing {
         let status: String = row.try_get("status").unwrap_or_default();
         let reserved: i64 = row.try_get("reserved_tokens").unwrap_or(0);
@@ -94,17 +102,42 @@ pub async fn reserve(
         }
         if status == "reserved" {
             if reserved != requested_tokens {
+                let _ = transaction.rollback().await;
                 return Err(
                     "Token reservation amount changed for an existing provider call.".into(),
                 );
             }
-            let _ = transaction.rollback().await;
-            return Ok(Reservation {
-                id: row.try_get("id").unwrap_or_default(),
-                reserved_tokens: reserved,
-            });
-        }
-        if status == "released" || status == "expired" {
+            if row.try_get::<i64, _>("still_valid").unwrap_or(0) == 1 {
+                let _ = transaction.rollback().await;
+                return Ok(Reservation {
+                    id: row.try_get("id").unwrap_or_default(),
+                    reserved_tokens: reserved,
+                });
+            }
+            let expired_id: String = row.try_get("id").unwrap_or_default();
+            let marked = if postgres {
+                "UPDATE core_tenanttokenusage SET status = 'expired', updated_at = ?::timestamptz \
+                 WHERE CAST(id AS TEXT) = ? AND status = 'reserved' AND expires_at <= ?::timestamptz"
+            } else {
+                "UPDATE core_tenanttokenusage SET status = 'expired', updated_at = ? \
+                 WHERE CAST(id AS TEXT) = ? AND status = 'reserved' AND expires_at <= ?"
+            };
+            let updated = sqlx::query(marked)
+                .bind(&now_text)
+                .bind(&expired_id)
+                .bind(&now_text)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| error.to_string())?;
+            if updated.rows_affected() != 1 {
+                let _ = transaction.rollback().await;
+                return Err(
+                    "TOKEN_RESERVATION_NOT_REUSABLE: reservation state changed concurrently."
+                        .into(),
+                );
+            }
+            reusable_id = Some(expired_id);
+        } else if status == "released" || status == "expired" {
             reusable_id = Some(row.try_get("id").unwrap_or_default());
         }
     }
@@ -318,15 +351,23 @@ pub async fn reserve_adhoc(
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
     lock_budget_row(&mut transaction, postgres, tenant_id).await?;
     let mut reusable_id: Option<String> = None;
-    let existing = sqlx::query(
-        "SELECT CAST(id AS TEXT) AS id, status, scope_ref, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
-         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(idempotency_key)
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(|error| error.to_string())?;
+    let still_valid = if postgres {
+        "CASE WHEN expires_at > ?::timestamptz THEN 1 ELSE 0 END"
+    } else {
+        "CASE WHEN expires_at > ? THEN 1 ELSE 0 END"
+    };
+    let existing_sql = format!(
+        "SELECT CAST(id AS TEXT) AS id, status, scope_ref, CAST(reserved_tokens AS BIGINT) AS reserved_tokens, \
+         {still_valid} AS still_valid \
+         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1"
+    );
+    let existing = sqlx::query(sqlx::AssertSqlSafe(existing_sql))
+        .bind(&now_text)
+        .bind(tenant_id)
+        .bind(idempotency_key)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
     if let Some(row) = existing.as_ref() {
         let stored_scope: String = row.try_get("scope_ref").unwrap_or_default();
         if stored_scope != trimmed {
@@ -348,13 +389,37 @@ pub async fn reserve_adhoc(
                     "Token reservation amount changed for an existing provider call.".into(),
                 );
             }
-            let _ = transaction.rollback().await;
-            return Ok(Reservation {
-                id: row.try_get("id").unwrap_or_default(),
-                reserved_tokens: reserved,
-            });
-        }
-        if status == "released" || status == "expired" {
+            if row.try_get::<i64, _>("still_valid").unwrap_or(0) == 1 {
+                let _ = transaction.rollback().await;
+                return Ok(Reservation {
+                    id: row.try_get("id").unwrap_or_default(),
+                    reserved_tokens: reserved,
+                });
+            }
+            let expired_id: String = row.try_get("id").unwrap_or_default();
+            let marked = if postgres {
+                "UPDATE core_tenanttokenusage SET status = 'expired', updated_at = ?::timestamptz \
+                 WHERE CAST(id AS TEXT) = ? AND status = 'reserved' AND expires_at <= ?::timestamptz"
+            } else {
+                "UPDATE core_tenanttokenusage SET status = 'expired', updated_at = ? \
+                 WHERE CAST(id AS TEXT) = ? AND status = 'reserved' AND expires_at <= ?"
+            };
+            let updated = sqlx::query(marked)
+                .bind(&now_text)
+                .bind(&expired_id)
+                .bind(&now_text)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| error.to_string())?;
+            if updated.rows_affected() != 1 {
+                let _ = transaction.rollback().await;
+                return Err(
+                    "TOKEN_RESERVATION_NOT_REUSABLE: reservation state changed concurrently."
+                        .into(),
+                );
+            }
+            reusable_id = Some(expired_id);
+        } else if status == "released" || status == "expired" {
             reusable_id = Some(row.try_get("id").unwrap_or_default());
         }
     }

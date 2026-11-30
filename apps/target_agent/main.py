@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import selectors
 import signal
 import subprocess
 import tempfile
@@ -200,6 +201,26 @@ def _run_read_only(
     }
 
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _kubectl(
     arguments: list[str],
     timeout: int = 30,
@@ -226,68 +247,75 @@ def _kubectl(
     environment["KUBECONFIG"] = kubeconfig or os.environ.get("KUBECONFIG", "")
     if lease_lost_event is not None and lease_lost_event.is_set():
         return {"available": False, "error": "COMMAND_LEASE_LOST"}
+    if max_output_bytes <= 0:
+        return {"available": False, "error": "KUBECTL_OUTPUT_LIMIT_EXCEEDED"}
     try:
-        if lease_lost_event is None:
-            completed = subprocess.run(
-                ["kubectl", *arguments],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                env=environment,
-            )
-            stdout = completed.stdout
-            stderr = completed.stderr
-            returncode = completed.returncode
-        else:
-            process = subprocess.Popen(
-                ["kubectl", *arguments],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=environment,
-                start_new_session=True,
-            )
-            deadline = time.monotonic() + timeout
-            while True:
-                if lease_lost_event.is_set():
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.communicate(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.communicate()
-                    return {"available": False, "error": "COMMAND_LEASE_LOST"}
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.communicate(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.communicate()
-                    return {"available": False, "error": "TimeoutExpired"}
-                try:
-                    stdout, stderr = process.communicate(timeout=min(0.25, remaining))
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-            returncode = process.returncode
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        process = subprocess.Popen(
+            ["kubectl", *arguments],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False,
+            env=environment,
+            start_new_session=True,
+        )
+    except OSError as exc:
         return {"available": False, "error": type(exc).__name__}
-    output_size = len(stdout.encode("utf-8"))
-    if output_size > max_output_bytes:
-        return {
-            "available": False,
-            "error": "KUBECTL_OUTPUT_LIMIT_EXCEEDED",
-            "output_bytes": output_size,
-        }
+    selector = selectors.DefaultSelector()
+    buffers: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+    total = 0
+    deadline = time.monotonic() + timeout
+    try:
+        for name, stream in (("stdout", process.stdout), ("stderr", process.stderr)):
+            if stream is None:
+                continue
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+        while selector.get_map():
+            if lease_lost_event is not None and lease_lost_event.is_set():
+                _terminate_process_group(process)
+                return {"available": False, "error": "COMMAND_LEASE_LOST"}
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _terminate_process_group(process)
+                return {"available": False, "error": "TimeoutExpired"}
+            for key, _ in selector.select(timeout=min(0.25, remaining)):
+                name = key.data
+                chunk = os.read(key.fileobj.fileno(), 8192)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+                if total + len(chunk) > max_output_bytes:
+                    _terminate_process_group(process)
+                    return {
+                        "available": False,
+                        "error": "KUBECTL_OUTPUT_LIMIT_EXCEEDED",
+                        "output_bytes": total + len(chunk),
+                    }
+                buffers[name].extend(chunk)
+                total += len(chunk)
+        try:
+            returncode = process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            _terminate_process_group(process)
+            return {"available": False, "error": "TimeoutExpired"}
+    except (OSError, ValueError) as exc:
+        _terminate_process_group(process)
+        return {"available": False, "error": type(exc).__name__}
+    finally:
+        selector.close()
+        for stream in (process.stdout, process.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+    stdout = buffers["stdout"].decode("utf-8", "replace")
+    stderr = buffers["stderr"].decode("utf-8", "replace")
     return {
         "available": returncode == 0,
         "returncode": returncode,
         "stdout": stdout,
         "stderr": stderr[-2000:],
     }
+
 
 def _require_configured_ironic_internal_ntp_ip(requested: Any) -> str:
     configured = os.environ.get("IRONIC_INTERNAL_NTP_IP", "")

@@ -80,6 +80,29 @@ pub async fn validate_public_endpoint(
     Ok((value.trim_end_matches('/').to_string(), resolved))
 }
 
+/// Build an HTTP client that connects only to the addresses already validated
+/// for this URL, ignores proxy configuration, and never follows redirects.
+/// Callers must reuse this client for every hop of one discovery operation.
+pub fn pinned_client_builder(
+    value: &str,
+    addresses: &[SocketAddr],
+) -> Result<reqwest::ClientBuilder, String> {
+    let parsed = url::Url::parse(value).map_err(|error| error.to_string())?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "validated URL has no host".to_string())?;
+    if addresses.is_empty() {
+        return Err("validated URL has no pinned addresses".to_string());
+    }
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    for address in addresses {
+        builder = builder.resolve(host, *address);
+    }
+    Ok(builder)
+}
+
 fn valid_public_hostname(host: &str) -> bool {
     if host.is_empty() || host.len() > 253 || !host.contains('.') {
         return false;

@@ -13,6 +13,7 @@ use crate::billing_api::{require_user, tenant_admin, tenant_member};
 use crate::proxy::AppState;
 
 const MAX_TOOLS: usize = 32;
+const MAX_DISCOVERY_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 fn studio_error(status: StatusCode, code: &str, message: &str) -> Response {
     (
@@ -366,19 +367,14 @@ async fn oauth_access_token(payload: &Value, credential: &str) -> Result<String,
             "OAuth 2.0 discovery supports client_credentials and refresh_token.",
         ));
     }
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(address) = addresses.first() {
-        let host = url::Url::parse(&token_url)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(str::to_string))
-            .unwrap_or_default();
-        builder = builder.resolve(&host, *address);
-    }
-    let client = builder
-        .build()
-        .map_err(|error| database_error(error.to_string()))?;
+    let client = crate::plugin_host_guard::pinned_client_builder(&token_url, &addresses)
+        .and_then(|builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .map_err(database_error)?;
     let response = client
         .post(token_url.as_str())
         .form(&form)
@@ -520,20 +516,14 @@ async fn fetch_document(
     let (url, addresses) = crate::plugin_host_guard::validate_public_endpoint(url, "document_url")
         .await
         .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
-    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
-    if let Some(address) = addresses.first() {
-        builder = builder.resolve(
-            url::Url::parse(&url)
-                .ok()
-                .and_then(|parsed| parsed.host_str().map(str::to_string))
-                .as_deref()
-                .unwrap_or_default(),
-            *address,
-        );
-    }
-    let client = builder
-        .build()
-        .map_err(|error| database_error(error.to_string()))?;
+    let client = crate::plugin_host_guard::pinned_client_builder(&url, &addresses)
+        .and_then(|builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .map_err(database_error)?;
     let mut request = client.get(&url);
     for (name, value) in auth {
         request = request.header(name.as_str(), value.as_str());
@@ -552,13 +542,7 @@ async fn fetch_document(
             &format!("The document endpoint returned HTTP {}.", response.status()),
         ));
     }
-    let text = response.text().await.map_err(|error| {
-        studio_error(
-            StatusCode::BAD_GATEWAY,
-            "PLUGIN_DISCOVERY_FAILED",
-            &format!("The document body could not be read: {error}"),
-        )
-    })?;
+    let text = limited_response_text(response).await?;
     let document: Value = serde_json::from_str(&text).map_err(|error| {
         studio_error(
             StatusCode::BAD_REQUEST,
@@ -567,6 +551,46 @@ async fn fetch_document(
         )
     })?;
     Ok((document, url))
+}
+
+async fn limited_response_text(response: reqwest::Response) -> Result<String, Response> {
+    use futures_util::StreamExt as _;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_DISCOVERY_RESPONSE_BYTES as u64)
+    {
+        return Err(studio_error(
+            StatusCode::BAD_GATEWAY,
+            "PLUGIN_RESPONSE_TOO_LARGE",
+            "The discovery response exceeds the allowed size.",
+        ));
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            studio_error(
+                StatusCode::BAD_GATEWAY,
+                "PLUGIN_DISCOVERY_FAILED",
+                &format!("The discovery response could not be read: {error}"),
+            )
+        })?;
+        if body.len() + chunk.len() > MAX_DISCOVERY_RESPONSE_BYTES {
+            return Err(studio_error(
+                StatusCode::BAD_GATEWAY,
+                "PLUGIN_RESPONSE_TOO_LARGE",
+                "The discovery response exceeds the allowed size.",
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| {
+        studio_error(
+            StatusCode::BAD_GATEWAY,
+            "PLUGIN_DISCOVERY_FAILED",
+            "The discovery response was not valid UTF-8.",
+        )
+    })
 }
 
 fn header_map(auth: &[(String, String)]) -> reqwest::header::HeaderMap {
@@ -584,13 +608,18 @@ fn header_map(auth: &[(String, String)]) -> reqwest::header::HeaderMap {
 
 async fn discover_mcp(
     endpoint_url: &str,
+    addresses: &[std::net::SocketAddr],
     auth: &[(String, String)],
 ) -> Result<Discovered, Response> {
     use sha2::Digest;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|error| database_error(error.to_string()))?;
+    let client = crate::plugin_host_guard::pinned_client_builder(endpoint_url, addresses)
+        .and_then(|builder| {
+            builder
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .map_err(database_error)?;
     let initialize = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -639,7 +668,8 @@ async fn discover_mcp(
                 &format!("The MCP tools/list call failed: {error}"),
             )
         })?;
-    let body: Value = response.json().await.map_err(|error| {
+    let text = limited_response_text(response).await?;
+    let body: Value = serde_json::from_str(&text).map_err(|error| {
         studio_error(
             StatusCode::BAD_GATEWAY,
             "PLUGIN_DISCOVERY_FAILED",
@@ -1080,9 +1110,10 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
             "base_url is required.",
         ));
     }
-    let base_url = crate::plugin_host_guard::validate_public_url(base_url, "base_url")
-        .await
-        .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
+    let (base_url, base_addresses) =
+        crate::plugin_host_guard::validate_public_endpoint(base_url, "base_url")
+            .await
+            .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
     let base_url = base_url.as_str();
     let pasted_document = payload.get("document").filter(|value| !value.is_null());
     let auth = if pasted_document.is_some() && matches!(plugin_type, "openapi" | "http_api") {
@@ -1091,7 +1122,7 @@ async fn discover(payload: &Value) -> Result<Discovered, Response> {
         discovery_headers(payload).await?
     };
     if plugin_type == "mcp" {
-        return discover_mcp(base_url, &auth).await;
+        return discover_mcp(base_url, &base_addresses, &auth).await;
     }
     if plugin_type == "a2a" {
         return discover_a2a(base_url, payload, &auth).await;

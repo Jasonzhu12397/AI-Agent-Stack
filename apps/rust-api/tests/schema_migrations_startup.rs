@@ -1,0 +1,67 @@
+use ai_agent_stack_api::config::Config;
+use ai_agent_stack_api::proxy::AppState;
+
+fn sqlite_url(prefix: &str) -> (std::path::PathBuf, String) {
+    let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
+    std::fs::File::create(&path).unwrap();
+    let url = format!("sqlite://{}", path.display());
+    (path, url)
+}
+
+#[tokio::test]
+async fn startup_records_every_migration_and_is_idempotent() {
+    let (_path, url) = sqlite_url("rust-schema-startup");
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        url,
+        Some("local-only-change-before-production".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    let pool = state.identity_pool.as_ref().unwrap();
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('core_tenant', 'core_task', 'core_agentrun', 'core_tenanttokenusage')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(tables, 4);
+    let ledger: Vec<(String, String)> =
+        sqlx::query_as("SELECT version, status FROM rust_schema_migrations ORDER BY version")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        ledger.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+        vec![
+            "0001_rust_sessions",
+            "0002_platform_identity",
+            "0003_platform_user_profiles",
+            "0004_platform_schema",
+            "0006_admin_grants",
+            "0007_login_throttle",
+        ]
+    );
+    assert!(ledger.iter().all(|row| row.1 == "applied"));
+    state.migrate_identity().await.unwrap();
+}
+
+#[tokio::test]
+async fn startup_refuses_partial_business_schema() {
+    let (_path, url) = sqlite_url("rust-schema-partial");
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::AnyPool::connect(&url).await.unwrap();
+    sqlx::query("CREATE TABLE core_tenant (id TEXT PRIMARY KEY)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        url,
+        Some("local-only-change-before-production".into()),
+    ))
+    .unwrap();
+    let error = state.migrate_identity().await.unwrap_err();
+    assert!(error.starts_with("SCHEMA_BASELINE_PARTIAL"), "{error}");
+}

@@ -287,17 +287,16 @@ async fn refresh_oauth(
             .await
             .map_err(|(code, message)| HttpFault::new(code, &message))?
     };
-    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20));
-    if let Some(address) = addresses.first() {
-        builder = builder.resolve(
-            url::Url::parse(token_url)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_string))
-                .as_deref()
-                .unwrap_or_default(),
-            *address,
-        );
-    }
+    let builder = if cfg!(debug_assertions) {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+    } else {
+        crate::plugin_host_guard::pinned_client_builder(token_url, &addresses)
+            .map_err(|error| HttpFault::new("CAPABILITY_UPSTREAM_ERROR", &error))?
+            .timeout(std::time::Duration::from_secs(20))
+    };
     let _ = host;
     let client = builder
         .build()
@@ -598,14 +597,20 @@ pub async fn invoke_operation(
             .await
             .map_err(|(code, message)| HttpFault::new(code, &message))?
     };
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(
-            timeout_seconds.clamp(1, 300) as u64,
-        ))
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(address) = addresses.first() {
-        builder = builder.resolve(parsed.host_str().unwrap_or_default(), *address);
-    }
+    let builder = if cfg!(debug_assertions) {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(
+                timeout_seconds.clamp(1, 300) as u64,
+            ))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+    } else {
+        crate::plugin_host_guard::pinned_client_builder(&url, &addresses)
+            .map_err(|error| HttpFault::new("CAPABILITY_UPSTREAM_ERROR", &error))?
+            .timeout(std::time::Duration::from_secs(
+                timeout_seconds.clamp(1, 300) as u64,
+            ))
+    };
     let client = builder
         .build()
         .map_err(|error| HttpFault::new("CAPABILITY_UPSTREAM_ERROR", error.to_string()))?;

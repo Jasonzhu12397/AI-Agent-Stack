@@ -41,60 +41,64 @@ impl AppState {
             .database_url
             .as_deref()
             .is_some_and(|url| url.starts_with("sqlite"));
-        let migrations: [&str; 3] = if sqlite {
+        let identity: [(&str, &str); 3] = if sqlite {
             [
-                include_str!("../migrations/0001_rust_sessions.sqlite.sql"),
-                include_str!("../migrations/0002_platform_identity.sqlite.sql"),
-                include_str!("../migrations/0003_platform_user_profiles.sqlite.sql"),
+                (
+                    "0001_rust_sessions",
+                    include_str!("../migrations/0001_rust_sessions.sqlite.sql"),
+                ),
+                (
+                    "0002_platform_identity",
+                    include_str!("../migrations/0002_platform_identity.sqlite.sql"),
+                ),
+                (
+                    "0003_platform_user_profiles",
+                    include_str!("../migrations/0003_platform_user_profiles.sqlite.sql"),
+                ),
             ]
         } else {
             [
-                include_str!("../migrations/0001_rust_sessions.sql"),
-                include_str!("../migrations/0002_platform_identity.sql"),
-                include_str!("../migrations/0003_platform_user_profiles.sql"),
+                (
+                    "0001_rust_sessions",
+                    include_str!("../migrations/0001_rust_sessions.sql"),
+                ),
+                (
+                    "0002_platform_identity",
+                    include_str!("../migrations/0002_platform_identity.sql"),
+                ),
+                (
+                    "0003_platform_user_profiles",
+                    include_str!("../migrations/0003_platform_user_profiles.sql"),
+                ),
             ]
         };
-        for migration in migrations {
-            sqlx::raw_sql(migration)
-                .execute(pool)
-                .await
-                .map_err(|error| format!("failed to apply Rust identity migration: {error}"))?;
+        let mut migrations = Vec::new();
+        for (version, sql) in identity {
+            migrations.push(crate::schema_migrations::Migration { version, sql });
         }
-        sqlx::raw_sql(include_str!("../migrations/0007_login_throttle.sql"))
-            .execute(pool)
-            .await
-            .map_err(|error| format!("failed to apply login throttle schema: {error}"))?;
-        sqlx::raw_sql(include_str!("../migrations/0006_admin_grants.sql"))
-            .execute(pool)
-            .await
-            .map_err(|error| format!("failed to apply admin grant schema: {error}"))?;
-        // Fresh databases need the retired ORM's business schema exactly once.
-        // Existing deployments already own these tables, so the probe keeps the
-        // baseline idempotent without rewriting every historical ALTER.
-        if sqlx::query("SELECT 1 FROM core_tenant LIMIT 1")
-            .execute(pool)
-            .await
-            .is_err()
-        {
-            let baseline = if sqlite {
+        migrations.push(crate::schema_migrations::Migration {
+            version: crate::schema_migrations::BASELINE_VERSION,
+            sql: if sqlite {
                 include_str!("../migrations/0004_platform_schema.sql")
             } else {
                 include_str!("../migrations/0004_platform_schema.postgres.sql")
-            };
-            sqlx::raw_sql(baseline)
-                .execute(pool)
-                .await
-                .map_err(|error| format!("failed to apply platform schema baseline: {error}"))?;
-        }
-        // PostgreSQL is the event transport as well as the source of truth: the
-        // trigger publishes one notification per committed task or audit write.
+            },
+        });
         if !sqlite {
-            sqlx::raw_sql(include_str!("../migrations/0005_realtime_notify.sql"))
-                .execute(pool)
-                .await
-                .map_err(|error| format!("failed to install realtime triggers: {error}"))?;
+            migrations.push(crate::schema_migrations::Migration {
+                version: "0005_realtime_notify",
+                sql: include_str!("../migrations/0005_realtime_notify.sql"),
+            });
         }
-        Ok(())
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0006_admin_grants",
+            sql: include_str!("../migrations/0006_admin_grants.sql"),
+        });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0007_login_throttle",
+            sql: include_str!("../migrations/0007_login_throttle.sql"),
+        });
+        crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
 

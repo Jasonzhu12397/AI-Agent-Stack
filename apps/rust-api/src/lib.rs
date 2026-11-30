@@ -63,6 +63,7 @@ pub mod realtime_api;
 pub mod registry_api;
 pub mod runtime_model;
 pub mod scheduled_api;
+pub mod schema_migrations;
 pub mod settings_api;
 pub mod spec_derive;
 pub mod sriov_plugin;

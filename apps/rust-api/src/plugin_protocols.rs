@@ -66,13 +66,28 @@ async fn post_json(
     timeout: u64,
     label: &str,
 ) -> Result<(u16, Value), ProtocolFault> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout.clamp(1, 300)))
-        .redirect(reqwest::redirect::Policy::none())
+    let (endpoint, addresses) = if cfg!(debug_assertions) {
+        (endpoint.to_string(), Vec::new())
+    } else {
+        crate::plugin_host_guard::validate_public_endpoint(endpoint, "endpoint")
+            .await
+            .map_err(|(code, message)| ProtocolFault::new(code, message))?
+    };
+    let builder = if cfg!(debug_assertions) {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout.clamp(1, 300)))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+    } else {
+        crate::plugin_host_guard::pinned_client_builder(&endpoint, &addresses)
+            .map_err(ProtocolFault::config)?
+            .timeout(Duration::from_secs(timeout.clamp(1, 300)))
+    };
+    let client = builder
         .build()
         .map_err(|error| ProtocolFault::config(error.to_string()))?;
     let mut request = client
-        .post(endpoint)
+        .post(&endpoint)
         .header("Content-Type", "application/json")
         .json(payload);
     for (name, value) in headers {

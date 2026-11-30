@@ -1,4 +1,6 @@
-use ai_agent_stack_api::token_guard::{release, reserve_adhoc, settle, AdHocRequest};
+use ai_agent_stack_api::token_guard::{
+    release, reserve, reserve_adhoc, settle, AdHocRequest, ReservationRequest,
+};
 
 async fn pool() -> sqlx::AnyPool {
     sqlx::any::install_default_drivers();
@@ -295,4 +297,108 @@ async fn expired_reservation_cannot_be_settled() {
         error.starts_with("TOKEN_RESERVATION_NOT_SETTLEABLE"),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn expired_adhoc_reservation_is_reused_only_after_budget_is_rechecked() {
+    let pool = pool().await;
+    let first = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-expiry",
+            idempotency_key: "agent-chat:thread-expiry:message-1",
+            requested_tokens: 100,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_tenanttokenusage SET expires_at = datetime('now', '-1 minute') WHERE CAST(id AS TEXT) = ?")
+        .bind(&first.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 50 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-expiry",
+            idempotency_key: "agent-chat:thread-expiry:message-1",
+            requested_tokens: 100,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.starts_with("TENANT_TOKEN_BUDGET_EXCEEDED"), "{error}");
+
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 150 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let replay = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-expiry",
+            idempotency_key: "agent-chat:thread-expiry:message-1",
+            requested_tokens: 100,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.id, first.id);
+    let valid: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN expires_at > datetime('now') THEN 1 ELSE 0 END FROM core_tenanttokenusage WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&first.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(valid, 1);
+    settle(&pool, &replay, 80).await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_agent_run_reservation_is_reused_only_after_budget_is_rechecked() {
+    let pool = pool().await;
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 200 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let request = || ReservationRequest {
+        tenant_id: "tenant",
+        task_id: "task-1",
+        agent_run_id: Some("run-1"),
+        workflow_run_id: None,
+        run_id: "run-1",
+        step: "provider-call",
+        lease_token: "lease-1",
+        requested_tokens: 100,
+    };
+    let first = reserve(&pool, false, request()).await.unwrap();
+    sqlx::query("UPDATE core_tenanttokenusage SET expires_at = datetime('now', '-1 minute') WHERE CAST(id AS TEXT) = ?")
+        .bind(&first.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 50 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = reserve(&pool, false, request()).await.unwrap_err();
+    assert!(error.starts_with("TENANT_TOKEN_BUDGET_EXCEEDED"), "{error}");
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 200 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let replay = reserve(&pool, false, request()).await.unwrap();
+    assert_eq!(replay.id, first.id);
+    settle(&pool, &replay, 90).await.unwrap();
 }
