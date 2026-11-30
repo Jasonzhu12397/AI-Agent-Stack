@@ -146,7 +146,7 @@ async fn data_control_settings(pool: &AnyPool, tenant_id: &str, state: &AppState
     (allow, days)
 }
 
-fn job_payload(row: &sqlx::any::AnyRow, include_file_ref: bool) -> Value {
+fn job_payload(row: &sqlx::any::AnyRow, tenant_id: &str) -> Value {
     let status: String = row.try_get("status").unwrap_or_default();
     let scope: Value = row
         .try_get::<String, _>("scope_text")
@@ -162,8 +162,11 @@ fn job_payload(row: &sqlx::any::AnyRow, include_file_ref: bool) -> Value {
         "error_code": row.try_get::<String, _>("error_code").unwrap_or_default(),
         "created_at": row.try_get::<Option<String>, _>("created").ok().flatten(),
     });
-    if include_file_ref && status == "succeeded" {
-        payload["file_ref"] = json!(row.try_get::<String, _>("file_ref").unwrap_or_default());
+    if status == "succeeded" {
+        let job_id = row.try_get::<String, _>("id").unwrap_or_default();
+        payload["download_url"] = json!(format!(
+            "/api/v1/tenants/{tenant_id}/data-controls/exports/{job_id}/download/"
+        ));
     }
     payload
 }
@@ -300,7 +303,7 @@ pub async fn list_or_create(
             }
         };
         return Json(json!({
-            "results": rows.iter().map(|row| job_payload(row, false)).collect::<Vec<_>>()
+            "results": rows.iter().map(|row| job_payload(row, &tenant_id)).collect::<Vec<_>>()
         }))
         .into_response();
     }
@@ -353,7 +356,7 @@ pub async fn list_or_create(
         .fetch_optional(pool)
         .await;
     match existing {
-        Ok(Some(row)) => return Json(job_payload(&row, false)).into_response(),
+        Ok(Some(row)) => return Json(job_payload(&row, &tenant_id)).into_response(),
         Ok(None) => {}
         Err(error) => {
             return error_json(
@@ -431,7 +434,7 @@ pub async fn list_or_create(
                 .fetch_optional(pool)
                 .await
             {
-                return Json(job_payload(&row, false)).into_response();
+                return Json(job_payload(&row, &tenant_id)).into_response();
             }
         }
         return error_json(
@@ -487,7 +490,7 @@ pub async fn list_or_create(
                 .await
             {
                 Ok(Some(row)) => {
-                    (StatusCode::CREATED, Json(job_payload(&row, false))).into_response()
+                    (StatusCode::CREATED, Json(job_payload(&row, &tenant_id))).into_response()
                 }
                 _ => error_json(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -550,7 +553,7 @@ pub async fn detail(
                     "Export content is not available until the job succeeds.",
                 );
             }
-            Json(job_payload(&row, false)).into_response()
+            Json(job_payload(&row, &tenant_id)).into_response()
         }
         Ok(None) => error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
         Err(response) => response,
@@ -727,7 +730,7 @@ pub async fn expire(
         .await;
     }
     match fetch_job(pool, &state, &tenant_id, &job_id).await {
-        Ok(Some(row)) => Json(job_payload(&row, false)).into_response(),
+        Ok(Some(row)) => Json(job_payload(&row, &tenant_id)).into_response(),
         _ => error_json(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
     }
 }

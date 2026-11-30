@@ -135,6 +135,7 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     assert!(body["file_ref"].is_null());
     let job_id = body["id"].as_str().unwrap().to_string();
     let download = format!("/api/v1/tenants/{TENANT}/data-controls/exports/{job_id}/download/");
+    assert_eq!(body["download_url"], download);
     let (status, content) = call(&state, "GET", &download, None).await;
     assert_eq!(status, StatusCode::OK, "{content}");
     assert!(content["tasks"].as_array().unwrap().len() == 1);
@@ -157,6 +158,7 @@ async fn creates_lists_and_expires_tenant_data_exports() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["results"].as_array().unwrap().len(), 1);
     assert_eq!(body["results"][0]["file_ref"], Value::Null);
+    assert_eq!(body["results"][0]["download_url"], download);
 
     let job_id = body["results"][0]["id"].as_str().unwrap().to_string();
     let (status, body) = call(
