@@ -208,7 +208,7 @@ CREATE TABLE "core_toolapprovalrequest" ("id" TEXT NOT NULL PRIMARY KEY, "call_i
 --
 CREATE TABLE "new__core_toolapprovalrequest" ("id" TEXT NOT NULL PRIMARY KEY, "call_id" varchar(128) NOT NULL, "arguments" text NOT NULL, "arguments_hash" varchar(64) NOT NULL, "plugin_version" varchar(40) NOT NULL, "status" varchar(16) NOT NULL, "requested_at" TIMESTAMP NOT NULL, "expires_at" TIMESTAMP NOT NULL, "approved_at" TIMESTAMP NULL, "consumed_at" TIMESTAMP NULL, "rejection_reason" varchar(500) NOT NULL, "approved_by_id" integer NULL REFERENCES "platform_users" ("id"), "connection_id" TEXT NULL REFERENCES "core_pluginconnection" ("id"), "installation_id" TEXT NOT NULL REFERENCES "core_plugininstallation" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "task_id" TEXT NOT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "tool_id" TEXT NOT NULL REFERENCES "core_plugintool" ("id"), CONSTRAINT "uniq_tool_approval_task_call_pg1" UNIQUE ("task_id", "call_id"));
 INSERT INTO "new__core_toolapprovalrequest" ("id", "call_id", "arguments", "arguments_hash", "plugin_version", "status", "requested_at", "expires_at", "approved_at", "consumed_at", "rejection_reason", "approved_by_id", "connection_id", "installation_id", "project_id", "task_id", "tenant_id", "tool_id") SELECT "id", "call_id", "arguments", "arguments_hash", "plugin_version", "status", "requested_at", "expires_at", "approved_at", "consumed_at", "rejection_reason", "approved_by_id", "connection_id", "installation_id", "project_id", "task_id", "tenant_id", "tool_id" FROM "core_toolapprovalrequest";
-DROP TABLE "core_toolapprovalrequest";
+DROP TABLE IF EXISTS "core_toolapprovalrequest" CASCADE;
 ALTER TABLE "new__core_toolapprovalrequest" RENAME TO "core_toolapprovalrequest";
 CREATE INDEX "core_toolapprovalrequest_approved_by_id_88967a3d_pg1" ON "core_toolapprovalrequest" ("approved_by_id");
 CREATE INDEX "core_toolapprovalrequest_connection_id_a625b69e_pg1" ON "core_toolapprovalrequest" ("connection_id");
@@ -227,7 +227,7 @@ CREATE INDEX "tool_approval_scope_idx_pg1" ON "core_toolapprovalrequest" ("tenan
 --
 CREATE TABLE "new__core_toolapprovalrequest" ("execution_checkpoint" text NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "call_id" varchar(128) NOT NULL, "arguments" text NOT NULL, "arguments_hash" varchar(64) NOT NULL, "plugin_version" varchar(40) NOT NULL, "status" varchar(16) NOT NULL, "requested_at" TIMESTAMP NOT NULL, "expires_at" TIMESTAMP NOT NULL, "approved_at" TIMESTAMP NULL, "consumed_at" TIMESTAMP NULL, "rejection_reason" varchar(500) NOT NULL, "approved_by_id" integer NULL REFERENCES "platform_users" ("id"), "connection_id" TEXT NULL REFERENCES "core_pluginconnection" ("id"), "installation_id" TEXT NOT NULL REFERENCES "core_plugininstallation" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "task_id" TEXT NOT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "tool_id" TEXT NOT NULL REFERENCES "core_plugintool" ("id"), CONSTRAINT "uniq_tool_approval_task_call_pg2" UNIQUE ("task_id", "call_id"));
 INSERT INTO "new__core_toolapprovalrequest" ("id", "call_id", "arguments", "arguments_hash", "plugin_version", "status", "requested_at", "expires_at", "approved_at", "consumed_at", "rejection_reason", "approved_by_id", "connection_id", "installation_id", "project_id", "task_id", "tenant_id", "tool_id", "execution_checkpoint") SELECT "id", "call_id", "arguments", "arguments_hash", "plugin_version", "status", "requested_at", "expires_at", "approved_at", "consumed_at", "rejection_reason", "approved_by_id", "connection_id", "installation_id", "project_id", "task_id", "tenant_id", "tool_id", '{}' FROM "core_toolapprovalrequest";
-DROP TABLE "core_toolapprovalrequest";
+DROP TABLE IF EXISTS "core_toolapprovalrequest" CASCADE;
 ALTER TABLE "new__core_toolapprovalrequest" RENAME TO "core_toolapprovalrequest";
 CREATE INDEX "core_toolapprovalrequest_approved_by_id_88967a3d_pg2" ON "core_toolapprovalrequest" ("approved_by_id");
 CREATE INDEX "core_toolapprovalrequest_connection_id_a625b69e_pg2" ON "core_toolapprovalrequest" ("connection_id");
@@ -268,7 +268,7 @@ CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg1" ON "core_agentmachine" (
 --
 CREATE TABLE "new__core_agentmachine" ("bmc_endpoint" varchar(500) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "vendor" varchar(256) NOT NULL, "product_name" varchar(256) NOT NULL, "system_uuid" varchar(128) NOT NULL, "identity_material" text NOT NULL, "identity_fingerprint" varchar(64) NOT NULL, "identity_status" varchar(16) NOT NULL, "identity_conflicts" text NOT NULL, "hardware_inventory" text NOT NULL, "inventory_source" varchar(48) NOT NULL, "observed_at" TIMESTAMP NULL, "bmc_credential_ref" varchar(160) NOT NULL, "bmh_name" varchar(253) NOT NULL, "capi_machine_name" varchar(253) NOT NULL, "kubernetes_node_name" varchar(253) NOT NULL, "lifecycle_state" varchar(32) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_node_id" TEXT NOT NULL UNIQUE REFERENCES "core_agentnode" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"));
 INSERT INTO "new__core_agentmachine" ("id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint") SELECT "id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", '' FROM "core_agentmachine";
-DROP TABLE "core_agentmachine";
+DROP TABLE IF EXISTS "core_agentmachine" CASCADE;
 ALTER TABLE "new__core_agentmachine" RENAME TO "core_agentmachine";
 CREATE INDEX "core_agentmachine_project_id_22866b67_pg2" ON "core_agentmachine" ("project_id");
 CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg2" ON "core_agentmachine" ("tenant_id");
@@ -279,7 +279,7 @@ CREATE INDEX "machine_observed_idx_pg2" ON "core_agentmachine" ("tenant_id", "pr
 --
 CREATE TABLE "new__core_agentmachine" ("id" TEXT NOT NULL PRIMARY KEY, "vendor" varchar(256) NOT NULL, "product_name" varchar(256) NOT NULL, "system_uuid" varchar(128) NOT NULL, "identity_material" text NOT NULL, "identity_fingerprint" varchar(64) NOT NULL, "identity_status" varchar(16) NOT NULL, "identity_conflicts" text NOT NULL, "hardware_inventory" text NOT NULL, "inventory_source" varchar(48) NOT NULL, "observed_at" TIMESTAMP NULL, "bmc_credential_ref" varchar(160) NOT NULL, "bmh_name" varchar(253) NOT NULL, "capi_machine_name" varchar(253) NOT NULL, "kubernetes_node_name" varchar(253) NOT NULL, "lifecycle_state" varchar(32) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_node_id" TEXT NOT NULL UNIQUE REFERENCES "core_agentnode" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "bmc_endpoint" varchar(500) NOT NULL, "bmc_trust_bundle_ref" varchar(160) NOT NULL);
 INSERT INTO "new__core_agentmachine" ("id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref") SELECT "id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", '' FROM "core_agentmachine";
-DROP TABLE "core_agentmachine";
+DROP TABLE IF EXISTS "core_agentmachine" CASCADE;
 ALTER TABLE "new__core_agentmachine" RENAME TO "core_agentmachine";
 CREATE INDEX "core_agentmachine_project_id_22866b67_pg3" ON "core_agentmachine" ("project_id");
 CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg3" ON "core_agentmachine" ("tenant_id");
@@ -290,7 +290,7 @@ CREATE INDEX "machine_observed_idx_pg3" ON "core_agentmachine" ("tenant_id", "pr
 --
 CREATE TABLE "new__core_agentmachine" ("id" TEXT NOT NULL PRIMARY KEY, "vendor" varchar(256) NOT NULL, "product_name" varchar(256) NOT NULL, "system_uuid" varchar(128) NOT NULL, "identity_material" text NOT NULL, "identity_fingerprint" varchar(64) NOT NULL, "identity_status" varchar(16) NOT NULL, "identity_conflicts" text NOT NULL, "hardware_inventory" text NOT NULL, "inventory_source" varchar(48) NOT NULL, "observed_at" TIMESTAMP NULL, "bmc_credential_ref" varchar(160) NOT NULL, "bmh_name" varchar(253) NOT NULL, "capi_machine_name" varchar(253) NOT NULL, "kubernetes_node_name" varchar(253) NOT NULL, "lifecycle_state" varchar(32) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_node_id" TEXT NOT NULL UNIQUE REFERENCES "core_agentnode" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "bmc_endpoint" varchar(500) NOT NULL, "bmc_trust_bundle_ref" varchar(160) NOT NULL, "bmc_tls_verify" bool NOT NULL);
 INSERT INTO "new__core_agentmachine" ("id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", "bmc_tls_verify") SELECT "id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", TRUE FROM "core_agentmachine";
-DROP TABLE "core_agentmachine";
+DROP TABLE IF EXISTS "core_agentmachine" CASCADE;
 ALTER TABLE "new__core_agentmachine" RENAME TO "core_agentmachine";
 CREATE INDEX "core_agentmachine_project_id_22866b67_pg4" ON "core_agentmachine" ("project_id");
 CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg4" ON "core_agentmachine" ("tenant_id");
@@ -305,7 +305,7 @@ ALTER TABLE "core_agentmachine" ADD COLUMN "bmc_configured_at" TIMESTAMP NULL;
 --
 CREATE TABLE "new__core_agentmachine" ("id" TEXT NOT NULL PRIMARY KEY, "vendor" varchar(256) NOT NULL, "product_name" varchar(256) NOT NULL, "system_uuid" varchar(128) NOT NULL, "identity_material" text NOT NULL, "identity_fingerprint" varchar(64) NOT NULL, "identity_status" varchar(16) NOT NULL, "identity_conflicts" text NOT NULL, "hardware_inventory" text NOT NULL, "inventory_source" varchar(48) NOT NULL, "observed_at" TIMESTAMP NULL, "bmc_credential_ref" varchar(160) NOT NULL, "bmh_name" varchar(253) NOT NULL, "capi_machine_name" varchar(253) NOT NULL, "kubernetes_node_name" varchar(253) NOT NULL, "lifecycle_state" varchar(32) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_node_id" TEXT NOT NULL UNIQUE REFERENCES "core_agentnode" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "bmc_endpoint" varchar(500) NOT NULL, "bmc_trust_bundle_ref" varchar(160) NOT NULL, "bmc_tls_verify" bool NOT NULL, "bmc_configured_at" TIMESTAMP NULL, "bmc_identity_evidence" text NOT NULL);
 INSERT INTO "new__core_agentmachine" ("id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", "bmc_tls_verify", "bmc_configured_at", "bmc_identity_evidence") SELECT "id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", "bmc_tls_verify", "bmc_configured_at", '{}' FROM "core_agentmachine";
-DROP TABLE "core_agentmachine";
+DROP TABLE IF EXISTS "core_agentmachine" CASCADE;
 ALTER TABLE "new__core_agentmachine" RENAME TO "core_agentmachine";
 CREATE INDEX "core_agentmachine_project_id_22866b67_pg5" ON "core_agentmachine" ("project_id");
 CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg5" ON "core_agentmachine" ("tenant_id");
@@ -317,7 +317,7 @@ CREATE INDEX "machine_observed_idx_pg5" ON "core_agentmachine" ("tenant_id", "pr
 --
 CREATE TABLE "new__core_agentnode" ("client_certificate_fingerprint" varchar(64) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "node_type" varchar(24) NOT NULL, "cluster_name" varchar(120) NOT NULL, "agent_version" varchar(40) NOT NULL, "capabilities" text NOT NULL, "labels" text NOT NULL, "credential_hash" varchar(64) NOT NULL, "status" varchar(16) NOT NULL, "last_seen_at" TIMESTAMP NULL, "last_seen_ip" TEXT NULL, "revoked_at" TIMESTAMP NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_agent_node_name_per_project_pg2" UNIQUE ("project_id", "name"));
 INSERT INTO "new__core_agentnode" ("id", "name", "node_type", "cluster_name", "agent_version", "capabilities", "labels", "credential_hash", "status", "last_seen_at", "last_seen_ip", "revoked_at", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id", "client_certificate_fingerprint") SELECT "id", "name", "node_type", "cluster_name", "agent_version", "capabilities", "labels", "credential_hash", "status", "last_seen_at", "last_seen_ip", "revoked_at", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id", '' FROM "core_agentnode";
-DROP TABLE "core_agentnode";
+DROP TABLE IF EXISTS "core_agentnode" CASCADE;
 ALTER TABLE "new__core_agentnode" RENAME TO "core_agentnode";
 CREATE INDEX "core_agentnode_created_by_id_9f5cd2cd_pg2" ON "core_agentnode" ("created_by_id");
 CREATE INDEX "core_agentnode_project_id_8ac220c9_pg2" ON "core_agentnode" ("project_id");
@@ -342,7 +342,7 @@ CREATE UNIQUE INDEX "uniq_agent_client_cert_fingerprint_pg1" ON "core_agentnode"
 --
 CREATE TABLE "new__core_agentrun" ("execution_state" text NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "input_text" text NOT NULL, "output_text" text NOT NULL, "input_tokens" integer NOT NULL CHECK ("input_tokens" >= 0), "output_tokens" integer NOT NULL CHECK ("output_tokens" >= 0), "provider_name" varchar(120) NOT NULL, "model_name" varchar(160) NOT NULL, "latency_ms" integer NOT NULL CHECK ("latency_ms" >= 0), "created_at" TIMESTAMP NOT NULL, "finished_at" TIMESTAMP NULL, "agent_version_id" TEXT NOT NULL REFERENCES "core_agentversion" ("id"), "task_id" TEXT NOT NULL UNIQUE REFERENCES "core_task" ("id"));
 INSERT INTO "new__core_agentrun" ("id", "input_text", "output_text", "input_tokens", "output_tokens", "provider_name", "model_name", "latency_ms", "created_at", "finished_at", "agent_version_id", "task_id", "execution_state") SELECT "id", "input_text", "output_text", "input_tokens", "output_tokens", "provider_name", "model_name", "latency_ms", "created_at", "finished_at", "agent_version_id", "task_id", '{}' FROM "core_agentrun";
-DROP TABLE "core_agentrun";
+DROP TABLE IF EXISTS "core_agentrun" CASCADE;
 ALTER TABLE "new__core_agentrun" RENAME TO "core_agentrun";
 CREATE INDEX "core_agentrun_agent_version_id_60e89770_pg2" ON "core_agentrun" ("agent_version_id");
 -- 0019_tenant_token_budget
@@ -359,7 +359,7 @@ CREATE TABLE "core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempoten
 --
 CREATE TABLE "new__core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_run_id" TEXT NOT NULL REFERENCES "core_agentrun" ("id"), "task_id" TEXT NOT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_tenant_token_usage_idempotency_pg1" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_agent_run_id_562c15dc_pg1" ON "core_tenanttokenusage" ("agent_run_id");
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg1" ON "core_tenanttokenusage" ("task_id");
@@ -373,7 +373,7 @@ CREATE INDEX "tenant_token_usage_period_idx_pg1" ON "core_tenanttokenusage" ("te
 --
 CREATE TABLE "new__core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "task_id" TEXT NOT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "agent_run_id" TEXT NULL REFERENCES "core_agentrun" ("id"), CONSTRAINT "uniq_tenant_token_usage_idempotency_pg2" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "task_id", "tenant_id", "agent_run_id") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "task_id", "tenant_id", "agent_run_id" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg2" ON "core_tenanttokenusage" ("task_id");
 CREATE INDEX "core_tenanttokenusage_tenant_id_2d1f25b3_pg2" ON "core_tenanttokenusage" ("tenant_id");
@@ -388,7 +388,7 @@ ALTER TABLE "core_tenanttokenusage" ADD COLUMN "workflow_run_id" TEXT NULL REFER
 --
 CREATE TABLE "new__core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_run_id" TEXT NULL REFERENCES "core_agentrun" ("id"), "task_id" TEXT NOT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "workflow_run_id" TEXT NULL REFERENCES "core_workflowrun" ("id"), CONSTRAINT "uniq_tenant_token_usage_idempotency_pg3" UNIQUE ("tenant_id", "idempotency_key"), CONSTRAINT "tenant_token_usage_exactly_one_run_pg1" CHECK ((("agent_run_id" IS NOT NULL AND "workflow_run_id" IS NULL) OR ("agent_run_id" IS NULL AND "workflow_run_id" IS NOT NULL))));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_agent_run_id_562c15dc_pg3" ON "core_tenanttokenusage" ("agent_run_id");
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg3" ON "core_tenanttokenusage" ("task_id");
@@ -444,7 +444,7 @@ CREATE INDEX "core_agentplugininstallation_tenant_id_8b552e6e_pg1" ON "core_agen
 --
 CREATE TABLE "new__core_auditevent" ("tenant_id" TEXT NULL REFERENCES "core_tenant" ("id"), "id" TEXT NOT NULL PRIMARY KEY, "event_type" varchar(120) NOT NULL, "resource_type" varchar(80) NOT NULL, "resource_id" varchar(64) NOT NULL, "outcome" varchar(16) NOT NULL, "request_id" varchar(64) NOT NULL, "remote_addr" TEXT NULL, "user_agent" varchar(256) NOT NULL, "metadata" text NOT NULL, "previous_hash" varchar(64) NOT NULL, "event_hash" varchar(64) NOT NULL UNIQUE, "created_at" TIMESTAMP NOT NULL, "actor_id" integer NULL REFERENCES "platform_users" ("id"), "project_id" TEXT NULL REFERENCES "core_project" ("id"));
 INSERT INTO "new__core_auditevent" ("id", "event_type", "resource_type", "resource_id", "outcome", "request_id", "remote_addr", "user_agent", "metadata", "previous_hash", "event_hash", "created_at", "actor_id", "project_id", "tenant_id") SELECT "id", "event_type", "resource_type", "resource_id", "outcome", "request_id", "remote_addr", "user_agent", "metadata", "previous_hash", "event_hash", "created_at", "actor_id", "project_id", "tenant_id" FROM "core_auditevent";
-DROP TABLE "core_auditevent";
+DROP TABLE IF EXISTS "core_auditevent" CASCADE;
 ALTER TABLE "new__core_auditevent" RENAME TO "core_auditevent";
 CREATE INDEX "core_auditevent_tenant_id_43ff9a90_pg2" ON "core_auditevent" ("tenant_id");
 CREATE INDEX "core_auditevent_actor_id_3bd0c673_pg2" ON "core_auditevent" ("actor_id");
@@ -457,7 +457,7 @@ CREATE INDEX "audit_tenant_type_idx_pg2" ON "core_auditevent" ("tenant_id", "eve
 --
 CREATE TABLE "new__core_knowledgedocument" ("vector_collection" varchar(200) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "title" varchar(240) NOT NULL, "content" text NOT NULL, "metadata" text NOT NULL, "checksum" varchar(64) NOT NULL, "status" varchar(16) NOT NULL, "chunk_count" integer NOT NULL CHECK ("chunk_count" >= 0), "error" text NULL, "ingested_at" TIMESTAMP NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "knowledge_base_id" TEXT NOT NULL REFERENCES "core_knowledgebase" ("id"), "uploaded_by_id" integer NOT NULL REFERENCES "platform_users" ("id"));
 INSERT INTO "new__core_knowledgedocument" ("id", "title", "content", "metadata", "checksum", "status", "chunk_count", "error", "ingested_at", "created_at", "updated_at", "knowledge_base_id", "uploaded_by_id", "vector_collection") SELECT "id", "title", "content", "metadata", "checksum", "status", "chunk_count", "error", "ingested_at", "created_at", "updated_at", "knowledge_base_id", "uploaded_by_id", '' FROM "core_knowledgedocument";
-DROP TABLE "core_knowledgedocument";
+DROP TABLE IF EXISTS "core_knowledgedocument" CASCADE;
 ALTER TABLE "new__core_knowledgedocument" RENAME TO "core_knowledgedocument";
 CREATE INDEX "core_knowledgedocument_knowledge_base_id_9963f00c_pg2" ON "core_knowledgedocument" ("knowledge_base_id");
 CREATE INDEX "core_knowledgedocument_uploaded_by_id_be7eb163_pg2" ON "core_knowledgedocument" ("uploaded_by_id");
@@ -470,7 +470,7 @@ ALTER TABLE "core_knowledgedocument" ADD COLUMN "vector_dimensions" integer NULL
 --
 -- Delete model ClusterDeploymentCheckpoint
 --
-DROP TABLE "core_clusterdeploymentcheckpoint";
+DROP TABLE IF EXISTS "core_clusterdeploymentcheckpoint" CASCADE;
 -- 0027_agentteam_agentteamversion_agentteamrun_and_more
 --
 -- Create model AgentTeam
@@ -489,7 +489,7 @@ CREATE TABLE "core_agentteamrun" ("id" TEXT NOT NULL PRIMARY KEY, "input_text" t
 --
 CREATE TABLE "new__core_agentteam" ("id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "slug" varchar(80) NOT NULL, "description" text NOT NULL, "draft_config" text NOT NULL, "current_version" integer NOT NULL CHECK ("current_version" >= 0), "is_archived" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_agent_team_slug_per_project_pg1" UNIQUE ("project_id", "slug"));
 INSERT INTO "new__core_agentteam" ("id", "name", "slug", "description", "draft_config", "current_version", "is_archived", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id") SELECT "id", "name", "slug", "description", "draft_config", "current_version", "is_archived", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id" FROM "core_agentteam";
-DROP TABLE "core_agentteam";
+DROP TABLE IF EXISTS "core_agentteam" CASCADE;
 ALTER TABLE "new__core_agentteam" RENAME TO "core_agentteam";
 CREATE INDEX "core_agentteamversion_created_by_id_c95485e5_pg1" ON "core_agentteamversion" ("created_by_id");
 CREATE INDEX "core_agentteamversion_team_id_0bf1d179_pg1" ON "core_agentteamversion" ("team_id");
@@ -504,7 +504,7 @@ CREATE INDEX "core_agentteam_tenant_id_37e30d6a_pg1" ON "core_agentteam" ("tenan
 --
 CREATE TABLE "new__core_agentteamversion" ("id" TEXT NOT NULL PRIMARY KEY, "version" integer NOT NULL CHECK ("version" >= 0), "definition_snapshot" text NOT NULL, "published_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "team_id" TEXT NOT NULL REFERENCES "core_agentteam" ("id"), "workflow_version_id" TEXT NOT NULL REFERENCES "core_workflowversion" ("id"), CONSTRAINT "uniq_agent_team_version_number_pg1" UNIQUE ("team_id", "version"));
 INSERT INTO "new__core_agentteamversion" ("id", "version", "definition_snapshot", "published_at", "created_by_id", "team_id", "workflow_version_id") SELECT "id", "version", "definition_snapshot", "published_at", "created_by_id", "team_id", "workflow_version_id" FROM "core_agentteamversion";
-DROP TABLE "core_agentteamversion";
+DROP TABLE IF EXISTS "core_agentteamversion" CASCADE;
 ALTER TABLE "new__core_agentteamversion" RENAME TO "core_agentteamversion";
 CREATE INDEX "core_agentteamversion_created_by_id_c95485e5_pg2" ON "core_agentteamversion" ("created_by_id");
 CREATE INDEX "core_agentteamversion_team_id_0bf1d179_pg2" ON "core_agentteamversion" ("team_id");
@@ -515,7 +515,7 @@ CREATE INDEX "core_agentteamversion_workflow_version_id_c2701d74_pg2" ON "core_a
 --
 CREATE TABLE "new__core_workflowsteprun" ("status" varchar(24) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "node_id" varchar(120) NOT NULL, "node_type" varchar(32) NOT NULL, "input_data" text NOT NULL, "output_data" text NULL, "error" text NULL, "attempt" smallint NOT NULL CHECK ("attempt" >= 0), "started_at" TIMESTAMP NULL, "finished_at" TIMESTAMP NULL, "created_at" TIMESTAMP NOT NULL, "workflow_run_id" TEXT NOT NULL REFERENCES "core_workflowrun" ("id"), CONSTRAINT "uniq_workflow_step_run_node_pg2" UNIQUE ("workflow_run_id", "node_id"));
 INSERT INTO "new__core_workflowsteprun" ("id", "node_id", "node_type", "input_data", "output_data", "error", "attempt", "started_at", "finished_at", "created_at", "workflow_run_id", "status") SELECT "id", "node_id", "node_type", "input_data", "output_data", "error", "attempt", "started_at", "finished_at", "created_at", "workflow_run_id", "status" FROM "core_workflowsteprun";
-DROP TABLE "core_workflowsteprun";
+DROP TABLE IF EXISTS "core_workflowsteprun" CASCADE;
 ALTER TABLE "new__core_workflowsteprun" RENAME TO "core_workflowsteprun";
 CREATE INDEX "core_workflowsteprun_workflow_run_id_b0f4b856_pg2" ON "core_workflowsteprun" ("workflow_run_id");
 -- 0029_workflow_run_deadline
@@ -542,7 +542,7 @@ CREATE TABLE "core_infrastructurenetworkprofile" ("id" TEXT NOT NULL PRIMARY KEY
 --
 CREATE TABLE "new__core_infrastructurenetworkprofile" ("id" TEXT NOT NULL PRIMARY KEY, "profile" text NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "updated_by_id" integer NULL REFERENCES "platform_users" ("id"), CONSTRAINT "uniq_infra_network_profile_project_pg1" UNIQUE ("tenant_id", "project_id"));
 INSERT INTO "new__core_infrastructurenetworkprofile" ("id", "profile", "created_at", "updated_at", "project_id", "tenant_id", "updated_by_id") SELECT "id", "profile", "created_at", "updated_at", "project_id", "tenant_id", "updated_by_id" FROM "core_infrastructurenetworkprofile";
-DROP TABLE "core_infrastructurenetworkprofile";
+DROP TABLE IF EXISTS "core_infrastructurenetworkprofile" CASCADE;
 ALTER TABLE "new__core_infrastructurenetworkprofile" RENAME TO "core_infrastructurenetworkprofile";
 CREATE INDEX "core_infrastructurenetworkprofile_project_id_66739a25_pg1" ON "core_infrastructurenetworkprofile" ("project_id");
 CREATE INDEX "core_infrastructurenetworkprofile_tenant_id_c616bb9f_pg1" ON "core_infrastructurenetworkprofile" ("tenant_id");
@@ -553,7 +553,7 @@ CREATE INDEX "core_infrastructurenetworkprofile_updated_by_id_beeab75a_pg1" ON "
 --
 CREATE TABLE "new__core_agentmachine" ("inventory_revision" integer NOT NULL CHECK ("inventory_revision" >= 0), "id" TEXT NOT NULL PRIMARY KEY, "vendor" varchar(256) NOT NULL, "product_name" varchar(256) NOT NULL, "system_uuid" varchar(128) NOT NULL, "identity_material" text NOT NULL, "identity_fingerprint" varchar(64) NOT NULL, "identity_status" varchar(16) NOT NULL, "identity_conflicts" text NOT NULL, "hardware_inventory" text NOT NULL, "inventory_source" varchar(48) NOT NULL, "observed_at" TIMESTAMP NULL, "bmc_credential_ref" varchar(160) NOT NULL, "bmh_name" varchar(253) NOT NULL, "capi_machine_name" varchar(253) NOT NULL, "kubernetes_node_name" varchar(253) NOT NULL, "lifecycle_state" varchar(32) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_node_id" TEXT NOT NULL UNIQUE REFERENCES "core_agentnode" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "bmc_endpoint" varchar(500) NOT NULL, "bmc_trust_bundle_ref" varchar(160) NOT NULL, "bmc_tls_verify" bool NOT NULL, "bmc_configured_at" TIMESTAMP NULL, "bmc_identity_evidence" text NOT NULL);
 INSERT INTO "new__core_agentmachine" ("id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", "bmc_tls_verify", "bmc_configured_at", "bmc_identity_evidence", "inventory_revision") SELECT "id", "vendor", "product_name", "system_uuid", "identity_material", "identity_fingerprint", "identity_status", "identity_conflicts", "hardware_inventory", "inventory_source", "observed_at", "bmc_credential_ref", "bmh_name", "capi_machine_name", "kubernetes_node_name", "lifecycle_state", "created_at", "updated_at", "agent_node_id", "project_id", "tenant_id", "bmc_endpoint", "bmc_trust_bundle_ref", "bmc_tls_verify", "bmc_configured_at", "bmc_identity_evidence", FALSE FROM "core_agentmachine";
-DROP TABLE "core_agentmachine";
+DROP TABLE IF EXISTS "core_agentmachine" CASCADE;
 ALTER TABLE "new__core_agentmachine" RENAME TO "core_agentmachine";
 CREATE INDEX "core_agentmachine_project_id_22866b67_pg6" ON "core_agentmachine" ("project_id");
 CREATE INDEX "core_agentmachine_tenant_id_f6be2e25_pg6" ON "core_agentmachine" ("tenant_id");
@@ -565,7 +565,7 @@ CREATE INDEX "machine_observed_idx_pg6" ON "core_agentmachine" ("tenant_id", "pr
 --
 CREATE TABLE "new__core_agentplugindefinition" ("manifest" text NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "plugin_key" varchar(100) NOT NULL, "name" varchar(120) NOT NULL, "description" text NOT NULL, "version" varchar(40) NOT NULL, "protocol" varchar(16) NOT NULL, "endpoint_url" varchar(500) NOT NULL, "auth_required" bool NOT NULL, "capabilities" text NOT NULL, "input_schema" text NOT NULL, "output_schema" text NOT NULL, "timeout_seconds" smallint NOT NULL CHECK ("timeout_seconds" >= 0), "max_concurrency" smallint NOT NULL CHECK ("max_concurrency" >= 0), "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_agent_plugin_key_version_pg2" UNIQUE ("tenant_id", "plugin_key", "version"));
 INSERT INTO "new__core_agentplugindefinition" ("id", "plugin_key", "name", "description", "version", "protocol", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest") SELECT "id", "plugin_key", "name", "description", "version", "protocol", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", '{}' FROM "core_agentplugindefinition";
-DROP TABLE "core_agentplugindefinition";
+DROP TABLE IF EXISTS "core_agentplugindefinition" CASCADE;
 ALTER TABLE "new__core_agentplugindefinition" RENAME TO "core_agentplugindefinition";
 CREATE INDEX "core_agentplugindefinition_plugin_key_9f6e4684_pg2" ON "core_agentplugindefinition" ("plugin_key");
 CREATE INDEX "core_agentplugindefinition_created_by_id_875582da_pg2" ON "core_agentplugindefinition" ("created_by_id");
@@ -595,7 +595,7 @@ CREATE INDEX "agent_cap_invocation_idx_pg1" ON "core_agentcapabilityinvocation" 
 --
 CREATE TABLE "new__core_agentplugininstallation" ("revision" integer NOT NULL CHECK ("revision" >= 0), "id" TEXT NOT NULL PRIMARY KEY, "plugin_version" varchar(40) NOT NULL, "status" varchar(16) NOT NULL, "granted_capabilities" text NOT NULL, "credential_ref" varchar(200) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "installed_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "plugin_id" TEXT NOT NULL REFERENCES "core_agentplugindefinition" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_agent_plugin_installation_per_project_pg2" UNIQUE ("project_id", "plugin_id"));
 INSERT INTO "new__core_agentplugininstallation" ("id", "plugin_version", "status", "granted_capabilities", "credential_ref", "created_at", "updated_at", "installed_by_id", "plugin_id", "project_id", "tenant_id", "revision") SELECT "id", "plugin_version", "status", "granted_capabilities", "credential_ref", "created_at", "updated_at", "installed_by_id", "plugin_id", "project_id", "tenant_id", TRUE FROM "core_agentplugininstallation";
-DROP TABLE "core_agentplugininstallation";
+DROP TABLE IF EXISTS "core_agentplugininstallation" CASCADE;
 ALTER TABLE "new__core_agentplugininstallation" RENAME TO "core_agentplugininstallation";
 CREATE INDEX "core_agentplugininstallation_installed_by_id_8b1e7745_pg2" ON "core_agentplugininstallation" ("installed_by_id");
 CREATE INDEX "core_agentplugininstallation_plugin_id_a0e7c249_pg2" ON "core_agentplugininstallation" ("plugin_id");
@@ -606,7 +606,7 @@ CREATE INDEX "core_agentplugininstallation_tenant_id_8b552e6e_pg2" ON "core_agen
 --
 CREATE TABLE "new__core_agentplugindefinition" ("id" TEXT NOT NULL PRIMARY KEY, "plugin_key" varchar(100) NOT NULL, "name" varchar(120) NOT NULL, "description" text NOT NULL, "version" varchar(40) NOT NULL, "endpoint_url" varchar(500) NOT NULL, "auth_required" bool NOT NULL, "capabilities" text NOT NULL, "input_schema" text NOT NULL, "output_schema" text NOT NULL, "timeout_seconds" smallint NOT NULL CHECK ("timeout_seconds" >= 0), "max_concurrency" smallint NOT NULL CHECK ("max_concurrency" >= 0), "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "manifest" text NOT NULL, "protocol" varchar(32) NOT NULL, CONSTRAINT "uniq_agent_plugin_key_version_pg3" UNIQUE ("tenant_id", "plugin_key", "version"));
 INSERT INTO "new__core_agentplugindefinition" ("id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol") SELECT "id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol" FROM "core_agentplugindefinition";
-DROP TABLE "core_agentplugindefinition";
+DROP TABLE IF EXISTS "core_agentplugindefinition" CASCADE;
 ALTER TABLE "new__core_agentplugindefinition" RENAME TO "core_agentplugindefinition";
 CREATE INDEX "core_agentplugindefinition_plugin_key_9f6e4684_pg3" ON "core_agentplugindefinition" ("plugin_key");
 CREATE INDEX "core_agentplugindefinition_created_by_id_875582da_pg3" ON "core_agentplugindefinition" ("created_by_id");
@@ -617,7 +617,7 @@ CREATE INDEX "core_agentplugindefinition_tenant_id_e1663a50_pg3" ON "core_agentp
 --
 CREATE TABLE "new__core_agentcapabilityinvocation" ("protocol" varchar(32) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "capability" varchar(100) NOT NULL, "status" varchar(16) NOT NULL, "error_code" varchar(64) NOT NULL, "latency_ms" integer NOT NULL CHECK ("latency_ms" >= 0), "created_at" TIMESTAMP NOT NULL, "installation_id" TEXT NOT NULL REFERENCES "core_agentplugininstallation" ("id"));
 INSERT INTO "new__core_agentcapabilityinvocation" ("id", "capability", "status", "error_code", "latency_ms", "created_at", "installation_id", "protocol") SELECT "id", "capability", "status", "error_code", "latency_ms", "created_at", "installation_id", "protocol" FROM "core_agentcapabilityinvocation";
-DROP TABLE "core_agentcapabilityinvocation";
+DROP TABLE IF EXISTS "core_agentcapabilityinvocation" CASCADE;
 ALTER TABLE "new__core_agentcapabilityinvocation" RENAME TO "core_agentcapabilityinvocation";
 CREATE INDEX "core_agentcapabilityinvocation_installation_id_2260da42_pg2" ON "core_agentcapabilityinvocation" ("installation_id");
 CREATE INDEX "agent_cap_invocation_idx_pg2" ON "core_agentcapabilityinvocation" ("installation_id", "capability", "created_at");
@@ -682,7 +682,7 @@ CREATE INDEX "core_archiveaction_tenant_id_0e8ea1a1_pg1" ON "core_archiveaction"
 --
 CREATE TABLE "new__core_modelprovider" ("deployment_region" varchar(32) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "provider_type" varchar(32) NOT NULL, "base_url" varchar(500) NOT NULL, "credential_ref" varchar(160) NOT NULL, "config" text NOT NULL, "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_model_provider_name_per_tenant_pg2" UNIQUE ("tenant_id", "name"));
 INSERT INTO "new__core_modelprovider" ("id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "deployment_region") SELECT "id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", '' FROM "core_modelprovider";
-DROP TABLE "core_modelprovider";
+DROP TABLE IF EXISTS "core_modelprovider" CASCADE;
 ALTER TABLE "new__core_modelprovider" RENAME TO "core_modelprovider";
 CREATE INDEX "core_modelprovider_created_by_id_d65969a2_pg2" ON "core_modelprovider" ("created_by_id");
 CREATE INDEX "core_modelprovider_tenant_id_7abf3c0d_pg2" ON "core_modelprovider" ("tenant_id");
@@ -700,7 +700,7 @@ CREATE TABLE "core_subscription" ("id" TEXT NOT NULL PRIMARY KEY, "status" varch
 --
 CREATE TABLE "new__core_subscription" ("id" TEXT NOT NULL PRIMARY KEY, "status" varchar(16) NOT NULL, "started_at" TIMESTAMP NULL, "current_period_start" TIMESTAMP NULL, "current_period_end" TIMESTAMP NULL, "cancel_at_period_end" bool NOT NULL, "renewal_mode" varchar(16) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "plan_id" TEXT NOT NULL REFERENCES "core_plan" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_subscription_tenant_plan_pg1" UNIQUE ("tenant_id", "plan_id"));
 INSERT INTO "new__core_subscription" ("id", "status", "started_at", "current_period_start", "current_period_end", "cancel_at_period_end", "renewal_mode", "created_at", "updated_at", "plan_id", "tenant_id") SELECT "id", "status", "started_at", "current_period_start", "current_period_end", "cancel_at_period_end", "renewal_mode", "created_at", "updated_at", "plan_id", "tenant_id" FROM "core_subscription";
-DROP TABLE "core_subscription";
+DROP TABLE IF EXISTS "core_subscription" CASCADE;
 ALTER TABLE "new__core_subscription" RENAME TO "core_subscription";
 CREATE INDEX "core_subscription_plan_id_0e74cf05_pg1" ON "core_subscription" ("plan_id");
 CREATE INDEX "core_subscription_tenant_id_aa03a105_pg1" ON "core_subscription" ("tenant_id");
@@ -718,7 +718,7 @@ CREATE TABLE "core_entitlementgrant" ("id" TEXT NOT NULL PRIMARY KEY, "period" v
 --
 CREATE TABLE "new__core_order" ("id" TEXT NOT NULL PRIMARY KEY, "status" varchar(16) NOT NULL, "amount_cents" bigint NOT NULL CHECK ("amount_cents" >= 0), "currency" varchar(8) NOT NULL, "channel" varchar(16) NOT NULL, "provider_trade_no" varchar(128) NOT NULL, "paid_at" TIMESTAMP NULL, "idempotency_key" varchar(160) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "plan_id" TEXT NOT NULL REFERENCES "core_plan" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_order_idempotency_per_tenant_pg1" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_order" ("id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id") SELECT "id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id" FROM "core_order";
-DROP TABLE "core_order";
+DROP TABLE IF EXISTS "core_order" CASCADE;
 ALTER TABLE "new__core_order" RENAME TO "core_order";
 CREATE INDEX "core_entitlementgrant_subscription_id_e1190ca5_pg1" ON "core_entitlementgrant" ("subscription_id");
 CREATE INDEX "core_entitlementgrant_tenant_id_e75cc01e_pg1" ON "core_entitlementgrant" ("tenant_id");
@@ -735,7 +735,7 @@ CREATE UNIQUE INDEX "uniq_order_provider_trade_no_pg1" ON "core_order" ("channel
 --
 CREATE TABLE "new__core_tenanttokenusage" ("task_id" TEXT NULL REFERENCES "core_task" ("id"), "id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_run_id" TEXT NULL REFERENCES "core_agentrun" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "workflow_run_id" TEXT NULL REFERENCES "core_workflowrun" ("id"), "settled_at" TIMESTAMP NULL, CONSTRAINT "uniq_tenant_token_usage_idempotency_pg4" UNIQUE ("tenant_id", "idempotency_key"), CONSTRAINT "tenant_token_usage_exactly_one_run_pg2" CHECK ((("agent_run_id" IS NOT NULL AND "workflow_run_id" IS NULL) OR ("agent_run_id" IS NULL AND "workflow_run_id" IS NOT NULL))));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "tenant_id", "workflow_run_id", "settled_at", "task_id") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "tenant_id", "workflow_run_id", "settled_at", "task_id" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg4" ON "core_tenanttokenusage" ("task_id");
 CREATE INDEX "core_tenanttokenusage_agent_run_id_562c15dc_pg4" ON "core_tenanttokenusage" ("agent_run_id");
@@ -752,7 +752,7 @@ ALTER TABLE "core_tenanttokenusage" ADD COLUMN "scope_ref" varchar(160) NULL;
 --
 CREATE TABLE "new__core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_run_id" TEXT NULL REFERENCES "core_agentrun" ("id"), "task_id" TEXT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "workflow_run_id" TEXT NULL REFERENCES "core_workflowrun" ("id"), "settled_at" TIMESTAMP NULL, "scope_ref" varchar(160) NULL, CONSTRAINT "uniq_tenant_token_usage_idempotency_pg5" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id", "settled_at", "scope_ref") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id", "settled_at", "scope_ref" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_agent_run_id_562c15dc_pg5" ON "core_tenanttokenusage" ("agent_run_id");
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg5" ON "core_tenanttokenusage" ("task_id");
@@ -765,7 +765,7 @@ CREATE INDEX "tenant_token_reserved_idx_pg3" ON "core_tenanttokenusage" ("tenant
 --
 CREATE TABLE "new__core_tenanttokenusage" ("id" TEXT NOT NULL PRIMARY KEY, "idempotency_key" varchar(160) NOT NULL, "status" varchar(16) NOT NULL, "reserved_tokens" bigint NOT NULL CHECK ("reserved_tokens" >= 0), "consumed_tokens" bigint NOT NULL CHECK ("consumed_tokens" >= 0), "expires_at" TIMESTAMP NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "agent_run_id" TEXT NULL REFERENCES "core_agentrun" ("id"), "task_id" TEXT NULL REFERENCES "core_task" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "workflow_run_id" TEXT NULL REFERENCES "core_workflowrun" ("id"), "settled_at" TIMESTAMP NULL, "scope_ref" varchar(160) NULL, CONSTRAINT "uniq_tenant_token_usage_idempotency_pg6" UNIQUE ("tenant_id", "idempotency_key"), CONSTRAINT "tenant_token_usage_exactly_one_run_pg3" CHECK ((("agent_run_id" IS NOT NULL AND "workflow_run_id" IS NULL) OR ("agent_run_id" IS NULL AND "workflow_run_id" IS NOT NULL) OR ("agent_run_id" IS NULL AND "scope_ref" IS NOT NULL AND "workflow_run_id" IS NULL))));
 INSERT INTO "new__core_tenanttokenusage" ("id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id", "settled_at", "scope_ref") SELECT "id", "idempotency_key", "status", "reserved_tokens", "consumed_tokens", "expires_at", "created_at", "updated_at", "agent_run_id", "task_id", "tenant_id", "workflow_run_id", "settled_at", "scope_ref" FROM "core_tenanttokenusage";
-DROP TABLE "core_tenanttokenusage";
+DROP TABLE IF EXISTS "core_tenanttokenusage" CASCADE;
 ALTER TABLE "new__core_tenanttokenusage" RENAME TO "core_tenanttokenusage";
 CREATE INDEX "core_tenanttokenusage_agent_run_id_562c15dc_pg6" ON "core_tenanttokenusage" ("agent_run_id");
 CREATE INDEX "core_tenanttokenusage_task_id_b948d773_pg6" ON "core_tenanttokenusage" ("task_id");
@@ -779,21 +779,21 @@ CREATE INDEX "tenant_token_reserved_idx_pg4" ON "core_tenanttokenusage" ("tenant
 --
 CREATE TABLE "new__core_plan" ("trial_days" smallint NOT NULL CHECK ("trial_days" >= 0), "id" TEXT NOT NULL PRIMARY KEY, "code" varchar(64) NOT NULL UNIQUE, "name" varchar(120) NOT NULL, "description" text NOT NULL, "interval" varchar(16) NOT NULL, "price_cents" bigint NOT NULL CHECK ("price_cents" >= 0), "currency" varchar(8) NOT NULL, "token_quota_daily" bigint NOT NULL CHECK ("token_quota_daily" >= 0), "token_quota_monthly" bigint NOT NULL CHECK ("token_quota_monthly" >= 0), "features" text NOT NULL, "region_scope" varchar(16) NOT NULL, "active" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL);
 INSERT INTO "new__core_plan" ("id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", "trial_days") SELECT "id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", FALSE FROM "core_plan";
-DROP TABLE "core_plan";
+DROP TABLE IF EXISTS "core_plan" CASCADE;
 ALTER TABLE "new__core_plan" RENAME TO "core_plan";
 --
 -- Add field token_quota_daily_expired to plan
 --
 CREATE TABLE "new__core_plan" ("id" TEXT NOT NULL PRIMARY KEY, "code" varchar(64) NOT NULL UNIQUE, "name" varchar(120) NOT NULL, "description" text NOT NULL, "interval" varchar(16) NOT NULL, "price_cents" bigint NOT NULL CHECK ("price_cents" >= 0), "currency" varchar(8) NOT NULL, "token_quota_daily" bigint NOT NULL CHECK ("token_quota_daily" >= 0), "token_quota_monthly" bigint NOT NULL CHECK ("token_quota_monthly" >= 0), "features" text NOT NULL, "region_scope" varchar(16) NOT NULL, "active" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "trial_days" smallint NOT NULL CHECK ("trial_days" >= 0), "token_quota_daily_expired" bigint NOT NULL CHECK ("token_quota_daily_expired" >= 0));
 INSERT INTO "new__core_plan" ("id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", "trial_days", "token_quota_daily_expired") SELECT "id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", "trial_days", FALSE FROM "core_plan";
-DROP TABLE "core_plan";
+DROP TABLE IF EXISTS "core_plan" CASCADE;
 ALTER TABLE "new__core_plan" RENAME TO "core_plan";
 --
 -- Add field token_quota_monthly_expired to plan
 --
 CREATE TABLE "new__core_plan" ("id" TEXT NOT NULL PRIMARY KEY, "code" varchar(64) NOT NULL UNIQUE, "name" varchar(120) NOT NULL, "description" text NOT NULL, "interval" varchar(16) NOT NULL, "price_cents" bigint NOT NULL CHECK ("price_cents" >= 0), "currency" varchar(8) NOT NULL, "token_quota_daily" bigint NOT NULL CHECK ("token_quota_daily" >= 0), "token_quota_monthly" bigint NOT NULL CHECK ("token_quota_monthly" >= 0), "features" text NOT NULL, "region_scope" varchar(16) NOT NULL, "active" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "trial_days" smallint NOT NULL CHECK ("trial_days" >= 0), "token_quota_daily_expired" bigint NOT NULL CHECK ("token_quota_daily_expired" >= 0), "token_quota_monthly_expired" bigint NOT NULL CHECK ("token_quota_monthly_expired" >= 0));
 INSERT INTO "new__core_plan" ("id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", "trial_days", "token_quota_daily_expired", "token_quota_monthly_expired") SELECT "id", "code", "name", "description", "interval", "price_cents", "currency", "token_quota_daily", "token_quota_monthly", "features", "region_scope", "active", "created_at", "updated_at", "trial_days", "token_quota_daily_expired", FALSE FROM "core_plan";
-DROP TABLE "core_plan";
+DROP TABLE IF EXISTS "core_plan" CASCADE;
 ALTER TABLE "new__core_plan" RENAME TO "core_plan";
 --
 -- Alter field status on subscription
@@ -812,7 +812,7 @@ CREATE INDEX "core_paymenttransactionaudit_tenant_id_d5665294_pg1" ON "core_paym
 --
 CREATE TABLE "new__core_order" ("refunded_cents" bigint NOT NULL CHECK ("refunded_cents" >= 0), "id" TEXT NOT NULL PRIMARY KEY, "status" varchar(16) NOT NULL, "amount_cents" bigint NOT NULL CHECK ("amount_cents" >= 0), "currency" varchar(8) NOT NULL, "channel" varchar(16) NOT NULL, "provider_trade_no" varchar(128) NOT NULL, "paid_at" TIMESTAMP NULL, "idempotency_key" varchar(160) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "plan_id" TEXT NOT NULL REFERENCES "core_plan" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_order_idempotency_per_tenant_pg2" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_order" ("id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id", "refunded_cents") SELECT "id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id", FALSE FROM "core_order";
-DROP TABLE "core_order";
+DROP TABLE IF EXISTS "core_order" CASCADE;
 ALTER TABLE "new__core_order" RENAME TO "core_order";
 CREATE UNIQUE INDEX "uniq_order_provider_trade_no_pg2" ON "core_order" ("channel", "provider_trade_no") WHERE "provider_trade_no" > '';
 CREATE INDEX "core_order_created_by_id_1264a02d_pg2" ON "core_order" ("created_by_id");
@@ -835,7 +835,7 @@ CREATE INDEX "core_entitlementreclaim_tenant_id_4d1fa2d6_pg1" ON "core_entitleme
 --
 CREATE TABLE "new__core_order" ("payment_instruction" text NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "status" varchar(16) NOT NULL, "amount_cents" bigint NOT NULL CHECK ("amount_cents" >= 0), "currency" varchar(8) NOT NULL, "channel" varchar(16) NOT NULL, "provider_trade_no" varchar(128) NOT NULL, "paid_at" TIMESTAMP NULL, "idempotency_key" varchar(160) NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "plan_id" TEXT NOT NULL REFERENCES "core_plan" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "refunded_cents" bigint NOT NULL CHECK ("refunded_cents" >= 0), CONSTRAINT "uniq_order_idempotency_per_tenant_pg3" UNIQUE ("tenant_id", "idempotency_key"));
 INSERT INTO "new__core_order" ("id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id", "refunded_cents", "payment_instruction") SELECT "id", "status", "amount_cents", "currency", "channel", "provider_trade_no", "paid_at", "idempotency_key", "created_at", "updated_at", "created_by_id", "plan_id", "tenant_id", "refunded_cents", '{}' FROM "core_order";
-DROP TABLE "core_order";
+DROP TABLE IF EXISTS "core_order" CASCADE;
 ALTER TABLE "new__core_order" RENAME TO "core_order";
 CREATE UNIQUE INDEX "uniq_order_provider_trade_no_pg3" ON "core_order" ("channel", "provider_trade_no") WHERE "provider_trade_no" > '';
 CREATE INDEX "core_order_created_by_id_1264a02d_pg3" ON "core_order" ("created_by_id");
@@ -854,7 +854,7 @@ CREATE INDEX "core_sessionactivity_user_id_40c0ebeb_pg1" ON "core_sessionactivit
 --
 CREATE TABLE "new__core_modelprovider" ("auth_mode" varchar(32) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "provider_type" varchar(32) NOT NULL, "base_url" varchar(500) NOT NULL, "credential_ref" varchar(160) NOT NULL, "config" text NOT NULL, "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NULL REFERENCES "core_tenant" ("id"), "deployment_region" varchar(32) NOT NULL, CONSTRAINT "uniq_model_provider_name_per_tenant_pg3" UNIQUE ("tenant_id", "name"));
 INSERT INTO "new__core_modelprovider" ("id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "deployment_region", "auth_mode") SELECT "id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "deployment_region", 'tenant_secret' FROM "core_modelprovider";
-DROP TABLE "core_modelprovider";
+DROP TABLE IF EXISTS "core_modelprovider" CASCADE;
 ALTER TABLE "new__core_modelprovider" RENAME TO "core_modelprovider";
 CREATE INDEX "core_modelprovider_created_by_id_d65969a2_pg3" ON "core_modelprovider" ("created_by_id");
 CREATE INDEX "core_modelprovider_tenant_id_7abf3c0d_pg3" ON "core_modelprovider" ("tenant_id");
@@ -863,7 +863,7 @@ CREATE INDEX "core_modelprovider_tenant_id_7abf3c0d_pg3" ON "core_modelprovider"
 --
 CREATE TABLE "new__core_modelprovider" ("id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "provider_type" varchar(32) NOT NULL, "base_url" varchar(500) NOT NULL, "credential_ref" varchar(160) NOT NULL, "config" text NOT NULL, "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NULL REFERENCES "core_tenant" ("id"), "deployment_region" varchar(32) NOT NULL, "auth_mode" varchar(32) NOT NULL, "preset_key" varchar(32) NOT NULL, CONSTRAINT "uniq_model_provider_name_per_tenant_pg4" UNIQUE ("tenant_id", "name"));
 INSERT INTO "new__core_modelprovider" ("id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "deployment_region", "auth_mode", "preset_key") SELECT "id", "name", "provider_type", "base_url", "credential_ref", "config", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "deployment_region", "auth_mode", '' FROM "core_modelprovider";
-DROP TABLE "core_modelprovider";
+DROP TABLE IF EXISTS "core_modelprovider" CASCADE;
 ALTER TABLE "new__core_modelprovider" RENAME TO "core_modelprovider";
 CREATE INDEX "core_modelprovider_created_by_id_d65969a2_pg4" ON "core_modelprovider" ("created_by_id");
 CREATE INDEX "core_modelprovider_tenant_id_7abf3c0d_pg4" ON "core_modelprovider" ("tenant_id");
@@ -956,7 +956,7 @@ CREATE TABLE "core_registryevent" ("id" TEXT NOT NULL PRIMARY KEY, "action" varc
 --
 CREATE TABLE "new__core_registryimage" ("id" TEXT NOT NULL PRIMARY KEY, "name" varchar(200) NOT NULL, "category" varchar(20) NOT NULL, "source_repository" varchar(200) NOT NULL, "build_ref" varchar(120) NOT NULL, "digest" varchar(80) NOT NULL, "size_bytes" bigint NOT NULL, "status" varchar(16) NOT NULL, "stage" varchar(16) NOT NULL, "scan_status" varchar(16) NOT NULL, "scan_findings" integer NOT NULL CHECK ("scan_findings" >= 0), "sbom_ref" varchar(200) NOT NULL, "signed" bool NOT NULL, "promoted_at" TIMESTAMP NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_registry_image_digest_per_project_pg1" UNIQUE ("project_id", "name", "digest"));
 INSERT INTO "new__core_registryimage" ("id", "name", "category", "source_repository", "build_ref", "digest", "size_bytes", "status", "stage", "scan_status", "scan_findings", "sbom_ref", "signed", "promoted_at", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id") SELECT "id", "name", "category", "source_repository", "build_ref", "digest", "size_bytes", "status", "stage", "scan_status", "scan_findings", "sbom_ref", "signed", "promoted_at", "created_at", "updated_at", "created_by_id", "project_id", "tenant_id" FROM "core_registryimage";
-DROP TABLE "core_registryimage";
+DROP TABLE IF EXISTS "core_registryimage" CASCADE;
 ALTER TABLE "new__core_registryimage" RENAME TO "core_registryimage";
 CREATE INDEX "core_registryevent_actor_id_c558c265_pg1" ON "core_registryevent" ("actor_id");
 CREATE INDEX "core_registryevent_image_id_b9de0d9c_pg1" ON "core_registryevent" ("image_id");
@@ -969,7 +969,7 @@ CREATE INDEX "core_registryimage_tenant_id_425d4a3c_pg1" ON "core_registryimage"
 --
 CREATE TABLE "new__core_agentchatthread" ("effort" varchar(16) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "title" varchar(200) NOT NULL, "archived" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "model_config_id" TEXT NULL REFERENCES "core_modelconfig" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"));
 INSERT INTO "new__core_agentchatthread" ("id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort") SELECT "id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", 'auto' FROM "core_agentchatthread";
-DROP TABLE "core_agentchatthread";
+DROP TABLE IF EXISTS "core_agentchatthread" CASCADE;
 ALTER TABLE "new__core_agentchatthread" RENAME TO "core_agentchatthread";
 CREATE INDEX "core_agentchatthread_created_by_id_09438486_pg2" ON "core_agentchatthread" ("created_by_id");
 CREATE INDEX "core_agentchatthread_model_config_id_7d1a2891_pg2" ON "core_agentchatthread" ("model_config_id");
@@ -981,7 +981,7 @@ CREATE INDEX "chat_thread_scope_idx_pg2" ON "core_agentchatthread" ("tenant_id",
 --
 CREATE TABLE "new__core_agentchatthread" ("id" TEXT NOT NULL PRIMARY KEY, "title" varchar(200) NOT NULL, "archived" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "model_config_id" TEXT NULL REFERENCES "core_modelconfig" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "effort" varchar(16) NOT NULL, "execution_target" varchar(16) NOT NULL);
 INSERT INTO "new__core_agentchatthread" ("id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", "execution_target") SELECT "id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", 'cloud' FROM "core_agentchatthread";
-DROP TABLE "core_agentchatthread";
+DROP TABLE IF EXISTS "core_agentchatthread" CASCADE;
 ALTER TABLE "new__core_agentchatthread" RENAME TO "core_agentchatthread";
 CREATE INDEX "core_agentchatthread_created_by_id_09438486_pg3" ON "core_agentchatthread" ("created_by_id");
 CREATE INDEX "core_agentchatthread_model_config_id_7d1a2891_pg3" ON "core_agentchatthread" ("model_config_id");
@@ -993,7 +993,7 @@ CREATE INDEX "chat_thread_scope_idx_pg3" ON "core_agentchatthread" ("tenant_id",
 --
 CREATE TABLE "new__core_agentchatthread" ("id" TEXT NOT NULL PRIMARY KEY, "title" varchar(200) NOT NULL, "archived" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "model_config_id" TEXT NULL REFERENCES "core_modelconfig" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "effort" varchar(16) NOT NULL, "execution_target" varchar(16) NOT NULL, "goal" varchar(500) NOT NULL);
 INSERT INTO "new__core_agentchatthread" ("id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", "execution_target", "goal") SELECT "id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", "execution_target", '' FROM "core_agentchatthread";
-DROP TABLE "core_agentchatthread";
+DROP TABLE IF EXISTS "core_agentchatthread" CASCADE;
 ALTER TABLE "new__core_agentchatthread" RENAME TO "core_agentchatthread";
 CREATE INDEX "core_agentchatthread_created_by_id_09438486_pg4" ON "core_agentchatthread" ("created_by_id");
 CREATE INDEX "core_agentchatthread_model_config_id_7d1a2891_pg4" ON "core_agentchatthread" ("model_config_id");
@@ -1005,7 +1005,7 @@ CREATE INDEX "chat_thread_scope_idx_pg4" ON "core_agentchatthread" ("tenant_id",
 --
 CREATE TABLE "new__core_agentchatthread" ("id" TEXT NOT NULL PRIMARY KEY, "title" varchar(200) NOT NULL, "archived" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "model_config_id" TEXT NULL REFERENCES "core_modelconfig" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "effort" varchar(16) NOT NULL, "execution_target" varchar(16) NOT NULL, "goal" varchar(500) NOT NULL, "plan_first" bool NOT NULL);
 INSERT INTO "new__core_agentchatthread" ("id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", "execution_target", "goal", "plan_first") SELECT "id", "title", "archived", "created_at", "updated_at", "created_by_id", "model_config_id", "project_id", "tenant_id", "effort", "execution_target", "goal", FALSE FROM "core_agentchatthread";
-DROP TABLE "core_agentchatthread";
+DROP TABLE IF EXISTS "core_agentchatthread" CASCADE;
 ALTER TABLE "new__core_agentchatthread" RENAME TO "core_agentchatthread";
 CREATE INDEX "core_agentchatthread_created_by_id_09438486_pg5" ON "core_agentchatthread" ("created_by_id");
 CREATE INDEX "core_agentchatthread_model_config_id_7d1a2891_pg5" ON "core_agentchatthread" ("model_config_id");
@@ -1036,7 +1036,7 @@ CREATE INDEX "sched_job_scope_idx_pg1" ON "core_scheduledchatjob" ("tenant_id", 
 --
 CREATE TABLE "new__core_agentchatmessage" ("tool_calls" text NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "role" varchar(16) NOT NULL, "content" text NOT NULL, "context" text NOT NULL, "usage" text NOT NULL, "error_code" varchar(64) NOT NULL, "created_at" TIMESTAMP NOT NULL, "author_id" integer NULL REFERENCES "platform_users" ("id"), "thread_id" TEXT NOT NULL REFERENCES "core_agentchatthread" ("id"));
 INSERT INTO "new__core_agentchatmessage" ("id", "role", "content", "context", "usage", "error_code", "created_at", "author_id", "thread_id", "tool_calls") SELECT "id", "role", "content", "context", "usage", "error_code", "created_at", "author_id", "thread_id", '[]' FROM "core_agentchatmessage";
-DROP TABLE "core_agentchatmessage";
+DROP TABLE IF EXISTS "core_agentchatmessage" CASCADE;
 ALTER TABLE "new__core_agentchatmessage" RENAME TO "core_agentchatmessage";
 CREATE INDEX "core_agentchatmessage_author_id_9558eac3_pg2" ON "core_agentchatmessage" ("author_id");
 CREATE INDEX "core_agentchatmessage_thread_id_763604bf_pg2" ON "core_agentchatmessage" ("thread_id");
@@ -1052,7 +1052,7 @@ CREATE INDEX "chat_message_thread_idx_pg2" ON "core_agentchatmessage" ("thread_i
 --
 CREATE TABLE "new__core_agentplugindefinition" ("protocol" varchar(32) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "plugin_key" varchar(100) NOT NULL, "name" varchar(120) NOT NULL, "description" text NOT NULL, "version" varchar(40) NOT NULL, "endpoint_url" varchar(500) NOT NULL, "auth_required" bool NOT NULL, "capabilities" text NOT NULL, "input_schema" text NOT NULL, "output_schema" text NOT NULL, "timeout_seconds" smallint NOT NULL CHECK ("timeout_seconds" >= 0), "max_concurrency" smallint NOT NULL CHECK ("max_concurrency" >= 0), "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "manifest" text NOT NULL, CONSTRAINT "uniq_agent_plugin_key_version_pg4" UNIQUE ("tenant_id", "plugin_key", "version"));
 INSERT INTO "new__core_agentplugindefinition" ("id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol") SELECT "id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol" FROM "core_agentplugindefinition";
-DROP TABLE "core_agentplugindefinition";
+DROP TABLE IF EXISTS "core_agentplugindefinition" CASCADE;
 ALTER TABLE "new__core_agentplugindefinition" RENAME TO "core_agentplugindefinition";
 CREATE INDEX "core_agentplugindefinition_plugin_key_9f6e4684_pg4" ON "core_agentplugindefinition" ("plugin_key");
 CREATE INDEX "core_agentplugindefinition_created_by_id_875582da_pg4" ON "core_agentplugindefinition" ("created_by_id");
@@ -1061,30 +1061,30 @@ CREATE INDEX "core_agentplugindefinition_tenant_id_e1663a50_pg4" ON "core_agentp
 --
 -- Delete model ToolApprovalRequest
 --
-DROP TABLE "core_toolapprovalrequest";
+DROP TABLE IF EXISTS "core_toolapprovalrequest" CASCADE;
 --
 -- Delete model PluginConnection
 --
-DROP TABLE "core_pluginconnection";
+DROP TABLE IF EXISTS "core_pluginconnection" CASCADE;
 --
 -- Delete model PluginTool
 --
-DROP TABLE "core_plugintool";
+DROP TABLE IF EXISTS "core_plugintool" CASCADE;
 --
 -- Delete model PluginInstallation
 --
-DROP TABLE "core_plugininstallation";
+DROP TABLE IF EXISTS "core_plugininstallation" CASCADE;
 --
 -- Delete model PluginDefinition
 --
-DROP TABLE "core_plugindefinition";
+DROP TABLE IF EXISTS "core_plugindefinition" CASCADE;
 -- 0067_align_agent_plugin_protocol
 --
 -- Alter field protocol on agentplugindefinition
 --
 CREATE TABLE "new__core_agentplugindefinition" ("protocol" varchar(32) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "plugin_key" varchar(100) NOT NULL, "name" varchar(120) NOT NULL, "description" text NOT NULL, "version" varchar(40) NOT NULL, "endpoint_url" varchar(500) NOT NULL, "auth_required" bool NOT NULL, "capabilities" text NOT NULL, "input_schema" text NOT NULL, "output_schema" text NOT NULL, "timeout_seconds" smallint NOT NULL CHECK ("timeout_seconds" >= 0), "max_concurrency" smallint NOT NULL CHECK ("max_concurrency" >= 0), "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "manifest" text NOT NULL, CONSTRAINT "uniq_agent_plugin_key_version_pg5" UNIQUE ("tenant_id", "plugin_key", "version"));
 INSERT INTO "new__core_agentplugindefinition" ("id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol") SELECT "id", "plugin_key", "name", "description", "version", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "protocol" FROM "core_agentplugindefinition";
-DROP TABLE "core_agentplugindefinition";
+DROP TABLE IF EXISTS "core_agentplugindefinition" CASCADE;
 ALTER TABLE "new__core_agentplugindefinition" RENAME TO "core_agentplugindefinition";
 CREATE INDEX "core_agentplugindefinition_plugin_key_9f6e4684_pg5" ON "core_agentplugindefinition" ("plugin_key");
 CREATE INDEX "core_agentplugindefinition_created_by_id_875582da_pg5" ON "core_agentplugindefinition" ("created_by_id");
@@ -1095,7 +1095,7 @@ CREATE INDEX "core_agentplugindefinition_tenant_id_e1663a50_pg5" ON "core_agentp
 --
 CREATE TABLE "new__core_agentplugindefinition" ("credential_ref" varchar(2048) NOT NULL, "id" TEXT NOT NULL PRIMARY KEY, "plugin_key" varchar(100) NOT NULL, "name" varchar(120) NOT NULL, "description" text NOT NULL, "version" varchar(40) NOT NULL, "protocol" varchar(32) NOT NULL, "endpoint_url" varchar(500) NOT NULL, "auth_required" bool NOT NULL, "capabilities" text NOT NULL, "input_schema" text NOT NULL, "output_schema" text NOT NULL, "timeout_seconds" smallint NOT NULL CHECK ("timeout_seconds" >= 0), "max_concurrency" smallint NOT NULL CHECK ("max_concurrency" >= 0), "enabled" bool NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), "manifest" text NOT NULL, CONSTRAINT "uniq_agent_plugin_key_version_pg6" UNIQUE ("tenant_id", "plugin_key", "version"));
 INSERT INTO "new__core_agentplugindefinition" ("id", "plugin_key", "name", "description", "version", "protocol", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", "credential_ref") SELECT "id", "plugin_key", "name", "description", "version", "protocol", "endpoint_url", "auth_required", "capabilities", "input_schema", "output_schema", "timeout_seconds", "max_concurrency", "enabled", "created_at", "updated_at", "created_by_id", "tenant_id", "manifest", '' FROM "core_agentplugindefinition";
-DROP TABLE "core_agentplugindefinition";
+DROP TABLE IF EXISTS "core_agentplugindefinition" CASCADE;
 ALTER TABLE "new__core_agentplugindefinition" RENAME TO "core_agentplugindefinition";
 CREATE INDEX "core_agentplugindefinition_plugin_key_9f6e4684_pg6" ON "core_agentplugindefinition" ("plugin_key");
 CREATE INDEX "core_agentplugindefinition_created_by_id_875582da_pg6" ON "core_agentplugindefinition" ("created_by_id");
