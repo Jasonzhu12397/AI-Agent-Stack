@@ -206,6 +206,97 @@ export const connectorTemplates: ConnectorTemplate[] = [
     },
   },
   {
+    id: "open-meteo-air-quality",
+    label: "Open-Meteo Air Quality",
+    summary: "Read hourly PM2.5, PM10, ozone, UV and US/European AQI forecasts. No API key is required.",
+    host: "air-quality-api.open-meteo.com",
+    auth: "none",
+    credentialHint: "No credential required",
+    payload: {
+      plugin_key: "open-meteo-air-quality",
+      name: "Open-Meteo Air Quality",
+      description: "Read hourly air pollutant concentrations and air quality indices for a geographic coordinate.",
+      version: "1.0.0",
+      connector_type: "http",
+      maintainer: "Open-Meteo",
+      license: "CC BY 4.0",
+      source_url: "https://open-meteo.com/en/docs/air-quality-api",
+      manifest: {
+        http: {
+          base_url: "https://air-quality-api.open-meteo.com",
+          auth_required: false,
+          health_check: {
+            method: "GET",
+            path: "/v1/air-quality",
+            path_params: {},
+            query_params: {
+              latitude: "latitude",
+              longitude: "longitude",
+              hourly: "hourly",
+              forecast_hours: "forecast_hours",
+              timezone: "timezone",
+            },
+            arguments: {
+              latitude: 37.7749,
+              longitude: -122.4194,
+              hourly: "pm2_5,pm10,us_aqi,european_aqi",
+              forecast_hours: 24,
+              timezone: "auto",
+            },
+          },
+          operations: {
+            "read-hourly-air-quality": {
+              method: "GET",
+              path: "/v1/air-quality",
+              path_params: {},
+              query_params: {
+                latitude: "latitude",
+                longitude: "longitude",
+                hourly: "hourly",
+                forecast_hours: "forecast_hours",
+                forecast_days: "forecast_days",
+                timezone: "timezone",
+                domains: "domains",
+              },
+            },
+          },
+        },
+      },
+      tools: [
+        readOnlyTool(
+          "read-hourly-air-quality",
+          "Read bounded hourly PM2.5, PM10, pollutant and air quality index forecasts.",
+          objectSchema(
+            {
+              latitude: { type: "number", minimum: -90, maximum: 90 },
+              longitude: { type: "number", minimum: -180, maximum: 180 },
+              hourly: {
+                type: "string",
+                enum: [
+                  "pm2_5,pm10,us_aqi,european_aqi",
+                  "pm2_5,pm10,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,us_aqi,european_aqi,uv_index",
+                ],
+              },
+              forecast_hours: { type: "integer", minimum: 1, maximum: 384 },
+              forecast_days: { type: "integer", minimum: 1, maximum: 5 },
+              timezone: { type: "string", minLength: 1, maxLength: 64 },
+              domains: { type: "string", enum: ["auto", "cams_europe", "cams_global"] },
+            },
+            ["latitude", "longitude", "hourly"],
+          ),
+          objectSchema({
+            latitude: { type: "number" },
+            longitude: { type: "number" },
+            timezone: { type: "string" },
+            hourly_units: { type: "object", additionalProperties: true },
+            hourly: { type: "object", additionalProperties: true },
+          }),
+          ["weather:air-quality:read"],
+        ),
+      ],
+    },
+  },
+  {
     id: "amap-places",
     label: "Amap Places",
     summary: "Read-only Amap POI text search. API keys are resolved server-side and injected only into the configured key query parameter.",
