@@ -88,7 +88,23 @@ pub async fn sweep(state: &AppState, ttl_seconds: i64) -> Result<usize, String> 
         };
         if crate::payments::is_configured(state, &channel).await {
             match crate::payments::query_order(state, &channel, &context).await {
-                Ok(provider) if provider.status == "paid" => continue,
+                Ok(provider) if provider.status == "paid" => {
+                    if provider
+                        .amount_cents
+                        .is_some_and(|value| value != amount_cents)
+                    {
+                        tracing::warn!(order_id, "provider amount does not match the order");
+                        continue;
+                    }
+                    if let Err(error) = crate::billing_api::record_paid_order(
+                        state, &tenant_id, &order_id, &channel,
+                    )
+                    .await
+                    {
+                        tracing::warn!(%error, "could not settle a provider-paid order");
+                    }
+                    continue;
+                }
                 Ok(_) | Err(_) if fake => {}
                 Ok(_) => {}
                 Err(_) => continue,

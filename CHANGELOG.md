@@ -39,6 +39,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   table: ten failures per username or thirty per client IP inside five minutes
   return `429 AUTH_RATE_LIMITED` with `Retry-After`. Every replica shares one
   budget, and a successful login clears both rows.
+- A provider-paid order is settled even when its callback was lost: status
+  polling and the expiry sweeper re-query the provider, verify the amount and
+  apply the grant once (`billing.order.reconciled`).
 - A background sweeper closes abandoned unpaid orders after a configurable
   TTL. It queries the provider before closing, never touches a paid trade, and
   records `billing.order.expired` in the audit chain.

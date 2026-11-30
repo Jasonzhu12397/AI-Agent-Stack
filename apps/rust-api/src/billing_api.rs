@@ -2307,6 +2307,135 @@ fn order_error(status_code: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
+/// Apply a provider-confirmed payment exactly once.
+///
+/// Callbacks are the fast path, but a lost callback must not strand a paid
+/// order forever. Status polling and the expiry sweeper call this same routine;
+/// the row lock, status check and unique grant make every path idempotent.
+pub async fn record_paid_order(
+    state: &AppState,
+    tenant_id: &str,
+    order_id: &str,
+    channel: &str,
+) -> Result<bool, String> {
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return Err("Identity pool is not configured.".to_string());
+    };
+    let row = sqlx::query(
+        "SELECT order_row.status, order_row.amount_cents, plan.token_quota_monthly, \
+         plan.token_quota_daily FROM core_order order_row \
+         JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(order_row.plan_id AS TEXT) \
+         WHERE CAST(order_row.id AS TEXT) = ? AND CAST(order_row.tenant_id AS TEXT) = ? \
+           AND order_row.channel = ? LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(tenant_id)
+    .bind(channel)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let status: String = row.try_get("status").unwrap_or_default();
+    if status == "paid" {
+        return Ok(false);
+    }
+    if !matches!(status.as_str(), "created" | "pending") {
+        return Ok(false);
+    }
+    let amount: i64 = row.try_get("amount_cents").unwrap_or(0);
+    let tokens: i64 = row.try_get("token_quota_monthly").unwrap_or(0);
+    let daily: i64 = row.try_get("token_quota_daily").unwrap_or(0);
+    let postgres = is_postgres(state);
+    let now = if postgres { "NOW()" } else { "datetime('now')" };
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    let update = format!(
+        "UPDATE core_order SET status = 'paid', paid_at = COALESCE(paid_at, {now}), \
+         updated_at = {now} WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? \
+         AND status IN ('created', 'pending')"
+    );
+    let affected = sqlx::query(&update)
+        .bind(order_id)
+        .bind(tenant_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?
+        .rows_affected();
+    if affected == 0 {
+        let _ = transaction.rollback().await;
+        return Ok(false);
+    }
+    let existing: i64 = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_entitlementgrant WHERE CAST(order_id AS TEXT) = ?",
+    )
+    .bind(order_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|error| error.to_string())?;
+    if existing == 0 {
+        let grant_id = uuid::Uuid::new_v4().simple().to_string();
+        let expires = if postgres {
+            "NOW() + INTERVAL '30 days'".to_string()
+        } else {
+            "datetime('now', '+30 days')".to_string()
+        };
+        let insert_grant = format!(
+            "INSERT INTO core_entitlementgrant (id, tenant_id, order_id, subscription_id, \
+             period, tokens, expires_at, reason, created_at) \
+             VALUES (?, ?, ?, NULL, 'monthly', ?, {expires}, ?, {now})"
+        );
+        sqlx::query(&insert_grant)
+            .bind(&grant_id)
+            .bind(tenant_id)
+            .bind(order_id)
+            .bind(tokens)
+            .bind(format!("order:{order_id}"))
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        crate::token_budget::ensure_budget_row(&mut transaction, postgres, tenant_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let budget = format!(
+            "UPDATE core_tenanttokenbudget SET monthly_limit = monthly_limit + ?, \
+             daily_limit = CASE WHEN daily_limit < ? THEN ? ELSE daily_limit END, \
+             updated_at = {now} WHERE CAST(tenant_id AS TEXT) = ?"
+        );
+        sqlx::query(&budget)
+            .bind(tokens)
+            .bind(daily)
+            .bind(daily)
+            .bind(tenant_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())?;
+    let _ = crate::audit::record_event(
+        pool,
+        state.config.database_url.as_deref().unwrap_or(""),
+        crate::audit::AuditEvent {
+            tenant_id: Some(tenant_id),
+            project_id: None,
+            event_type: "billing.order.reconciled",
+            resource_type: "order",
+            resource_id: order_id,
+            outcome: "success",
+            actor_id: None,
+            request_id: "",
+            remote_addr: None,
+            user_agent: "order-reconciliation",
+            metadata: json!({"channel": channel, "amount_cents": amount}),
+        },
+    )
+    .await;
+    Ok(true)
+}
+
 pub async fn get_order_status(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2336,7 +2465,7 @@ pub async fn get_order_status(
         Ok(None) => return not_found(),
         Err(error) => return database_error(error.to_string()),
     };
-    let status: String = row.try_get("status").unwrap_or_default();
+    let mut status: String = row.try_get("status").unwrap_or_default();
     let mut payload = order_payload(&row);
     let payment_text: Option<String> = row.try_get("payment_text").ok();
     if let Some(payment) = payment_text.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
@@ -2362,7 +2491,25 @@ pub async fn get_order_status(
             plan_code,
         };
         match crate::payments::query_order(&state, &channel, &context).await {
-            Ok(provider_state) => provider_status = provider_state.status,
+            Ok(provider_state) => {
+                provider_status = provider_state.status.clone();
+                if provider_status == "paid" {
+                    if let Some(provider_amount) = provider_state.amount_cents {
+                        if provider_amount != amount_cents {
+                            provider_status = "amount_mismatch".to_string();
+                            provider_error = "PAYMENT_AMOUNT_MISMATCH".to_string();
+                        }
+                    }
+                    if provider_status == "paid"
+                        && record_paid_order(&state, &tenant_id, &order_id, &channel)
+                            .await
+                            .unwrap_or(false)
+                    {
+                        status = "paid".to_string();
+                        payload["status"] = Value::String(status.clone());
+                    }
+                }
+            }
             Err(error) => {
                 provider_status = "unknown".to_string();
                 provider_error = error.code.to_string();

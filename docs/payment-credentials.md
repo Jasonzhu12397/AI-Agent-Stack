@@ -142,6 +142,10 @@ operator sees which merchant credential is missing rather than a generic
   the specific provider error code) and an audit record; state does not move.
 - A callback amount that does not match the order is rejected and audited
   (`PAYMENT_AMOUNT_MISMATCH`).
+- A lost callback is recovered by reconciliation: status polling and the
+  expiry sweeper re-query the provider, and a paid trade with a matching amount
+  is settled through the same idempotent grant path (`billing.order.reconciled`).
+  A provider amount that differs from the order is never settled.
 - A repeated callback applies once: the order row lock plus the unique grant and
   reclaim references make replay idempotent, so replay can neither pay twice nor
   reclaim twice.

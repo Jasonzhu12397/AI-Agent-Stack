@@ -511,3 +511,54 @@ async fn expires_abandoned_fake_orders_and_keeps_real_ones() {
     .unwrap();
     assert_eq!(audits.0, 1);
 }
+
+#[tokio::test]
+async fn reconciles_a_paid_order_when_the_callback_was_lost() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, created_by_id, created_at, updated_at) VALUES ('reconciled-order', ?, 'plan-1', 'pending', 9900, 0, 'CNY', 'wechat', 'wx-trade-1', '{}', NULL, 'idem-reconciled', 1, datetime('now'), datetime('now'))")
+        .bind(TENANT).execute(pool).await.unwrap();
+    assert!(ai_agent_stack_api::billing_api::record_paid_order(
+        &state,
+        TENANT,
+        "reconciled-order",
+        "wechat"
+    )
+    .await
+    .unwrap());
+    assert!(!ai_agent_stack_api::billing_api::record_paid_order(
+        &state,
+        TENANT,
+        "reconciled-order",
+        "wechat"
+    )
+    .await
+    .unwrap());
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM core_order WHERE id = 'reconciled-order'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "paid");
+    let grants: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_entitlementgrant WHERE order_id = 'reconciled-order'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(grants, 1);
+    let monthly: i64 =
+        sqlx::query_scalar("SELECT monthly_limit FROM core_tenanttokenbudget WHERE tenant_id = ?")
+            .bind(TENANT)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(monthly, 5000 + 4_000_000);
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_auditevent WHERE event_type = 'billing.order.reconciled'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+}
