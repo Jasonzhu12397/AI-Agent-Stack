@@ -40,6 +40,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0004_platform_schema",
             "0006_admin_grants",
             "0007_login_throttle",
+            "0008_admin_least_privilege",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

@@ -98,6 +98,10 @@ impl AppState {
             version: "0007_login_throttle",
             sql: include_str!("../migrations/0007_login_throttle.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0008_admin_least_privilege",
+            sql: include_str!("../migrations/0008_admin_least_privilege.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

@@ -28,6 +28,12 @@ async fn state() -> AppState {
     }
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 1, 1), (2, 'bob', 'bob@example.com', 0, 1)")
         .execute(&pool).await.unwrap();
+    // Migration 0008 seeds this wildcard for staff that existed before the
+    // least-privilege switch; a newly created staff account starts with none.
+    sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, '*', 1, 1, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO core_demorecord (id, name, secret, note) VALUES ('rec-1', 'first', 'super-secret', 'hello')")
         .execute(&pool)
         .await
@@ -243,6 +249,10 @@ async fn rejects_writes_without_csrf_and_deletes_in_bulk() {
 async fn per_table_grants_narrow_and_block_writes() {
     let state = state().await;
     let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("DELETE FROM rust_admin_grant WHERE user_id = 1")
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, 'core_demorecord', 1, 0, 0), (1, 'core_tenantmembership', 1, 1, 0)")
         .execute(pool)
         .await
@@ -333,6 +343,10 @@ async fn unrestricted_staff_can_grant_permissions() {
 async fn change_permission_without_delete_cannot_delete_record() {
     let state = state().await;
     let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("DELETE FROM rust_admin_grant WHERE user_id = 1")
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) VALUES (1, 'core_demorecord', 1, 1, 0)")
         .execute(pool)
         .await
@@ -380,4 +394,24 @@ async fn grant_store_failure_denies_access_instead_of_widening_it() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(!body.contains("first"));
+}
+
+#[tokio::test]
+async fn staff_without_grants_is_denied_admin_tables() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("DELETE FROM rust_admin_grant WHERE user_id = 1")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body, _) = call(
+        &state,
+        STAFF_SESSION,
+        "GET",
+        "/admin/core_demorecord/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(!body.contains("super-secret"));
 }

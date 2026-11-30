@@ -321,7 +321,7 @@ pub async fn permissions_page(State(state): State<AppState>, headers: HeaderMap)
     .fetch_all(pool)
     .await
     .unwrap_or_default();
-    let mut body = String::from("<h2>Staff permissions</h2><div class=\"card\"><p class=\"muted\">A staff account with no rows has full access. Saving the first row switches that account to explicit permissions; use <code>*</code> to grant every table.</p><form method=\"post\" action=\"/admin/permissions/\"><div class=\"row\"><label>Staff username</label><select name=\"username\">");
+    let mut body = String::from("<h2>Staff permissions</h2><div class=\"card\"><p class=\"muted\">A staff account with no rows has no admin-table access. Saving rows grants explicit permissions; use <code>*</code> to grant every table.</p><form method=\"post\" action=\"/admin/permissions/\"><div class=\"row\"><label>Staff username</label><select name=\"username\">");
     for (_, username) in &staff_users {
         body.push_str(&format!(
             "<option value=\"{}\"{}>",

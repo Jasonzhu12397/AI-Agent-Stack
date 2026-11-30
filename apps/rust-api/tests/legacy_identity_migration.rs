@@ -43,6 +43,9 @@ async fn target_database() -> AnyPool {
         "CREATE TABLE platform_credentials (user_id INTEGER NOT NULL, credential_type TEXT NOT NULL, \
          credential_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, \
          PRIMARY KEY (user_id, credential_type))",
+        "CREATE TABLE rust_admin_grant (user_id INTEGER NOT NULL, table_name TEXT NOT NULL, \
+         can_view INTEGER NOT NULL DEFAULT 0, can_change INTEGER NOT NULL DEFAULT 0, \
+         can_delete INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, table_name))",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -73,6 +76,19 @@ async fn imports_legacy_accounts_idempotently_and_preserves_rust_passwords() {
         .try_get("is_staff")
         .unwrap();
     assert_eq!(admin, 1);
+    let staff_grants: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rust_admin_grant WHERE user_id = 43 AND table_name = '*'",
+    )
+    .fetch_one(&target)
+    .await
+    .unwrap();
+    assert_eq!(staff_grants, 1);
+    let non_staff_grants: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM rust_admin_grant WHERE user_id = 42")
+            .fetch_one(&target)
+            .await
+            .unwrap();
+    assert_eq!(non_staff_grants, 0);
 
     sqlx::query(
         "UPDATE platform_credentials SET credential_hash = 'rust-rotated' WHERE user_id = 42",
@@ -94,6 +110,13 @@ async fn imports_legacy_accounts_idempotently_and_preserves_rust_passwords() {
             .try_get("credential_hash")
             .unwrap();
     assert_eq!(hash, "rust-rotated");
+    let staff_grants: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rust_admin_grant WHERE user_id = 43 AND table_name = '*'",
+    )
+    .fetch_one(&target)
+    .await
+    .unwrap();
+    assert_eq!(staff_grants, 1);
 }
 
 #[tokio::test]

@@ -172,6 +172,24 @@ pub async fn migrate(
             }
         }
 
+        if staff {
+            // Least-privilege baseline: imported staff keep the access they
+            // would have had before migration via one explicit wildcard row.
+            // Accounts with existing rows are left alone so narrowed grants
+            // survive repeated imports.
+            let rust_id = target_id.unwrap_or(id);
+            sqlx::query(
+                "INSERT INTO rust_admin_grant (user_id, table_name, can_view, can_change, can_delete) \
+                 SELECT ?, '*', 1, 1, 1 \
+                 WHERE NOT EXISTS (SELECT 1 FROM rust_admin_grant WHERE user_id = ?)",
+            )
+            .bind(rust_id)
+            .bind(rust_id)
+            .execute(target)
+            .await
+            .map_err(|error| format!("cannot seed imported staff permissions: {error}"))?;
+        }
+
         let inserted = sqlx::query(
             "INSERT INTO platform_credentials (user_id, credential_type, credential_hash, created_at, updated_at) \
              VALUES (?, 'password', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) \

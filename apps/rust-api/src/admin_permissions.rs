@@ -2,8 +2,9 @@
 //!
 //! Django's `auth_permission` rows cannot be reused because fresh databases no
 //! longer install the retired ORM schema. Grants live in `rust_admin_grant`
-//! instead: a staff user with no rows keeps full access for compatibility, and
-//! the first row switches the account to explicit per-table permissions.
+//! instead: a staff user with no rows has no admin-table access. Migration
+//! 0008 grants existing staff an explicit "*" row so upgrades keep the access
+//! they had before, while new staff accounts start denied.
 
 use serde::Deserialize;
 use sqlx::AnyPool;
@@ -48,9 +49,8 @@ impl Grant {
 }
 
 /// Load every grant for one account. An empty result means the account has no
-/// explicit grants and keeps the legacy unrestricted behaviour. A failed read
-/// is returned as an error so callers can fail closed instead of accidentally
-/// granting every table to a restricted account.
+/// admin access. A failed read is returned as an error so callers fail closed
+/// instead of accidentally granting every table to a restricted account.
 pub async fn grants(pool: &AnyPool, user_id: i64) -> Result<Vec<Grant>, sqlx::Error> {
     let rows = sqlx::query_as::<_, (i64, String, i64, i64, i64)>(
         "SELECT user_id, table_name, can_view, can_change, can_delete \
@@ -74,18 +74,14 @@ pub async fn grants(pool: &AnyPool, user_id: i64) -> Result<Vec<Grant>, sqlx::Er
 }
 
 pub fn allows(grants: &[Grant], table: &str, action: Action) -> bool {
-    if grants.is_empty() {
-        return true;
-    }
     grants.iter().any(|grant| grant.permits(table, action))
 }
 
 /// Only unrestricted accounts may edit other accounts' permissions.
 pub fn can_manage(grants: &[Grant]) -> bool {
-    grants.is_empty()
-        || grants
-            .iter()
-            .any(|grant| grant.table_name == "*" && grant.permits("*", Action::Change))
+    grants
+        .iter()
+        .any(|grant| grant.table_name == "*" && grant.permits("*", Action::Change))
 }
 
 pub async fn replace(
@@ -140,9 +136,10 @@ mod tests {
     }
 
     #[test]
-    fn legacy_staff_without_rows_keeps_full_access() {
-        assert!(allows(&[], "core_tenant", Action::Delete));
-        assert!(can_manage(&[]));
+    fn staff_without_rows_has_no_access() {
+        assert!(!allows(&[], "core_tenant", Action::View));
+        assert!(!allows(&[], "core_tenant", Action::Delete));
+        assert!(!can_manage(&[]));
     }
 
     #[test]
