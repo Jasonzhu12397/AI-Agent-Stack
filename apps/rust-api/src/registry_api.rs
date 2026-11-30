@@ -68,6 +68,36 @@ async fn authorized(
 }
 
 #[allow(clippy::result_large_err)]
+async fn authorized_editor(
+    state: &crate::proxy::AppState,
+    headers: &HeaderMap,
+    tenant_id: &str,
+    project_id: &str,
+) -> Result<(sqlx::AnyPool, i64), Response> {
+    let user = crate::billing_api::require_user(state, headers).await?;
+    let pool = state.identity_pool.as_ref().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "UNAVAILABLE",
+            "Database unavailable.",
+        )
+    })?;
+    match crate::tenancy::project_editor(pool, tenant_id, project_id, user.id).await {
+        Ok(true) => Ok((pool.clone(), user.id)),
+        Ok(false) => Err(fail(
+            StatusCode::FORBIDDEN,
+            "PERMISSION_DENIED",
+            "Project editor permission required.",
+        )),
+        Err(error) => Err(fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATABASE_ERROR",
+            &error,
+        )),
+    }
+}
+
+#[allow(clippy::result_large_err)]
 async fn find_image(
     pool: &AnyPool,
     project_id: &str,
@@ -229,7 +259,7 @@ pub async fn create_image(
     headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Response {
-    let (pool, user_id) = match authorized(&state, &headers, &tenant_id, &project_id).await {
+    let (pool, user_id) = match authorized_editor(&state, &headers, &tenant_id, &project_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -383,7 +413,7 @@ pub async fn scan(
     headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Response {
-    let (pool, user_id) = match authorized(&state, &headers, &tenant_id, &project_id).await {
+    let (pool, user_id) = match authorized_editor(&state, &headers, &tenant_id, &project_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -457,7 +487,7 @@ pub async fn sign(
     Path((tenant_id, project_id, image_id)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let (pool, user_id) = match authorized(&state, &headers, &tenant_id, &project_id).await {
+    let (pool, user_id) = match authorized_editor(&state, &headers, &tenant_id, &project_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
@@ -515,7 +545,7 @@ pub async fn promote(
     headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Response {
-    let (pool, user_id) = match authorized(&state, &headers, &tenant_id, &project_id).await {
+    let (pool, user_id) = match authorized_editor(&state, &headers, &tenant_id, &project_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };

@@ -29,6 +29,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL)",
         "CREATE TABLE core_tenantsetting (id TEXT PRIMARY KEY, section VARCHAR(32) NOT NULL, \"values\" TEXT NOT NULL, updated_at DATETIME NOT NULL, tenant_id TEXT NOT NULL, updated_by_id INTEGER, UNIQUE(tenant_id, section))",
         "CREATE TABLE core_projectsetting (id TEXT PRIMARY KEY, section VARCHAR(32) NOT NULL, \"values\" TEXT NOT NULL, updated_at DATETIME NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, updated_by_id INTEGER, UNIQUE(project_id, section))",
+        "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL)",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL)",
         "CREATE TABLE core_notificationendpoint (id TEXT PRIMARY KEY, channel VARCHAR(16) NOT NULL, name VARCHAR(120) NOT NULL, sealed_url TEXT NOT NULL, sealed_secret TEXT NOT NULL, enabled INTEGER NOT NULL, last_sent_at DATETIME, last_error VARCHAR(200) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, tenant_id TEXT NOT NULL)",
         "CREATE TABLE core_feedbackentry (id TEXT PRIMARY KEY, category VARCHAR(32) NOT NULL, severity VARCHAR(16) NOT NULL, body TEXT NOT NULL, created_at DATETIME NOT NULL, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL)",
@@ -40,6 +41,7 @@ async fn state() -> AppState {
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role) VALUES ('m1', '4c900ce633d9463d88256c3371c48bc8', 1, 'admin')")
         .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug) VALUES ('aad6c762ebb6461da08507f141d8b3eb', '4c900ce633d9463d88256c3371c48bc8', 'Project', 'project')").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role) VALUES ('pm1', 'aad6c762ebb6461da08507f141d8b3eb', 1, 'admin')")
         .execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);

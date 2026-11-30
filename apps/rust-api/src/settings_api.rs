@@ -619,11 +619,35 @@ async fn role(pool: &AnyPool, tenant_id: &str, user_id: i64) -> Result<String, R
     .ok_or_else(not_found)
 }
 
+async fn project_in_tenant(pool: &AnyPool, scope: &Scope, user_id: i64) -> Result<(), Response> {
+    let project_id = scope.project.as_deref().unwrap_or_default();
+    let belongs = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_project \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(project_id)
+    .bind(&scope.tenant)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| database_error(error.to_string()))?;
+    if belongs == 0 {
+        return Err(not_found());
+    }
+    if !crate::billing_api::tenant_member(pool, &scope.tenant, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return Err(not_found());
+    }
+    Ok(())
+}
+
 async fn require_project_member(
     pool: &AnyPool,
     scope: &Scope,
     user_id: i64,
 ) -> Result<(), Response> {
+    project_in_tenant(pool, scope, user_id).await?;
     let tenant_role = role(pool, &scope.tenant, user_id).await?;
     if tenant_role == "owner" || tenant_role == "admin" {
         return Ok(());
@@ -648,6 +672,7 @@ async fn require_project_admin(
     scope: &Scope,
     user_id: i64,
 ) -> Result<(), Response> {
+    project_in_tenant(pool, scope, user_id).await?;
     if let Ok(tenant_role) = role(pool, &scope.tenant, user_id).await {
         if tenant_role == "owner" || tenant_role == "admin" {
             return Ok(());

@@ -193,7 +193,7 @@ async fn create_task(
         .unwrap_or_default();
     if role != "owner"
         && role != "admin"
-        && !crate::tasks::project_editor(pool, project, user_id)
+        && !crate::tenancy::project_editor(pool, tenant, project, user_id)
             .await
             .unwrap_or(false)
     {

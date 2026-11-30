@@ -34,6 +34,8 @@ async fn state() -> AppState {
     }
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)")
         .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (2, 'viewer', 'viewer@example.com', 0, 1)")
+        .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?, 'Acme', 'acme', datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('tm1', ?, 1, 'owner', datetime('now'))")
@@ -42,9 +44,16 @@ async fn state() -> AppState {
         .bind(PROJECT).bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm1', ?, 1, 'editor', datetime('now'))")
         .bind(PROJECT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('tm2', ?, 2, 'member', datetime('now'))")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm2', ?, 2, 'viewer', datetime('now'))")
+        .bind(PROJECT).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
         .bind(&data).execute(&pool).await.unwrap();
+    let viewer = session_token_hash("viewer-session");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 2, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
+        .bind(&viewer).execute(&pool).await.unwrap();
     pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
     AppState::new(config).unwrap()
@@ -56,10 +65,20 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    call_as(state, SESSION, method, uri, body).await
+}
+
+async fn call_as(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
-        .header("x-session-token", SESSION);
+        .header("x-session-token", token);
     if body.is_some() {
         builder = builder.header("content-type", "application/json");
     }
@@ -206,4 +225,27 @@ async fn enforces_scan_sign_and_promotion_order() {
     assert!(actions.contains(&"scanned".to_string()));
     assert!(actions.contains(&"signed".to_string()));
     assert!(actions.contains(&"promoted".to_string()));
+}
+
+#[tokio::test]
+async fn project_viewers_cannot_mutate_registry_images() {
+    let state = state().await;
+    let (status, payload) = call_as(&state, "viewer-session", "GET", &base("images/"), None).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+
+    let (status, payload) = call_as(
+        &state,
+        "viewer-session",
+        "POST",
+        &base("images/"),
+        Some(json!({"name": "Viewer", "category": "platform", "digest": DIGEST})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{payload}");
+    assert_eq!(payload["error"]["code"], "PERMISSION_DENIED");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_registryimage")
+        .fetch_one(state.identity_pool.as_ref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

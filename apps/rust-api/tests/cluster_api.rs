@@ -231,3 +231,41 @@ async fn creates_a_cluster_deployment_with_an_idempotency_key() {
     .unwrap();
     assert_eq!(body["error"]["code"], "CLOUD_CONTROL_NOT_CONFIGURED");
 }
+
+#[tokio::test]
+async fn tenant_admin_cannot_deploy_into_another_tenants_project() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let foreign_project = "44444444-4444-4444-4444-444444444444";
+    let foreign_node = "55555555-5555-5555-5555-555555555555";
+    sqlx::query("INSERT INTO core_tenant (id, name, slug, created_at) VALUES ('tenant-other', 'Other', 'other', datetime('now'))")
+        .execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, 'tenant-other', 'Elsewhere', 'elsewhere', datetime('now'))")
+        .bind(foreign_project).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm-foreign', ?, 1, 'editor', datetime('now'))")
+        .bind(foreign_project).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at, created_at, updated_at) VALUES (?, 'tenant-other', ?, 'eph-other', 'eph_node', 'online', datetime('now'), datetime('now'), datetime('now'))")
+        .bind(foreign_node).bind(foreign_project).execute(pool).await.unwrap();
+    let uri = format!("/api/v1/tenants/{TENANT}/projects/{foreign_project}/cluster-deployments/");
+    let payload = serde_json::json!({
+        "eph_node_id": foreign_node,
+        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "control_plane_replicas": 1, "worker_replicas": 0},
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri(&uri)
+        .header("x-session-token", SESSION)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "cross-tenant-deployment")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "PROJECT_EDITOR_REQUIRED");
+}

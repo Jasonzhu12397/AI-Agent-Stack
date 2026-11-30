@@ -111,7 +111,7 @@ pub async fn create_task(
     }
     let editor = role == "owner"
         || role == "admin"
-        || project_editor(pool, &project_id, user.id)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
             .await
             .unwrap_or(false);
     if !editor {
@@ -295,7 +295,8 @@ pub async fn cancel_task(
     let can_cancel = if role == "owner" || role == "admin" {
         true
     } else {
-        match project_editor(pool, &task.project_id, user.id).await {
+        match crate::tenancy::project_editor(pool, &task.tenant_id, &task.project_id, user.id).await
+        {
             Ok(value) => value,
             Err(error) => return database_error_message(error),
         }
@@ -621,23 +622,6 @@ async fn task_access(
         return Ok(Some(task));
     }
     Ok(None)
-}
-
-pub(crate) async fn project_editor(
-    pool: &AnyPool,
-    project_id: &str,
-    user_id: i64,
-) -> Result<bool, String> {
-    let role = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM core_projectmembership \
-         WHERE CAST(project_id AS TEXT) = ? AND user_id = ?",
-    )
-    .bind(project_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    Ok(matches!(role.as_deref(), Some("admin") | Some("editor")))
 }
 
 #[allow(clippy::too_many_arguments)]

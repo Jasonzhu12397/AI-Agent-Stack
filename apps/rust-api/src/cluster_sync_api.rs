@@ -614,7 +614,7 @@ pub async fn ironic_template(
             "DATABASE_UNAVAILABLE",
         );
     };
-    if !crate::tasks::project_editor(pool, &project_id, user.id)
+    if !crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
         .await
         .unwrap_or(false)
     {

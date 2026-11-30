@@ -145,7 +145,7 @@ pub async fn create_deployment(
     let Some(pool) = state.identity_pool.as_ref() else {
         return database_error("Identity pool is not configured.".into());
     };
-    match crate::tasks::project_editor(pool, &project_id, user.id).await {
+    match crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id).await {
         Ok(true) => {}
         Ok(false) => {
             return fail(

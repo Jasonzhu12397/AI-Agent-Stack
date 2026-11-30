@@ -440,7 +440,7 @@ pub async fn pxe_boot(
     let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
         .await
         .unwrap_or(false)
-        || crate::tasks::project_editor(pool, &project_id, user.id)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
             .await
             .unwrap_or(false);
     if !admin {
@@ -602,7 +602,7 @@ pub async fn discovery(
     let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
         .await
         .unwrap_or(false)
-        || crate::tasks::project_editor(pool, &project_id, user.id)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
             .await
             .unwrap_or(false);
     if !admin {
