@@ -52,7 +52,31 @@ fn valid_header_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "-_.!#$%&'*+^`|~".contains(ch))
+            .all(|ch| ch.is_ascii_alphanumeric() || "-_.!#$%&'*+^\`|~".contains(ch))
+}
+
+fn valid_credential_header(name: &str, value: &str) -> bool {
+    let normalized = name.to_ascii_lowercase();
+    valid_header_name(name)
+        && name.len() <= 128
+        && !matches!(
+            normalized.as_str(),
+            "proxy-authorization"
+                | "proxy-connection"
+                | "cookie"
+                | "set-cookie"
+                | "host"
+                | "content-length"
+                | "transfer-encoding"
+                | "connection"
+                | "upgrade"
+                | "te"
+                | "trailer"
+                | "expect"
+        )
+        && !value.is_empty()
+        && value.len() <= 8192
+        && !value.chars().any(char::is_control)
 }
 
 fn encode_component(value: &str) -> String {
@@ -177,7 +201,7 @@ async fn resolve_auth(
                 .get("value")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if !valid_header_name(name) || value.is_empty() || value.contains('\n') {
+            if !valid_credential_header(name, value) {
                 return Err(HttpFault::new(
                     "CAPABILITY_AUTH_REQUIRED",
                     "Connector header credential is invalid.",
@@ -763,6 +787,18 @@ mod tests {
         assert!(oauth_expires_in(&json!({"expires_in": -1})).is_err());
         assert!(oauth_expires_in(&json!({"expires_in": 31_536_001})).is_err());
         assert!(oauth_expires_in(&json!({"expires_in": "3600"})).is_err());
+    }
+
+    #[test]
+    fn credential_headers_reject_transport_and_cookie_headers() {
+        assert!(valid_credential_header("X-API-Key", "secret"));
+        assert!(valid_credential_header("Authorization", "Bearer secret"));
+        assert!(!valid_credential_header("Host", "internal.example"));
+        assert!(!valid_credential_header("Cookie", "session=secret"));
+        assert!(!valid_credential_header("Content-Length", "0"));
+        assert!(!valid_credential_header("X-API-Key", "secret\r\nHost: internal"));
+        assert!(!valid_credential_header("X-API-Key", ""));
+        assert!(!valid_credential_header("X-API-Key", &"x".repeat(8193)));
     }
 
     #[test]
