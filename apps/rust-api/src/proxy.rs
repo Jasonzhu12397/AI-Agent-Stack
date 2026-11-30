@@ -73,6 +73,10 @@ impl AppState {
             .await
             .map_err(|error| format!("failed to migrate legacy SQLite identity: {error}"))?;
         }
+        sqlx::raw_sql(include_str!("../migrations/0007_login_throttle.sql"))
+            .execute(pool)
+            .await
+            .map_err(|error| format!("failed to apply login throttle schema: {error}"))?;
         sqlx::raw_sql(include_str!("../migrations/0006_admin_grants.sql"))
             .execute(pool)
             .await

@@ -74,15 +74,30 @@ pub async fn login(
         Ok(payload) => payload,
         Err(_) => {
             let keys = crate::login_rate_limit::keys(&peer.ip().to_string(), "");
-            crate::login_rate_limit::record_failure(&keys);
+            if let Err(error) = crate::login_rate_limit::record_failure(
+                pool,
+                crate::tenancy::is_postgres(&state),
+                &keys,
+            )
+            .await
+            {
+                tracing::warn!(%error, "rust auth could not record a throttle failure");
+            }
             audit_denied(&state, &headers, peer, "invalid_payload", None).await;
             return bad_request("Username and password are required.");
         }
     };
     let keys = crate::login_rate_limit::keys(&peer.ip().to_string(), &payload.username);
-    if let Some(retry_after) = crate::login_rate_limit::check(&keys) {
-        audit_denied(&state, &headers, peer, "rate_limited", None).await;
-        return rate_limited(retry_after);
+    match crate::login_rate_limit::check(pool, &keys).await {
+        Ok(Some(retry_after)) => {
+            audit_denied(&state, &headers, peer, "rate_limited", None).await;
+            return rate_limited(retry_after as u64);
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::error!(%error, "rust auth could not read the login throttle");
+            return unavailable("The sign-in throttle could not be read.");
+        }
     }
 
     let user = sqlx::query_as::<_, (i64, String, String, String, i64)>(
@@ -97,7 +112,15 @@ pub async fn login(
     let (user_id, username, email, encoded_password, is_active) = match user {
         Ok(Some(user)) => user,
         Ok(None) => {
-            crate::login_rate_limit::record_failure(&keys);
+            if let Err(error) = crate::login_rate_limit::record_failure(
+                pool,
+                crate::tenancy::is_postgres(&state),
+                &keys,
+            )
+            .await
+            {
+                tracing::warn!(%error, "rust auth could not record a throttle failure");
+            }
             audit_denied(&state, &headers, peer, "invalid_credentials", None).await;
             return bad_request("Invalid username or password.");
         }
@@ -107,11 +130,21 @@ pub async fn login(
         }
     };
     if is_active == 0 || !verify_password(&encoded_password, &payload.password) {
-        crate::login_rate_limit::record_failure(&keys);
+        if let Err(error) = crate::login_rate_limit::record_failure(
+            pool,
+            crate::tenancy::is_postgres(&state),
+            &keys,
+        )
+        .await
+        {
+            tracing::warn!(%error, "rust auth could not record a throttle failure");
+        }
         audit_denied(&state, &headers, peer, "invalid_credentials", Some(user_id)).await;
         return bad_request("Invalid username or password.");
     }
-    crate::login_rate_limit::clear(&keys);
+    if let Err(error) = crate::login_rate_limit::clear(pool, &keys).await {
+        tracing::warn!(%error, "rust auth could not clear the login throttle");
+    }
 
     let session_key = new_session_key();
     let request_id = header_string(&headers, "x-request-id");

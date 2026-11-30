@@ -1,107 +1,17 @@
-//! In-process brute-force protection for the password login.
+//! Durable brute-force protection for the password login.
 //!
-//! Two fixed windows are enforced: ten failures per normalised username and
-//! thirty per client IP within five minutes. Successful authentication clears
-//! both keys. The limiter is process-local; replicas do not share counters, but
-//! every replica still rejects its own share of a password-spraying attempt.
+//! Counters live in `rust_login_throttle` so every replica enforces the same
+//! budget and a restart does not reset an attacker's progress. Two fixed
+//! windows are kept: ten failures per normalised username and thirty per client
+//! IP within five minutes. Successful authentication removes both rows.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const WINDOW: Duration = Duration::from_secs(300);
-const USER_LIMIT: u32 = 10;
-const IP_LIMIT: u32 = 30;
+use sqlx::AnyPool;
 
-#[derive(Debug, Clone, Copy)]
-struct Window {
-    failures: u32,
-    reset_at: Instant,
-}
-
-#[derive(Debug)]
-pub struct Limiter {
-    window: Duration,
-    user_limit: u32,
-    ip_limit: u32,
-    entries: Mutex<HashMap<String, Window>>,
-}
-
-impl Limiter {
-    pub fn new(window: Duration, user_limit: u32, ip_limit: u32) -> Self {
-        Self {
-            window,
-            user_limit,
-            ip_limit,
-            entries: Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn limit_for(&self, key: &str) -> u32 {
-        if key.starts_with("ip:") {
-            self.ip_limit
-        } else {
-            self.user_limit
-        }
-    }
-
-    /// Seconds until the caller may retry, or `None` when still allowed.
-    pub fn check(&self, keys: &[String]) -> Option<u64> {
-        let now = Instant::now();
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if entries.len() > 10_000 {
-            entries.retain(|_, window| window.reset_at > now);
-        }
-        keys.iter().find_map(|key| {
-            entries.get(key).and_then(|window| {
-                if window.reset_at <= now {
-                    return None;
-                }
-                (window.failures >= self.limit_for(key)).then(|| {
-                    window
-                        .reset_at
-                        .saturating_duration_since(now)
-                        .as_secs()
-                        .max(1)
-                })
-            })
-        })
-    }
-
-    pub fn record_failure(&self, keys: &[String]) {
-        let now = Instant::now();
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        for key in keys {
-            let window = entries.entry(key.clone()).or_insert(Window {
-                failures: 0,
-                reset_at: now + self.window,
-            });
-            if window.reset_at <= now {
-                window.failures = 0;
-                window.reset_at = now + self.window;
-            }
-            window.failures = window.failures.saturating_add(1);
-        }
-    }
-
-    pub fn clear(&self, keys: &[String]) {
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        for key in keys {
-            entries.remove(key);
-        }
-    }
-}
-
-static LOGIN: LazyLock<Limiter> = LazyLock::new(|| Limiter::new(WINDOW, USER_LIMIT, IP_LIMIT));
+pub const WINDOW_SECONDS: i64 = 300;
+pub const USER_LIMIT: i64 = 10;
+pub const IP_LIMIT: i64 = 30;
 
 pub fn keys(ip: &str, username: &str) -> Vec<String> {
     vec![
@@ -110,42 +20,146 @@ pub fn keys(ip: &str, username: &str) -> Vec<String> {
     ]
 }
 
-pub fn check(keys: &[String]) -> Option<u64> {
-    LOGIN.check(keys)
+fn limit_for(key: &str) -> i64 {
+    if key.starts_with("ip:") {
+        IP_LIMIT
+    } else {
+        USER_LIMIT
+    }
 }
 
-pub fn record_failure(keys: &[String]) {
-    LOGIN.record_failure(keys);
+fn now_epoch() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
 }
 
-pub fn clear(keys: &[String]) {
-    LOGIN.clear(keys);
+/// Seconds until a retry is allowed, or `None` while the caller is under budget.
+pub async fn check(pool: &AnyPool, keys: &[String]) -> Result<Option<i64>, sqlx::Error> {
+    let now = now_epoch();
+    for key in keys {
+        let row = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT failures, reset_at FROM rust_login_throttle WHERE key = ? LIMIT 1",
+        )
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+        let Some((failures, reset_at)) = row else {
+            continue;
+        };
+        if reset_at <= now {
+            continue;
+        }
+        if failures >= limit_for(key) {
+            return Ok(Some((reset_at - now).max(1)));
+        }
+    }
+    Ok(None)
+}
+
+/// Count one failure, starting a new window when the previous one expired.
+pub async fn record_failure(
+    pool: &AnyPool,
+    postgres: bool,
+    keys: &[String],
+) -> Result<(), sqlx::Error> {
+    let now = now_epoch();
+    let reset = now + WINDOW_SECONDS;
+    // Dialect-specific clock expression for the conflict update.
+    let current = if postgres {
+        "NOW()"
+    } else {
+        "CAST(strftime('%s','now') AS INTEGER)"
+    };
+    let sql = format!(
+        "INSERT INTO rust_login_throttle (key, failures, reset_at, updated_at) \
+         VALUES (?, 1, ?, ?) \
+         ON CONFLICT (key) DO UPDATE SET \
+           failures = CASE WHEN rust_login_throttle.reset_at <= {current} THEN 1 \
+                           ELSE rust_login_throttle.failures + 1 END, \
+           reset_at = CASE WHEN rust_login_throttle.reset_at <= {current} THEN ? \
+                           ELSE rust_login_throttle.reset_at END, \
+           updated_at = ?"
+    );
+    for key in keys {
+        sqlx::query(&sql)
+            .bind(key)
+            .bind(reset)
+            .bind(now)
+            .bind(reset)
+            .bind(now)
+            .execute(pool)
+            .await?;
+    }
+    // Bound table growth without paying a scan on every request.
+    sqlx::query("DELETE FROM rust_login_throttle WHERE reset_at <= ?")
+        .bind(now - WINDOW_SECONDS)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn clear(pool: &AnyPool, keys: &[String]) -> Result<(), sqlx::Error> {
+    for key in keys {
+        sqlx::query("DELETE FROM rust_login_throttle WHERE key = ?")
+            .bind(key)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn blocks_after_the_user_limit_and_clears_on_success() {
-        let limiter = Limiter::new(Duration::from_secs(60), 3, 10);
-        let keys = keys("127.0.0.1", "Alice@Example.com");
-        assert_eq!(limiter.check(&keys), None);
-        for _ in 0..3 {
-            limiter.record_failure(&keys);
-        }
-        assert!(limiter.check(&keys).is_some());
-        limiter.clear(&keys);
-        assert_eq!(limiter.check(&keys), None);
+    async fn pool() -> AnyPool {
+        sqlx::any::install_default_drivers();
+        let path =
+            std::env::temp_dir().join(format!("rust-throttle-{}.sqlite3", uuid::Uuid::new_v4()));
+        std::fs::File::create(&path).unwrap();
+        let pool = AnyPool::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE rust_login_throttle (key VARCHAR(200) PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, reset_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
     }
 
-    #[test]
-    fn the_window_expires() {
-        let limiter = Limiter::new(Duration::from_millis(20), 1, 1);
+    #[tokio::test]
+    async fn blocks_after_the_user_limit_and_clears_on_success() {
+        let pool = pool().await;
+        let keys = keys("127.0.0.1", "Alice@Example.com");
+        for _ in 0..USER_LIMIT {
+            record_failure(&pool, false, &keys).await.unwrap();
+        }
+        assert!(check(&pool, &keys).await.unwrap().is_some());
+        clear(&pool, &keys).await.unwrap();
+        assert_eq!(check(&pool, &keys).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_window_restarts_after_expiry() {
+        let pool = pool().await;
         let keys = vec!["user:alice".to_string()];
-        limiter.record_failure(&keys);
-        assert!(limiter.check(&keys).is_some());
-        std::thread::sleep(Duration::from_millis(30));
-        assert_eq!(limiter.check(&keys), None);
+        sqlx::query(
+            "INSERT INTO rust_login_throttle (key, failures, reset_at, updated_at) VALUES ('user:alice', 99, 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        record_failure(&pool, false, &keys).await.unwrap();
+        assert_eq!(check(&pool, &keys).await.unwrap(), None);
+        let row: (i64,) =
+            sqlx::query_as("SELECT failures FROM rust_login_throttle WHERE key = 'user:alice'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row.0, 1);
     }
 }
