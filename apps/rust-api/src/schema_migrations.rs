@@ -50,9 +50,9 @@ fn baseline_tables(sql: &str) -> Vec<String> {
 
 async fn existing_tables(pool: &AnyPool, postgres: bool) -> Result<Vec<String>, String> {
     let sql = if postgres {
-        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema()"
+        "SELECT CAST(table_name AS TEXT) AS name FROM information_schema.tables WHERE table_schema = current_schema()"
     } else {
-        "SELECT name FROM sqlite_master WHERE type = 'table'"
+        "SELECT CAST(name AS TEXT) AS name FROM sqlite_master WHERE type = 'table'"
     };
     let rows = sqlx::query(sql)
         .fetch_all(pool)
