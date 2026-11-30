@@ -29,7 +29,7 @@ async fn state() -> (AppState, String) {
         "CREATE TABLE core_tenant (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenanttokenbudget (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL UNIQUE, daily_limit INTEGER NOT NULL, monthly_limit INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
-        "CREATE TABLE core_tenanttokenusage (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, consumed_tokens INTEGER NOT NULL, reserved_tokens INTEGER NOT NULL, expires_at DATETIME, settled_at DATETIME, scope_ref VARCHAR(160))",
+        "CREATE TABLE core_tenanttokenusage (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, consumed_tokens INTEGER NOT NULL, reserved_tokens INTEGER NOT NULL, expires_at DATETIME, settled_at DATETIME, updated_at DATETIME, scope_ref VARCHAR(160))",
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(120) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(64) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr TEXT, user_agent VARCHAR(256) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
@@ -158,5 +158,34 @@ async fn concurrent_first_reads_create_only_one_default_budget() {
             .await
             .unwrap();
     assert_eq!(count, 1);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn expires_reservations_that_were_never_settled() {
+    let (state, path) = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("INSERT INTO core_tenanttokenusage (id, tenant_id, status, consumed_tokens, reserved_tokens, expires_at, settled_at) VALUES ('stale-reservation', ?, 'reserved', 0, 40, datetime('now', '-1 hour'), NULL)")
+        .bind(TENANT)
+        .execute(pool)
+        .await
+        .unwrap();
+    let expired = ai_agent_stack_api::token_budget::expire_stale_reservations(pool, false)
+        .await
+        .unwrap();
+    assert_eq!(expired, 1);
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM core_tenanttokenusage WHERE id = 'stale-reservation'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "expired");
+    let reserved: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_tenanttokenusage WHERE status = 'reserved'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(reserved, 1, "the future reservation must stay open");
     let _ = std::fs::remove_file(path);
 }

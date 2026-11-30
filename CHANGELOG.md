@@ -39,6 +39,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   table: ten failures per username or thirty per client IP inside five minutes
   return `429 AUTH_RATE_LIMITED` with `Retry-After`. Every replica shares one
   budget, and a successful login clears both rows.
+- The task worker marks token reservations past their lease as `expired`
+  instead of leaving abandoned work in `reserved` forever; historical reserved
+  counts stay intact while quota and dashboards stop treating them as open.
 - A provider-paid order is settled even when its callback was lost: status
   polling and the expiry sweeper re-query the provider, verify the amount and
   apply the grant once (`billing.order.reconciled`).

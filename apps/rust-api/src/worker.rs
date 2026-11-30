@@ -53,6 +53,17 @@ pub fn spawn(state: AppState) {
                             tracing::error!(%error, "rollback protection sweep failed")
                         }
                     }
+                    match crate::token_budget::expire_stale_reservations(pool, is_postgres(&state))
+                        .await
+                    {
+                        Ok(0) => {}
+                        Ok(expired) => {
+                            tracing::info!(expired, "expired stale token reservations")
+                        }
+                        Err(error) => {
+                            tracing::error!(%error, "token reservation sweep failed")
+                        }
+                    }
                     match crate::backup_queue::dispatch_hourly_backups(pool, &database_url, &now)
                         .await
                     {

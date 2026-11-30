@@ -429,3 +429,28 @@ fn database_error_message(message: String) -> Response {
     tracing::error!(%message, "rust token budget database operation failed");
     unavailable()
 }
+
+/// Close reservations whose lease expired without a settlement.
+///
+/// Expired rows already stop counting against quota, but leaving them in
+/// `reserved` hides abandoned work and grows the ledger. Marking them `expired`
+/// preserves the reserved token count for history while freeing the state.
+pub async fn expire_stale_reservations(
+    pool: &sqlx::AnyPool,
+    postgres: bool,
+) -> Result<u64, String> {
+    let sql = if postgres {
+        "UPDATE core_tenanttokenusage SET status = 'expired', settled_at = NOW(), \
+         updated_at = NOW() WHERE status = 'reserved' \
+         AND expires_at IS NOT NULL AND expires_at <= NOW()"
+    } else {
+        "UPDATE core_tenanttokenusage SET status = 'expired', settled_at = datetime('now'), \
+         updated_at = datetime('now') WHERE status = 'reserved' \
+         AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now')"
+    };
+    sqlx::query(sql)
+        .execute(pool)
+        .await
+        .map(|result| result.rows_affected())
+        .map_err(|error| error.to_string())
+}
