@@ -28,7 +28,7 @@ fn database_url() -> Option<String> {
 
 async fn scoped_schema(url: &str) -> (AnyPool, String, String) {
     sqlx::any::install_default_drivers();
-    let schema = format!("pg_write_{}", uuid::Uuid::new_v4().simple());
+    let schema = format!("write_smoke_{}", uuid::Uuid::new_v4().simple());
     let admin = AnyPool::connect(url).await.unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .execute(&admin)
