@@ -28,14 +28,14 @@ async fn schema_pool(url: &str, schema: &str) -> AnyPool {
 async fn create_tables(pool: &AnyPool) {
     for statement in [
         "CREATE TABLE core_tenanttokenbudget (\
-         tenant_id UUID NOT NULL UNIQUE, daily_limit BIGINT NOT NULL, monthly_limit BIGINT NOT NULL, \
-         created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
+         tenant_id TEXT NOT NULL UNIQUE, daily_limit BIGINT NOT NULL, monthly_limit BIGINT NOT NULL, \
+         created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)",
         "CREATE TABLE core_tenanttokenusage (\
-         id UUID PRIMARY KEY, idempotency_key TEXT NOT NULL, status VARCHAR(16) NOT NULL, \
+         id TEXT PRIMARY KEY, idempotency_key VARCHAR(160) NOT NULL, status VARCHAR(16) NOT NULL, \
          reserved_tokens BIGINT NOT NULL DEFAULT 0, consumed_tokens BIGINT NOT NULL DEFAULT 0, \
-         expires_at TIMESTAMPTZ, settled_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL, \
-         updated_at TIMESTAMPTZ NOT NULL, agent_run_id UUID, task_id UUID, tenant_id UUID NOT NULL, \
-         workflow_run_id UUID, scope_ref VARCHAR(160))",
+         expires_at TIMESTAMP, settled_at TIMESTAMP, created_at TIMESTAMP NOT NULL, \
+         updated_at TIMESTAMP NOT NULL, agent_run_id TEXT, task_id TEXT, tenant_id TEXT NOT NULL, \
+         workflow_run_id TEXT, scope_ref VARCHAR(160))",
     ] {
         sqlx::query(statement).execute(pool).await.unwrap();
     }
@@ -74,7 +74,7 @@ async fn reserves_tokens_and_enforces_budget_on_postgres() {
 
     let row = sqlx::query(
         "SELECT status, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
-         FROM core_tenanttokenusage WHERE id = ?::uuid",
+         FROM core_tenanttokenusage WHERE id = ?",
     )
     .bind(&first.id)
     .fetch_one(&pool)

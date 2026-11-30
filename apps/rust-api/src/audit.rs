@@ -93,7 +93,7 @@ pub async fn record_event_in_transaction(
     if postgres {
         match event.tenant_id {
             Some(tenant_id) => {
-                sqlx::query("SELECT id FROM core_tenant WHERE id = $1::uuid FOR UPDATE")
+                sqlx::query("SELECT id FROM core_tenant WHERE id = $1 FOR UPDATE")
                     .bind(tenant_id)
                     .execute(&mut **transaction)
                     .await
@@ -113,7 +113,7 @@ pub async fn record_event_in_transaction(
         Some(tenant_id) if postgres => {
             sqlx::query_scalar::<_, String>(
                 "SELECT event_hash FROM core_auditevent \
-             WHERE tenant_id = $1::uuid ORDER BY created_at DESC, id DESC LIMIT 1",
+             WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
             )
             .bind(tenant_id)
             .fetch_optional(&mut **transaction)
@@ -148,7 +148,7 @@ pub async fn record_event_in_transaction(
          id, tenant_id, project_id, actor_id, event_type, resource_type, \
          resource_id, outcome, request_id, remote_addr, user_agent, metadata, \
          previous_hash, event_hash, created_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_auditevent (\
          id, tenant_id, project_id, actor_id, event_type, resource_type, \

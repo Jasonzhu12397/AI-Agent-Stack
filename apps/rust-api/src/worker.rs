@@ -359,7 +359,7 @@ async fn finish_success(
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let sql = if postgres {
         "UPDATE core_task SET status = CASE WHEN status = 'cancel_requested' THEN 'cancelled' ELSE 'succeeded' END, \
-         result = ?::jsonb, error = NULL, finished_at = ?::timestamptz, lease_owner = NULL, \
+         result = ?, error = NULL, finished_at = ?::timestamptz, lease_owner = NULL, \
          lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
          WHERE CAST(id AS TEXT) = ? AND lease_token = ?"
     } else {
@@ -405,7 +405,7 @@ async fn finish_failure(
         let available = (chrono::Utc::now() + chrono::Duration::seconds(5 * task.attempts))
             .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
         let sql = if postgres {
-            "UPDATE core_task SET status = 'queued', error = ?::jsonb, available_at = ?::timestamptz, \
+            "UPDATE core_task SET status = 'queued', error = ?, available_at = ?::timestamptz, \
              lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
              WHERE CAST(id AS TEXT) = ? AND lease_token = ?"
         } else {
@@ -425,7 +425,7 @@ async fn finish_failure(
         return Ok(());
     }
     let sql = if postgres {
-        "UPDATE core_task SET status = 'failed', error = ?::jsonb, finished_at = ?::timestamptz, \
+        "UPDATE core_task SET status = 'failed', error = ?, finished_at = ?::timestamptz, \
          lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
          WHERE CAST(id AS TEXT) = ? AND lease_token = ?"
     } else {
@@ -541,7 +541,7 @@ async fn mark_lease_expired(pool: &AnyPool, state: &AppState, task_id: &str) -> 
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let payload = json!({"code": "LEASE_EXPIRED", "message": "The task lease expired after the maximum number of attempts.", "retryable": false}).to_string();
     let sql = if postgres {
-        "UPDATE core_task SET status = 'failed', error = ?::jsonb, finished_at = ?::timestamptz, \
+        "UPDATE core_task SET status = 'failed', error = ?, finished_at = ?::timestamptz, \
          lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, updated_at = ?::timestamptz \
          WHERE CAST(id AS TEXT) = ? AND status = 'running' AND lease_expires_at < ?::timestamptz"
     } else {

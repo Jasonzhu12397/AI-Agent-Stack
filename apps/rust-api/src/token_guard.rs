@@ -166,7 +166,7 @@ pub async fn reserve(
     let sql = if postgres {
         "INSERT INTO core_tenanttokenusage (id, idempotency_key, status, reserved_tokens, consumed_tokens, \
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id) VALUES \
-         (?::uuid, ?, 'reserved', ?, 0, ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::uuid, ?::uuid, ?::uuid, ?::uuid)"
+         (?, ?, 'reserved', ?, 0, ?::timestamptz, ?::timestamptz, ?::timestamptz, ?, ?, ?, ?)"
     } else {
         "INSERT INTO core_tenanttokenusage (id, idempotency_key, status, reserved_tokens, consumed_tokens, \
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id) VALUES \
@@ -448,7 +448,7 @@ pub async fn reserve_adhoc(
     let sql = if postgres {
         "INSERT INTO core_tenanttokenusage (id, idempotency_key, status, reserved_tokens, consumed_tokens, \
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id, scope_ref) VALUES \
-         (?::uuid, ?, 'reserved', ?, 0, ?::timestamptz, ?::timestamptz, ?::timestamptz, NULL, NULL, ?::uuid, NULL, ?)"
+         (?, ?, 'reserved', ?, 0, ?::timestamptz, ?::timestamptz, ?::timestamptz, NULL, NULL, ?, NULL, ?)"
     } else {
         "INSERT INTO core_tenanttokenusage (id, idempotency_key, status, reserved_tokens, consumed_tokens, \
          expires_at, created_at, updated_at, agent_run_id, task_id, tenant_id, workflow_run_id, scope_ref) VALUES \

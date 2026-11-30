@@ -485,11 +485,8 @@ async fn persist_state(
         payload["completed"] = json!(true);
         payload["final_result"] = final_result.clone();
     }
-    let sql = if postgres {
-        "UPDATE core_agentrun SET execution_state = ?::jsonb, input_tokens = ?, output_tokens = ?, latency_ms = ? WHERE CAST(id AS TEXT) = ?"
-    } else {
-        "UPDATE core_agentrun SET execution_state = ?, input_tokens = ?, output_tokens = ?, latency_ms = ? WHERE CAST(id AS TEXT) = ?"
-    };
+    let _ = postgres;
+    let sql = "UPDATE core_agentrun SET execution_state = ?, input_tokens = ?, output_tokens = ?, latency_ms = ? WHERE CAST(id AS TEXT) = ?";
     sqlx::query(sql)
         .bind(payload.to_string())
         .bind(usage.input_tokens)

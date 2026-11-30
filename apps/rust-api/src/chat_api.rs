@@ -163,7 +163,7 @@ pub async fn create_thread(
     let insert = if postgres {
         "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
          model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-         updated_at) VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?::uuid, FALSE, ?, ?, ?, ?, \
+         updated_at) VALUES (?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?, \
          ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \

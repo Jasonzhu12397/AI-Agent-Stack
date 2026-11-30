@@ -259,7 +259,7 @@ pub(crate) async fn ensure_budget_row(
     let insert = if postgres {
         "INSERT INTO core_tenanttokenbudget \
          (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
-         VALUES (?::uuid, ?, ?, ?::timestamptz, ?::timestamptz) \
+         VALUES (?, ?, ?, ?::timestamptz, ?::timestamptz) \
          ON CONFLICT (tenant_id) DO NOTHING"
     } else {
         "INSERT INTO core_tenanttokenbudget \
@@ -287,7 +287,7 @@ async fn ensure_budget_in_transaction(
     let insert = if postgres {
         "INSERT INTO core_tenanttokenbudget \
          (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
-         VALUES (?::uuid, ?, ?, ?::timestamptz, ?::timestamptz) \
+         VALUES (?, ?, ?, ?::timestamptz, ?::timestamptz) \
          ON CONFLICT (tenant_id) DO NOTHING"
     } else {
         "INSERT INTO core_tenanttokenbudget \

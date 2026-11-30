@@ -430,7 +430,7 @@ pub async fn update_bmc_config(
     let sql = if postgres(&state) {
         "UPDATE core_agentmachine SET bmc_endpoint = ?, bmc_credential_ref = ?, \
          bmc_trust_bundle_ref = ?, bmc_tls_verify = TRUE, bmc_configured_at = ?::timestamptz, \
-         bmc_identity_evidence = ?::jsonb, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
+         bmc_identity_evidence = ?, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_agentmachine SET bmc_endpoint = ?, bmc_credential_ref = ?, \
          bmc_trust_bundle_ref = ?, bmc_tls_verify = 1, bmc_configured_at = ?, \
@@ -735,9 +735,9 @@ async fn store_bmc_evidence(
     let pool = state.identity_pool.as_ref().ok_or_else(unavailable)?;
     let updated = now();
     let sql = if postgres(state) {
-        "UPDATE core_agentmachine SET bmc_identity_evidence = ?::jsonb, \
+        "UPDATE core_agentmachine SET bmc_identity_evidence = ?, \
          identity_status = COALESCE(?, identity_status), \
-         identity_conflicts = COALESCE(?::jsonb, identity_conflicts), \
+         identity_conflicts = COALESCE(?, identity_conflicts), \
          updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_agentmachine SET bmc_identity_evidence = ?, \
@@ -2414,8 +2414,8 @@ pub async fn request_firmware_upgrade(
          id, image_url, component, apply_time, targets, status, task_monitor, task_state, \
          message, idempotency_key, created_at, updated_at, machine_id, project_id, \
          requested_by_id, tenant_id) \
-         VALUES (?::uuid, ?, ?, ?, ?::jsonb, 'submitted', ?, '', ?, ?, ?::timestamptz, \
-         ?::timestamptz, ?::uuid, ?::uuid, ?, ?::uuid)"
+         VALUES (?, ?, ?, ?, ?, 'submitted', ?, '', ?, ?, ?::timestamptz, \
+         ?::timestamptz, ?, ?, ?, ?)"
     } else {
         "INSERT INTO core_firmwareupdatejob (\
          id, image_url, component, apply_time, targets, status, task_monitor, task_state, \

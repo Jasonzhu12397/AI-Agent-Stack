@@ -636,7 +636,7 @@ pub async fn create_team_run(
                 "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
                  result, error, status, idempotency_key, attempts, max_attempts, available_at, \
                  lease_owner, lease_token, created_at, updated_at) VALUES \
-                 (?::uuid, ?::uuid, ?::uuid, ?, ?, ?::jsonb, NULL, NULL, 'queued', ?, 0, 3, ?::timestamptz, \
+                 (?, ?, ?, ?, ?, ?, NULL, NULL, 'queued', ?, 0, 3, ?::timestamptz, \
                  NULL, NULL, ?::timestamptz, ?::timestamptz)"
             } else {
                 "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
@@ -697,7 +697,7 @@ pub async fn create_team_run(
     let workflow_sql = if postgres {
         "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \
          output_data, deadline_at, created_at, finished_at) VALUES \
-         (?::uuid, ?::uuid, ?::uuid, ?::jsonb, '{}'::jsonb, NULL, NULL, ?::timestamptz, NULL)"
+         (?, ?, ?, ?, '{}', NULL, NULL, ?::timestamptz, NULL)"
     } else {
         "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \
          output_data, deadline_at, created_at, finished_at) VALUES \
@@ -717,7 +717,7 @@ pub async fn create_team_run(
     }
     let run_sql = if postgres {
         "INSERT INTO core_agentteamrun (id, input_text, output_text, created_at, finished_at, \
-         workflow_run_id, team_version_id) VALUES (?::uuid, ?, '', ?::timestamptz, NULL, ?::uuid, ?::uuid)"
+         workflow_run_id, team_version_id) VALUES (?, ?, '', ?::timestamptz, NULL, ?, ?)"
     } else {
         "INSERT INTO core_agentteamrun (id, input_text, output_text, created_at, finished_at, \
          workflow_run_id, team_version_id) VALUES (?, ?, '', ?, NULL, ?, ?)"

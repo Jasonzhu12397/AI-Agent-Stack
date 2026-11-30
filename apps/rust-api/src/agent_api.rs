@@ -111,7 +111,7 @@ pub async fn create_agent(
     let insert = if postgres {
         "INSERT INTO core_agentdefinition (id, tenant_id, project_id, created_by_id, name, slug, \
          description, draft_config, current_version, is_archived, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?::jsonb, 0, FALSE, ?::timestamptz, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, FALSE, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_agentdefinition (id, tenant_id, project_id, created_by_id, name, slug, \
          description, draft_config, current_version, is_archived, created_at, updated_at) \
@@ -298,7 +298,7 @@ pub async fn update_agent(
     };
     let update = if postgres {
         "UPDATE core_agentdefinition SET name = ?, slug = ?, description = ?, \
-         draft_config = ?::jsonb, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
+         draft_config = ?, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_agentdefinition SET name = ?, slug = ?, description = ?, \
          draft_config = ?, updated_at = ? WHERE CAST(id AS TEXT) = ?"
@@ -551,7 +551,7 @@ pub async fn create_agent_run(
                 "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
                  result, error, status, idempotency_key, attempts, max_attempts, available_at, \
                  lease_owner, lease_token, created_at, updated_at) VALUES \
-                 (?::uuid, ?::uuid, ?::uuid, ?, ?, ?::jsonb, NULL, NULL, 'queued', ?, 0, 3, ?::timestamptz, \
+                 (?, ?, ?, ?, ?, ?, NULL, NULL, 'queued', ?, 0, 3, ?::timestamptz, \
                  NULL, NULL, ?::timestamptz, ?::timestamptz)"
             } else {
                 "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
@@ -586,8 +586,8 @@ pub async fn create_agent_run(
     let insert_run = if postgres {
         "INSERT INTO core_agentrun (id, task_id, agent_version_id, input_text, output_text, \
          input_tokens, output_tokens, provider_name, model_name, latency_ms, execution_state, \
-         created_at, finished_at) VALUES (?::uuid, ?::uuid, ?::uuid, ?, '', 0, 0, '', '', 0, \
-         '{}'::jsonb, ?::timestamptz, NULL)"
+         created_at, finished_at) VALUES (?, ?, ?, ?, '', 0, 0, '', '', 0, \
+         '{}', ?::timestamptz, NULL)"
     } else {
         "INSERT INTO core_agentrun (id, task_id, agent_version_id, input_text, output_text, \
          input_tokens, output_tokens, provider_name, model_name, latency_ms, execution_state, \
@@ -1113,7 +1113,7 @@ pub async fn publish_agent(
     };
     let insert = if postgres {
         "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
-         published_at) VALUES (?::uuid, ?::uuid, ?, ?::jsonb, ?, ?::timestamptz)"
+         published_at) VALUES (?, ?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
          published_at) VALUES (?, ?, ?, ?, ?, ?)"

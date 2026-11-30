@@ -588,7 +588,7 @@ pub async fn create_run(
         let task_insert = if postgres {
             "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
              status, idempotency_key, attempts, max_attempts, available_at, created_at, updated_at) \
-             VALUES (?::uuid, ?::uuid, ?::uuid, ?, 'workflow.run', ?::jsonb, 'queued', ?, 0, 3, \
+             VALUES (?, ?, ?, ?, 'workflow.run', ?, 'queued', ?, 0, 3, \
              ?::timestamptz, ?::timestamptz, ?::timestamptz)"
         } else {
             "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
@@ -613,7 +613,7 @@ pub async fn create_run(
         }
         let run_insert = if postgres {
             "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \
-             deadline_at, created_at) VALUES (?::uuid, ?::uuid, ?::uuid, ?::jsonb, ?::jsonb, \
+             deadline_at, created_at) VALUES (?, ?, ?, ?, ?, \
              ?::timestamptz, ?::timestamptz)"
         } else {
             "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \

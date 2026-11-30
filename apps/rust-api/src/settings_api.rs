@@ -360,26 +360,10 @@ async fn write_values(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let text = values.to_string();
     let sql = if scope.project.is_some() {
-        if is_postgres(state) {
-            format!(
-                "INSERT INTO core_projectsetting (id, \"values\", updated_at, tenant_id, project_id, section, updated_by_id) \
-                 VALUES (?, ?::jsonb, {now}, ?, ?, ?, ?) \
-                 ON CONFLICT (project_id, section) DO UPDATE SET \"values\" = excluded.\"values\", \
-                 updated_by_id = excluded.updated_by_id, updated_at = {now}"
-            )
-        } else {
-            format!(
-                "INSERT INTO core_projectsetting (id, \"values\", updated_at, tenant_id, project_id, section, updated_by_id) \
-                 VALUES (?, ?, {now}, ?, ?, ?, ?) \
-                 ON CONFLICT (project_id, section) DO UPDATE SET \"values\" = excluded.\"values\", \
-                 updated_by_id = excluded.updated_by_id, updated_at = {now}"
-            )
-        }
-    } else if is_postgres(state) {
         format!(
-            "INSERT INTO core_tenantsetting (id, \"values\", updated_at, tenant_id, section, updated_by_id) \
-             VALUES (?, ?::jsonb, {now}, ?, ?, ?) \
-             ON CONFLICT (tenant_id, section) DO UPDATE SET \"values\" = excluded.\"values\", \
+            "INSERT INTO core_projectsetting (id, \"values\", updated_at, tenant_id, project_id, section, updated_by_id) \
+             VALUES (?, ?, {now}, ?, ?, ?, ?) \
+             ON CONFLICT (project_id, section) DO UPDATE SET \"values\" = excluded.\"values\", \
              updated_by_id = excluded.updated_by_id, updated_at = {now}"
         )
     } else {

@@ -151,7 +151,7 @@ pub async fn create_workflow(
         "INSERT INTO core_workflowdefinition (\
          id, tenant_id, project_id, created_by_id, name, slug, description, \
          draft_definition, current_version, is_archived, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?::jsonb, 0, FALSE, \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, FALSE, \
          ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_workflowdefinition (\
@@ -320,11 +320,7 @@ pub async fn update_workflow(
         .keys()
         .map(|field| {
             if *field == "draft_definition" {
-                if postgres {
-                    "draft_definition = ?::jsonb".to_string()
-                } else {
-                    "draft_definition = ?".to_string()
-                }
+                "draft_definition = ?".to_string()
             } else {
                 format!("{field} = ?")
             }
@@ -788,7 +784,7 @@ pub async fn publish_workflow(
     };
     let insert = if postgres {
         "INSERT INTO core_workflowversion (id, workflow_id, version, definition_snapshot, \
-         created_by_id, published_at) VALUES (?::uuid, ?::uuid, ?, ?::jsonb, ?, ?::timestamptz)"
+         created_by_id, published_at) VALUES (?, ?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_workflowversion (id, workflow_id, version, definition_snapshot, \
          created_by_id, published_at) VALUES (?, ?, ?, ?, ?, ?)"

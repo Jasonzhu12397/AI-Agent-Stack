@@ -870,7 +870,7 @@ pub async fn start_subscription_trial(
         .to_string();
     let subscription_id = uuid::Uuid::new_v4().to_string();
     let insert = if is_postgres(&state) {
-        "INSERT INTO core_subscription (id, tenant_id, plan_id, status, started_at, current_period_start, current_period_end, cancel_at_period_end, renewal_mode, created_at, updated_at) VALUES (?::uuid, ?::uuid, ?::uuid, 'trialing', ?::timestamptz, ?::timestamptz, ?::timestamptz, FALSE, 'manual', NOW(), NOW())"
+        "INSERT INTO core_subscription (id, tenant_id, plan_id, status, started_at, current_period_start, current_period_end, cancel_at_period_end, renewal_mode, created_at, updated_at) VALUES (?, ?, ?, 'trialing', ?::timestamptz, ?::timestamptz, ?::timestamptz, FALSE, 'manual', NOW(), NOW())"
     } else {
         "INSERT INTO core_subscription (id, tenant_id, plan_id, status, started_at, current_period_start, current_period_end, cancel_at_period_end, renewal_mode, created_at, updated_at) VALUES (?, ?, ?, 'trialing', ?, ?, ?, 0, 'manual', datetime('now'), datetime('now'))"
     };

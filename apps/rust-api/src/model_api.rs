@@ -313,7 +313,7 @@ pub async fn create_provider(
     let insert = if postgres {
         "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, auth_mode, \
          preset_key, base_url, credential_ref, config, enabled, deployment_region, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, TRUE, '', ?::timestamptz, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, '', ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, auth_mode, \
          preset_key, base_url, credential_ref, config, enabled, deployment_region, created_at, updated_at) \
@@ -572,7 +572,7 @@ pub async fn create_config(
     let insert = if postgres {
         "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
          context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, version, \
-         enabled, fallback_model_id, created_at) VALUES (?::uuid, ?::uuid, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::uuid, ?::timestamptz)"
+         enabled, fallback_model_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
          context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, version, \
@@ -699,11 +699,8 @@ pub async fn update_config(
             }
         }
         let postgres = is_postgres(&state);
-        let update = if postgres {
-            "UPDATE core_modelconfig SET fallback_model_id = ?::uuid WHERE CAST(id AS TEXT) = ?"
-        } else {
-            "UPDATE core_modelconfig SET fallback_model_id = ? WHERE CAST(id AS TEXT) = ?"
-        };
+        let _ = postgres;
+        let update = "UPDATE core_modelconfig SET fallback_model_id = ? WHERE CAST(id AS TEXT) = ?";
         if let Err(error) = sqlx::query(update)
             .bind(fallback.as_deref())
             .bind(&config_id)
@@ -1203,7 +1200,7 @@ async fn seed_preset_models(
         let sql = if postgres {
             "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
              context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, version, \
-             enabled, created_at) VALUES (?::uuid, ?::uuid, ?, ?, '[\"chat\", \"tools\"]'::jsonb, \
+             enabled, created_at) VALUES (?, ?, ?, ?, '[\"chat\", \"tools\"]', \
              32768, 4096, 0, 0, 1, TRUE, ?::timestamptz)"
         } else {
             "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \

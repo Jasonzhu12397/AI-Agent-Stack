@@ -114,7 +114,7 @@ pub async fn update_preferences(
     let write = if is_postgres(&state) {
         sqlx::query(
             "INSERT INTO core_userpreference (id, user_id, namespace, \"values\", updated_by_id, updated_at) \
-             VALUES (?, ?, ?, ?::jsonb, ?, NOW()) \
+             VALUES (?, ?, ?, ?, ?, NOW()) \
              ON CONFLICT (user_id, namespace) DO UPDATE SET \"values\" = excluded.\"values\", \
              updated_by_id = excluded.updated_by_id, updated_at = NOW()",
         )

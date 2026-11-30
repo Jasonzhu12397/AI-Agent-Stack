@@ -167,7 +167,7 @@ pub async fn create_knowledge_base(
     let insert = if postgres {
         "INSERT INTO core_knowledgebase (id, tenant_id, project_id, created_by_id, embedding_model_id, \
          name, slug, description, chunk_size, chunk_overlap, is_archived, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?::uuid, ?, ?, ?, ?, ?, FALSE, ?::timestamptz, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_knowledgebase (id, tenant_id, project_id, created_by_id, embedding_model_id, \
          name, slug, description, chunk_size, chunk_overlap, is_archived, created_at, updated_at) \
@@ -356,7 +356,7 @@ pub async fn create_document(
     let insert_document = if postgres {
         "INSERT INTO core_knowledgedocument (id, knowledge_base_id, uploaded_by_id, title, content, \
          metadata, checksum, status, chunk_count, vector_collection, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?, ?, ?, ?::jsonb, ?, 'pending', 0, '', ?::timestamptz, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, '', ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_knowledgedocument (id, knowledge_base_id, uploaded_by_id, title, content, \
          metadata, checksum, status, chunk_count, vector_collection, created_at, updated_at) \
@@ -381,7 +381,7 @@ pub async fn create_document(
     let insert_task = if postgres {
         "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, status, \
          idempotency_key, attempts, max_attempts, available_at, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, 'knowledge.ingest', ?::jsonb, 'queued', ?, 0, 3, \
+         VALUES (?, ?, ?, ?, 'knowledge.ingest', ?, 'queued', ?, 0, 3, \
          ?::timestamptz, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, status, \
@@ -1028,7 +1028,7 @@ pub async fn retry_document(
     let insert_task = if postgres {
         "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, status, \
          idempotency_key, attempts, max_attempts, available_at, created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, 'knowledge.ingest', ?::jsonb, 'queued', ?, 0, 3, \
+         VALUES (?, ?, ?, ?, 'knowledge.ingest', ?, 'queued', ?, 0, 3, \
          ?::timestamptz, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, status, \
@@ -1119,7 +1119,7 @@ async fn document_scope(
 
 async fn running_tasks(pool: &AnyPool, state: &AppState, document_id: &str) -> Result<i64, String> {
     let filter = if is_postgres(state) {
-        "payload->>'knowledge_document_id' = ?"
+        "payload::jsonb->>'knowledge_document_id' = ?"
     } else {
         "json_extract(payload, '$.knowledge_document_id') = ?"
     };
@@ -1133,7 +1133,7 @@ async fn running_tasks(pool: &AnyPool, state: &AppState, document_id: &str) -> R
 
 async fn active_tasks(pool: &AnyPool, state: &AppState, document_id: &str) -> Result<i64, String> {
     let filter = if is_postgres(state) {
-        "payload->>'knowledge_document_id' = ?"
+        "payload::jsonb->>'knowledge_document_id' = ?"
     } else {
         "json_extract(payload, '$.knowledge_document_id') = ?"
     };
@@ -1154,12 +1154,12 @@ async fn cancel_queued_tasks(
 ) -> Result<(), String> {
     let postgres = is_postgres(state);
     let filter = if postgres {
-        "payload->>'knowledge_document_id' = ?"
+        "payload::jsonb->>'knowledge_document_id' = ?"
     } else {
         "json_extract(payload, '$.knowledge_document_id') = ?"
     };
     let now = if postgres { "NOW()" } else { "datetime('now')" };
-    let error = if postgres { "?::jsonb" } else { "?" };
+    let error = "?";
     let sql = format!(
         "UPDATE core_task SET status = 'cancelled', finished_at = {now}, \
          error = {error}, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL \

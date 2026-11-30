@@ -899,7 +899,7 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
             })
             .unwrap_or_default();
             if credential != digest {
-                let caps = if postgres { "?::jsonb" } else { "?" };
+                let caps = "?";
                 sqlx::query(sqlx::AssertSqlSafe(
                     (format!(
                         "UPDATE core_agentnode SET credential_hash = ?, capabilities = {caps}, \
@@ -918,7 +918,7 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
         }
         None => {
             let id = uuid::Uuid::new_v4().simple().to_string();
-            let json = if postgres { "?::jsonb" } else { "?" };
+            let json = "?";
             sqlx::query(sqlx::AssertSqlSafe(
                 (format!(
                 "INSERT INTO core_agentnode (id, tenant_id, project_id, created_by_id, name, \

@@ -75,7 +75,7 @@ pub async fn heartbeat(
     let now = timestamp();
     let remote = client_ip(&headers);
     let sql_update = if is_postgres(&state) {
-        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?::jsonb, cluster_name = ?, \
+        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?, cluster_name = ?, \
          status = 'online', last_seen_at = NOW(), last_seen_ip = ?, updated_at = NOW() \
          WHERE CAST(id AS TEXT) = ?"
     } else {

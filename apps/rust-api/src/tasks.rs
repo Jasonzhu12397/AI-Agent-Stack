@@ -187,7 +187,7 @@ pub async fn create_task(
          idempotency_key, attempts, max_attempts, available_at, lease_owner, lease_token, \
          lease_expires_at, heartbeat_at, cancel_requested_at, started_at, finished_at, \
          created_at, updated_at) \
-         VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?::jsonb, NULL, NULL, 'queued', ?, 0, 3, \
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'queued', ?, 0, 3, \
          ?::timestamptz, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_task (\
@@ -314,7 +314,7 @@ pub async fn cancel_task(
         Err(error) => return database_error(error),
     };
     if postgres {
-        if let Err(error) = sqlx::query("SELECT id FROM core_task WHERE id = $1::uuid FOR UPDATE")
+        if let Err(error) = sqlx::query("SELECT id FROM core_task WHERE id = $1 FOR UPDATE")
             .bind(&task_id)
             .execute(&mut *transaction)
             .await

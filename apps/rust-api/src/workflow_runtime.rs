@@ -1259,7 +1259,7 @@ async fn mark_step_running(
     }
     let id = uuid::Uuid::new_v4().to_string();
     let sql = if postgres {
-        "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?::uuid, ?::uuid, ?, ?, 'running', ?::jsonb, 0, ?::timestamptz, ?::timestamptz)"
+        "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?, ?, ?, ?, 'running', ?, 0, ?::timestamptz, ?::timestamptz)"
     } else {
         "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?, ?, ?, ?, 'running', ?, 0, ?, ?)"
     };
@@ -1301,7 +1301,7 @@ async fn mark_step_skipped(
     } else {
         let id = uuid::Uuid::new_v4().to_string();
         let sql = if postgres {
-            "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, finished_at, created_at) VALUES (?::uuid, ?::uuid, ?, ?, 'skipped', ?::jsonb, 0, ?::timestamptz, ?::timestamptz)"
+            "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, finished_at, created_at) VALUES (?, ?, ?, ?, 'skipped', ?, 0, ?::timestamptz, ?::timestamptz)"
         } else {
             "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, finished_at, created_at) VALUES (?, ?, ?, ?, 'skipped', ?, 0, ?, ?)"
         };
@@ -1330,7 +1330,7 @@ async fn mark_step_succeeded(
     let postgres = crate::tenancy::is_postgres(state);
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let sql = if postgres {
-        "UPDATE core_workflowsteprun SET status='succeeded', node_type=?, output_data=?::jsonb, error=NULL, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
+        "UPDATE core_workflowsteprun SET status='succeeded', node_type=?, output_data=?, error=NULL, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
     } else {
         "UPDATE core_workflowsteprun SET status='succeeded', node_type=?, output_data=?, error=NULL, finished_at=? WHERE CAST(id AS TEXT)=?"
     };
@@ -1355,7 +1355,7 @@ async fn mark_step_failed(
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let payload = json!({"code": "WORKFLOW_NODE_FAILED", "message": error}).to_string();
     let sql = if postgres {
-        "UPDATE core_workflowsteprun SET status='failed', error=?::jsonb, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
+        "UPDATE core_workflowsteprun SET status='failed', error=?, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
     } else {
         "UPDATE core_workflowsteprun SET status='failed', error=?, finished_at=? WHERE CAST(id AS TEXT)=?"
     };
@@ -1394,7 +1394,7 @@ async fn suspend_for_approval(
     } else {
         let id = uuid::Uuid::new_v4().to_string();
         let sql = if postgres {
-            "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?::uuid, ?::uuid, ?, 'approval', 'awaiting_approval', ?::jsonb, 0, ?::timestamptz, ?::timestamptz)"
+            "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?, ?, ?, 'approval', 'awaiting_approval', ?, 0, ?::timestamptz, ?::timestamptz)"
         } else {
             "INSERT INTO core_workflowsteprun (id, workflow_run_id, node_id, node_type, status, input_data, attempt, started_at, created_at) VALUES (?, ?, ?, 'approval', 'awaiting_approval', ?, 0, ?, ?)"
         };
@@ -1452,11 +1452,8 @@ async fn save_state(
     run_state: &Map<String, Value>,
 ) -> Result<(), String> {
     let postgres = crate::tenancy::is_postgres(state);
-    let sql = if postgres {
-        "UPDATE core_workflowrun SET state=?::jsonb WHERE CAST(id AS TEXT)=?"
-    } else {
-        "UPDATE core_workflowrun SET state=? WHERE CAST(id AS TEXT)=?"
-    };
+    let _ = postgres;
+    let sql = "UPDATE core_workflowrun SET state=? WHERE CAST(id AS TEXT)=?";
     sqlx::query(sql)
         .bind(Value::Object(run_state.clone()).to_string())
         .bind(run_id)
@@ -1471,7 +1468,7 @@ async fn mark_deadline(pool: &AnyPool, state: &AppState, run: &WorkflowRun) -> R
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let output = json!({"error": "WORKFLOW_DEADLINE_EXCEEDED"}).to_string();
     let sql = if postgres {
-        "UPDATE core_workflowrun SET output_data=?::jsonb, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
+        "UPDATE core_workflowrun SET output_data=?, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
     } else {
         "UPDATE core_workflowrun SET output_data=?, finished_at=? WHERE CAST(id AS TEXT)=?"
     };
@@ -1502,7 +1499,7 @@ pub async fn finalize_run(
     .map_err(|error| error.to_string())?
     .ok_or_else(|| "Workflow run is missing.".to_string())?;
     let sql = if postgres {
-        "UPDATE core_workflowrun SET output_data=?::jsonb, finished_at=?::timestamptz, state=?::jsonb WHERE CAST(id AS TEXT)=?"
+        "UPDATE core_workflowrun SET output_data=?, finished_at=?::timestamptz, state=? WHERE CAST(id AS TEXT)=?"
     } else {
         "UPDATE core_workflowrun SET output_data=?, finished_at=?, state=? WHERE CAST(id AS TEXT)=?"
     };
@@ -1544,7 +1541,7 @@ pub async fn fail_run(
     };
     let payload = json!({"error": {"code": "WORKFLOW_RUN_FAILED", "message": error}}).to_string();
     let sql = if postgres {
-        "UPDATE core_workflowrun SET output_data=?::jsonb, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
+        "UPDATE core_workflowrun SET output_data=?, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
     } else {
         "UPDATE core_workflowrun SET output_data=?, finished_at=? WHERE CAST(id AS TEXT)=?"
     };

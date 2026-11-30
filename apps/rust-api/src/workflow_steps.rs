@@ -265,7 +265,7 @@ async fn decide(
         })
     };
     let step_update = if postgres {
-        "UPDATE core_workflowsteprun SET status = ?, output_data = ?::jsonb, error = ?::jsonb, \
+        "UPDATE core_workflowsteprun SET status = ?, output_data = ?, error = ?, \
          finished_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_workflowsteprun SET status = ?, output_data = ?, error = ?, \
@@ -314,7 +314,7 @@ async fn decide(
             "retryable": false,
         });
         let task_update = if postgres {
-            "UPDATE core_task SET status = 'failed', error = ?::jsonb, finished_at = ?::timestamptz, \
+            "UPDATE core_task SET status = 'failed', error = ?, finished_at = ?::timestamptz, \
              lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, \
              updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
         } else {

@@ -228,7 +228,7 @@ async fn mark_failed(
     let postgres = is_postgres(state);
     let payload = json!({"code": "KNOWLEDGE_INGEST_FAILED", "message": error}).to_string();
     let sql = if postgres {
-        "UPDATE core_knowledgedocument SET status = 'failed', error = ?::jsonb, \
+        "UPDATE core_knowledgedocument SET status = 'failed', error = ?, \
          updated_at = now() WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_knowledgedocument SET status = 'failed', error = ?, \

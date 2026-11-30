@@ -125,7 +125,7 @@ pub async fn create_tenant(
         Err(error) => return database_error(error),
     };
     let insert = if postgres {
-        "INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?::uuid, ?, ?, ?::timestamptz)"
+        "INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?, ?, ?, ?)"
     };
@@ -142,7 +142,7 @@ pub async fn create_tenant(
     let membership_id = uuid::Uuid::new_v4().to_string();
     let membership_sql = if postgres {
         "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
-         VALUES (?::uuid, ?::uuid, ?, 'owner', ?::timestamptz)"
+         VALUES (?, ?, ?, 'owner', ?::timestamptz)"
     } else {
         "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
          VALUES (?, ?, ?, 'owner', ?)"
@@ -323,7 +323,7 @@ pub async fn create_project(
     };
     let insert = if postgres {
         "INSERT INTO core_project (id, tenant_id, name, slug, created_at) \
-         VALUES (?::uuid, ?::uuid, ?, ?, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, ?, ?, ?, ?)"
     };
@@ -345,7 +345,7 @@ pub async fn create_project(
     let membership_id = uuid::Uuid::new_v4().to_string();
     let membership_sql = if postgres {
         "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
-         VALUES (?::uuid, ?::uuid, ?, 'admin', ?::timestamptz)"
+         VALUES (?, ?, ?, 'admin', ?::timestamptz)"
     } else {
         "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
          VALUES (?, ?, ?, 'admin', ?)"
@@ -509,7 +509,7 @@ pub async fn create_tenant_member(
     };
     let insert = if postgres {
         "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
-         VALUES (?::uuid, ?::uuid, ?, ?, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
          VALUES (?, ?, ?, ?, ?)"
@@ -604,7 +604,7 @@ pub async fn update_tenant_member(
         Err(error) => return database_error(error),
     };
     if postgres {
-        if let Err(error) = sqlx::query("SELECT id FROM core_tenant WHERE id = $1::uuid FOR UPDATE")
+        if let Err(error) = sqlx::query("SELECT id FROM core_tenant WHERE id = $1 FOR UPDATE")
             .bind(&tenant_id)
             .execute(&mut *transaction)
             .await
@@ -728,7 +728,7 @@ pub async fn delete_tenant_member(
         Err(error) => return database_error(error),
     };
     if postgres {
-        if let Err(error) = sqlx::query("SELECT id FROM core_tenant WHERE id = $1::uuid FOR UPDATE")
+        if let Err(error) = sqlx::query("SELECT id FROM core_tenant WHERE id = $1 FOR UPDATE")
             .bind(&tenant_id)
             .execute(&mut *transaction)
             .await
@@ -974,7 +974,7 @@ pub async fn create_project_member(
     let postgres = is_postgres(&state);
     let insert = if postgres {
         "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
-         VALUES (?::uuid, ?::uuid, ?, ?, ?::timestamptz)"
+         VALUES (?, ?, ?, ?, ?::timestamptz)"
     } else {
         "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
          VALUES (?, ?, ?, ?, ?)"
@@ -1058,11 +1058,10 @@ pub async fn update_project_member(
         Err(error) => return database_error(error),
     };
     if postgres {
-        if let Err(error) =
-            sqlx::query("SELECT id FROM core_project WHERE id = $1::uuid FOR UPDATE")
-                .bind(&project_id)
-                .execute(&mut *transaction)
-                .await
+        if let Err(error) = sqlx::query("SELECT id FROM core_project WHERE id = $1 FOR UPDATE")
+            .bind(&project_id)
+            .execute(&mut *transaction)
+            .await
         {
             return database_error(error);
         }
@@ -1163,11 +1162,10 @@ pub async fn delete_project_member(
         Err(error) => return database_error(error),
     };
     if postgres {
-        if let Err(error) =
-            sqlx::query("SELECT id FROM core_project WHERE id = $1::uuid FOR UPDATE")
-                .bind(&project_id)
-                .execute(&mut *transaction)
-                .await
+        if let Err(error) = sqlx::query("SELECT id FROM core_project WHERE id = $1 FOR UPDATE")
+            .bind(&project_id)
+            .execute(&mut *transaction)
+            .await
         {
             return database_error(error);
         }

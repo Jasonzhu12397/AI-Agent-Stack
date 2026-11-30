@@ -2920,7 +2920,7 @@ pub async fn bind_installation_agents(
             let new_version_id = uuid::Uuid::new_v4().to_string();
             let insert = if postgres {
                 "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
-                 published_at) VALUES (?::uuid, ?::uuid, ?, ?::jsonb, ?, ?::timestamptz)"
+                 published_at) VALUES (?, ?, ?, ?, ?, ?::timestamptz)"
             } else {
                 "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
                  published_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -2939,7 +2939,7 @@ pub async fn bind_installation_agents(
                 return database_error(error.to_string());
             }
             let update = if postgres {
-                "UPDATE core_agentdefinition SET draft_config = ?::jsonb, current_version = ?, \
+                "UPDATE core_agentdefinition SET draft_config = ?, current_version = ?, \
                  updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
             } else {
                 "UPDATE core_agentdefinition SET draft_config = ?, current_version = ?, \
@@ -2986,7 +2986,7 @@ pub async fn bind_installation_agents(
             let insert = if postgres {
                 "INSERT INTO core_agentdefinition (id, tenant_id, project_id, created_by_id, name, slug, \
                  description, draft_config, current_version, is_archived, created_at, updated_at) \
-                 VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?::jsonb, 1, FALSE, ?::timestamptz, ?::timestamptz)"
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, FALSE, ?::timestamptz, ?::timestamptz)"
             } else {
                 "INSERT INTO core_agentdefinition (id, tenant_id, project_id, created_by_id, name, slug, \
                  description, draft_config, current_version, is_archived, created_at, updated_at) \
@@ -3011,7 +3011,7 @@ pub async fn bind_installation_agents(
             }
             let insert_version = if postgres {
                 "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
-                 published_at) VALUES (?::uuid, ?::uuid, 1, ?::jsonb, ?, ?::timestamptz)"
+                 published_at) VALUES (?, ?, 1, ?, ?, ?::timestamptz)"
             } else {
                 "INSERT INTO core_agentversion (id, agent_id, version, config_snapshot, created_by_id, \
                  published_at) VALUES (?, ?, 1, ?, ?, ?)"
