@@ -229,7 +229,7 @@ async fn resolve_auth(
         }
         "oauth2" => {
             let token =
-                refresh_oauth(state, pool, tenant_id, id, secret, credential.clone()).await?;
+                refresh_oauth(pool, tenant_id, id, secret, credential.clone()).await?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
@@ -259,7 +259,6 @@ fn oauth_expires_in(body: &Value) -> Result<i64, HttpFault> {
 /// Refresh an OAuth contract when its access token is missing or about to
 /// expire, and persist the renewed contract so the next call reuses it.
 async fn refresh_oauth(
-    state: &AppState,
     pool: &sqlx::AnyPool,
     tenant_id: &str,
     credential_id: &str,
