@@ -1,0 +1,203 @@
+//! End-to-end write smoke on the PostgreSQL schema the platform ships with.
+//!
+//! The SQLite test suite cannot see the PostgreSQL branches of every query, so
+//! this test drives real HTTP handlers against a schema produced by the actual
+//! migrations: session lookup, tenant role resolution, task insert, audit chain
+//! append and task re-read.
+
+use ai_agent_stack_api::config::Config;
+use ai_agent_stack_api::identity::session_token_hash;
+use ai_agent_stack_api::proxy::{router, AppState};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::json;
+use sqlx::{AnyPool, Row};
+use tower::ServiceExt;
+
+const SESSION: &str = "pg-writer-session";
+const TENANT: &str = "tenant-pg-writer";
+const PROJECT: &str = "project-pg-writer";
+
+fn database_url() -> Option<String> {
+    let url = std::env::var("DATABASE_URL").ok()?;
+    if !url.starts_with("postgres") {
+        return None;
+    }
+    Some(url)
+}
+
+async fn scoped_schema(url: &str) -> (AnyPool, String, String) {
+    sqlx::any::install_default_drivers();
+    let schema = format!("pg_write_{}", uuid::Uuid::new_v4().simple());
+    let admin = AnyPool::connect(url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let scoped = format!("{url}{separator}options=-c%20search_path%3D{schema}");
+    (AnyPool::connect(&scoped).await.unwrap(), scoped, schema)
+}
+
+async fn drop_schema(url: &str, schema: &str) {
+    let admin = AnyPool::connect(url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}
+
+async fn seed(pool: &AnyPool) {
+    sqlx::query(
+        "INSERT INTO platform_users (username, email, is_active, is_staff, is_superuser) \
+         VALUES ('pg-writer', 'pg-writer@example.com', TRUE, FALSE, FALSE)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let user_id: i64 =
+        sqlx::query_scalar("SELECT id FROM platform_users WHERE username = 'pg-writer'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO rust_sessions (token_hash, user_id, expires_at) \
+         VALUES (?, ?, NOW() + INTERVAL '1 day')",
+    )
+    .bind(session_token_hash(SESSION))
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_tenant (id, name, slug, created_at) \
+         VALUES (?, 'Pg Writer', 'pg-writer', NOW())",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_project (id, tenant_id, name, slug, created_at) \
+         VALUES (?, ?, 'Pg Writer', 'pg-writer', NOW())",
+    )
+    .bind(PROJECT)
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+         VALUES ('pg-tenant-membership', ?, ?, 'owner', NOW())",
+    )
+    .bind(TENANT)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+         VALUES ('pg-project-membership', ?, ?, 'admin', NOW())",
+    )
+    .bind(PROJECT)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn post_task(state: &AppState, key: &str) -> (StatusCode, serde_json::Value) {
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/tenants/{TENANT}/projects/{PROJECT}/tasks/"
+                ))
+                .header("x-session-token", SESSION)
+                .header("idempotency-key", key)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"task_type": "demo.echo", "payload": {"message": "hello"}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(json!(null)),
+    )
+}
+
+#[tokio::test]
+async fn creates_a_task_and_audit_event_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let (status, body) = post_task(&state, "pg-task-key-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["task_type"], "demo.echo");
+    let task_id = body["id"].as_str().unwrap().to_string();
+
+    let (status, replay) = post_task(&state, "pg-task-key-1").await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["id"], task_id);
+
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_task")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    let audit: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_auditevent")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(audit >= 1, "task creation must append an audit event");
+
+    let row = sqlx::query(
+        "SELECT CAST(status AS TEXT) AS status, CAST(available_at AS TEXT) AS available_at \
+         FROM core_task WHERE id = ?",
+    )
+    .bind(&task_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.try_get::<String, _>("status").unwrap(), "queued");
+    assert!(row.try_get::<String, _>("available_at").is_ok());
+
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/tenants/{TENANT}/projects/{PROJECT}/tasks/?limit=10"
+                ))
+                .header("x-session-token", SESSION)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
