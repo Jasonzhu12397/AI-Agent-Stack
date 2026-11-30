@@ -32,4 +32,4 @@ if __name__ == "__main__":
         main()
     except AssertionError as error:
         print(f"cloud ingress contract failed: {error}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from error
