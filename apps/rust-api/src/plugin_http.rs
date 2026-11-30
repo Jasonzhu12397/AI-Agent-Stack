@@ -280,8 +280,23 @@ async fn refresh_oauth(
             form.push(("scope".to_string(), scope.to_string()));
         }
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+    let (host, addresses) =
+        crate::plugin_host_guard::validate_public_endpoint(token_url, "token_url")
+            .await
+            .map_err(|(code, message)| HttpFault::new(code, &message))?;
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20));
+    if let Some(address) = addresses.first() {
+        builder = builder.resolve(
+            url::Url::parse(token_url)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_string))
+                .as_deref()
+                .unwrap_or_default(),
+            *address,
+        );
+    }
+    let _ = host;
+    let client = builder
         .build()
         .map_err(|error| HttpFault::new("CAPABILITY_UPSTREAM_ERROR", error.to_string()))?;
     let response = client
@@ -529,14 +544,24 @@ pub async fn invoke_operation(
             "GET connector operations cannot send a request body.",
         ));
     }
-    let client = reqwest::Client::builder()
+    let url = format!("{}{rendered}", base_url.trim_end_matches('/'));
+    let parsed = url::Url::parse(&url)
+        .map_err(|_| HttpFault::new("CAPABILITY_INVOCATION_FAILED", "Connector URL is invalid."))?;
+    let (host, addresses) = crate::plugin_host_guard::validate_public_endpoint(&url, "base_url")
+        .await
+        .map_err(|(code, message)| HttpFault::new(code, &message))?;
+    let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(
             timeout_seconds.clamp(1, 300) as u64,
         ))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(address) = addresses.first() {
+        builder = builder.resolve(parsed.host_str().unwrap_or_default(), *address);
+    }
+    let client = builder
         .build()
         .map_err(|error| HttpFault::new("CAPABILITY_UPSTREAM_ERROR", error.to_string()))?;
-    let url = format!("{}{rendered}", base_url.trim_end_matches('/'));
+    let _ = host;
     let mut request = client.request(
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| {
             HttpFault::new(

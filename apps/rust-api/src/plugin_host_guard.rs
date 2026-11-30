@@ -5,13 +5,26 @@
 //! connector re-checks the same rule at call time, which bounds DNS-rebinding
 //! between registration and invocation.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 /// Validate a self-service plugin URL and prove its DNS is public.
 pub async fn validate_public_url(
     value: &str,
     field: &str,
 ) -> Result<String, (&'static str, String)> {
+    validate_public_endpoint(value, field)
+        .await
+        .map(|(url, _)| url)
+}
+
+/// Validate a public HTTPS endpoint and return the exact addresses that were
+/// checked. Callers must connect to these addresses rather than resolving the
+/// hostname again, otherwise a DNS-rebinding answer can swap in a private IP
+/// between validation and the outbound connection.
+pub async fn validate_public_endpoint(
+    value: &str,
+    field: &str,
+) -> Result<(String, Vec<SocketAddr>), (&'static str, String)> {
     if value.is_empty() || value.len() > 900 {
         return Err((
             "PLUGIN_URL_INVALID",
@@ -49,7 +62,7 @@ pub async fn validate_public_url(
                 format!("{field} host could not be resolved."),
             )
         })?;
-    let mut resolved: Vec<IpAddr> = addresses.map(|address| address.ip()).collect();
+    let mut resolved: Vec<SocketAddr> = addresses.collect();
     resolved.sort();
     resolved.dedup();
     if resolved.is_empty() {
@@ -58,13 +71,13 @@ pub async fn validate_public_url(
             format!("{field} host has no addresses."),
         ));
     }
-    if resolved.iter().any(|address| !is_global_ip(address)) {
+    if resolved.iter().any(|address| !is_global_ip(&address.ip())) {
         return Err((
             "PLUGIN_HOST_REJECTED",
             format!("{field} resolves to a non-public address; SSRF protection blocked it."),
         ));
     }
-    Ok(value.trim_end_matches('/').to_string())
+    Ok((value.trim_end_matches('/').to_string(), resolved))
 }
 
 fn valid_public_hostname(host: &str) -> bool {

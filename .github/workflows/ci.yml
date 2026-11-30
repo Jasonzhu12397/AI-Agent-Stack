@@ -58,6 +58,12 @@ jobs:
         run: |
           cargo generate-lockfile
           git diff -- Cargo.lock
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Dependency advisories
+        run: cargo audit
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
@@ -115,7 +121,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web-studio/package.json
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-fund
+      - name: Dependency advisories
+        run: npm audit --audit-level=high
       - name: Test connector templates
         run: npm test
       - name: Type-check and build Vue Studio

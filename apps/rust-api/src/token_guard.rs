@@ -16,31 +16,6 @@ fn request_key(run_id: &str, step: &str, lease_token: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-async fn period_usage(
-    pool: &AnyPool,
-    postgres: bool,
-    tenant_id: &str,
-    start: &str,
-    now: &str,
-) -> Result<i64, String> {
-    let sql = if postgres {
-        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
-         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) \
-         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = $2 AND created_at >= $3::timestamptz"
-    } else {
-        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
-         WHEN status = 'reserved' AND expires_at > ? THEN reserved_tokens ELSE 0 END), 0) \
-         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND created_at >= ?"
-    };
-    sqlx::query_scalar::<_, i64>(sql)
-        .bind(now)
-        .bind(tenant_id)
-        .bind(start)
-        .fetch_one(pool)
-        .await
-        .map_err(|error| error.to_string())
-}
-
 pub struct ReservationRequest<'a> {
     pub tenant_id: &'a str,
     pub task_id: &'a str,
@@ -53,6 +28,11 @@ pub struct ReservationRequest<'a> {
 }
 
 /// Reserve tenant budget for one provider call. Returns a ledger row to settle.
+///
+/// The budget row is locked before the usage sum is read, so concurrent
+/// requests for the same tenant serialize on one connection. Without this lock
+/// two callers could both read head-room and insert reservations that together
+/// exceed the daily or monthly cap.
 pub async fn reserve(
     pool: &AnyPool,
     postgres: bool,
@@ -91,13 +71,15 @@ pub async fn reserve(
         .unwrap()
         .format("%Y-%m-%d %H:%M:%S")
         .to_string();
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    lock_budget_row(&mut transaction, postgres, tenant_id).await?;
     let existing = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, status, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
          FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
     )
     .bind(tenant_id)
     .bind(&key)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await
     .map_err(|error| error.to_string())?;
     if let Some(row) = existing {
@@ -114,48 +96,30 @@ pub async fn reserve(
                     "Token reservation amount changed for an existing provider call.".into(),
                 );
             }
+            let _ = transaction.rollback().await;
             return Ok(Reservation {
                 id: row.try_get("id").unwrap_or_default(),
                 reserved_tokens: reserved,
             });
         }
     }
-    let budget = sqlx::query(
-        "SELECT CAST(daily_limit AS BIGINT) AS daily_limit, CAST(monthly_limit AS BIGINT) AS monthly_limit \
-         FROM core_tenanttokenbudget WHERE CAST(tenant_id AS TEXT) = ? LIMIT 1",
+    let (daily_limit, monthly_limit) = budget_limits(&mut transaction, tenant_id).await?;
+    let daily_used =
+        period_usage_in_tx(&mut transaction, postgres, tenant_id, &start, &now_text).await?;
+    let monthly_used = period_usage_in_tx(
+        &mut transaction,
+        postgres,
+        tenant_id,
+        &month_start,
+        &now_text,
     )
-    .bind(tenant_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    let (daily_limit, monthly_limit) = match budget {
-        Some(row) => (
-            row.try_get::<i64, _>("daily_limit").unwrap_or(100_000),
-            row.try_get::<i64, _>("monthly_limit").unwrap_or(1_000_000),
-        ),
-        None => {
-            let now_expr = if postgres {
-                "NOW(), NOW()"
-            } else {
-                "datetime('now'), datetime('now')"
-            };
-            sqlx::query(&format!(
-                "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
-                 VALUES (?, 100000, 1000000, {now_expr})"
-            ))
-            .bind(tenant_id)
-            .execute(pool)
-            .await
-            .map_err(|error| error.to_string())?;
-            (100_000, 1_000_000)
-        }
-    };
-    let daily_used = period_usage(pool, postgres, tenant_id, &start, &now_text).await?;
-    let monthly_used = period_usage(pool, postgres, tenant_id, &month_start, &now_text).await?;
+    .await?;
     if daily_used + requested_tokens > daily_limit {
+        let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: daily token budget would be exceeded.".into());
     }
     if monthly_used + requested_tokens > monthly_limit {
+        let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: monthly token budget would be exceeded.".into());
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -181,13 +145,94 @@ pub async fn reserve(
         .bind(task_id)
         .bind(tenant_id)
         .bind(workflow_run_id)
-        .execute(pool)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    transaction
+        .commit()
         .await
         .map_err(|error| error.to_string())?;
     Ok(Reservation {
         id,
         reserved_tokens: requested_tokens,
     })
+}
+
+/// Serialize reservations for one tenant by taking a write lock on its budget row.
+async fn lock_budget_row(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
+    postgres: bool,
+    tenant_id: &str,
+) -> Result<(), String> {
+    let result = sqlx::query(
+        "UPDATE core_tenanttokenbudget SET updated_at = updated_at WHERE CAST(tenant_id AS TEXT) = ?",
+    )
+        .bind(tenant_id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    if result.rows_affected() == 0 {
+        let now_expr = if postgres {
+            "NOW(), NOW()"
+        } else {
+            "datetime('now'), datetime('now')"
+        };
+        sqlx::query(&format!(
+            "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
+             VALUES (?, 100000, 1000000, {now_expr})"
+        ))
+        .bind(tenant_id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+async fn budget_limits(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
+    tenant_id: &str,
+) -> Result<(i64, i64), String> {
+    let row = sqlx::query(
+        "SELECT CAST(daily_limit AS BIGINT) AS daily_limit, CAST(monthly_limit AS BIGINT) AS monthly_limit \
+         FROM core_tenanttokenbudget WHERE CAST(tenant_id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(match row {
+        Some(row) => (
+            row.try_get::<i64, _>("daily_limit").unwrap_or(100_000),
+            row.try_get::<i64, _>("monthly_limit").unwrap_or(1_000_000),
+        ),
+        None => (100_000, 1_000_000),
+    })
+}
+
+async fn period_usage_in_tx(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
+    postgres: bool,
+    tenant_id: &str,
+    start: &str,
+    now: &str,
+) -> Result<i64, String> {
+    let sql = if postgres {
+        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
+         WHEN status = 'reserved' AND expires_at > $1::timestamptz THEN reserved_tokens ELSE 0 END), 0) \
+         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = $2 AND created_at >= $3::timestamptz"
+    } else {
+        "SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN consumed_tokens \
+         WHEN status = 'reserved' AND expires_at > ? THEN reserved_tokens ELSE 0 END), 0) \
+         FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND created_at >= ?"
+    };
+    sqlx::query_scalar::<_, i64>(sql)
+        .bind(now)
+        .bind(tenant_id)
+        .bind(start)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub struct AdHocRequest<'a> {
@@ -215,6 +260,9 @@ pub async fn reserve_adhoc(
     if requested_tokens <= 0 {
         return Err("Token reservation must be a positive integer.".into());
     }
+    if idempotency_key.trim().is_empty() || idempotency_key.len() > 160 {
+        return Err("Ad-hoc token reservation key must contain 1 to 160 characters.".into());
+    }
     let trimmed = scope_ref.trim();
     if trimmed.is_empty() || trimmed.len() > 160 {
         return Err(
@@ -237,75 +285,62 @@ pub async fn reserve_adhoc(
         .unwrap()
         .format("%Y-%m-%d %H:%M:%S")
         .to_string();
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    lock_budget_row(&mut transaction, postgres, tenant_id).await?;
     let existing = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, status, scope_ref, CAST(reserved_tokens AS BIGINT) AS reserved_tokens \
          FROM core_tenanttokenusage WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
     )
     .bind(tenant_id)
     .bind(idempotency_key)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
     .await
     .map_err(|error| error.to_string())?;
     if let Some(row) = existing.as_ref() {
         let stored_scope: String = row.try_get("scope_ref").unwrap_or_default();
         if stored_scope != trimmed {
+            let _ = transaction.rollback().await;
             return Err("Token reservation idempotency key belongs to another scope.".into());
         }
         let status: String = row.try_get("status").unwrap_or_default();
         let reserved: i64 = row.try_get("reserved_tokens").unwrap_or(0);
         if status == "settled" {
+            let _ = transaction.rollback().await;
             return Err(
                 "A settled provider call cannot be replayed with the same idempotency key.".into(),
             );
         }
         if status == "reserved" {
             if reserved != requested_tokens {
+                let _ = transaction.rollback().await;
                 return Err(
                     "Token reservation amount changed for an existing provider call.".into(),
                 );
             }
+            let _ = transaction.rollback().await;
             return Ok(Reservation {
                 id: row.try_get("id").unwrap_or_default(),
                 reserved_tokens: reserved,
             });
         }
     }
-    let budget = sqlx::query(
-        "SELECT CAST(daily_limit AS BIGINT) AS daily_limit, CAST(monthly_limit AS BIGINT) AS monthly_limit \
-         FROM core_tenanttokenbudget WHERE CAST(tenant_id AS TEXT) = ? LIMIT 1",
+    let (daily_limit, monthly_limit) = budget_limits(&mut transaction, tenant_id).await?;
+    let daily_used =
+        period_usage_in_tx(&mut transaction, postgres, tenant_id, &start, &now_text).await?;
+    let monthly_used = period_usage_in_tx(
+        &mut transaction,
+        postgres,
+        tenant_id,
+        &month_start,
+        &now_text,
     )
-    .bind(tenant_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| error.to_string())?;
-    let (daily_limit, monthly_limit) = match budget {
-        Some(row) => (
-            row.try_get::<i64, _>("daily_limit").unwrap_or(100_000),
-            row.try_get::<i64, _>("monthly_limit").unwrap_or(1_000_000),
-        ),
-        None => {
-            let now_expr = if postgres {
-                "NOW(), NOW()"
-            } else {
-                "datetime('now'), datetime('now')"
-            };
-            sqlx::query(&format!(
-                "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
-                 VALUES (?, 100000, 1000000, {now_expr})"
-            ))
-            .bind(tenant_id)
-            .execute(pool)
-            .await
-            .map_err(|error| error.to_string())?;
-            (100_000, 1_000_000)
-        }
-    };
-    let daily_used = period_usage(pool, postgres, tenant_id, &start, &now_text).await?;
-    let monthly_used = period_usage(pool, postgres, tenant_id, &month_start, &now_text).await?;
+    .await?;
     if daily_used + requested_tokens > daily_limit {
+        let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: daily token budget would be exceeded.".into());
     }
     if monthly_used + requested_tokens > monthly_limit {
+        let _ = transaction.rollback().await;
         return Err("TENANT_TOKEN_BUDGET_EXCEEDED: monthly token budget would be exceeded.".into());
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -321,7 +356,7 @@ pub async fn reserve_adhoc(
          (?, ?, 'reserved', ?, 0, ?, ?, ?, NULL, NULL, ?, NULL, ?)"
     };
     if let Some(row) = existing.as_ref() {
-        if sqlx::query(
+        sqlx::query(
             "UPDATE core_tenanttokenusage SET status = 'reserved', reserved_tokens = ?, consumed_tokens = 0, \
              expires_at = ?, updated_at = ?, created_at = ?, scope_ref = ? WHERE CAST(id AS TEXT) = ?",
         )
@@ -331,12 +366,13 @@ pub async fn reserve_adhoc(
         .bind(&now_text)
         .bind(trimmed)
         .bind(row.try_get::<String, _>("id").unwrap_or_default())
-        .execute(pool)
+        .execute(&mut *transaction)
         .await
-        .is_err()
-        {
-            return Err("The ad-hoc token reservation could not be refreshed.".into());
-        }
+        .map_err(|error| error.to_string())?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string())?;
         return Ok(Reservation {
             id: row.try_get::<String, _>("id").unwrap_or_default(),
             reserved_tokens: requested_tokens,
@@ -351,7 +387,11 @@ pub async fn reserve_adhoc(
         .bind(&now_text)
         .bind(tenant_id)
         .bind(trimmed)
-        .execute(pool)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    transaction
+        .commit()
         .await
         .map_err(|error| error.to_string())?;
     Ok(Reservation {

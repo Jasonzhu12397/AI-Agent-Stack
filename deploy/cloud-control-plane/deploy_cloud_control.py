@@ -79,7 +79,7 @@ def validate(values: dict[str, str]) -> None:
         if any("example.com" in origin for origin in origins):
             fail("HTTPS_ORIGIN_PLACEHOLDER:" + key)
     profiles = [item.strip() for item in values.get("COMPOSE_PROFILES", "").split(",")]
-    mtls_required = values.get("AGENT_MTLS_REQUIRED", "false").lower() == "true"
+    mtls_required = values.get("AGENT_MTLS_REQUIRED", "true").lower() == "true"
     if "agent-mtls" in profiles and not mtls_required:
         fail("AGENT_MTLS_REQUIRED_FOR_INGRESS_PROFILE")
     if mtls_required:

@@ -105,3 +105,47 @@ async fn reserves_settles_and_replays_adhoc_budget_rows() {
         "Token reservation idempotency key belongs to another scope."
     );
 }
+
+#[tokio::test]
+async fn concurrent_reservations_cannot_exceed_daily_budget() {
+    let pool = pool().await;
+    sqlx::query("UPDATE core_tenanttokenbudget SET daily_limit = 100, monthly_limit = 1000 WHERE tenant_id = 'tenant'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let first = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-a",
+            idempotency_key: "agent-chat:thread-a:message-1",
+            requested_tokens: 80,
+        },
+    );
+    let second = reserve_adhoc(
+        &pool,
+        false,
+        AdHocRequest {
+            tenant_id: "tenant",
+            scope_ref: "agent-chat:thread-b",
+            idempotency_key: "agent-chat:thread-b:message-1",
+            requested_tokens: 80,
+        },
+    );
+    let (first, second) = tokio::join!(first, second);
+    let accepted = usize::from(first.is_ok()) + usize::from(second.is_ok());
+    assert_eq!(accepted, 1, "first={first:?} second={second:?}");
+    let rejected = first.err().or_else(|| second.err()).unwrap();
+    assert!(
+        rejected.starts_with("TENANT_TOKEN_BUDGET_EXCEEDED"),
+        "{rejected}"
+    );
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(reserved_tokens), 0) FROM core_tenanttokenusage WHERE status = 'reserved'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(used, 80);
+}

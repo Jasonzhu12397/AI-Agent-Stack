@@ -508,14 +508,24 @@ async fn fetch_document(
             "An inline document must be supplied.",
         ));
     }
-    let url = &crate::plugin_host_guard::validate_public_url(url, "document_url")
+    let (url, addresses) = crate::plugin_host_guard::validate_public_endpoint(url, "document_url")
         .await
         .map_err(|(code, message)| studio_error(StatusCode::BAD_REQUEST, code, &message))?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
+    if let Some(address) = addresses.first() {
+        builder = builder.resolve(
+            url::Url::parse(&url)
+                .ok()
+                .and_then(|parsed| parsed.host_str().map(str::to_string))
+                .as_deref()
+                .unwrap_or_default(),
+            *address,
+        );
+    }
+    let client = builder
         .build()
         .map_err(|error| database_error(error.to_string()))?;
-    let mut request = client.get(url);
+    let mut request = client.get(&url);
     for (name, value) in auth {
         request = request.header(name.as_str(), value.as_str());
     }
@@ -547,7 +557,7 @@ async fn fetch_document(
             &format!("The document is not valid JSON: {error}"),
         )
     })?;
-    Ok((document, url.to_string()))
+    Ok((document, url))
 }
 
 fn header_map(auth: &[(String, String)]) -> reqwest::header::HeaderMap {
