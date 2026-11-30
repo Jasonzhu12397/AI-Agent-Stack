@@ -228,7 +228,7 @@ async fn resolve_auth(
             ))
         }
         "oauth2" => {
-            let token = refresh_oauth(pool, tenant_id, id, secret, credential.clone()).await?;
+            let token = refresh_oauth(pool, tenant_id, id, secret, &sealed, credential.clone()).await?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
@@ -264,6 +264,7 @@ async fn refresh_oauth(
     tenant_id: &str,
     credential_id: &str,
     secret: &str,
+    expected_sealed: &str,
     contract: Value,
 ) -> Result<String, HttpFault> {
     let access_token = contract
@@ -399,7 +400,7 @@ async fn refresh_oauth(
             "The refreshed OAuth contract could not be serialized.",
         )
     })?;
-    sealed_update(pool, tenant_id, credential_id, secret, &contract_text).await?;
+    sealed_update(pool, tenant_id, credential_id, secret, expected_sealed, &contract_text).await?;
     Ok(new_token.to_string())
 }
 
@@ -408,6 +409,7 @@ async fn sealed_update(
     tenant_id: &str,
     credential_id: &str,
     secret: &str,
+    expected_sealed: &str,
     plaintext: &str,
 ) -> Result<(), HttpFault> {
     let sealed = crate::plugin_studio_api::seal_scope(secret, "agent-plugin-credential", plaintext)
@@ -419,11 +421,12 @@ async fn sealed_update(
         })?;
     let result = sqlx::query(
         "UPDATE core_agentplugincredential SET sealed_value = ? \
-         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? AND sealed_value = ?",
     )
     .bind(&sealed)
     .bind(credential_id)
     .bind(tenant_id)
+    .bind(expected_sealed)
     .execute(pool)
     .await
     .map_err(|_| {
@@ -435,7 +438,7 @@ async fn sealed_update(
     if result.rows_affected() != 1 {
         return Err(HttpFault::new(
             "CAPABILITY_CREDENTIAL_PERSIST_FAILED",
-            "The OAuth credential disappeared before the refreshed contract was stored.",
+            "The OAuth credential changed during refresh; retry with the latest credential state.",
         ));
     }
     Ok(())
