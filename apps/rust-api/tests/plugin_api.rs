@@ -451,7 +451,7 @@ async fn studio_builds_an_oauth_authorize_url() {
         &format!("/api/v1/tenants/{TENANT}/agent-plugins/studio/oauth/authorize/"),
         Some(json!({
             "authorization_url": "https://provider.example.com/authorize",
-            "token_url": "https://provider.example.com/token",
+            "token_url": "https://example.com/token",
             "redirect_uri": "https://console.example.com/callback",
             "client_id": "client-1",
             "client_secret": "secret-1",
