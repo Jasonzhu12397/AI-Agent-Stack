@@ -1,8 +1,6 @@
 //! Operator probes and maintenance tasks.
 //!
-//! Each entry here replaces one Django management command: the same question,
-//! the same audit trail, the same non-zero exit so a cron entry or a CI job
-//! alarms without a human reading a table.
+//! Each command exposes an auditable operator task with a non-zero exit on failure.
 
 use std::collections::HashSet;
 
@@ -31,7 +29,6 @@ pub fn is_ops_command(name: &str) -> bool {
             | "prune-qdrant-collections"
             | "reindex-knowledge"
             | "enroll-local-runner"
-            | "migrate-legacy-identity"
     )
 }
 
@@ -76,7 +73,6 @@ pub async fn run(state: &AppState, name: &str, args: &[String]) -> Result<i32, S
         "prune-qdrant-collections" => prune_qdrant_collections(state, &flags).await,
         "reindex-knowledge" => reindex_knowledge(state, &flags).await,
         "enroll-local-runner" => enroll_local_runner(state, &flags).await,
-        "migrate-legacy-identity" => migrate_legacy_identity(state, &flags).await,
         other => Err(format!("unknown command: {other}")),
     }
 }
@@ -762,19 +758,6 @@ const LOCAL_RUNNER_LABELS: &str = r#"{"role":"console_host"}"#;
 /// Register the machine hosting the console as a `local_runner` node, writing
 /// the bearer token the local agent needs. Idempotent: a re-run reuses the
 /// node and only rewrites the credential when the token changed.
-async fn migrate_legacy_identity(state: &AppState, flags: &Flags) -> Result<i32, String> {
-    let source = flags.value("--source").ok_or_else(|| {
-        "usage: migrate-legacy-identity --source /path/to/legacy.sqlite3".to_string()
-    })?;
-    if !source.starts_with("sqlite") && !std::path::Path::new(&source).is_file() {
-        return Err(format!("legacy database not found: {source}"));
-    }
-    let pool = pool_of(state)?;
-    let report = crate::legacy_identity::migrate(&source, pool, postgres(state)).await?;
-    println!("{report}");
-    Ok(0)
-}
-
 async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, String> {
     let pool = pool_of(state)?;
     let name = flags
