@@ -125,3 +125,82 @@ async fn insert_columns_exist_in_the_migrated_schema() {
     let _ = std::fs::remove_file(&path);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// The integer spellings `= 1` and `= 0` work on SQLite but fail on PostgreSQL
+/// (`boolean = integer`), so boolean columns must be compared with keywords.
+#[tokio::test]
+async fn boolean_columns_are_compared_with_keywords() {
+    let path = std::env::temp_dir().join(format!("rust-bools-{}.sqlite3", uuid::Uuid::new_v4()));
+    std::fs::File::create(&path).unwrap();
+    let url = format!("sqlite://{}", path.display());
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        url.clone(),
+        Some(SECRET.to_string()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::AnyPool::connect(&url).await.unwrap();
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut booleans = BTreeSet::new();
+    for table in tables {
+        let rows: Vec<(i64, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "PRAGMA table_info(\"{table}\")"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for (_, column, kind) in rows {
+            if kind.to_ascii_uppercase().contains("BOOL") {
+                booleans.insert(column);
+            }
+        }
+    }
+    pool.close().await;
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        booleans.len() > 5,
+        "boolean column introspection found too few columns: {booleans:?}"
+    );
+
+    let mut files = Vec::new();
+    source_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut problems = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        for (index, line) in source.lines().enumerate() {
+            for (needle, keyword) in [("= 1", "TRUE"), ("= 0", "FALSE")] {
+                let Some(at) = line.find(needle) else {
+                    continue;
+                };
+                let after = line[at + needle.len()..].chars().next();
+                // Rust literals such as `let mut enabled = 0usize;` are not SQL.
+                if !matches!(after, None | Some(' ') | Some(',') | Some(')')) {
+                    continue;
+                }
+                let before = line[..at].trim_end();
+                let ident = before
+                    .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or("");
+                if booleans.contains(ident) {
+                    problems.push(format!(
+                        "{}:{}: boolean column {ident} should be compared with {keyword}",
+                        file.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

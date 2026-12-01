@@ -285,7 +285,7 @@ async fn list_capabilities(state: &AppState, tenant: &str, project: &str) -> Res
          plugin.plugin_key, CAST(plugin.capabilities AS TEXT) AS capabilities, CAST(plugin.manifest AS TEXT) AS manifest, \
          CAST(plugin.input_schema AS TEXT) AS input_schema, CAST(plugin.output_schema AS TEXT) AS output_schema, plugin.timeout_seconds \
          FROM core_agentplugininstallation installation JOIN core_agentplugindefinition plugin ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
-         WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? AND installation.status = 'installed' AND plugin.enabled = 1",
+         WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? AND installation.status = 'installed' AND plugin.enabled = TRUE",
     ).bind(tenant).bind(project).fetch_all(pool).await.map_err(|_| rpc_error(-32603, "Internal error."))?;
     let mut capabilities = Vec::new();
     for row in rows {

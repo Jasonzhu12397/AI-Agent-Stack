@@ -433,7 +433,7 @@ pub async fn update_bmc_config(
          bmc_identity_evidence = ?, updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
     } else {
         "UPDATE core_agentmachine SET bmc_endpoint = ?, bmc_credential_ref = ?, \
-         bmc_trust_bundle_ref = ?, bmc_tls_verify = 1, bmc_configured_at = ?, \
+         bmc_trust_bundle_ref = ?, bmc_tls_verify = TRUE, bmc_configured_at = ?, \
          bmc_identity_evidence = ?, updated_at = ? WHERE CAST(id AS TEXT) = ?"
     };
     let pool = state.identity_pool.as_ref().unwrap();

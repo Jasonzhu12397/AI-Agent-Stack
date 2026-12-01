@@ -377,7 +377,7 @@ pub async fn install_builtin_connectors(
             "SELECT CAST(plugin.id AS TEXT) AS id, plugin.version, \
              CAST(plugin.capabilities AS TEXT) AS capabilities_text \
              FROM core_agentplugindefinition plugin WHERE CAST(plugin.tenant_id AS TEXT) = ? \
-             AND plugin.enabled = 1 AND plugin.protocol = 'open_data'",
+             AND plugin.enabled = TRUE AND plugin.protocol = 'open_data'",
         )
         .bind(&tenant_id)
         .fetch_all(pool)

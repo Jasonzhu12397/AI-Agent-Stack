@@ -1080,7 +1080,7 @@ async fn visible_provider(
     let count = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_modelprovider \
          WHERE CAST(id AS TEXT) = ? AND (CAST(tenant_id AS TEXT) = ? OR tenant_id IS NULL) \
-           AND (auth_mode <> 'user_account' OR created_by_id = ?) AND enabled = 1",
+           AND (auth_mode <> 'user_account' OR created_by_id = ?) AND enabled = TRUE",
     )
     .bind(provider_id)
     .bind(tenant_id)
@@ -2439,7 +2439,7 @@ async fn refresh_preset_models(
         if input != 0.0 || output != 0.0 {
             continue;
         }
-        sqlx::query("UPDATE core_modelconfig SET enabled = 0 WHERE CAST(id AS TEXT) = ?")
+        sqlx::query("UPDATE core_modelconfig SET enabled = FALSE WHERE CAST(id AS TEXT) = ?")
             .bind(row.try_get::<String, _>("id").unwrap_or_default())
             .execute(&mut **transaction)
             .await
@@ -2532,7 +2532,7 @@ async fn sync_account_models(
         if input != 0.0 || output != 0.0 {
             continue;
         }
-        sqlx::query("UPDATE core_modelconfig SET enabled = 0 WHERE CAST(id AS TEXT) = ?")
+        sqlx::query("UPDATE core_modelconfig SET enabled = FALSE WHERE CAST(id AS TEXT) = ?")
             .bind(row.try_get::<String, _>("id").unwrap_or_default())
             .execute(&mut **transaction)
             .await

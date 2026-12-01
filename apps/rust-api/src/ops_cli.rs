@@ -835,7 +835,7 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
         .ok_or_else(|| "No project exists yet; run the demo seed first.".to_string())?,
     };
     let owner: i64 = sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM platform_users WHERE is_staff = 1 ORDER BY id LIMIT 1",
+        "SELECT id FROM platform_users WHERE is_staff = TRUE ORDER BY id LIMIT 1",
     )
     .fetch_optional(pool)
     .await

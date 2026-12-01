@@ -124,7 +124,7 @@ pub async fn list_archive_items(
             "SELECT CAST(item.id AS TEXT) AS id, CAST(item.project_id AS TEXT) AS project_id, \
              item.name, item.slug, COALESCE({description}, '') AS description, {updated} AS updated \
              FROM {table} item WHERE CAST(item.tenant_id AS TEXT) = ? \
-             AND CAST(item.project_id AS TEXT) = ? AND item.is_archived = 1 \
+             AND CAST(item.project_id AS TEXT) = ? AND item.is_archived = TRUE \
              AND (? = '' OR LOWER(item.name) LIKE '%' || LOWER(?) || '%')"
         );
         let rows = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
@@ -263,14 +263,27 @@ pub async fn restore_archive_item(
     if !archived {
         return Json(json!({"already_restored": true, "item": payload})).into_response();
     }
-    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((format!(
-        "UPDATE {table} SET is_archived = 0, updated_at = datetime('now') WHERE CAST(id AS TEXT) = ?"
-    )).to_string()))
-    .bind(&item_id)
-    .execute(pool)
-    .await
+    let postgres = crate::tenancy::is_postgres(&state);
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    let statement = if postgres {
+        format!(
+            "UPDATE {table} SET is_archived = FALSE, updated_at = ?::timestamptz \
+             WHERE CAST(id AS TEXT) = ?"
+        )
+    } else {
+        format!("UPDATE {table} SET is_archived = FALSE, updated_at = ? WHERE CAST(id AS TEXT) = ?")
+    };
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(statement))
+        .bind(&now)
+        .bind(&item_id)
+        .execute(pool)
+        .await
     {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "DATABASE_ERROR", &error.to_string());
+        return fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATABASE_ERROR",
+            &error.to_string(),
+        );
     }
     let _ = sqlx::query(
         "INSERT INTO core_archiveaction (id, tenant_id, project_id, item_type, item_id, action, actor_id, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, 'restore', ?, ?, datetime('now'))",

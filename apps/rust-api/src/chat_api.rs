@@ -325,18 +325,16 @@ pub async fn update_thread(
         Err(response) => return response,
     };
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    if let Err(error) = sqlx::query(
-        "UPDATE core_agentchatthread SET title = ?, model_config_id = ?, archived = ?, \
-         execution_target = ?, effort = ?, goal = ?, plan_first = ?, updated_at = ? \
-         WHERE CAST(id AS TEXT) = ?",
-    )
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_thread_update(
+        is_postgres(&state),
+        archived,
+        plan_first,
+    )))
     .bind(&title)
     .bind(&model_config_id)
-    .bind(if archived { 1 } else { 0 })
     .bind(&execution_target)
     .bind(&effort)
     .bind(&goal)
-    .bind(if plan_first { 1 } else { 0 })
     .bind(&now)
     .bind(&thread_id)
     .execute(pool)

@@ -133,6 +133,20 @@ async fn seed(pool: &AnyPool) {
     .execute(pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO core_agentplugindefinition (id, plugin_key, name, description, version, \
+         protocol, endpoint_url, credential_ref, auth_required, capabilities, input_schema, \
+         output_schema, manifest, timeout_seconds, max_concurrency, enabled, created_at, updated_at, \
+         created_by_id, tenant_id) \
+         VALUES ('pg-writer-plugin-def', 'pg-writer-plugin', 'PG Writer Plugin', 'Smoke plugin', \
+         '1.0.0', 'http', 'http://127.0.0.1:9/plugin', '', FALSE, '[\"chat\"]', '{}', '{}', '{}', 30, 4, \
+         TRUE, NOW(), NOW(), ?, ?)",
+    )
+    .bind(user_id)
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn post_task(state: &AppState, key: &str) -> (StatusCode, serde_json::Value) {
@@ -273,6 +287,67 @@ async fn creates_an_agent_run_and_chat_thread_through_http_on_postgres() {
             .await
             .unwrap();
     assert_eq!((messages, users, assistants), (2, 1, 1));
+
+    let (status, run_detail) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/runs/{run_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run_detail}");
+    assert_eq!(run_detail["id"], run_id);
+
+    let (status, run_list) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/agents/{agent_id}/runs/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run_list}");
+
+    let (status, renamed) = send(
+        &state,
+        "PATCH",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/"),
+        Some(json!({"title": "Smoke thread renamed", "archived": true})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["title"], "Smoke thread renamed");
+    assert_eq!(renamed["archived"], true);
+
+    let (status, installation) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-plugin-installations/"),
+        Some(json!({"plugin_key": "pg-writer-plugin", "granted_capabilities": ["chat"]})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{installation}");
+    let installation_id = installation["id"].as_str().unwrap().to_string();
+
+    let (status, updated) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-plugin-installations/{installation_id}/status/"),
+        Some(json!({"status": "disabled"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+
+    let installations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_agentplugininstallation")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(installations, 1);
 
     pool.close().await;
     drop_schema(&url, &schema).await;

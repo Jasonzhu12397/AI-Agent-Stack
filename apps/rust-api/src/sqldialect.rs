@@ -70,6 +70,19 @@ pub fn float_type(postgres: bool) -> &'static str {
     }
 }
 
+/// `UPDATE` for a chat thread; booleans are literals and the timestamp is
+/// cast so PostgreSQL accepts the text bind.
+pub fn chat_thread_update(postgres: bool, archived: bool, plan_first: bool) -> String {
+    format!(
+        "UPDATE core_agentchatthread SET title = ?, model_config_id = ?, archived = {}, \
+         execution_target = ?, effort = ?, goal = ?, plan_first = {}, updated_at = {} \
+         WHERE CAST(id AS TEXT) = ?",
+        boolean(postgres, archived),
+        boolean(postgres, plan_first),
+        timestamp(postgres)
+    )
+}
+
 /// Bumps a thread's `updated_at` with a dialect-correct timestamp bind.
 pub fn chat_thread_touch(postgres: bool) -> String {
     format!(

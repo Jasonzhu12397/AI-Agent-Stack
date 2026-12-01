@@ -480,7 +480,7 @@ pub async fn create_installation(
     let plugin = match sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, plugin_key, version, CAST(auth_required AS INTEGER) AS auth_required_int, credential_ref, \
          capabilities, manifest FROM core_agentplugindefinition \
-         WHERE CAST(tenant_id AS TEXT) = ? AND enabled = 1 AND (id = ? OR (? IS NULL AND plugin_key = ?)) \
+         WHERE CAST(tenant_id AS TEXT) = ? AND enabled = TRUE AND (id = ? OR (? IS NULL AND plugin_key = ?)) \
          ORDER BY created_at DESC LIMIT 1",
     )
     .bind(&tenant_id)
@@ -783,15 +783,19 @@ pub async fn update_installation_status(
         Ok(transaction) => transaction,
         Err(error) => return sqlx_error(error),
     };
-    if let Err(error) = sqlx::query(
+    let update = if postgres {
+        "UPDATE core_agentplugininstallation SET status = ?, updated_at = ?::timestamptz \
+         WHERE CAST(id AS TEXT) = ?"
+    } else {
         "UPDATE core_agentplugininstallation SET status = ?, updated_at = ? \
-         WHERE CAST(id AS TEXT) = ?",
-    )
-    .bind(status)
-    .bind(&now)
-    .bind(&installation_id)
-    .execute(&mut *transaction)
-    .await
+         WHERE CAST(id AS TEXT) = ?"
+    };
+    if let Err(error) = sqlx::query(update)
+        .bind(status)
+        .bind(&now)
+        .bind(&installation_id)
+        .execute(&mut *transaction)
+        .await
     {
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
@@ -2092,7 +2096,7 @@ pub async fn activate_plugin_version(
     };
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(
         (format!(
-            "UPDATE core_agentplugindefinition SET enabled = 0, updated_at = {now_expr} \
+            "UPDATE core_agentplugindefinition SET enabled = FALSE, updated_at = {now_expr} \
          WHERE CAST(tenant_id AS TEXT) = ? AND plugin_key = ? AND CAST(id AS TEXT) <> ?"
         ))
         .to_string(),
@@ -2107,7 +2111,7 @@ pub async fn activate_plugin_version(
     }
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(
         (format!(
-            "UPDATE core_agentplugindefinition SET enabled = 1, updated_at = {now_expr} \
+            "UPDATE core_agentplugindefinition SET enabled = TRUE, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ?"
         ))
         .to_string(),

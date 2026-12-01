@@ -595,7 +595,7 @@ async fn visible_model(
     let count = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_modelconfig config JOIN core_modelprovider provider \
          ON CAST(provider.id AS TEXT) = CAST(config.provider_id AS TEXT) \
-         WHERE CAST(config.id AS TEXT) = ? AND config.enabled = 1 AND provider.enabled = 1 \
+         WHERE CAST(config.id AS TEXT) = ? AND config.enabled = TRUE AND provider.enabled = TRUE \
          AND (CAST(provider.tenant_id AS TEXT) = ? OR provider.tenant_id IS NULL) \
          AND (provider.auth_mode <> 'user_account' OR provider.created_by_id = ?)",
     )
