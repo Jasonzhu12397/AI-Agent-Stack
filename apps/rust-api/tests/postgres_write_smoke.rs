@@ -5,6 +5,7 @@
 //! migrations: session lookup, tenant role resolution, task insert, audit chain
 //! append and task re-read.
 
+use ai_agent_stack_api::chat_tools;
 use ai_agent_stack_api::config::Config;
 use ai_agent_stack_api::identity::session_token_hash;
 use ai_agent_stack_api::proxy::{router, AppState};
@@ -1183,5 +1184,204 @@ async fn parks_and_releases_a_workflow_run_on_an_approval_on_postgres() {
     );
 
     pool.close().await;
+    drop_schema(&url, &schema).await;
+}
+
+// `network_evidence_drift` renders a nullable TIMESTAMP column and used to call
+// SQLite's strftime unconditionally, so on PostgreSQL the query failed and the
+// machine looked missing. This drives the real endpoint against real rows.
+#[tokio::test]
+async fn verifies_network_evidence_against_the_postgres_machine_inventory() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let user_id: i64 =
+        sqlx::query_scalar("SELECT id FROM platform_users WHERE username = 'pg-writer'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let node = "pg-writer-node";
+    sqlx::query(
+        "INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, \
+         capabilities, labels, credential_hash, status, last_seen_at, created_at, updated_at, \
+         created_by_id, project_id, tenant_id, client_certificate_fingerprint) \
+         VALUES (?, 'pg-writer-node', 'eph_node', '', '0.1.0', '{}', '{}', ?, 'online', \
+         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)",
+    )
+    .bind(node)
+    .bind("0".repeat(64))
+    .bind(user_id)
+    .bind(PROJECT)
+    .bind(TENANT)
+    .bind("3".repeat(64))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let machine = "pg-writer-machine";
+    sqlx::query(
+        "INSERT INTO core_agentmachine (id, inventory_revision, vendor, product_name, system_uuid, \
+         identity_material, identity_fingerprint, identity_status, identity_conflicts, \
+         hardware_inventory, inventory_source, observed_at, bmc_credential_ref, bmh_name, \
+         capi_machine_name, kubernetes_node_name, lifecycle_state, created_at, updated_at, \
+         agent_node_id, project_id, tenant_id, bmc_endpoint, bmc_trust_bundle_ref, bmc_tls_verify, \
+         bmc_configured_at, bmc_identity_evidence) \
+         VALUES (?, 7, 'Dell', 'R750', 'system-uuid-1', '{}', ?, 'verified', '[]', '{\"nics\":2}', \
+         'bmc', TIMESTAMP '2026-01-02 03:04:05', '', '', '', '', 'discovered', \
+         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, '', '', TRUE, NULL, '{}')",
+    )
+    .bind(machine)
+    .bind("1".repeat(64))
+    .bind(node)
+    .bind(PROJECT)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let deployment = "pg-writer-deployment";
+    let spec = json!({
+        "cluster_name": "pg-writer-cluster",
+        "network_evidence": [{
+            "machine_id": machine,
+            "inventory_revision": 7,
+            "observed_at": "2026-01-02T03:04:05",
+        }],
+    });
+    sqlx::query(
+        "INSERT INTO core_clusterdeployment (id, cluster_name, kubernetes_version, spec, status, \
+         idempotency_key, plan_hash, created_at, updated_at, eph_node_id, project_id, \
+         requested_by_id, tenant_id) \
+         VALUES (?, 'pg-writer-cluster', 'v1.31.0', ?, 'preflight_queued', 'pg-writer-evidence', ?, \
+         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)",
+    )
+    .bind(deployment)
+    .bind(spec.to_string())
+    .bind("2".repeat(64))
+    .bind(node)
+    .bind(PROJECT)
+    .bind(user_id)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let uri = format!("/api/v1/cluster-deployments/{deployment}/network/evidence/verify/");
+    let (status, body) = send(&state, "POST", &uri, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "current", "{body}");
+    assert_eq!(body["checked_machines"], 1, "{body}");
+
+    // A revision bump must surface as drift, which proves the observed_at value
+    // was actually compared rather than dropped by a swallowed query error.
+    sqlx::query("UPDATE core_agentmachine SET inventory_revision = 9 WHERE id = ?")
+        .bind(machine)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = send(&state, "POST", &uri, None, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["status"], "drift", "{body}");
+    assert_eq!(body["drift"][0]["code"], "NETWORK_EVIDENCE_STALE", "{body}");
+
+    drop_schema(&url, &schema).await;
+}
+
+// The two heartbeat freshness guards inside the chat tools compared timestamps
+// with SQLite's `datetime('now', '-N seconds')`, which PostgreSQL rejects. A
+// rejected query and a stale node both look like "offline", so the assertion
+// pins the code that must *not* come back.
+#[tokio::test]
+async fn treats_fresh_heartbeats_as_online_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let user_id: i64 =
+        sqlx::query_scalar("SELECT id FROM platform_users WHERE username = 'pg-writer'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for (index, (id, node_type)) in [
+        ("pg-writer-eph", "eph_node"),
+        ("pg-writer-runner", "local_runner"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, \
+             capabilities, labels, credential_hash, status, last_seen_at, created_at, updated_at, \
+             created_by_id, project_id, tenant_id, client_certificate_fingerprint) \
+             VALUES (?, ?, ?, '', '0.1.0', '{}', '{}', ?, 'online', CURRENT_TIMESTAMP, \
+             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(node_type)
+        .bind("0".repeat(64))
+        .bind(user_id)
+        .bind(PROJECT)
+        .bind(TENANT)
+        .bind(format!("{:064}", index))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let scope = chat_tools::ToolScope {
+        pool: &pool,
+        postgres: true,
+        tenant_id: TENANT,
+        project_id: PROJECT,
+        thread_id: "pg-writer-thread",
+        user_id,
+    };
+    let plan = chat_tools::execute(
+        &scope,
+        "stack_plan_deployment",
+        &json!({
+            "eph_node_id": "pg-writer-eph",
+            "cluster_name": "pg-writer-plan",
+            "kubernetes_version": "v1.31.0",
+        }),
+    )
+    .await;
+    let plan = plan.expect("the plan tool must see a fresh heartbeat");
+    assert_eq!(plan["created"], true, "{plan}");
+    assert_eq!(plan["deployment"]["eph_node"], "pg-writer-eph", "{plan}");
+
+    // No runner process answers here, so the run must reach the dispatch step
+    // and expire there; "offline" or DATABASE_ERROR would mean the lookup failed.
+    let local = chat_tools::execute(&scope, "local_system_info", &json!({})).await;
+    match local {
+        Ok(value) => assert_eq!(value["ok"], true, "{value}"),
+        Err((code, detail)) => {
+            assert_eq!(code, "LOCAL_COMMAND_TIMEOUT", "{detail}");
+            assert!(detail.contains("pg-writer-runner"), "{detail}");
+        }
+    }
+
     drop_schema(&url, &schema).await;
 }

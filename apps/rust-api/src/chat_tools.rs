@@ -737,12 +737,23 @@ async fn plan_deployment(
         }));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let insert = "INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, \
-         requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, \
-         idempotency_key, error, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{}', ?, \
-         'preflight_queued', ?, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+    // `plan_hash` is NOT NULL in both schemas; deriving it from the spec keeps
+    // the deployment row self-describing instead of inserting an empty hash.
+    let plan_hash = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(serde_json::to_string(&spec).unwrap_or_default().as_bytes());
+        format!("{:x}", hasher.finalize())
+    };
+    let insert =
+        "INSERT INTO core_clusterdeployment (id, plan_hash, tenant_id, project_id, eph_node_id, \
+         target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, \
+         preflight_result, status, idempotency_key, error, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, '{}', ?, 'preflight_queued', ?, '', \
+         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
     if let Err(error) = sqlx::query(insert)
         .bind(&id)
+        .bind(&plan_hash)
         .bind(tenant_id)
         .bind(project_id)
         .bind(&node_id)
