@@ -530,7 +530,7 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
             "schedule",
         )
         .await;
-        let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
+        let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(state));
         let error_code = match outcome {
             Ok((thread_id, _, _, error_code)) => {
                 let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
