@@ -800,14 +800,16 @@ pub async fn create_deployment(
         },
         Err(error) => return database_error(error),
     };
+    let plan_hash = crate::deployment_hash::plan_hash(&spec);
     let insert = format!(
-        "INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, \
-         requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, \
-         idempotency_key, error, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, '{{}}', ?, 'preflight_queued', ?, '', {now}, {now})"
+        "INSERT INTO core_clusterdeployment (id, plan_hash, tenant_id, project_id, eph_node_id, \
+         target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, \
+         preflight_result, status, idempotency_key, error, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, '{{}}', ?, 'preflight_queued', ?, '', {now}, {now})"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&deployment_id)
+        .bind(&plan_hash)
         .bind(&tenant_id)
         .bind(&project_id)
         .bind(eph_node_id.to_string())

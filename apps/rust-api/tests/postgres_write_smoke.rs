@@ -1385,3 +1385,109 @@ async fn treats_fresh_heartbeats_as_online_on_postgres() {
 
     drop_schema(&url, &schema).await;
 }
+
+// The REST create endpoint built its INSERT without plan_hash, which is NOT NULL
+// in both schemas, so every cluster creation failed with a constraint error
+// nobody saw because no test created a deployment over HTTP.
+#[tokio::test]
+async fn creates_a_cluster_deployment_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let user_id: i64 =
+        sqlx::query_scalar("SELECT id FROM platform_users WHERE username = 'pg-writer'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let node = "a1b2c3d4-0000-4000-8000-000000000001";
+    sqlx::query(
+        "INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, \
+         capabilities, labels, credential_hash, status, last_seen_at, created_at, updated_at, \
+         created_by_id, project_id, tenant_id, client_certificate_fingerprint) \
+         VALUES (?, 'pg-writer-eph', 'eph_node', '', '0.1.0', '{}', '{}', ?, 'online', \
+         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)",
+    )
+    .bind(node)
+    .bind("0".repeat(64))
+    .bind(user_id)
+    .bind(PROJECT)
+    .bind(TENANT)
+    .bind("4".repeat(64))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The plan gate refuses an empty fleet, so give the project one usable
+    // machine: BMC endpoint plus credential ref plus an unambiguous boot NIC.
+    sqlx::query(
+        r#"INSERT INTO core_agentmachine (id, inventory_revision, vendor, product_name, system_uuid,
+         identity_material, identity_fingerprint, identity_status, identity_conflicts,
+         hardware_inventory, inventory_source, observed_at, bmc_credential_ref, bmh_name,
+         capi_machine_name, kubernetes_node_name, lifecycle_state, created_at, updated_at,
+         agent_node_id, project_id, tenant_id, bmc_endpoint, bmc_trust_bundle_ref, bmc_tls_verify,
+         bmc_configured_at, bmc_identity_evidence)
+         VALUES ('pg-writer-rest-machine', 1, 'Dell', 'R750', 'rest-uuid', '{}', ?, 'verified', '[]',
+         '{"boot_mac":"aa:bb:cc:dd:ee:01","cpu_cores":16,"ram_mib":65536,"disk_gib":480}',
+         'bmc', CURRENT_TIMESTAMP, 'pg-writer-rest-bmc', 'pg-writer-rest-machine', '', '',
+         'discovered', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, 'https://10.0.0.9', '', TRUE,
+         NULL, '{}')"#, 
+    )
+    .bind("5".repeat(64))
+    .bind(node)
+    .bind(PROJECT)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
+    let (status, body) = send(
+        &state,
+        "POST",
+        &uri,
+        Some(json!({
+            "eph_node_id": node,
+            "cluster_spec": {
+                "cluster_name": "pg-writer-rest",
+                "kubernetes_version": "v1.31.0",
+                "control_plane_replicas": 1,
+                "worker_replicas": 0,
+            },
+        })),
+        Some("pg-writer-rest-deploy"),
+    )
+    .await;
+    // The row is inserted before Cloud Control is asked to accept it, so a
+    // dispatch failure (no EPH agent answers here) still proves the INSERT ran.
+    // No EPH command transport exists in this test, so Cloud Control answers
+    // CLOUD_CONTROL_NOT_CONFIGURED after the row is already written.
+    assert!(
+        matches!(
+            status,
+            StatusCode::ACCEPTED | StatusCode::SERVICE_UNAVAILABLE
+        ),
+        "{status} {body}"
+    );
+    let plan_hash: Option<String> = sqlx::query_scalar(
+        "SELECT plan_hash FROM core_clusterdeployment WHERE idempotency_key = ?",
+    )
+    .bind("pg-writer-rest-deploy")
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    let plan_hash = plan_hash.expect("the deployment row must carry a plan hash");
+    assert_eq!(plan_hash.len(), 64, "{plan_hash}");
+
+    drop_schema(&url, &schema).await;
+}

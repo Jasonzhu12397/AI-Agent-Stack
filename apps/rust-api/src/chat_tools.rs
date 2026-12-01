@@ -737,14 +737,7 @@ async fn plan_deployment(
         }));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    // `plan_hash` is NOT NULL in both schemas; deriving it from the spec keeps
-    // the deployment row self-describing instead of inserting an empty hash.
-    let plan_hash = {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(serde_json::to_string(&spec).unwrap_or_default().as_bytes());
-        format!("{:x}", hasher.finalize())
-    };
+    let plan_hash = crate::deployment_hash::plan_hash(&spec);
     let insert =
         "INSERT INTO core_clusterdeployment (id, plan_hash, tenant_id, project_id, eph_node_id, \
          target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, \
