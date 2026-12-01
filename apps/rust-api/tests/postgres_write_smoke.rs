@@ -17,8 +17,8 @@ use tower::ServiceExt;
 const SESSION: &str = "pg-writer-session";
 const TENANT: &str = "tenant-pg-writer";
 const PROJECT: &str = "project-pg-writer";
-const PROVIDER: &str = "provider-pg-writer";
-const MODEL_CONFIG: &str = "model-config-pg-writer";
+const PROVIDER: &str = "8d9c2f1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
+const MODEL_CONFIG: &str = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
 const AGENT_SLUG: &str = "pg-writer-agent";
 
 fn database_url() -> Option<String> {
