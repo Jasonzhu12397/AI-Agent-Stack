@@ -9,7 +9,11 @@ use tower::ServiceExt;
 fn bundle() -> PathBuf {
     let root = std::env::temp_dir().join(format!("static-bundle-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(root.join("assets")).unwrap();
-    std::fs::write(root.join("index.html"), "<!doctype html><title>Studio</title>").unwrap();
+    std::fs::write(
+        root.join("index.html"),
+        "<!doctype html><title>Studio</title>",
+    )
+    .unwrap();
     std::fs::write(root.join("assets/app-abc123.js"), "console.log('studio')").unwrap();
     std::fs::write(root.join("assets/app-abc123.css"), ".studio{}").unwrap();
     root
@@ -70,7 +74,10 @@ async fn serves_the_built_studio_and_keeps_the_api_json_shaped() {
 
     let (status, content_type, cache, body) = get(&state, "/assets/app-abc123.js").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(content_type.starts_with("text/javascript"), "{content_type}");
+    assert!(
+        content_type.starts_with("text/javascript"),
+        "{content_type}"
+    );
     assert_eq!(cache, "public, max-age=31536000, immutable");
     assert!(body.contains("console.log"));
 
@@ -82,7 +89,10 @@ async fn serves_the_built_studio_and_keeps_the_api_json_shaped() {
     // Unknown API paths keep the JSON 404 contract even with a bundle mounted.
     let (status, content_type, _, body) = get(&state, "/api/v1/does-not-exist/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(content_type.starts_with("application/json"), "{content_type}");
+    assert!(
+        content_type.starts_with("application/json"),
+        "{content_type}"
+    );
     assert!(body.contains("ROUTE_NOT_IMPLEMENTED"), "{body}");
 
     std::fs::remove_dir_all(&root).ok();
