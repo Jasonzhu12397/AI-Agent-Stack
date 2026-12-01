@@ -16,6 +16,8 @@ export const zhCN: Record<string, string> = {
   "Audit & Activity": "审计与活动",
   "Organization": "组织",
   "Docs & Matrix": "文档与矩阵",
+  "This page does not exist": "页面不存在",
+  "Nothing is routed at this address. The link may be outdated, or the section moved.": "该地址没有对应的页面，链接可能已过期，或该板块已经迁移。",
   "Sign in": "登录",
   "Sign out": "退出登录",
   "Sign in to manage your agents, workflows and integrations.": "登录以管理智能体、工作流与集成。",

@@ -10,6 +10,7 @@ import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
 import CloudVmsView from "../components/CloudVmsView.vue";
+import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
 type AuthStatus = "unknown" | "authenticated" | "unauthenticated" | "forbidden";
@@ -87,6 +88,14 @@ const legacyRoutes: RouteRecordRaw[] = [
     name: "cloud-vms",
     component: CloudVmsView,
     meta: { section: "overview", requiresAuth: true },
+  },
+  // Without a catch-all an unknown URL renders as the app shell with no
+  // content at all, which reads like a broken build rather than a stale link.
+  {
+    path: "/:pathMatch(.*)*",
+    name: "not-found",
+    component: NotFoundView,
+    meta: { requiresAuth: true },
   },
 ];
 
