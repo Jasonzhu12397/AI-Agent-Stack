@@ -652,8 +652,13 @@ pub async fn create_deployment(
             .cloned()
             .unwrap_or_default();
         if !evidence.is_empty() {
-            let drift =
-                crate::cluster_api::network_evidence_drift(pool, &project_id, &evidence).await;
+            let drift = crate::cluster_api::network_evidence_drift(
+                pool,
+                crate::tenancy::is_postgres(&state),
+                &project_id,
+                &evidence,
+            )
+            .await;
             if !drift.is_empty() {
                 return (
                     StatusCode::CONFLICT,

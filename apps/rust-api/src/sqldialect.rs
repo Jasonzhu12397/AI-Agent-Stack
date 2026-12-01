@@ -90,3 +90,67 @@ pub fn chat_thread_touch(postgres: bool) -> String {
         timestamp(postgres)
     )
 }
+
+/// The current instant, as SQL.
+pub fn now(postgres: bool) -> &'static str {
+    if postgres {
+        "NOW()"
+    } else {
+        "datetime('now')"
+    }
+}
+
+/// `n` seconds before the current instant, used by heartbeat freshness checks:
+/// `datetime('now', '-60 seconds')` on SQLite, `NOW() - INTERVAL '60 seconds'`
+/// on PostgreSQL.
+pub fn now_minus(postgres: bool, seconds: u32) -> String {
+    if postgres {
+        format!("NOW() - INTERVAL '{seconds} seconds'")
+    } else {
+        format!("datetime('now', '-{seconds} seconds')")
+    }
+}
+
+/// Renders a naive `TIMESTAMP` column with millisecond precision:
+/// `strftime('%Y-%m-%d %H:%M:%f', column)` on SQLite, `to_char` on PostgreSQL.
+/// The column is stored in UTC, so no zone conversion is applied.
+pub fn timestamp_millis(postgres: bool, column: &str) -> String {
+    if postgres {
+        format!("to_char({column}, 'YYYY-MM-DD HH24:MI:SS.MS')")
+    } else {
+        format!("strftime('%Y-%m-%d %H:%M:%f', {column})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_instant_is_spelled_per_dialect() {
+        assert_eq!(now(true), "NOW()");
+        assert_eq!(now(false), "datetime('now')");
+    }
+
+    #[test]
+    fn freshness_windows_keep_their_sign() {
+        assert_eq!(now_minus(true, 60), "NOW() - INTERVAL '60 seconds'");
+        assert_eq!(now_minus(false, 60), "datetime('now', '-60 seconds')");
+        assert_eq!(
+            now_minus(true, 1209600),
+            "NOW() - INTERVAL '1209600 seconds'"
+        );
+    }
+
+    #[test]
+    fn millisecond_rendering_matches_the_sqlite_format() {
+        assert_eq!(
+            timestamp_millis(true, "observed_at"),
+            "to_char(observed_at, 'YYYY-MM-DD HH24:MI:SS.MS')"
+        );
+        assert_eq!(
+            timestamp_millis(false, "observed_at"),
+            "strftime('%Y-%m-%d %H:%M:%f', observed_at)"
+        );
+    }
+}

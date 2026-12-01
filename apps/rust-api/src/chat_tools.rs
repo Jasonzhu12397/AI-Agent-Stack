@@ -509,6 +509,7 @@ async fn create_command(
 
 async fn plan_deployment(
     pool: &AnyPool,
+    postgres: bool,
     tenant_id: &str,
     project_id: &str,
     thread_id: &str,
@@ -563,16 +564,18 @@ async fn plan_deployment(
     let node_id: String = row.try_get("id").unwrap_or_default();
     let node_name: String = row.try_get("name").unwrap_or_default();
     let status: String = row.try_get("status").unwrap_or_default();
-    let fresh: i64 = sqlx::query_scalar(
-        "SELECT CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= datetime('now', '-60 seconds') \
-         THEN 1 ELSE 0 END FROM core_agentnode WHERE CAST(id AS TEXT) = ?",
-    )
-    .bind(&node_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or(0);
+    let freshness = crate::sqldialect::now_minus(postgres, 60);
+    let fresh_sql = format!(
+        "SELECT CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= {freshness} \
+         THEN 1 ELSE 0 END FROM core_agentnode WHERE CAST(id AS TEXT) = ?"
+    );
+    let fresh: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(fresh_sql))
+        .bind(&node_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
     if status != "online" || fresh == 0 {
         return Err((
             "EPH_NODE_OFFLINE".into(),
@@ -769,26 +772,32 @@ async fn plan_deployment(
 }
 
 async fn run_local(
-    pool: &AnyPool,
-    tenant_id: &str,
-    project_id: &str,
-    thread_id: &str,
-    user_id: i64,
+    scope: &ToolScope<'_>,
     command_type: &str,
     payload: &Value,
 ) -> Result<Value, (String, String)> {
-    let node = sqlx::query(
+    let ToolScope {
+        pool,
+        postgres,
+        tenant_id,
+        project_id,
+        thread_id,
+        user_id,
+    } = *scope;
+    let freshness = crate::sqldialect::now_minus(postgres, 120);
+    let node_sql = format!(
         "SELECT CAST(node.id AS TEXT) AS id, node.name FROM core_agentnode node \
          WHERE CAST(node.tenant_id AS TEXT) = ? AND CAST(node.project_id AS TEXT) = ? \
          AND node.node_type = 'local_runner' AND node.status = 'online' \
-         AND node.last_seen_at IS NOT NULL AND node.last_seen_at >= datetime('now', '-120 seconds') \
-         ORDER BY node.last_seen_at DESC LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
+         AND node.last_seen_at IS NOT NULL AND node.last_seen_at >= {freshness} \
+         ORDER BY node.last_seen_at DESC LIMIT 1"
+    );
+    let node = sqlx::query(sqlx::AssertSqlSafe(node_sql))
+        .bind(tenant_id)
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| ("DATABASE_ERROR".to_string(), error.to_string()))?;
     let Some(node) = node else {
         return Err((
             "LOCAL_RUNNER_OFFLINE".into(),
@@ -1030,16 +1039,31 @@ pub fn bound_result(payload: Value) -> Value {
     payload
 }
 
+/// Everything a tool call needs about its caller. Bundled so the dialect flag
+/// travels with the connection state instead of being re-derived per call site.
+pub struct ToolScope<'a> {
+    pub pool: &'a AnyPool,
+    pub postgres: bool,
+    pub tenant_id: &'a str,
+    pub project_id: &'a str,
+    pub thread_id: &'a str,
+    pub user_id: i64,
+}
+
 /// Execute one platform tool; errors are codes the model can relay verbatim.
 pub async fn execute(
-    pool: &AnyPool,
-    tenant_id: &str,
-    project_id: &str,
-    thread_id: &str,
-    user_id: i64,
+    scope: &ToolScope<'_>,
     name: &str,
     arguments: &Value,
 ) -> Result<Value, (String, String)> {
+    let ToolScope {
+        pool,
+        postgres,
+        tenant_id,
+        project_id,
+        thread_id,
+        user_id,
+    } = *scope;
     match name {
         "stack_list_nodes" => list_nodes(pool, tenant_id, project_id, arguments).await,
         "stack_list_deployments" => list_deployments(pool, tenant_id, project_id, arguments).await,
@@ -1055,32 +1079,15 @@ pub async fn execute(
             create_command(pool, tenant_id, project_id, user_id, arguments).await
         }
         "stack_plan_deployment" => {
-            plan_deployment(pool, tenant_id, project_id, thread_id, user_id, arguments).await
-        }
-        "local_system_info" => {
-            run_local(
-                pool,
-                tenant_id,
-                project_id,
-                thread_id,
-                user_id,
-                "local.system_info",
-                &json!({}),
+            plan_deployment(
+                pool, postgres, tenant_id, project_id, thread_id, user_id, arguments,
             )
             .await
         }
+        "local_system_info" => run_local(scope, "local.system_info", &json!({})).await,
         "local_disk_usage" => {
             let path = arguments.get("path").and_then(Value::as_str).unwrap_or("/");
-            run_local(
-                pool,
-                tenant_id,
-                project_id,
-                thread_id,
-                user_id,
-                "local.disk_usage",
-                &json!({"path": path}),
-            )
-            .await
+            run_local(scope, "local.disk_usage", &json!({"path": path})).await
         }
         _ => Err((
             "UNKNOWN_TOOL".into(),

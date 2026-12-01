@@ -1399,16 +1399,15 @@ pub async fn create_message(
                 return legacy_error(&message, StatusCode::BAD_GATEWAY, "MODEL_TOOL_CALL_INVALID");
             }
             let started = std::time::Instant::now();
-            let result = crate::chat_tools::execute(
+            let scope = crate::chat_tools::ToolScope {
                 pool,
-                &thread.tenant_id,
-                &thread.project_id,
-                &thread.id,
-                user.id,
-                name,
-                &arguments,
-            )
-            .await;
+                postgres: crate::tenancy::is_postgres(&state),
+                tenant_id: &thread.tenant_id,
+                project_id: &thread.project_id,
+                thread_id: &thread.id,
+                user_id: user.id,
+            };
+            let result = crate::chat_tools::execute(&scope, name, &arguments).await;
             let (ok, code) = match &result {
                 Ok(_) => (true, Value::Null),
                 Err((code, _)) => (false, json!(code)),
@@ -2867,16 +2866,16 @@ pub(crate) async fn scheduled_run(
                                     error_code = "MODEL_TOOL_CALL_INVALID".to_string();
                                     break;
                                 }
-                                let result = crate::chat_tools::execute(
+                                let scope = crate::chat_tools::ToolScope {
                                     pool,
+                                    postgres: is_postgres(state),
                                     tenant_id,
-                                    &thread.project_id,
-                                    &thread.id,
+                                    project_id: &thread.project_id,
+                                    thread_id: &thread.id,
                                     user_id,
-                                    name,
-                                    &arguments,
-                                )
-                                .await;
+                                };
+                                let result =
+                                    crate::chat_tools::execute(&scope, name, &arguments).await;
                                 let (ok, code) = match &result {
                                     Ok(_) => (true, Value::Null),
                                     Err((code, _)) => (false, json!(code)),

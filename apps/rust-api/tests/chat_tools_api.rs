@@ -32,20 +32,23 @@ async fn pool() -> sqlx::AnyPool {
     pool
 }
 
+fn scope<'a>(pool: &'a sqlx::AnyPool) -> chat_tools::ToolScope<'a> {
+    chat_tools::ToolScope {
+        pool,
+        postgres: false,
+        tenant_id: TENANT,
+        project_id: PROJECT,
+        thread_id: THREAD,
+        user_id: 1,
+    }
+}
+
 #[tokio::test]
 async fn lists_nodes_in_project_scope() {
     let pool = pool().await;
-    let value = chat_tools::execute(
-        &pool,
-        TENANT,
-        PROJECT,
-        THREAD,
-        1,
-        "stack_list_nodes",
-        &json!({"limit": 1}),
-    )
-    .await
-    .unwrap();
+    let value = chat_tools::execute(&scope(&pool), "stack_list_nodes", &json!({"limit": 1}))
+        .await
+        .unwrap();
     assert_eq!(value["count"], 1);
     assert_eq!(value["nodes"][0]["name"], "eph-1");
 }
@@ -55,40 +58,20 @@ async fn creates_approval_gated_commands_idempotently() {
     let pool = pool().await;
     let arguments =
         json!({"node_id": CLUSTER, "command_type": "cluster.scale", "payload": {"replicas": 5}});
-    let first = chat_tools::execute(
-        &pool,
-        TENANT,
-        PROJECT,
-        THREAD,
-        1,
-        "stack_create_command",
-        &arguments,
-    )
-    .await
-    .unwrap();
+    let first = chat_tools::execute(&scope(&pool), "stack_create_command", &arguments)
+        .await
+        .unwrap();
     assert_eq!(first["created"], true);
     assert_eq!(first["command"]["status"], "waiting_approval");
     assert_eq!(first["command"]["requires_approval"], true);
-    let second = chat_tools::execute(
-        &pool,
-        TENANT,
-        PROJECT,
-        THREAD,
-        1,
-        "stack_create_command",
-        &arguments,
-    )
-    .await
-    .unwrap();
+    let second = chat_tools::execute(&scope(&pool), "stack_create_command", &arguments)
+        .await
+        .unwrap();
     assert_eq!(second["created"], false);
     assert_eq!(second["command"]["id"], first["command"]["id"]);
 
     let rejected = chat_tools::execute(
-        &pool,
-        TENANT,
-        PROJECT,
-        THREAD,
-        1,
+        &scope(&pool),
         "stack_create_command",
         &json!({"node_id": CLUSTER, "command_type": "local.system_info"}),
     )
@@ -101,11 +84,7 @@ async fn creates_approval_gated_commands_idempotently() {
 async fn plans_a_deployment_into_preflight_queue() {
     let pool = pool().await;
     let value = chat_tools::execute(
-        &pool,
-        TENANT,
-        PROJECT,
-        THREAD,
-        1,
+        &scope(&pool),
         "stack_plan_deployment",
         &json!({"cluster_name": "lab-a", "kubernetes_version": "v1.31.0"}),
     )

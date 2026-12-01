@@ -274,7 +274,13 @@ pub async fn get_deployment(
         None => json!("missing"),
         Some(items) if items.is_empty() => json!("missing"),
         Some(items) => {
-            let drift = network_evidence_drift(pool, &project_id, items).await;
+            let drift = network_evidence_drift(
+                pool,
+                crate::tenancy::is_postgres(&state),
+                &project_id,
+                items,
+            )
+            .await;
             if drift.is_empty() {
                 json!({"status": "current", "drift": []})
             } else {
@@ -312,9 +318,15 @@ pub async fn get_deployment(
 
 pub(crate) async fn network_evidence_drift(
     pool: &sqlx::AnyPool,
+    postgres: bool,
     project_id: &str,
     evidence: &[Value],
 ) -> Vec<Value> {
+    let observed = crate::sqldialect::timestamp_millis(postgres, "observed_at");
+    let machine_sql = format!(
+        "SELECT inventory_revision, {observed} AS observed \
+         FROM core_agentmachine WHERE CAST(project_id AS TEXT) = ? AND CAST(id AS TEXT) = ? LIMIT 1"
+    );
     let mut drift = Vec::new();
     for item in evidence {
         let Some(object) = item.as_object() else {
@@ -326,16 +338,13 @@ pub(crate) async fn network_evidence_drift(
             drift.push(json!({"machine_id": Value::Null, "code": "NETWORK_EVIDENCE_INVALID"}));
             continue;
         };
-        let machine = sqlx::query(
-            "SELECT inventory_revision, strftime('%Y-%m-%d %H:%M:%f', observed_at) AS observed \
-             FROM core_agentmachine WHERE CAST(project_id AS TEXT) = ? AND CAST(id AS TEXT) = ? LIMIT 1",
-        )
-        .bind(project_id)
-        .bind(machine_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+        let machine = sqlx::query(sqlx::AssertSqlSafe(machine_sql.clone()))
+            .bind(project_id)
+            .bind(machine_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
         let Some(machine) = machine else {
             drift.push(
                 json!({"machine_id": machine_id, "code": "NETWORK_EVIDENCE_MACHINE_MISSING"}),
@@ -449,7 +458,13 @@ pub async fn verify_network_evidence(
         )
             .into_response();
     };
-    let drift = network_evidence_drift(pool, &project_id, items).await;
+    let drift = network_evidence_drift(
+        pool,
+        crate::tenancy::is_postgres(&state),
+        &project_id,
+        items,
+    )
+    .await;
     if drift.is_empty() {
         Json(json!({"status": "current", "checked_machines": items.len()})).into_response()
     } else {

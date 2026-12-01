@@ -103,15 +103,6 @@ impl AppState {
             version: "0008_admin_least_privilege",
             sql: include_str!("../migrations/0008_admin_least_privilege.sql"),
         });
-        if !sqlite {
-            // datetime()/strftime() are SQLite's words for date arithmetic and
-            // rendering; PostgreSQL gets the same two functions so a single
-            // statement serves both engines.
-            migrations.push(crate::schema_migrations::Migration {
-                version: "0009_postgres_sqlite_compat",
-                sql: include_str!("../migrations/0009_postgres_sqlite_compat.sql"),
-            });
-        }
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
