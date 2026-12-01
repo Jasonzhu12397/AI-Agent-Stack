@@ -36,6 +36,45 @@ fn now_column(state: &AppState, alias: &str, column: &str) -> String {
     }
 }
 
+/// One row of `core_archiveaction`, kept in a struct because the insert needs
+/// six columns that travel together.
+struct ArchiveAction<'a> {
+    tenant_id: &'a str,
+    project_id: &'a str,
+    item_type: &'a str,
+    item_id: &'a str,
+    action: &'a str,
+    actor_id: i64,
+}
+
+/// Records an archive action. `datetime('now')` is SQLite-only, so the column
+/// takes a dialect timestamp like every other write in this module.
+async fn record_archive_action(
+    pool: &sqlx::AnyPool,
+    postgres: bool,
+    entry: &ArchiveAction<'_>,
+) -> Result<(), String> {
+    let ts = crate::sqldialect::timestamp(postgres);
+    let sql = format!(
+        "INSERT INTO core_archiveaction (id, tenant_id, project_id, item_type, item_id, action, actor_id, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, {ts})"
+    );
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(entry.tenant_id)
+        .bind(entry.project_id)
+        .bind(entry.item_type)
+        .bind(entry.item_id)
+        .bind(entry.action)
+        .bind(entry.actor_id)
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(now)
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 fn table_for(item_type: &str) -> Option<&'static str> {
     match item_type {
         "agent" => Some("core_agentdefinition"),
@@ -285,18 +324,26 @@ pub async fn restore_archive_item(
             &error.to_string(),
         );
     }
-    let _ = sqlx::query(
-        "INSERT INTO core_archiveaction (id, tenant_id, project_id, item_type, item_id, action, actor_id, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, 'restore', ?, ?, datetime('now'))",
+    if let Err(error) = record_archive_action(
+        pool,
+        postgres,
+        &ArchiveAction {
+            tenant_id: &tenant_id,
+            project_id: &project_id,
+            item_type: &item_type,
+            item_id: &item_id,
+            action: "restore",
+            actor_id: user.id,
+        },
     )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(&tenant_id)
-    .bind(&project_id)
-    .bind(&item_type)
-    .bind(&item_id)
-    .bind(user.id)
-    .bind(uuid::Uuid::new_v4().to_string())
-    .execute(pool)
-    .await;
+    .await
+    {
+        return fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "AUDIT_WRITE_FAILED",
+            &error,
+        );
+    }
     Json(json!({"already_restored": false, "item": payload})).into_response()
 }
 
@@ -382,18 +429,26 @@ pub async fn purge_archive_item(
             "Archived item not found in this project.",
         );
     }
-    let _ = sqlx::query(
-        "INSERT INTO core_archiveaction (id, tenant_id, project_id, item_type, item_id, action, actor_id, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, 'purge', ?, ?, datetime('now'))",
+    if let Err(error) = record_archive_action(
+        pool,
+        crate::tenancy::is_postgres(&state),
+        &ArchiveAction {
+            tenant_id: &tenant_id,
+            project_id: &project_id,
+            item_type: &item_type,
+            item_id: &item_id,
+            action: "purge",
+            actor_id: user.id,
+        },
     )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(&tenant_id)
-    .bind(&project_id)
-    .bind(&item_type)
-    .bind(&item_id)
-    .bind(user.id)
-    .bind(uuid::Uuid::new_v4().to_string())
-    .execute(pool)
-    .await;
+    .await
+    {
+        return fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "AUDIT_WRITE_FAILED",
+            &error,
+        );
+    }
     match sqlx::query(sqlx::AssertSqlSafe(
         (format!("DELETE FROM {table} WHERE CAST(id AS TEXT) = ?")).to_string(),
     ))

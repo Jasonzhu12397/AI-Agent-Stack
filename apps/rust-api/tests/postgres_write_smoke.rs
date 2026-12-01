@@ -562,3 +562,158 @@ async fn creates_a_task_and_audit_event_through_http_on_postgres() {
     pool.close().await;
     drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn restores_and_purges_an_archived_agent_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let (status, agent) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agents/"),
+        Some(json!({
+            "name": "PG Archive Agent",
+            "slug": "pg-archive-agent",
+            "description": "Archive restore smoke agent",
+            "draft_config": {
+                "model_config_id": MODEL_CONFIG,
+                "system_prompt": "Answer briefly.",
+            },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{agent}");
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+
+    // Archiving happens outside this endpoint today, so put the row in the
+    // archived state the archive list expects to read.
+    sqlx::query("UPDATE core_agentdefinition SET is_archived = TRUE WHERE CAST(id AS TEXT) = ?")
+        .bind(&agent_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, listing) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/archive-items/?item_type=agent"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(
+        listing["count"], 1,
+        "the archive list reports one item: {listing}"
+    );
+    let items = listing["results"].as_array().cloned().unwrap_or_default();
+    assert!(
+        items.iter().any(|item| item["item_id"] == agent_id),
+        "the archived agent must appear in the archive list: {listing}"
+    );
+
+    let (status, restored) = send(
+        &state,
+        "POST",
+        &format!(
+            "/api/v1/tenants/{TENANT}/projects/{PROJECT}/archive-items/agent/{agent_id}/restore/"
+        ),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["already_restored"], false);
+
+    let archived_flag: i64 = sqlx::query_scalar(
+        "SELECT CAST(is_archived AS INTEGER) FROM core_agentdefinition WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&agent_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(archived_flag, 0, "restore must clear the archived flag");
+
+    let (status, replay) = send(
+        &state,
+        "POST",
+        &format!(
+            "/api/v1/tenants/{TENANT}/projects/{PROJECT}/archive-items/agent/{agent_id}/restore/"
+        ),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["already_restored"], true);
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(action AS TEXT) FROM core_archiveaction ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        vec!["restore".to_string()],
+        "restore writes one audit row"
+    );
+
+    let created_at: Option<String> =
+        sqlx::query_scalar("SELECT CAST(created_at AS TEXT) FROM core_archiveaction LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        created_at.is_some(),
+        "the audit row carries a dialect timestamp"
+    );
+
+    sqlx::query("UPDATE core_agentdefinition SET is_archived = TRUE WHERE CAST(id AS TEXT) = ?")
+        .bind(&agent_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, purged) = send(
+        &state,
+        "DELETE",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/archive-items/agent/{agent_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{purged:?}");
+
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_agentdefinition WHERE CAST(id AS TEXT) = ?")
+            .bind(&agent_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0, "purge deletes the archived item");
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(action AS TEXT) FROM core_archiveaction ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(actions, vec!["restore".to_string(), "purge".to_string()]);
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
