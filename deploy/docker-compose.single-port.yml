@@ -1,0 +1,16 @@
+# Overlay for deployments that serve the studio from the API listener instead
+# of the nginx sidecar:
+#
+#   docker compose --env-file .env.cloud \
+#     -f deploy/docker-compose.cloud.yml -f deploy/docker-compose.single-port.yml up -d
+#
+# It publishes the API port directly and parks `web` behind the "nginx"
+# profile, so the two do not fight over the host port.
+services:
+  api:
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
+
+  web:
+    profiles:
+      - nginx

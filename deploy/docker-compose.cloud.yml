@@ -3,11 +3,15 @@ services:
     build:
       context: ..
       dockerfile: apps/rust-api/Dockerfile
+      # The studio bundle ships inside the API image so one listener can serve
+      # both /api and the SPA; the nginx `web` service stays as an alternative.
+      target: with-studio
     image: ${AI_AGENT_API_IMAGE:-ai-agent-api:local}
     env_file:
       - ../.env.cloud
     environment:
       APP_ENV: production
+      RUST_API_STATIC_DIR: /srv/studio
       RUST_LOG: ${RUST_LOG:-info}
       RUST_API_LISTEN: 0.0.0.0:8080
       RUST_API_SECURE_COOKIES: "true"

@@ -283,6 +283,18 @@ docker build -f apps/rust-api/Dockerfile --target with-studio -t agent-stack:sin
 docker run --env-file .env -p 8000:8080 agent-stack:single-port
 ```
 
+The cloud compose file already builds that image (`target: with-studio`) and
+points `RUST_API_STATIC_DIR` at it, so `api` alone can answer the browser. To
+publish its port and skip the nginx sidecar, add the overlay:
+
+```bash
+docker compose --env-file .env.cloud \
+  -f deploy/docker-compose.cloud.yml -f deploy/docker-compose.single-port.yml up -d
+```
+
+The overlay parks `web` behind the `nginx` profile, so the default path above
+never runs two web tiers or binds the same host port twice.
+
 ## Repository layout
 
 - `apps/rust-api`: Rust/Axum SaaS API, authentication, tenancy, Agents, Workflows, audit and deployment APIs.
