@@ -33,7 +33,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT NOT NULL, agent_node_id TEXT, bmh_name VARCHAR(120) NOT NULL DEFAULT '', bmc_endpoint VARCHAR(200) NOT NULL DEFAULT '', bmc_credential_ref VARCHAR(200) NOT NULL DEFAULT '', bmc_tls_verify INTEGER NOT NULL DEFAULT 1, hardware_inventory TEXT NOT NULL DEFAULT '{}', identity_status VARCHAR(32) NOT NULL DEFAULT 'unknown', inventory_revision INTEGER NOT NULL DEFAULT 0, observed_at DATETIME)",
         "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, node_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL, labels TEXT NOT NULL DEFAULT '{}', last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)",
-        "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, eph_node_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, cluster_name VARCHAR(120) NOT NULL, kubernetes_version VARCHAR(40) NOT NULL, spec TEXT NOT NULL, plan_result TEXT NOT NULL, preflight_result TEXT NOT NULL, status VARCHAR(32) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, error TEXT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, started_at DATETIME, finished_at DATETIME)",
+        "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, eph_node_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, cluster_name VARCHAR(120) NOT NULL, kubernetes_version VARCHAR(40) NOT NULL, spec TEXT NOT NULL, plan_hash TEXT NOT NULL, plan_result TEXT NOT NULL, preflight_result TEXT NOT NULL, status VARCHAR(32) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, error TEXT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, started_at DATETIME, finished_at DATETIME)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -56,15 +56,16 @@ async fn state() -> AppState {
             .fetch_one(&pool)
             .await
             .unwrap();
-    sqlx::query("INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at) VALUES ('deploy-2', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', ?, '{}', '{}', 'provisioning', 'key-2', '', datetime('now'), datetime('now'))")
+    sqlx::query("INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_hash, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at) VALUES ('deploy-2', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', ?, ?, '{}', '{}', 'provisioning', 'key-2', '', datetime('now'), datetime('now'))")
         .bind(TENANT)
         .bind(PROJECT)
         .bind(NODE)
         .bind(serde_json::json!({"cluster_name": "lab-cluster", "network_evidence": [{"machine_id": "machine-1", "inventory_revision": 3, "observed_at": observed}]}).to_string())
+        .bind("0".repeat(64))
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(r#"INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at, started_at, finished_at) VALUES ('deploy-1', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', '{"cluster_name":"lab-cluster","network_spec_version":2}', '{"cloud_control":{"deployment_id":"deploy-1"}}', '{"ok":true}', 'provisioning', 'key-1', '{}', datetime('now'), datetime('now'), NULL, NULL)"#)
+    sqlx::query(r#"INSERT INTO core_clusterdeployment (id, tenant_id, project_id, eph_node_id, target_node_id, requested_by_id, cluster_name, kubernetes_version, spec, plan_hash, plan_result, preflight_result, status, idempotency_key, error, created_at, updated_at, started_at, finished_at) VALUES ('deploy-1', ?, ?, ?, NULL, 1, 'lab-cluster', 'v1.31.0', '{"cluster_name":"lab-cluster","network_spec_version":2}', '1111111111111111111111111111111111111111111111111111111111111111', '{"cloud_control":{"deployment_id":"deploy-1"}}', '{"ok":true}', 'provisioning', 'key-1', '{}', datetime('now'), datetime('now'), NULL, NULL)"#)
         .bind(TENANT).bind(PROJECT).bind(NODE).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).execute(&pool).await.unwrap();
