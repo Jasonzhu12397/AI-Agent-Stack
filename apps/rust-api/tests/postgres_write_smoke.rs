@@ -126,7 +126,7 @@ async fn seed(pool: &AnyPool) {
         "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
          context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, \
          version, enabled, fallback_model_id, created_at) \
-         VALUES (?, ?, 'smoke-model', 'Smoke model', '[]', 8192, 1024, 0, 0, 1, TRUE, NULL, NOW())",
+         VALUES (?, ?, 'smoke-model', 'Smoke model', '[\"chat\"]', 8192, 1024, 0, 0, 1, TRUE, NULL, NOW())",
     )
     .bind(MODEL_CONFIG)
     .bind(PROVIDER)
