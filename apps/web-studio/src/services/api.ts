@@ -1,4 +1,5 @@
 import { drainSseFrames, type StreamFrame } from "../domain/realtimeEvents";
+import { SESSION_TOKEN_KEY } from "../domain/sessionToken.ts";
 
 // Empty base means same-origin: the API serves the console bundle, and the
 // dev server proxies /api, so both modes need no cross-origin configuration.
@@ -15,8 +16,6 @@ export type CurrentUser = {
 // Access proxies and in-app webviews can partition or drop the session cookie,
 // which turned every call after sign-in into a 401. The login response also
 // carries the server-side session key, and it is sent as a header from then on.
-const SESSION_TOKEN_KEY = "agent-stack-session-token";
-
 export function storedSessionToken(): string {
   try {
     return window.localStorage.getItem(SESSION_TOKEN_KEY) ?? "";
@@ -35,7 +34,12 @@ export function setSessionToken(token: string): void {
 }
 
 export type Tenant = { id: string; name: string; slug: string };
-export type Project = { id: string; tenant_id: string; name: string; slug: string };
+export type Project = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  slug: string;
+};
 export type ProviderAccount = {
   linked: boolean;
   account_label?: string;
@@ -203,7 +207,11 @@ export class ApiError extends Error {
 // Read the programmable error code carried by a backend error body. Returns
 // null when the error is not an ApiError or the body has no code field.
 export function apiErrorCode(error: unknown): string | null {
-  if (error instanceof ApiError && error.data && typeof error.data.code === "string") {
+  if (
+    error instanceof ApiError &&
+    error.data &&
+    typeof error.data.code === "string"
+  ) {
     return error.data.code;
   }
   return null;
@@ -294,7 +302,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         response.status,
       );
     }
-    throw new ApiError(`Request failed with HTTP ${response.status}`, body, response.status);
+    throw new ApiError(
+      `Request failed with HTTP ${response.status}`,
+      body,
+      response.status,
+    );
   }
   return (payload ?? ({} as T)) as T;
 }
@@ -303,7 +315,10 @@ export function getCurrentUser(): Promise<CurrentUser> {
   return request<CurrentUser>("/api/v1/auth/me/");
 }
 
-export async function login(username: string, password: string): Promise<CurrentUser> {
+export async function login(
+  username: string,
+  password: string,
+): Promise<CurrentUser> {
   const user = await request<CurrentUser>("/api/v1/auth/login/", {
     method: "POST",
     body: JSON.stringify({ username, password }),
@@ -363,12 +378,14 @@ export function createProject(
   });
 }
 
-export function getTasks(tenantId: string, projectId: string): Promise<Page<Task>> {
+export function getTasks(
+  tenantId: string,
+  projectId: string,
+): Promise<Page<Task>> {
   return request<Page<Task>>(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/tasks/?limit=50&offset=0`,
   );
 }
-
 
 export type ProjectStreamHandlers = {
   onEvent: (frame: StreamFrame) => void;
@@ -402,7 +419,8 @@ export function subscribeProjectEvents(
     const since = new Date().toISOString();
     let retryMs = 1000;
 
-    const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+    const sleep = (ms: number) =>
+      new Promise((resolve) => window.setTimeout(resolve, ms));
 
     async function run(): Promise<void> {
       while (!stopped) {
@@ -418,7 +436,9 @@ export function subscribeProjectEvents(
             { headers, credentials: "include", signal: controller.signal },
           );
           if (!response.ok || !response.body) {
-            throw new Error(`Event stream failed with status ${response.status}.`);
+            throw new Error(
+              `Event stream failed with status ${response.status}.`,
+            );
           }
           retryMs = 1000;
           handlers.onOpen?.();
@@ -457,7 +477,9 @@ export function subscribeProjectEvents(
     if (stopped) return;
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
     const token = storedSessionToken();
-    const protocols = token ? ["aiagentstack", `session.${token}`] : ["aiagentstack"];
+    const protocols = token
+      ? ["aiagentstack", `session.${token}`]
+      : ["aiagentstack"];
     const url = `${scheme}://${window.location.host}/ws/tenants/${tenantId}/projects/${projectId}/events/`;
     try {
       socket = new WebSocket(url, protocols);
@@ -552,7 +574,9 @@ export function cancelTask(taskId: string): Promise<Task> {
 }
 
 export function getModelProviders(tenantId: string): Promise<ModelProvider[]> {
-  return request<ModelProvider[]>(`/api/v1/tenants/${tenantId}/model-providers/`);
+  return request<ModelProvider[]>(
+    `/api/v1/tenants/${tenantId}/model-providers/`,
+  );
 }
 
 export function createFakeProvider(
@@ -560,16 +584,19 @@ export function createFakeProvider(
   name: string,
   response: string,
 ): Promise<ModelProvider> {
-  return request<ModelProvider>(`/api/v1/tenants/${tenantId}/model-providers/`, {
-    method: "POST",
-    body: JSON.stringify({
-      name,
-      provider_type: "fake",
-      base_url: "",
-      credential_ref: "",
-      config: { response },
-    }),
-  });
+  return request<ModelProvider>(
+    `/api/v1/tenants/${tenantId}/model-providers/`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        provider_type: "fake",
+        base_url: "",
+        credential_ref: "",
+        config: { response },
+      }),
+    },
+  );
 }
 
 export function getModelConfigs(
@@ -617,7 +644,10 @@ export function updateModelFallback(
   );
 }
 
-export function getAgents(tenantId: string, projectId: string): Promise<AgentDraft[]> {
+export function getAgents(
+  tenantId: string,
+  projectId: string,
+): Promise<AgentDraft[]> {
   return request<AgentDraft[]>(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/agents/`,
   );
@@ -650,7 +680,10 @@ export function getAgentRuns(agentId: string): Promise<AgentRun[]> {
   return request<AgentRun[]>(`/api/v1/agents/${agentId}/runs/`);
 }
 
-export function createAgentRun(agentId: string, input: string): Promise<AgentRun> {
+export function createAgentRun(
+  agentId: string,
+  input: string,
+): Promise<AgentRun> {
   return request<AgentRun>(`/api/v1/agents/${agentId}/runs/`, {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -685,7 +718,9 @@ export function createAgentTeam(
 
 export function updateAgentTeam(
   teamId: string,
-  payload: Partial<Pick<AgentTeamDraft, "name" | "slug" | "description" | "draft_config">>,
+  payload: Partial<
+    Pick<AgentTeamDraft, "name" | "slug" | "description" | "draft_config">
+  >,
 ): Promise<AgentTeamDraft> {
   return request<AgentTeamDraft>(`/api/v1/agent-teams/${teamId}/`, {
     method: "PATCH",
@@ -704,7 +739,10 @@ export function getAgentTeamRuns(teamId: string): Promise<AgentTeamRun[]> {
   return request<AgentTeamRun[]>(`/api/v1/agent-teams/${teamId}/runs/`);
 }
 
-export function createAgentTeamRun(teamId: string, input: string): Promise<AgentTeamRun> {
+export function createAgentTeamRun(
+  teamId: string,
+  input: string,
+): Promise<AgentTeamRun> {
   return request<AgentTeamRun>(`/api/v1/agent-teams/${teamId}/runs/`, {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -730,8 +768,11 @@ export function testModel(
 
 export { apiBase };
 
-
-export type WorkflowCatalogEntry = { id: string; label?: string; name?: string };
+export type WorkflowCatalogEntry = {
+  id: string;
+  label?: string;
+  name?: string;
+};
 export type WorkflowCatalog = {
   models: { id: string; label: string; provider: string; model_name: string }[];
   knowledge_bases: { id: string; name: string }[];
@@ -801,7 +842,10 @@ export function getWorkflowCatalog(
   );
 }
 
-export function getWorkflows(tenantId: string, projectId: string): Promise<WorkflowDraft[]> {
+export function getWorkflows(
+  tenantId: string,
+  projectId: string,
+): Promise<WorkflowDraft[]> {
   return request<WorkflowDraft[]>(
     "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/workflows/",
   );
@@ -837,18 +881,26 @@ export function updateWorkflow(
   });
 }
 
-export function validateWorkflow(workflowId: string): Promise<WorkflowValidationResult> {
-  return request<WorkflowValidationResult>("/api/v1/workflows/" + workflowId + "/validate/", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
+export function validateWorkflow(
+  workflowId: string,
+): Promise<WorkflowValidationResult> {
+  return request<WorkflowValidationResult>(
+    "/api/v1/workflows/" + workflowId + "/validate/",
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
 }
 
 export function publishWorkflow(workflowId: string): Promise<WorkflowVersion> {
-  return request<WorkflowVersion>("/api/v1/workflows/" + workflowId + "/publish/", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
+  return request<WorkflowVersion>(
+    "/api/v1/workflows/" + workflowId + "/publish/",
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
 }
 
 export function getWorkflowRuns(workflowId: string): Promise<WorkflowRun[]> {
@@ -860,13 +912,23 @@ export function decideWorkflowStep(
   nodeId: string,
   decision: "approve" | "reject",
   reason = "",
-): Promise<{ run_id: string; node_id: string; decision: string; task_status: string }> {
+): Promise<{
+  run_id: string;
+  node_id: string;
+  decision: string;
+  task_status: string;
+}> {
   return request(
-    "/api/v1/workflow-runs/" + runId + "/steps/" + encodeURIComponent(nodeId) + "/" + decision + "/",
+    "/api/v1/workflow-runs/" +
+      runId +
+      "/steps/" +
+      encodeURIComponent(nodeId) +
+      "/" +
+      decision +
+      "/",
     { method: "POST", body: JSON.stringify({ reason }) },
   );
 }
-
 
 export function createWorkflowRun(
   workflowId: string,
@@ -878,7 +940,6 @@ export function createWorkflowRun(
     body: JSON.stringify({ input }),
   });
 }
-
 
 export type AgentNode = {
   id: string;
@@ -931,8 +992,13 @@ export function configureFleetMachineBmc(
   body: { endpoint: string; credential_ref: string; trust_bundle_ref?: string },
 ): Promise<{ machine_id: string; bmc_configured: boolean; endpoint: string }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId +
-      "/fleet/machines/" + machineId + "/bmc-config/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/" +
+      machineId +
+      "/bmc-config/",
     { method: "PUT", body: JSON.stringify(body) },
   );
 }
@@ -944,8 +1010,13 @@ export function reviewFleetMachineLifecycle(
   body: { expected_state: string; target_state: string; reason: string },
 ): Promise<{ machine_id: string; lifecycle_state: string }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId +
-      "/fleet/machines/" + machineId + "/lifecycle-review/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/" +
+      machineId +
+      "/lifecycle-review/",
     { method: "POST", body: JSON.stringify(body) },
   );
 }
@@ -953,13 +1024,22 @@ export function reviewFleetMachineLifecycle(
 export function getFleetMachines(
   tenantId: string,
   projectId: string,
-  options: { limit?: number; offset?: number; search?: string; status?: string; nodeType?: string } = {},
+  options: {
+    limit?: number;
+    offset?: number;
+    search?: string;
+    status?: string;
+    nodeType?: string;
+  } = {},
 ): Promise<{
   count: number;
   limit: number;
   offset: number;
   results: FleetMachine[];
-  capabilities: { hardware_inventory: string; stable_hardware_identity: string };
+  capabilities: {
+    hardware_inventory: string;
+    stable_hardware_identity: string;
+  };
 }> {
   const query = new URLSearchParams({
     limit: String(options.limit ?? 100),
@@ -969,7 +1049,12 @@ export function getFleetMachines(
   if (options.status) query.set("status", options.status);
   if (options.nodeType) query.set("node_type", options.nodeType);
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/fleet/machines/?" + query.toString(),
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/?" +
+      query.toString(),
   );
 }
 
@@ -994,12 +1079,14 @@ export type HostNetworkVerification = {
   checked_networks: string[];
   findings: HostNetworkFinding[];
   observed_interfaces: string[];
-  observed_nics: Array<Record<string, unknown> & {
-    name: string;
-    pci_address?: string;
-    sriov_numvfs?: number;
-    sriov_totalvfs?: number;
-  }>;
+  observed_nics: Array<
+    Record<string, unknown> & {
+      name: string;
+      pci_address?: string;
+      sriov_numvfs?: number;
+      sriov_totalvfs?: number;
+    }
+  >;
 };
 
 export type PxeBootResult = {
@@ -1034,7 +1121,11 @@ export function ingestFleetBmhInventory(
   document: unknown,
 ): Promise<BmhInventoryIngest> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/fleet/machines/bmh-inventory/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/bmh-inventory/",
     {
       method: "POST",
       body: JSON.stringify({ document }),
@@ -1049,7 +1140,11 @@ export function pxeBootFleetMachines(
   machineIds?: string[],
 ): Promise<PxeBootResult> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/fleet/machines/pxe-boot/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/pxe-boot/",
     {
       method: "POST",
       body: JSON.stringify({
@@ -1079,7 +1174,11 @@ export function runFleetDiscovery(
   machineIds?: string[],
 ): Promise<FleetDiscoveryResult> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/fleet/machines/discovery/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/discovery/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -1102,7 +1201,11 @@ export function collectFleetNetwork(
   skipped: Array<{ node_id: string; reason: string }>;
 }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/fleet/network/collect/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/network/collect/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -1119,8 +1222,14 @@ export function verifyFleetMachineNetwork(
 ): Promise<HostNetworkVerification> {
   const query = new URLSearchParams({ host_role: hostRole });
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId +
-    "/fleet/machines/" + machineId + "/network/verify/?" + query.toString(),
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/fleet/machines/" +
+      machineId +
+      "/network/verify/?" +
+      query.toString(),
   );
 }
 
@@ -1159,10 +1268,19 @@ export type MachineFirmware = {
   jobs: FirmwareUpdateJob[];
 };
 
-function machineFirmwarePath(tenantId: string, projectId: string, machineId: string): string {
+function machineFirmwarePath(
+  tenantId: string,
+  projectId: string,
+  machineId: string,
+): string {
   return (
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId +
-    "/fleet/machines/" + machineId + "/firmware/"
+    "/api/v1/tenants/" +
+    tenantId +
+    "/projects/" +
+    projectId +
+    "/fleet/machines/" +
+    machineId +
+    "/firmware/"
   );
 }
 
@@ -1185,11 +1303,14 @@ export function submitFirmwareUpgrade(
     targets?: string[];
   },
 ): Promise<FirmwareUpdateJob> {
-  return request(machineFirmwarePath(tenantId, projectId, machineId) + "upgrades/", {
-    method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
-    body: JSON.stringify({ ...input, confirm: true }),
-  });
+  return request(
+    machineFirmwarePath(tenantId, projectId, machineId) + "upgrades/",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ ...input, confirm: true }),
+    },
+  );
 }
 
 export function getFirmwareUpdateJob(
@@ -1199,7 +1320,10 @@ export function getFirmwareUpdateJob(
   jobId: string,
 ): Promise<FirmwareUpdateJob> {
   return request(
-    machineFirmwarePath(tenantId, projectId, machineId) + "upgrades/" + jobId + "/",
+    machineFirmwarePath(tenantId, projectId, machineId) +
+      "upgrades/" +
+      jobId +
+      "/",
   );
 }
 
@@ -1236,7 +1360,9 @@ export function getAgentNodes(
   tenantId: string,
   projectId: string,
 ): Promise<{ count: number; results: AgentNode[] }> {
-  return request("/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-nodes/");
+  return request(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-nodes/",
+  );
 }
 
 export function enrollAgentNode(
@@ -1279,7 +1405,12 @@ export function getProjectAgentCommands(
     nodeId?: string;
     commandType?: string;
   } = {},
-): Promise<{ count: number; limit: number; offset: number; results: AgentCommand[] }> {
+): Promise<{
+  count: number;
+  limit: number;
+  offset: number;
+  results: AgentCommand[];
+}> {
   const query = new URLSearchParams({
     limit: String(options.limit ?? 100),
     offset: String(options.offset ?? 0),
@@ -1288,11 +1419,21 @@ export function getProjectAgentCommands(
   if (options.nodeId) query.set("node_id", options.nodeId);
   if (options.commandType) query.set("command_type", options.commandType);
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-commands/?" + query.toString(),
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-commands/?" +
+      query.toString(),
   );
 }
 
-export const SUPPORTED_KUBERNETES_VERSIONS = ["v1.33", "v1.34", "v1.35", "v1.36"] as const;
+export const SUPPORTED_KUBERNETES_VERSIONS = [
+  "v1.33",
+  "v1.34",
+  "v1.35",
+  "v1.36",
+] as const;
 
 export function createAgentCommand(
   nodeId: string,
@@ -1315,7 +1456,6 @@ export function approveAgentCommand(
     body: JSON.stringify({ plan_hash: planHash }),
   });
 }
-
 
 export type NetworkSpecStatus = {
   version: number;
@@ -1439,7 +1579,12 @@ export type EtcdBackupCommandSummary = {
   status: string;
   created_at: string | null;
   finished_at: string | null;
-  backup: { name?: string; path?: string; verified?: boolean; taken_at?: string } | null;
+  backup: {
+    name?: string;
+    path?: string;
+    verified?: boolean;
+    taken_at?: string;
+  } | null;
   pruned: string[];
   pruned_entries?: Array<{ name: string; directory: string }>;
   count: number | null;
@@ -1485,7 +1630,11 @@ export type EtcdBackupState = {
         min_free_bytes: number;
         protect: string[];
       }
-    | { enabled: boolean; valid: false; error: { code: string; message: string } };
+    | {
+        enabled: boolean;
+        valid: false;
+        error: { code: string; message: string };
+      };
   last_run: EtcdBackupCommandSummary | null;
   history: EtcdBackupCommandSummary[];
   restore_point: EtcdRestorePoint | null;
@@ -1559,7 +1708,9 @@ export function setClusterDeploymentEtcdBackupPolicy(
 export function getClusterDeploymentEtcdBackup(
   deploymentId: string,
 ): Promise<EtcdBackupState> {
-  return request("/api/v1/cluster-deployments/" + deploymentId + "/etcd-backup/");
+  return request(
+    "/api/v1/cluster-deployments/" + deploymentId + "/etcd-backup/",
+  );
 }
 
 export type CloudVmProvider = {
@@ -1597,7 +1748,11 @@ export function getCloudVmProviders(
   projectId: string,
 ): Promise<{ count: number; results: CloudVmProvider[] }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cloud-vms/providers/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/cloud-vms/providers/",
   );
 }
 
@@ -1627,10 +1782,13 @@ export function createCloudVm(
     network_ids: string[];
   },
 ): Promise<CloudVm> {
-  return request("/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cloud-vms/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cloud-vms/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function deleteCloudVm(vmId: string): Promise<CloudVm> {
@@ -1649,7 +1807,11 @@ export function getClusterDeployments(
   projectId: string,
 ): Promise<{ count: number; results: ClusterDeployment[] }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cluster-deployments/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/cluster-deployments/",
   );
 }
 
@@ -1699,7 +1861,13 @@ export type NetworkReadinessReport = {
 
 export type InfraNetwork = {
   name: string;
-  role: "control" | "data" | "storage-internal" | "storage-external" | "sriov" | "provisioning";
+  role:
+    | "control"
+    | "data"
+    | "storage-internal"
+    | "storage-external"
+    | "sriov"
+    | "provisioning";
   enabled?: boolean;
   vlan?: number | null;
   mtu?: number;
@@ -1730,9 +1898,16 @@ export type InfraNetworkGenerated = {
 export function getInfraNetworkProfile(
   tenantId: string,
   projectId: string,
-): Promise<{ profile: InfraNetworkProfile | Record<string, never>; generated: InfraNetworkGenerated | null }> {
+): Promise<{
+  profile: InfraNetworkProfile | Record<string, never>;
+  generated: InfraNetworkGenerated | null;
+}> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/infrastructure-networks/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/infrastructure-networks/",
   );
 }
 
@@ -1764,7 +1939,11 @@ export function saveInfraNetworkProfile(
   warnings?: string[];
 }> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/infrastructure-networks/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/infrastructure-networks/",
     {
       method: "PUT",
       body: JSON.stringify({ profile }),
@@ -1797,12 +1976,18 @@ export function previewIronicTemplate(
   ephNetworkAddresses?: Record<string, string>,
 ): Promise<IronicTemplatePreview> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cluster-deployments/ironic-template/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/cluster-deployments/ironic-template/",
     {
       method: "POST",
       body: JSON.stringify({
         ...(profile ? { infra_network_profile: profile } : {}),
-        ...(ephNetworkAddresses ? { eph_network_addresses: ephNetworkAddresses } : {}),
+        ...(ephNetworkAddresses
+          ? { eph_network_addresses: ephNetworkAddresses }
+          : {}),
       }),
     },
   );
@@ -1833,8 +2018,18 @@ export type LabWorkflowReport = {
   last_run: LabWorkflowRun | null;
   reason: string | null;
   workflow_url: string | null;
-  readiness_job?: { name: string | null; runs_on: string[]; environment: string | null; outputs: string[] };
-  acceptance_job?: { name: string | null; runs_on: string[]; needs: string | null; environment: string | null };
+  readiness_job?: {
+    name: string | null;
+    runs_on: string[];
+    environment: string | null;
+    outputs: string[];
+  };
+  acceptance_job?: {
+    name: string | null;
+    runs_on: string[];
+    needs: string | null;
+    environment: string | null;
+  };
 };
 
 export function getLabWorkflow(): Promise<LabWorkflowReport> {
@@ -1848,7 +2043,11 @@ export function createClusterDeployment(
   clusterSpec: Record<string, unknown>,
 ): Promise<ClusterDeployment> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/cluster-deployments/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/cluster-deployments/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -1864,19 +2063,23 @@ export function updateClusterSriovDevicePlugin(
   deploymentId: string,
   pools: Record<string, unknown>,
 ): Promise<ClusterDeployment> {
-  return request("/api/v1/cluster-deployments/" + deploymentId + "/sriov-device-plugin/", {
-    method: "PUT",
-    body: JSON.stringify({ pools }),
-  });
+  return request(
+    "/api/v1/cluster-deployments/" + deploymentId + "/sriov-device-plugin/",
+    {
+      method: "PUT",
+      body: JSON.stringify({ pools }),
+    },
+  );
 }
 
-export function cancelClusterDeployment(deploymentId: string): Promise<ClusterDeployment> {
+export function cancelClusterDeployment(
+  deploymentId: string,
+): Promise<ClusterDeployment> {
   return request("/api/v1/cluster-deployments/" + deploymentId + "/cancel/", {
     method: "POST",
     body: JSON.stringify({}),
   });
 }
-
 
 export type KnowledgeBase = {
   id: string;
@@ -1913,7 +2116,11 @@ export function getKnowledgeBases(
   projectId: string,
 ): Promise<Page<KnowledgeBase>> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/knowledge-bases/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/knowledge-bases/",
   );
 }
 
@@ -1930,7 +2137,11 @@ export function createKnowledgeBase(
   },
 ): Promise<KnowledgeBase> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/knowledge-bases/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/knowledge-bases/",
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
@@ -1959,30 +2170,40 @@ export function deleteKnowledgeDocument(documentId: string): Promise<void> {
   });
 }
 
-
 export function createOpenAICompatibleProvider(
   tenantId: string,
   name: string,
   baseUrl: string,
   credentialRef: string,
 ): Promise<ModelProvider> {
-  return request<ModelProvider>(`/api/v1/tenants/${tenantId}/model-providers/`, {
-    method: "POST",
-    body: JSON.stringify({
-      name,
-      provider_type: "openai_compatible",
-      base_url: baseUrl,
-      credential_ref: credentialRef,
-      config: {},
-    }),
-  });
+  return request<ModelProvider>(
+    `/api/v1/tenants/${tenantId}/model-providers/`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        provider_type: "openai_compatible",
+        base_url: baseUrl,
+        credential_ref: credentialRef,
+        config: {},
+      }),
+    },
+  );
 }
 
-
-export function runClusterDeploymentPostflight(deploymentId: string, targetNodeId: string) {
+export function runClusterDeploymentPostflight(
+  deploymentId: string,
+  targetNodeId: string,
+) {
   return request(
     "/api/v1/cluster-deployments/" + deploymentId + "/target-postflight/",
-    { method: "POST", body: JSON.stringify({ target_node_id: targetNodeId, confirmation: "cluster_provisioned" }) },
+    {
+      method: "POST",
+      body: JSON.stringify({
+        target_node_id: targetNodeId,
+        confirmation: "cluster_provisioned",
+      }),
+    },
   );
 }
 
@@ -2020,7 +2241,10 @@ export function updateTenantMember(
   );
 }
 
-export function removeTenantMember(tenantId: string, membershipId: string): Promise<void> {
+export function removeTenantMember(
+  tenantId: string,
+  membershipId: string,
+): Promise<void> {
   return request(
     "/api/v1/tenants/" + tenantId + "/members/" + membershipId + "/",
     { method: "DELETE" },
@@ -2058,7 +2282,12 @@ export type AuditChainVerification = {
 export function getAuditEvents(
   tenantId: string,
   projectId?: string,
-): Promise<{ count: number; limit: number; offset: number; results: AuditEvent[] }> {
+): Promise<{
+  count: number;
+  limit: number;
+  offset: number;
+  results: AuditEvent[];
+}> {
   const query = new URLSearchParams({ limit: "100", offset: "0" });
   if (projectId) query.set("project_id", projectId);
   return request(
@@ -2066,16 +2295,25 @@ export function getAuditEvents(
   );
 }
 
-export function verifyAuditChain(tenantId: string): Promise<AuditChainVerification> {
+export function verifyAuditChain(
+  tenantId: string,
+): Promise<AuditChainVerification> {
   return request("/api/v1/tenants/" + tenantId + "/audit-events/verify/");
 }
 
-export type GlobalAuditEvent = Omit<AuditEvent, "tenant_id"> & { tenant_id: null };
+export type GlobalAuditEvent = Omit<AuditEvent, "tenant_id"> & {
+  tenant_id: null;
+};
 
 export function getGlobalAuditEvents(
   limit = 100,
   offset = 0,
-): Promise<{ count: number; limit: number; offset: number; results: GlobalAuditEvent[] }> {
+): Promise<{
+  count: number;
+  limit: number;
+  offset: number;
+  results: GlobalAuditEvent[];
+}> {
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(offset),
@@ -2087,21 +2325,19 @@ export function verifyGlobalAuditChain(): Promise<AuditChainVerification> {
   return request("/api/v1/audit-events/global/verify/");
 }
 
-
-export function retryKnowledgeDocument(documentId: string): Promise<KnowledgeDocument> {
+export function retryKnowledgeDocument(
+  documentId: string,
+): Promise<KnowledgeDocument> {
   return request("/api/v1/knowledge-documents/" + documentId + "/retry/", {
     method: "POST",
   });
 }
 
 export type AgentPluginProtocol =
-  | "http_json"
-  | "mcp"
-  | "a2a"
-  | "openai_compatible"
-  | "open_data";
+  "http_json" | "mcp" | "a2a" | "openai_compatible" | "open_data";
 
-export type AgentPluginInstallationStatus = "installed" | "disabled" | "uninstalled";
+export type AgentPluginInstallationStatus =
+  "installed" | "disabled" | "uninstalled";
 
 export type AgentPluginManifestCapability = {
   name: string;
@@ -2181,10 +2417,10 @@ export type AgentCapabilityResponse = {
   capabilities: InstalledAgentCapability[];
 };
 
-export function getAgentPluginDefinitions(tenantId: string): Promise<AgentPluginDefinition[]> {
-  return request(
-    "/api/v1/tenants/" + tenantId + "/agent-plugins/",
-  );
+export function getAgentPluginDefinitions(
+  tenantId: string,
+): Promise<AgentPluginDefinition[]> {
+  return request("/api/v1/tenants/" + tenantId + "/agent-plugins/");
 }
 
 export type AgentPluginStudioRequest = {
@@ -2237,22 +2473,32 @@ export function discoverAgentPlugin(
   tenantId: string,
   payload: AgentPluginStudioRequest,
 ): Promise<AgentPluginStudioDraft> {
-  return request("/api/v1/tenants/" + tenantId + "/agent-plugins/studio/discover/", {
-    method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
-    body: JSON.stringify(payload),
-  });
+  return request(
+    "/api/v1/tenants/" + tenantId + "/agent-plugins/studio/discover/",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 /** Re-run discovery as an explicit connection and authentication test. */
 export function testAgentPluginStudio(
   tenantId: string,
   payload: AgentPluginStudioRequest,
-): Promise<{ status: string; connection: AgentPluginStudioDraft["connection"]; tool_count: number }> {
-  return request("/api/v1/tenants/" + tenantId + "/agent-plugins/studio/test/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+): Promise<{
+  status: string;
+  connection: AgentPluginStudioDraft["connection"];
+  tool_count: number;
+}> {
+  return request(
+    "/api/v1/tenants/" + tenantId + "/agent-plugins/studio/test/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export type AgentPluginStudioPublishResult = {
@@ -2275,11 +2521,14 @@ export function publishAgentPlugin(
     selected_capabilities?: string[];
   },
 ): Promise<AgentPluginStudioPublishResult> {
-  return request("/api/v1/tenants/" + tenantId + "/agent-plugins/studio/publish/", {
-    method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
-    body: JSON.stringify(payload),
-  });
+  return request(
+    "/api/v1/tenants/" + tenantId + "/agent-plugins/studio/publish/",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export type AgentPluginOAuthStart = {
@@ -2300,10 +2549,13 @@ export function startAgentPluginOAuth(
     scope?: string;
   },
 ): Promise<AgentPluginOAuthStart> {
-  return request(`/api/v1/tenants/${tenantId}/agent-plugins/studio/oauth/authorize/`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request(
+    `/api/v1/tenants/${tenantId}/agent-plugins/studio/oauth/authorize/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export type AgentPluginOAuthResult = {
@@ -2319,10 +2571,13 @@ export function completeAgentPluginOAuth(
   code: string,
   state: string,
 ): Promise<AgentPluginOAuthResult> {
-  return request(`/api/v1/tenants/${tenantId}/agent-plugins/studio/oauth/callback/`, {
-    method: "POST",
-    body: JSON.stringify({ code, state }),
-  });
+  return request(
+    `/api/v1/tenants/${tenantId}/agent-plugins/studio/oauth/callback/`,
+    {
+      method: "POST",
+      body: JSON.stringify({ code, state }),
+    },
+  );
 }
 
 /** Register a new connector definition owned by the tenant. */
@@ -2364,8 +2619,15 @@ export function invokeAgentPluginCapability(
   args: Record<string, unknown>,
 ): Promise<AgentCapabilityInvokeResult> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-plugins/" +
-      pluginId + "/capabilities/" + encodeURIComponent(capability) + "/invoke/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-plugins/" +
+      pluginId +
+      "/capabilities/" +
+      encodeURIComponent(capability) +
+      "/invoke/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -2396,7 +2658,9 @@ export function getAgentPluginVersions(
   );
 }
 
-export function activateAgentPluginVersion(pluginId: string): Promise<AgentPluginDefinition> {
+export function activateAgentPluginVersion(
+  pluginId: string,
+): Promise<AgentPluginDefinition> {
   return request("/api/v1/agent-plugins/" + pluginId + "/activate/", {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -2419,7 +2683,11 @@ export function getAgentPluginInstallations(
   projectId: string,
 ): Promise<AgentPluginInstallation[]> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-plugin-installations/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-plugin-installations/",
   );
 }
 
@@ -2430,7 +2698,11 @@ export function installAgentPlugin(
   body: { granted_capabilities?: string[]; credential_ref?: string } = {},
 ): Promise<AgentPluginInstallation> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-plugin-installations/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-plugin-installations/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -2455,7 +2727,8 @@ export type MarketplaceCatalogEntry = {
   auth_required: boolean;
   capabilities: MarketplaceCatalogCapability[];
   installed: boolean;
-  installation_status: "installed" | "disabled" | "uninstalled" | "not_installed";
+  installation_status:
+    "installed" | "disabled" | "uninstalled" | "not_installed";
   installation_id: string | null;
   project_id: string | null;
 };
@@ -2504,7 +2777,11 @@ export function installAgentPluginFromCatalog(
   },
 ): Promise<AgentPluginInstallation> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-plugin-installations/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-plugin-installations/",
     {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -2517,20 +2794,26 @@ export function setAgentPluginInstallationStatus(
   installationId: string,
   status: AgentPluginInstallationStatus,
 ): Promise<AgentPluginInstallation> {
-  return request("/api/v1/agent-plugin-installations/" + installationId + "/status/", {
-    method: "POST",
-    body: JSON.stringify({ status }),
-  });
+  return request(
+    "/api/v1/agent-plugin-installations/" + installationId + "/status/",
+    {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    },
+  );
 }
 
 export function rotateAgentPluginCredential(
   installationId: string,
   credentialRef: string,
 ): Promise<AgentPluginInstallation> {
-  return request("/api/v1/agent-plugin-installations/" + installationId + "/credential/", {
-    method: "POST",
-    body: JSON.stringify({ credential_ref: credentialRef }),
-  });
+  return request(
+    "/api/v1/agent-plugin-installations/" + installationId + "/credential/",
+    {
+      method: "POST",
+      body: JSON.stringify({ credential_ref: credentialRef }),
+    },
+  );
 }
 
 export function getProjectAgentCapabilities(
@@ -2538,10 +2821,13 @@ export function getProjectAgentCapabilities(
   projectId: string,
 ): Promise<AgentCapabilityResponse> {
   return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/agent-capabilities/",
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/agent-capabilities/",
   );
 }
-
 
 export function getProviderCatalog(tenantId: string): Promise<ProviderCatalog> {
   return request<ProviderCatalog>(
@@ -2579,16 +2865,19 @@ export function createAccountProvider(
   presetKey: string,
   name: string,
 ): Promise<ModelProvider> {
-  return request<ModelProvider>(`/api/v1/tenants/${tenantId}/model-providers/`, {
-    method: "POST",
-    body: JSON.stringify({
-      name,
-      provider_type: "openai_compatible",
-      auth_mode: "user_account",
-      preset_key: presetKey,
-      config: {},
-    }),
-  });
+  return request<ModelProvider>(
+    `/api/v1/tenants/${tenantId}/model-providers/`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        provider_type: "openai_compatible",
+        auth_mode: "user_account",
+        preset_key: presetKey,
+        config: {},
+      }),
+    },
+  );
 }
 
 export function linkProviderAccount(
@@ -2601,7 +2890,10 @@ export function linkProviderAccount(
     `/api/v1/tenants/${tenantId}/model-providers/${providerId}/account/`,
     {
       method: "POST",
-      body: JSON.stringify({ credential_ref: credentialRef, account_label: accountLabel }),
+      body: JSON.stringify({
+        credential_ref: credentialRef,
+        account_label: accountLabel,
+      }),
     },
   );
 }
@@ -2616,7 +2908,12 @@ export function unlinkProviderAccount(
   );
 }
 
-export type ChatContextItem = { id: string; name: string; slug?: string; installation_id?: string };
+export type ChatContextItem = {
+  id: string;
+  name: string;
+  slug?: string;
+  installation_id?: string;
+};
 export type ChatModelOption = {
   id: string;
   recommended?: boolean;
@@ -2706,18 +3003,27 @@ export function installChatPlugin(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/agent-plugin-installations/`,
     {
       method: "POST",
-      body: JSON.stringify({ plugin_key: pluginKey, granted_capabilities: capabilities }),
+      body: JSON.stringify({
+        plugin_key: pluginKey,
+        granted_capabilities: capabilities,
+      }),
     },
   );
 }
 
-export function getChatContext(tenantId: string, projectId: string): Promise<ChatContext> {
+export function getChatContext(
+  tenantId: string,
+  projectId: string,
+): Promise<ChatContext> {
   return request<ChatContext>(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/agent-chat/context/`,
   );
 }
 
-export function getChatThreads(tenantId: string, projectId: string): Promise<{ items: ChatThread[] }> {
+export function getChatThreads(
+  tenantId: string,
+  projectId: string,
+): Promise<{ items: ChatThread[] }> {
   return request<{ items: ChatThread[] }>(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/agent-chat/threads/`,
   );
@@ -2754,14 +3060,18 @@ export function updateChatThread(
 
 export function getChatThread(
   threadId: string,
-): Promise<ChatThread & { messages: ChatMessage[]; attachments?: ChatAttachment[] }> {
-  return request<ChatThread & { messages: ChatMessage[]; attachments?: ChatAttachment[] }>(
-    `/api/v1/agent-chat/threads/${threadId}/`,
-  );
+): Promise<
+  ChatThread & { messages: ChatMessage[]; attachments?: ChatAttachment[] }
+> {
+  return request<
+    ChatThread & { messages: ChatMessage[]; attachments?: ChatAttachment[] }
+  >(`/api/v1/agent-chat/threads/${threadId}/`);
 }
 
 export function deleteChatThread(threadId: string): Promise<void> {
-  return request<void>(`/api/v1/agent-chat/threads/${threadId}/`, { method: "DELETE" });
+  return request<void>(`/api/v1/agent-chat/threads/${threadId}/`, {
+    method: "DELETE",
+  });
 }
 
 export type ChatAttachment = {
@@ -2798,10 +3108,13 @@ export function uploadChatAttachment(
 ): Promise<ChatAttachment> {
   const body = new FormData();
   body.append("file", file);
-  return request<ChatAttachment>(`/api/v1/agent-chat/threads/${threadId}/attachments/`, {
-    method: "POST",
-    body,
-  });
+  return request<ChatAttachment>(
+    `/api/v1/agent-chat/threads/${threadId}/attachments/`,
+    {
+      method: "POST",
+      body,
+    },
+  );
 }
 
 export function getChatAttachments(
@@ -2811,13 +3124,14 @@ export function getChatAttachments(
 }
 
 export function deleteChatAttachment(attachmentId: string): Promise<void> {
-  return request(`/api/v1/agent-chat/attachments/${attachmentId}/`, { method: "DELETE" });
+  return request(`/api/v1/agent-chat/attachments/${attachmentId}/`, {
+    method: "DELETE",
+  });
 }
 
 export function chatAttachmentUrl(attachmentId: string): string {
   return `/api/v1/agent-chat/attachments/${attachmentId}/`;
 }
-
 
 export type RoadmapItem = {
   code: string;
@@ -2935,12 +3249,19 @@ export function scanRegistryImage(
   tenantId: string,
   projectId: string,
   imageId: string,
-  payload: { scan_status: "passed" | "failed"; findings?: number; sbom_ref?: string },
+  payload: {
+    scan_status: "passed" | "failed";
+    findings?: number;
+    sbom_ref?: string;
+  },
 ): Promise<RegistryImage> {
-  return request(registryBase(tenantId, projectId) + "/images/" + imageId + "/scan/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request(
+    registryBase(tenantId, projectId) + "/images/" + imageId + "/scan/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function signRegistryImage(
@@ -2948,10 +3269,13 @@ export function signRegistryImage(
   projectId: string,
   imageId: string,
 ): Promise<RegistryImage> {
-  return request(registryBase(tenantId, projectId) + "/images/" + imageId + "/sign/", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
+  return request(
+    registryBase(tenantId, projectId) + "/images/" + imageId + "/sign/",
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
 }
 
 export function promoteRegistryImage(
@@ -2960,10 +3284,13 @@ export function promoteRegistryImage(
   imageId: string,
   stage: "dev" | "staging" | "production",
 ): Promise<RegistryImage> {
-  return request(registryBase(tenantId, projectId) + "/images/" + imageId + "/promote/", {
-    method: "POST",
-    body: JSON.stringify({ stage }),
-  });
+  return request(
+    registryBase(tenantId, projectId) + "/images/" + imageId + "/promote/",
+    {
+      method: "POST",
+      body: JSON.stringify({ stage }),
+    },
+  );
 }
 
 export function getRegistrySummary(
@@ -2987,7 +3314,9 @@ export function getRegistryImageEvents(
   projectId: string,
   imageId: string,
 ): Promise<{ events: RegistryEvent[] }> {
-  return request(registryBase(tenantId, projectId) + "/images/" + imageId + "/events/");
+  return request(
+    registryBase(tenantId, projectId) + "/images/" + imageId + "/events/",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -3068,7 +3397,9 @@ export function deleteScheduledJob(
   projectId: string,
   jobId: string,
 ): Promise<void> {
-  return request(`${scheduledBase(tenantId, projectId)}/${jobId}/`, { method: "DELETE" });
+  return request(`${scheduledBase(tenantId, projectId)}/${jobId}/`, {
+    method: "DELETE",
+  });
 }
 
 export function runScheduledJobNow(

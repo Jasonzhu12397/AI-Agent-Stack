@@ -22,7 +22,8 @@ async fn state() -> AppState {
         "CREATE TABLE platform_credentials (user_id INTEGER NOT NULL, credential_type VARCHAR(32) NOT NULL, credential_hash TEXT NOT NULL, PRIMARY KEY (user_id, credential_type))",
         "CREATE TABLE rust_sessions (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, revoked_at DATETIME)",
         "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE core_tenant (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        // Mirrors the migrated schema: core_tenant has no updated_at column.
+        "CREATE TABLE core_tenant (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
@@ -72,6 +73,28 @@ async fn registers_email_account_with_workspace() {
     assert_eq!(body["username"], "new@example.com");
     assert!(body["tenant_id"].as_str().unwrap().len() == 32);
     assert!(body["project_id"].as_str().unwrap().len() == 32);
+}
+
+#[tokio::test]
+async fn registers_against_the_migrated_schema() {
+    // Hand-written DDL below drifts easily; this case boots the real migration
+    // chain so schema and SQL stay in step.
+    let path = std::env::temp_dir().join(format!(
+        "rust-register-migrated-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::File::create(&path).unwrap();
+    let url = format!("sqlite://{}", path.display());
+    let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
+    let state = AppState::new(config).unwrap();
+    state.migrate_identity().await.unwrap();
+    let (status, body) = post(
+        &state,
+        json!({"identifier": "migrated@example.com", "password": "strong-pass-1", "display_name": "Migrated User"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]

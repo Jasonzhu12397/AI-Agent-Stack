@@ -769,8 +769,8 @@ pub async fn register(
     let project_id = uuid::Uuid::new_v4().simple().to_string();
     let tenant_slug = unique_tenant_slug(pool, &display_name).await;
     let tenant = sqlx::query(
-        "INSERT INTO core_tenant (id, name, slug, created_at, updated_at) \
-         VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+        "INSERT INTO core_tenant (id, name, slug, created_at) \
+         VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
     )
     .bind(&tenant_id)
     .bind(

@@ -44,6 +44,11 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
+    // Hosted previews arrive through a tunnel hostname; opt in explicitly
+    // instead of accepting every Host header by default.
+    allowedHosts: process.env.VITE_DEV_ALLOWED_HOSTS
+      ? process.env.VITE_DEV_ALLOWED_HOSTS.split(",").map((host) => host.trim())
+      : undefined,
     // The console and the API share one origin in hosted previews, which
     // removes CORS and keeps session cookies first-party.
     proxy: {
