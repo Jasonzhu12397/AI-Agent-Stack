@@ -19,6 +19,7 @@ const TENANT: &str = "tenant-pg-writer";
 const PROJECT: &str = "project-pg-writer";
 const PROVIDER: &str = "8d9c2f1e-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
 const MODEL_CONFIG: &str = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+const EMBED_MODEL: &str = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f";
 const AGENT_SLUG: &str = "pg-writer-agent";
 
 fn database_url() -> Option<String> {
@@ -129,6 +130,17 @@ async fn seed(pool: &AnyPool) {
          VALUES (?, ?, 'smoke-model', 'Smoke model', '[\"chat\",\"tools\"]', 32768, 8192, 0, 0, 1, TRUE, NULL, NOW())",
     )
     .bind(MODEL_CONFIG)
+    .bind(PROVIDER)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
+         context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, \
+         version, enabled, fallback_model_id, created_at) \
+         VALUES (?, ?, 'smoke-embed', 'Smoke embed', '[\"embeddings\"]', 8192, 1024, 0, 0, 1, TRUE, NULL, NOW())",
+    )
+    .bind(EMBED_MODEL)
     .bind(PROVIDER)
     .execute(pool)
     .await
@@ -713,6 +725,136 @@ async fn restores_and_purges_an_archived_agent_through_http_on_postgres() {
     .await
     .unwrap();
     assert_eq!(actions, vec!["restore".to_string(), "purge".to_string()]);
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn creates_and_deletes_a_knowledge_document_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let (status, base) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/"),
+        Some(json!({
+            "name": "PG Writer KB",
+            "slug": "pg-writer-kb",
+            "description": "Postgres write smoke knowledge base",
+            "embedding_model_id": EMBED_MODEL,
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{base}");
+    let kb_id = base["id"].as_str().unwrap_or_default().to_string();
+    assert!(
+        !kb_id.is_empty(),
+        "knowledge base creation returns an id: {base}"
+    );
+
+    let (status, document) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/knowledge-bases/{kb_id}/documents/"),
+        Some(json!({
+            "title": "Bare-metal rollover runbook",
+            "content": "Drain the node, then move the Metal3 BareMetalHost to detached.",
+            "metadata": {"source": "smoke"},
+        })),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "document creation: {document}");
+    let document_id = document["id"]
+        .as_str()
+        .or_else(|| document["document"]["id"].as_str())
+        .map(str::to_string);
+    assert!(
+        document_id.is_some(),
+        "document creation returns an id: {document}"
+    );
+
+    let checksum: String =
+        sqlx::query_scalar("SELECT CAST(checksum AS TEXT) FROM core_knowledgedocument LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(checksum.len(), 64, "the document keeps a sha256 checksum");
+
+    let ingest_tasks: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(task_type AS TEXT) FROM core_task WHERE CAST(task_type AS TEXT) = 'knowledge.ingest'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        ingest_tasks.len(),
+        1,
+        "document creation enqueues one ingest task"
+    );
+
+    let available_at: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(available_at AS TEXT) FROM core_task WHERE CAST(task_type AS TEXT) = 'knowledge.ingest'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        available_at.is_some(),
+        "the ingest task carries a dialect timestamp, not a text literal"
+    );
+
+    let (status, listing) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/knowledge-bases/{kb_id}/documents/?limit=10"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+
+    let document_id = document_id.unwrap();
+    let (status, deleted) = send(
+        &state,
+        "DELETE",
+        &format!("/api/v1/knowledge-documents/{document_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted:?}");
+
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_knowledgedocument")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(event_type AS TEXT) FROM core_auditevent WHERE CAST(event_type AS TEXT) LIKE 'knowledge.%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        events.contains(&"knowledge.document.created".to_string()),
+        "document creation is audited: {events:?}"
+    );
 
     pool.close().await;
     drop_schema(&url, &schema).await;
