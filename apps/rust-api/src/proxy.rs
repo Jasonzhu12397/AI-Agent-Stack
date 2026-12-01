@@ -894,12 +894,38 @@ async fn edge_liveness() -> Response {
     .into_response()
 }
 
-async fn health() -> Response {
-    Json(json!({
-        "status": "ready",
-        "service": "rust-api",
-    }))
-    .into_response()
+/// Readiness that reflects the actual database instead of a constant.
+///
+/// The studio shows the engine name next to its status, so the probe answers
+/// with the dialect it is really talking to (preview runs on SQLite, production
+/// on PostgreSQL) and fails with 503 when the pool cannot answer.
+async fn health(State(state): State<AppState>) -> Response {
+    let dialect = state
+        .config
+        .database_url
+        .as_deref()
+        .map(crate::tenancy::dialect_name)
+        .unwrap_or("none");
+    let database = match state.identity_pool.as_ref() {
+        Some(pool) => sqlx::query("SELECT 1").fetch_optional(pool).await.is_ok(),
+        None => false,
+    };
+    let status = if database { "ready" } else { "degraded" };
+    let code = if database {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(json!({
+            "status": status,
+            "service": "rust-api",
+            "database": if database { "ok" } else { "unavailable" },
+            "database_dialect": dialect,
+        })),
+    )
+        .into_response()
 }
 
 #[derive(serde::Serialize)]

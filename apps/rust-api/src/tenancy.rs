@@ -1269,8 +1269,23 @@ pub(crate) fn is_postgres(state: &AppState) -> bool {
         .config
         .database_url
         .as_deref()
-        .map(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
+        .map(is_postgres_url)
         .unwrap_or(false)
+}
+
+/// The engine behind a connection string, as reported by the readiness probe.
+pub(crate) fn dialect_name(url: &str) -> &'static str {
+    if is_postgres_url(url) {
+        "postgresql"
+    } else if url.starts_with("sqlite:") {
+        "sqlite"
+    } else {
+        "unknown"
+    }
+}
+
+fn is_postgres_url(url: &str) -> bool {
+    url.starts_with("postgres://") || url.starts_with("postgresql://")
 }
 
 pub(crate) fn timestamp_expr(postgres: bool, alias: &str) -> String {
@@ -1657,4 +1672,17 @@ async fn audit_write(
         metadata,
     };
     record_event_in_transaction(transaction, is_postgres(state), &event).await
+}
+
+#[cfg(test)]
+mod dialect_tests {
+    use super::dialect_name;
+
+    #[test]
+    fn names_the_engine_from_the_url() {
+        assert_eq!(dialect_name("postgres://u@h/db"), "postgresql");
+        assert_eq!(dialect_name("postgresql://u@h/db"), "postgresql");
+        assert_eq!(dialect_name("sqlite:///tmp/preview.db"), "sqlite");
+        assert_eq!(dialect_name("mysql://u@h/db"), "unknown");
+    }
 }

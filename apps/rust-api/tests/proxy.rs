@@ -50,6 +50,10 @@ async fn readiness_reports_native_identity() {
     let body: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(body["status"], "ready");
+    // The studio prints the engine name, so the probe has to name the dialect
+    // it actually opened instead of assuming PostgreSQL.
+    assert_eq!(body["database"], "ok");
+    assert_eq!(body["database_dialect"], "sqlite");
 }
 
 #[tokio::test]

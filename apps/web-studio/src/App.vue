@@ -15,7 +15,7 @@ import {
 } from "./services/api";
 import { currentUser, setAuthenticated, resetAuthCache } from "./router";
 
-type Health = { status: string; database?: string };
+type Health = { status: string; database?: string; database_dialect?: string };
 
 const route = useRoute();
 const router = useRouter();
@@ -31,6 +31,9 @@ const appVersion = __APP_VERSION__;
 
 const apiStatus = ref("Checking");
 const databaseStatus = ref("Checking");
+// Which engine the API actually opened: the preview runs on SQLite, production
+// on PostgreSQL, and the status card must name that engine instead of guessing.
+const databaseDialect = ref("");
 const authError = ref("");
 // Milestone states come from the API, which derives them from rows the
 // platform actually produced, so this page cannot drift from reality.
@@ -107,6 +110,20 @@ const roadmapSummary = computed(() => {
   return `${verified.join(", ")} verified, ${open.join(", ")} not yet`;
 });
 
+const databaseName = computed(() => {
+  switch (databaseDialect.value) {
+    case "postgresql":
+      return "PostgreSQL";
+    case "sqlite":
+      return "SQLite";
+    default:
+      return "Database";
+  }
+});
+const queueLabel = computed(() =>
+  databaseDialect.value === "sqlite" ? "Durable SQLite queue" : "Durable PostgreSQL queue",
+);
+
 // The Control Agent spends the whole viewport on the conversation, so the
 // marketing hero stays out of its way.
 const isChat = computed(() => route.path === "/chat");
@@ -128,6 +145,7 @@ async function checkHealth(): Promise<void> {
     const health = (await response.json()) as Health;
     apiStatus.value = response.ok ? "Online" : "Unavailable";
     databaseStatus.value = health.database === "ok" ? "Ready" : "Unavailable";
+    databaseDialect.value = health.database_dialect ?? "";
   } catch {
     apiStatus.value = "Unavailable";
     databaseStatus.value = "Unknown";
@@ -243,12 +261,12 @@ onUnmounted(() => {
               <el-tag :type="apiStatus === 'Online' ? 'success' : 'warning'">{{ apiStatus }}</el-tag>
             </div>
             <div class="status-row">
-              <span>PostgreSQL</span>
+              <span>{{ databaseName }}</span>
               <el-tag :type="databaseStatus === 'Ready' ? 'success' : 'warning'">
                 {{ databaseStatus }}
               </el-tag>
             </div>
-            <div class="status-row"><span>Worker</span><el-tag type="info">Durable PostgreSQL queue</el-tag></div>
+            <div class="status-row"><span>Worker</span><el-tag type="info">{{ queueLabel }}</el-tag></div>
           </div>
         </section>
         <section class="milestones">
