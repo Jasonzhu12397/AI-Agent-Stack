@@ -274,6 +274,15 @@ RUST_API_STATIC_DIR=apps/web-studio/dist cargo run -p ai-agent-stack-api
 `/api`, `/admin`, `/health` and `/metrics` never fall back to the SPA: a mistyped
 endpoint keeps returning the JSON 404 instead of HTML.
 
+For a one-container deployment use the `with-studio` image target; the default
+target stays API-only and keeps the nginx image from `Dockerfile.web-studio` as
+the production web tier:
+
+```bash
+docker build -f apps/rust-api/Dockerfile --target with-studio -t agent-stack:single-port .
+docker run --env-file .env -p 8000:8080 agent-stack:single-port
+```
+
 ## Repository layout
 
 - `apps/rust-api`: Rust/Axum SaaS API, authentication, tenancy, Agents, Workflows, audit and deployment APIs.

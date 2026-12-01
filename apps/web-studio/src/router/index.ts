@@ -51,6 +51,12 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/docs", section: "docs" },
 ];
 
+/** Stale links to the integration surface, kept as redirects rather than 404s. */
+const INTEGRATION_ALIASES = ["/plugins", "/skills", "/partners", "/connectors"];
+
+/** The scheduler has been called both "scheduled" and "schedules" in links. */
+const SCHEDULER_ALIASES = ["/schedules", "/scheduler"];
+
 const legacyRoutes: RouteRecordRaw[] = [
   { path: "/login", name: "login", component: LoginView, meta: {} },
   { path: "/register", name: "register", component: RegisterView, meta: {} },
@@ -89,6 +95,21 @@ const legacyRoutes: RouteRecordRaw[] = [
     component: CloudVmsView,
     meta: { section: "overview", requiresAuth: true },
   },
+  // The sidebar names one surface "Plugins · Skills · Partners", so people
+  // bookmark any of those words, and the previous build answered those URLs
+  // with nothing. They all resolve to Integration Hub instead of the 404 page.
+  ...INTEGRATION_ALIASES.map((path) => ({
+    path,
+    name: `alias-${path.slice(1)}`,
+    redirect: "/integrations",
+    meta: { section: "integrations", requiresAuth: true },
+  })),
+  ...SCHEDULER_ALIASES.map((path) => ({
+    path,
+    name: `alias-${path.slice(1)}`,
+    redirect: "/scheduled",
+    meta: { section: "scheduled", requiresAuth: true },
+  })),
   // Without a catch-all an unknown URL renders as the app shell with no
   // content at all, which reads like a broken build rather than a stale link.
   {

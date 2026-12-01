@@ -29,3 +29,17 @@ test("the not-found copy is translated", () => {
     assert.ok(dictionary.includes(`"${phrase}`), `zh.ts is missing ${phrase}`);
   }
 });
+
+// Sidebar wording sends people to /plugins, /skills or /partners even though the
+// canonical route is /integrations. Those are redirects now, not 404 pages.
+test("integration and scheduler aliases redirect to the canonical routes", () => {
+  const aliases = [...router.matchAll(/const (INTEGRATION_ALIASES|SCHEDULER_ALIASES) = \[([^\]]*)\]/g)];
+  const groups = Object.fromEntries(aliases.map((m) => [m[1], m[2]]));
+  assert.match(groups.INTEGRATION_ALIASES ?? "", /"\/plugins"/);
+  assert.match(groups.SCHEDULER_ALIASES ?? "", /"\/schedules"/);
+  assert.match(router, /path:\s*"\/integrations"/, "redirect target must be a real route");
+  assert.match(router, /path:\s*"\/scheduled"/, "redirect target must be a real route");
+  // A redirect must be registered before the catch-all so it wins.
+  const catchAll = router.indexOf('"/:pathMatch(.*)*"');
+  assert.ok(router.indexOf("INTEGRATION_ALIASES.map") < catchAll, "aliases must precede the catch-all");
+});
