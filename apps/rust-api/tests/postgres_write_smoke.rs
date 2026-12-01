@@ -859,3 +859,147 @@ async fn creates_and_deletes_a_knowledge_document_through_http_on_postgres() {
     pool.close().await;
     drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn promotes_a_registry_image_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let (status, image) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/registry/images/"),
+        Some(json!({
+            "name": "ai-agent-stack/api",
+            "category": "platform",
+            "digest": digest,
+            "source_repository": "ghcr.io/jasonzhu12397/ai-agent-stack-api",
+            "build_ref": "efe76fad",
+            "size_bytes": 184_320_000_i64,
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{image}");
+    let image_id = image["id"].as_str().unwrap().to_string();
+    assert_eq!(image["stage"], "dev");
+    assert_eq!(image["scan_status"], "pending");
+
+    let base = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/registry/images/{image_id}");
+
+    // Promotion must follow dev -> staging -> production, and production also
+    // needs a passed scan plus a signature.
+    let (status, rejected) = send(
+        &state,
+        "POST",
+        &format!("{base}/promote/"),
+        Some(json!({"stage": "staging"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "REGISTRY_NOT_READY");
+
+    let (status, scanned) = send(
+        &state,
+        "POST",
+        &format!("{base}/scan/"),
+        Some(json!({"scan_status": "passed", "scan_findings": 0})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "scan: {scanned}");
+    assert_eq!(scanned["scan_status"], "passed");
+    assert_eq!(scanned["status"], "ready");
+
+    let (status, staged) = send(
+        &state,
+        "POST",
+        &format!("{base}/promote/"),
+        Some(json!({"stage": "staging"})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "staging promotion: {staged}");
+    assert_eq!(staged["stage"], "staging");
+
+    let (status, unsigned) = send(
+        &state,
+        "POST",
+        &format!("{base}/promote/"),
+        Some(json!({"stage": "production"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{unsigned}");
+    assert_eq!(unsigned["error"]["code"], "REGISTRY_SIGNATURE_REQUIRED");
+
+    let (status, signed) = send(
+        &state,
+        "POST",
+        &format!("{base}/sign/"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "sign: {signed}");
+
+    let (status, promoted) = send(
+        &state,
+        "POST",
+        &format!("{base}/promote/"),
+        Some(json!({"stage": "production"})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "production promotion: {promoted}");
+    assert_eq!(promoted["stage"], "production");
+
+    let promoted_at: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(promoted_at AS TEXT) FROM core_registryimage WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&image_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        promoted_at.is_some(),
+        "promoted_at must be a dialect timestamp, not a text literal"
+    );
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(action AS TEXT) FROM core_registryevent ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    // The rows can share a timestamp, so compare as a multiset.
+    let mut actions = actions;
+    actions.sort();
+    assert_eq!(
+        actions,
+        vec![
+            "promoted".to_string(),
+            "promoted".to_string(),
+            "registered".to_string(),
+            "scanned".to_string(),
+            "signed".to_string(),
+        ],
+        "the registry timeline records every step"
+    );
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
