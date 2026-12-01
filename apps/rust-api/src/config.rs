@@ -9,6 +9,7 @@ pub struct Config {
     pub secure_cookies: bool,
     pub external_scheme: String,
     pub media_root: String,
+    pub static_dir: Option<String>,
     pub worker_enabled: bool,
     pub worker_poll_seconds: u64,
     pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
@@ -27,6 +28,7 @@ impl Config {
             secure_cookies: false,
             external_scheme: "http".into(),
             media_root: ".testdata/media".into(),
+            static_dir: None,
             worker_enabled: false,
             worker_poll_seconds: 2,
             trusted_proxy_cidrs: Vec::new(),
@@ -82,6 +84,10 @@ impl Config {
             secure_cookies,
             external_scheme,
             media_root: env::var("MEDIA_ROOT").unwrap_or_else(|_| ".devdata/media".into()),
+            static_dir: env::var("RUST_API_STATIC_DIR")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             worker_enabled: parse_bool("RUST_API_WORKER_ENABLED", true)?,
             worker_poll_seconds: env::var("RUST_API_WORKER_POLL_SECONDS")
                 .ok()

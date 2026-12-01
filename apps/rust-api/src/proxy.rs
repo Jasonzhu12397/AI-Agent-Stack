@@ -1,3 +1,4 @@
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -851,7 +852,7 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(crate::metrics::scrape))
         .layer(axum::middleware::from_fn(crate::metrics::track))
         .layer(axum::middleware::from_fn(peer_address_layer))
-        .fallback(not_found)
+        .fallback(spa_fallback)
         .with_state(state)
 }
 
@@ -860,6 +861,15 @@ async fn api_root() -> Json<Value> {
         "name": "AI Agent Stack API",
         "version": option_env!("AI_AGENT_STACK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     }))
+}
+
+/// Unknown paths are served from the built web studio when `RUST_API_STATIC_DIR`
+/// is configured; otherwise they stay API-shaped 404 JSON.
+async fn spa_fallback(state: State<AppState>, uri: axum::http::Uri) -> Response {
+    match state.config.static_dir.as_deref() {
+        Some(root) => crate::static_assets::serve(root, &uri).await,
+        None => not_found().await,
+    }
 }
 
 async fn not_found() -> Response {

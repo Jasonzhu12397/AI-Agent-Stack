@@ -68,6 +68,7 @@ pub mod settings_api;
 pub mod spec_derive;
 pub mod sqldialect;
 pub mod sriov_plugin;
+pub mod static_assets;
 pub mod storage_addon;
 pub mod tasks;
 pub mod tenancy;

@@ -263,6 +263,17 @@ npm install
 npm run build
 ```
 
+The built bundle can be served from the API listener instead of a separate dev
+server, which keeps the browser on one origin (cookies, CSRF and CORS behave as
+they do behind the deployment nginx):
+
+```bash
+RUST_API_STATIC_DIR=apps/web-studio/dist cargo run -p ai-agent-stack-api
+```
+
+`/api`, `/admin`, `/health` and `/metrics` never fall back to the SPA: a mistyped
+endpoint keeps returning the JSON 404 instead of HTML.
+
 ## Repository layout
 
 - `apps/rust-api`: Rust/Axum SaaS API, authentication, tenancy, Agents, Workflows, audit and deployment APIs.
