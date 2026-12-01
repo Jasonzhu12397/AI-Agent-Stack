@@ -85,6 +85,10 @@ export const zhCN: Record<string, string> = {
   "Workflow engine": "工作流引擎",
   "Multi-agent control": "多智能体控制",
   "Rust API, Vue Studio, PostgreSQL, Redis and Compose": "Rust API、Vue Studio、PostgreSQL、Redis 与 Compose",
+  "Rust API, Vue 3 Studio, PostgreSQL, Redis and durable task queue.":
+    "Rust API、Vue 3 Studio、PostgreSQL、Redis 与持久化任务队列。",
+  "Rust API, Vue 3 Studio, SQLite preview store and durable task queue. Production adds PostgreSQL and Redis.":
+    "Rust API、Vue 3 Studio、SQLite 预览库与持久化任务队列。生产环境使用 PostgreSQL 与 Redis。",
   "Published Agent versions and asynchronous LLM runs": "已发布智能体版本与异步 LLM 运行",
   "Versioned DAG, LLM/Condition nodes and persisted steps": "版本化 DAG、LLM/条件节点与持久化步骤",
   "EPH and Target Cluster enrollment, command leases and approval gate": "EPH 与目标集群注册、命令租约与审批门禁",
@@ -1033,6 +1037,10 @@ export const zhCN: Record<string, string> = {
   "Granted by an installed plugin": "由已安装的插件授予",
   "Requires authorization": "需要授权",
   "Ready": "可用",
+  "verified": "已验证",
+  "partial": "部分完成",
+  "planned": "规划中",
+  "in progress": "进行中",
   "Included with the workspace": "由工作区统一提供",
   "No skills available yet.": "暂无可用技能。",
   "No plugins installed yet.": "尚未安装插件。",

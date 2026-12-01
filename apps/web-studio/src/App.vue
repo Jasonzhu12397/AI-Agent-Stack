@@ -6,6 +6,8 @@ import en from "element-plus/es/locale/lang/en";
 import { locale, setLocale, t } from "./i18n";
 import WorkspaceRail from "./components/WorkspaceRail.vue";
 import { requestNewChat } from "./state/workspace";
+import { apiStatus, databaseDialect, databaseStatus, startHealthPolling } from "./state/platformHealth";
+import { databaseName, queueLabel } from "./domain/platformStatus";
 import {
   apiBase,
   getPlatformRoadmap,
@@ -14,8 +16,6 @@ import {
   type RoadmapItem,
 } from "./services/api";
 import { currentUser, setAuthenticated, resetAuthCache } from "./router";
-
-type Health = { status: string; database?: string; database_dialect?: string };
 
 const route = useRoute();
 const router = useRouter();
@@ -29,11 +29,9 @@ const isWideSection = computed(() => WIDE_SECTIONS.has(route.meta.section as str
 const isChatSection = computed(() => route.meta.section === "chat");
 const appVersion = __APP_VERSION__;
 
-const apiStatus = ref("Checking");
-const databaseStatus = ref("Checking");
-// Which engine the API actually opened: the preview runs on SQLite, production
-// on PostgreSQL, and the status card must name that engine instead of guessing.
-const databaseDialect = ref("");
+// Polling lives in state/platformHealth so the delivery matrix can read the
+// same snapshot without a second request.
+
 const authError = ref("");
 // Milestone states come from the API, which derives them from rows the
 // platform actually produced, so this page cannot drift from reality.
@@ -110,19 +108,8 @@ const roadmapSummary = computed(() => {
   return `${verified.join(", ")} verified, ${open.join(", ")} not yet`;
 });
 
-const databaseName = computed(() => {
-  switch (databaseDialect.value) {
-    case "postgresql":
-      return "PostgreSQL";
-    case "sqlite":
-      return "SQLite";
-    default:
-      return "Database";
-  }
-});
-const queueLabel = computed(() =>
-  databaseDialect.value === "sqlite" ? "Durable SQLite queue" : "Durable PostgreSQL queue",
-);
+const databaseLabel = computed(() => databaseName(databaseDialect.value));
+const databaseQueueLabel = computed(() => queueLabel(databaseDialect.value));
 
 // The Control Agent spends the whole viewport on the conversation, so the
 // marketing hero stays out of its way.
@@ -137,19 +124,6 @@ const isOverview = computed(() => route.path === "/");
 function startConversation(mode: "chat" | "task"): void {
   void router.push("/chat");
   requestNewChat(mode);
-}
-
-async function checkHealth(): Promise<void> {
-  try {
-    const response = await fetch(`${apiBase}/health/ready`);
-    const health = (await response.json()) as Health;
-    apiStatus.value = response.ok ? "Online" : "Unavailable";
-    databaseStatus.value = health.database === "ok" ? "Ready" : "Unavailable";
-    databaseDialect.value = health.database_dialect ?? "";
-  } catch {
-    apiStatus.value = "Unavailable";
-    databaseStatus.value = "Unknown";
-  }
 }
 
 async function signOut(): Promise<void> {
@@ -183,8 +157,7 @@ function onSessionExpired(): void {
 
 onMounted(() => {
   void loadRoadmap();
-  void checkHealth();
-  timer = window.setInterval(() => void checkHealth(), 10000);
+  startHealthPolling();
   window.addEventListener("agent-stack:session-expired", onSessionExpired);
 });
 onUnmounted(() => {
@@ -261,12 +234,12 @@ onUnmounted(() => {
               <el-tag :type="apiStatus === 'Online' ? 'success' : 'warning'">{{ apiStatus }}</el-tag>
             </div>
             <div class="status-row">
-              <span>{{ databaseName }}</span>
+              <span>{{ databaseLabel }}</span>
               <el-tag :type="databaseStatus === 'Ready' ? 'success' : 'warning'">
                 {{ databaseStatus }}
               </el-tag>
             </div>
-            <div class="status-row"><span>Worker</span><el-tag type="info">{{ queueLabel }}</el-tag></div>
+            <div class="status-row"><span>Worker</span><el-tag type="info">{{ databaseQueueLabel }}</el-tag></div>
           </div>
         </section>
         <section class="milestones">
