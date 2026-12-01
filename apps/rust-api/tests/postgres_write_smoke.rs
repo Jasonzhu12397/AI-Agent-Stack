@@ -1003,3 +1003,185 @@ async fn promotes_a_registry_image_through_http_on_postgres() {
     pool.close().await;
     drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn parks_and_releases_a_workflow_run_on_an_approval_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    init_tracing();
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let (status, workflow) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/"),
+        Some(json!({
+            "name": "Approval gate flow",
+            "slug": "approval-gate-flow",
+            "draft_definition": {
+                "nodes": [
+                    {"id": "start", "type": "start", "config": {}},
+                    {"id": "gate", "type": "approval", "config": {"instructions": "Confirm the drain window."}},
+                    {"id": "end", "type": "end", "config": {"source_node": "gate"}},
+                ],
+                "edges": [
+                    {"source": "start", "target": "gate"},
+                    {"source": "gate", "target": "end"},
+                ],
+            },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{workflow}");
+    let workflow_id = workflow["id"].as_str().unwrap().to_string();
+
+    for (path, expected) in [
+        (
+            format!("/api/v1/workflows/{workflow_id}/validate/"),
+            StatusCode::OK,
+        ),
+        (
+            format!("/api/v1/workflows/{workflow_id}/publish/"),
+            StatusCode::CREATED,
+        ),
+    ] {
+        let (status, body) = send(&state, "POST", &path, Some(json!({})), None).await;
+        assert_eq!(status, expected, "{path}: {body}");
+    }
+
+    let (status, flow_run) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflows/{workflow_id}/runs/"),
+        Some(json!({"input": {"window": "02:00-04:00"}, "deadline_seconds": 600})),
+        Some("pg-approval-run-key-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{flow_run}");
+    let run_id = flow_run["id"].as_str().unwrap().to_string();
+
+    // Drive the worker by hand: the first pass must stop at the approval gate.
+    let claimed = ai_agent_stack_api::worker::run_once(&state, "smoke-worker")
+        .await
+        .unwrap();
+    assert!(claimed, "the queued workflow run must be claimable");
+
+    let (status, parked) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/workflow-runs/{run_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{parked}");
+    assert_eq!(
+        parked["task_status"], "waiting_approval",
+        "the run parks on the approval gate: {parked}"
+    );
+
+    let step_status: String = sqlx::query_scalar(
+        "SELECT CAST(status AS TEXT) FROM core_workflowsteprun \
+         WHERE CAST(workflow_run_id AS TEXT) = ? AND node_type = 'approval'",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(step_status, "awaiting_approval");
+
+    let task_status: String = sqlx::query_scalar(
+        "SELECT CAST(status AS TEXT) FROM core_task WHERE CAST(task_type AS TEXT) = 'workflow.run'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(task_status, "waiting_approval");
+
+    let (status, approved) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflow-runs/{run_id}/steps/gate/approve/"),
+        Some(json!({"reason": "Drain window confirmed"})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "approval decision: {approved}");
+
+    let (status, replay) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflow-runs/{run_id}/steps/gate/approve/"),
+        Some(json!({"reason": "Drain window confirmed"})),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a second decision must not double-release the run: {replay}"
+    );
+
+    let resumed = ai_agent_stack_api::worker::run_once(&state, "smoke-worker")
+        .await
+        .unwrap();
+    assert!(resumed, "the released run must be claimable again");
+
+    let (status, finished) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/workflow-runs/{run_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+
+    // core_workflowrun keeps no status of its own; the task carries it.
+    let run_status: String = sqlx::query_scalar(
+        "SELECT CAST(task.status AS TEXT) FROM core_task task JOIN core_workflowrun run \
+         ON run.task_id = task.id WHERE CAST(run.id AS TEXT) = ?",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        matches!(run_status.as_str(), "succeeded" | "completed" | "failed"),
+        "the run must leave the approval gate once released, got {run_status}"
+    );
+
+    let finished_at: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(finished_at AS TEXT) FROM core_workflowrun WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(finished_at.is_some(), "a released run records finished_at");
+
+    let decided: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_workflowsteprun WHERE CAST(node_type AS TEXT) = 'approval' \
+         AND CAST(status AS TEXT) <> 'awaiting_approval'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        decided, 1,
+        "the approval step moves out of awaiting_approval"
+    );
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
