@@ -160,17 +160,27 @@ pub async fn create_thread(
     let thread_id = uuid::Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
     let postgres = is_postgres(&state);
-    let insert = if postgres {
-        "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
-         model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-         updated_at) VALUES (?, ?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?, \
-         ?::timestamptz, ?::timestamptz)"
-    } else {
-        "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
-         model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-         updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)"
+    // Boolean columns reject integer binds on PostgreSQL, so the flags travel
+    // as dialect literals instead of bound parameters.
+    let archived_literal = if postgres { "FALSE" } else { "0" };
+    let plan_literal = match (plan_first, postgres) {
+        (true, true) => "TRUE",
+        (true, false) => "1",
+        (false, true) => "FALSE",
+        (false, false) => "0",
     };
-    if let Err(error) = sqlx::query(insert)
+    let timestamps = if postgres {
+        "?::timestamptz, ?::timestamptz"
+    } else {
+        "?, ?"
+    };
+    let insert = format!(
+        "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
+         model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
+         updated_at) VALUES (?, ?, ?, ?, ?, ?, {archived_literal}, ?, ?, ?, {plan_literal}, \
+         {timestamps})"
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(insert))
         .bind(&thread_id)
         .bind(&tenant_id)
         .bind(&project_id)
@@ -180,7 +190,6 @@ pub async fn create_thread(
         .bind(&execution_target)
         .bind(&effort)
         .bind(&goal)
-        .bind(if plan_first { 1 } else { 0 })
         .bind(&now)
         .bind(&now)
         .execute(pool)
@@ -1270,32 +1279,36 @@ pub async fn create_message(
         Ok(transaction) => transaction,
         Err(error) => return database_error(error.to_string()),
     };
-    if let Err(error) = sqlx::query(
+    let user_message_sql = format!(
         "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'user', ?, ?, ?, '{}', '[]', '', ?)",
-    )
-    .bind(&user_message_id)
-    .bind(&thread.id)
-    .bind(&content)
-    .bind(user.id)
-    .bind(serde_json::to_string(&context).unwrap_or_else(|_| "{}".to_string()))
-    .bind(&now)
-    .execute(&mut *transaction)
-    .await
+         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'user', ?, ?, ?, '{{}}', '[]', '', {})",
+        crate::sqldialect::timestamp(postgres)
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(user_message_sql))
+        .bind(&user_message_id)
+        .bind(&thread.id)
+        .bind(&content)
+        .bind(user.id)
+        .bind(serde_json::to_string(&context).unwrap_or_else(|_| "{}".to_string()))
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
     {
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
     }
-    if let Err(error) = sqlx::query(
-        "UPDATE core_agentchatthread SET title = ?, model_config_id = ?, updated_at = ? \
+    let thread_update_sql = format!(
+        "UPDATE core_agentchatthread SET title = ?, model_config_id = ?, updated_at = {} \
          WHERE CAST(id AS TEXT) = ?",
-    )
-    .bind(&title)
-    .bind(&model.id)
-    .bind(&now)
-    .bind(&thread.id)
-    .execute(&mut *transaction)
-    .await
+        crate::sqldialect::timestamp(postgres)
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(thread_update_sql))
+        .bind(&title)
+        .bind(&model.id)
+        .bind(&now)
+        .bind(&thread.id)
+        .execute(&mut *transaction)
+        .await
     {
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
@@ -1436,10 +1449,9 @@ pub async fn create_message(
         Ok(transaction) => transaction,
         Err(error) => return database_error(error.to_string()),
     };
-    if let Err(error) = sqlx::query(
-        "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, ?, '', ?)",
-    )
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_message_insert(
+        postgres, true,
+    )))
     .bind(&assistant_id)
     .bind(&thread.id)
     .bind(&reply)
@@ -1452,12 +1464,13 @@ pub async fn create_message(
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
     }
-    if let Err(error) =
-        sqlx::query("UPDATE core_agentchatthread SET updated_at = ? WHERE CAST(id AS TEXT) = ?")
-            .bind(&assistant_now)
-            .bind(&thread.id)
-            .execute(&mut *transaction)
-            .await
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_thread_touch(
+        postgres,
+    )))
+    .bind(&assistant_now)
+    .bind(&thread.id)
+    .execute(&mut *transaction)
+    .await
     {
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
@@ -2752,10 +2765,10 @@ pub(crate) async fn scheduled_run(
     };
     let user_message_id = uuid::Uuid::new_v4().to_string();
     let context = json!({"trigger": trigger, "scheduled_job_id": job_id});
-    sqlx::query(
-        "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'user', ?, ?, ?, '{}', '[]', '', ?)",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_message_insert(
+        is_postgres(state),
+        false,
+    )))
     .bind(&user_message_id)
     .bind(&thread.id)
     .bind(prompt_text)
@@ -2765,12 +2778,14 @@ pub(crate) async fn scheduled_run(
     .execute(pool)
     .await
     .map_err(|error| error.to_string())?;
-    sqlx::query("UPDATE core_agentchatthread SET updated_at = ? WHERE CAST(id AS TEXT) = ?")
-        .bind(&now)
-        .bind(&thread.id)
-        .execute(pool)
-        .await
-        .map_err(|error| error.to_string())?;
+    sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_thread_touch(
+        is_postgres(state),
+    )))
+    .bind(&now)
+    .bind(&thread.id)
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
 
     let mut content = String::new();
     let mut usage = json!({});
@@ -2903,10 +2918,9 @@ pub(crate) async fn scheduled_run(
     }
     let assistant_id = uuid::Uuid::new_v4().to_string();
     let assistant_now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    sqlx::query(
-        "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
-         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'assistant', ?, NULL, '{}', ?, ?, ?, ?)",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(
+        crate::sqldialect::chat_message_insert_with_error(is_postgres(state)),
+    ))
     .bind(&assistant_id)
     .bind(&thread.id)
     .bind(&content)
@@ -2917,12 +2931,14 @@ pub(crate) async fn scheduled_run(
     .execute(pool)
     .await
     .map_err(|error| error.to_string())?;
-    sqlx::query("UPDATE core_agentchatthread SET updated_at = ? WHERE CAST(id AS TEXT) = ?")
-        .bind(&assistant_now)
-        .bind(&thread.id)
-        .execute(pool)
-        .await
-        .map_err(|error| error.to_string())?;
+    sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_thread_touch(
+        is_postgres(state),
+    )))
+    .bind(&assistant_now)
+    .bind(&thread.id)
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
     Ok((thread.id, user_message_id, assistant_id, error_code))
 }
 

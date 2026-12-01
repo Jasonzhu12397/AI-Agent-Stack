@@ -66,6 +66,7 @@ pub mod scheduled_api;
 pub mod schema_migrations;
 pub mod settings_api;
 pub mod spec_derive;
+pub mod sqldialect;
 pub mod sriov_plugin;
 pub mod storage_addon;
 pub mod tasks;

@@ -113,7 +113,7 @@ async fn seed(pool: &AnyPool) {
         "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, \
          auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, \
          created_at, updated_at) \
-         VALUES (?, ?, ?, 'Smoke provider', 'openai_compatible', 'api_key', 'smoke', \
+         VALUES (?, ?, ?, 'Smoke provider', 'fake', 'api_key', 'smoke', \
          'http://127.0.0.1:9', '', '{}', TRUE, '', NOW(), NOW())",
     )
     .bind(PROVIDER)
@@ -126,7 +126,7 @@ async fn seed(pool: &AnyPool) {
         "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
          context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, \
          version, enabled, fallback_model_id, created_at) \
-         VALUES (?, ?, 'smoke-model', 'Smoke model', '[\"chat\"]', 8192, 1024, 0, 0, 1, TRUE, NULL, NOW())",
+         VALUES (?, ?, 'smoke-model', 'Smoke model', '[\"chat\",\"tools\"]', 32768, 8192, 0, 0, 1, TRUE, NULL, NOW())",
     )
     .bind(MODEL_CONFIG)
     .bind(PROVIDER)
@@ -168,6 +168,7 @@ async fn creates_an_agent_run_and_chat_thread_through_http_on_postgres() {
     let Some(url) = database_url() else {
         return;
     };
+    init_tracing();
     let (pool, scoped, schema) = scoped_schema(&url).await;
     let state = AppState::new(Config::for_test(
         "127.0.0.1:0".into(),
@@ -261,10 +262,26 @@ async fn creates_an_agent_run_and_chat_thread_through_http_on_postgres() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(messages, 1);
+    let users: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_agentchatmessage WHERE role = 'user'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let assistants: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_agentchatmessage WHERE role = 'assistant'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((messages, users, assistants), (2, 1, 1));
 
     pool.close().await;
     drop_schema(&url, &schema).await;
+}
+
+fn init_tracing() {
+    let filter = std::env::var("RUST_LOG")
+        .unwrap_or_else(|_| "ai_agent_stack_api=debug,sqlx=warn".to_string());
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
 
 async fn send(
@@ -302,6 +319,7 @@ async fn creates_a_task_and_audit_event_through_http_on_postgres() {
     let Some(url) = database_url() else {
         return;
     };
+    init_tracing();
     let (pool, scoped, schema) = scoped_schema(&url).await;
     let state = AppState::new(Config::for_test(
         "127.0.0.1:0".into(),

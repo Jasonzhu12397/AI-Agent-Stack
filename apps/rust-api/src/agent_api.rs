@@ -593,42 +593,41 @@ pub async fn create_agent_run(
          input_tokens, output_tokens, provider_name, model_name, latency_ms, execution_state, \
          created_at, finished_at) VALUES (?, ?, ?, ?, '', 0, 0, '', '', 0, '{}', ?, NULL)"
     };
-    let run_insert = sqlx::query(insert_run)
-        .bind(&run_id)
-        .bind(&row_task_id)
-        .bind(&version_id)
-        .bind(input)
-        .bind(&now)
-        .execute(&mut *transaction)
-        .await;
-    if let Err(error) = run_insert {
+    // A replay must not insert again: PostgreSQL aborts the whole transaction
+    // after a unique violation, so recovery inside the same transaction fails.
+    let resolved_run_id = if created {
+        if let Err(error) = sqlx::query(insert_run)
+            .bind(&run_id)
+            .bind(&row_task_id)
+            .bind(&version_id)
+            .bind(input)
+            .bind(&now)
+            .execute(&mut *transaction)
+            .await
+        {
+            let _ = transaction.rollback().await;
+            return database_error(error.to_string());
+        }
+        run_id.clone()
+    } else {
         let existing_run = sqlx::query(
             "SELECT CAST(id AS TEXT) AS id FROM core_agentrun WHERE CAST(task_id AS TEXT) = ?",
         )
         .bind(&row_task_id)
         .fetch_optional(&mut *transaction)
         .await;
-        if let Ok(Some(row)) = existing_run {
-            let existing_id: String = row.try_get("id").unwrap_or_default();
-            let _ = transaction.commit().await;
-            let fetched = agent_run_row(pool, &state, &existing_id).await;
-            return match fetched {
-                Ok(Some(run)) => (
-                    if created {
-                        StatusCode::ACCEPTED
-                    } else {
-                        StatusCode::OK
-                    },
-                    Json(run),
-                )
-                    .into_response(),
-                Ok(None) => not_found(),
-                Err(error) => database_error(error),
-            };
+        match existing_run {
+            Ok(Some(row)) => row.try_get::<String, _>("id").unwrap_or_default(),
+            Ok(None) => {
+                let _ = transaction.rollback().await;
+                return not_found();
+            }
+            Err(error) => {
+                let _ = transaction.rollback().await;
+                return database_error(error.to_string());
+            }
         }
-        let _ = transaction.rollback().await;
-        return database_error(error.to_string());
-    }
+    };
     if let Err(error) = record_event_in_transaction(
         &mut transaction,
         postgres,
@@ -637,7 +636,7 @@ pub async fn create_agent_run(
             project_id: Some(&agent.project_id),
             event_type: "agent.run.created",
             resource_type: "agent_run",
-            resource_id: &run_id,
+            resource_id: &resolved_run_id,
             outcome: "success",
             actor_id: Some(user.id),
             request_id: header(&headers, "x-request-id"),
@@ -659,7 +658,7 @@ pub async fn create_agent_run(
     if let Err(error) = transaction.commit().await {
         return sqlx_error(error);
     }
-    match agent_run_row(pool, &state, &run_id).await {
+    match agent_run_row(pool, &state, &resolved_run_id).await {
         Ok(Some(run)) => (
             if created {
                 StatusCode::ACCEPTED
@@ -1131,15 +1130,19 @@ pub async fn publish_agent(
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
     }
-    if let Err(error) = sqlx::query(
+    let bump_version = if postgres {
+        "UPDATE core_agentdefinition SET current_version = ?, updated_at = ?::timestamptz \
+         WHERE CAST(id AS TEXT) = ?"
+    } else {
         "UPDATE core_agentdefinition SET current_version = ?, updated_at = ? \
-         WHERE CAST(id AS TEXT) = ?",
-    )
-    .bind(version_number)
-    .bind(&now)
-    .bind(&agent.id)
-    .execute(&mut *transaction)
-    .await
+         WHERE CAST(id AS TEXT) = ?"
+    };
+    if let Err(error) = sqlx::query(bump_version)
+        .bind(version_number)
+        .bind(&now)
+        .bind(&agent.id)
+        .execute(&mut *transaction)
+        .await
     {
         let _ = transaction.rollback().await;
         return database_error(error.to_string());
@@ -1216,7 +1219,8 @@ async fn resolve_capability_risk(
     let capabilities_text = "plugin.capabilities";
     let rows = sqlx::query(sqlx::AssertSqlSafe(
         (format!(
-            "SELECT {capabilities_text} AS capabilities, installation.status, plugin.enabled \
+            "SELECT {capabilities_text} AS capabilities, installation.status, \
+         CAST(plugin.enabled AS INTEGER) AS enabled_int \
          FROM core_agentplugininstallation installation \
          JOIN core_agentplugindefinition plugin \
            ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
@@ -1248,7 +1252,9 @@ async fn resolve_capability_risk(
         };
         matched_any = true;
         let status: String = row.try_get("status").unwrap_or_default();
-        let enabled: i64 = row.try_get("enabled").unwrap_or(0);
+        // `enabled` is selected as an integer literal because the Any driver
+        // cannot decode SQLite booleans; keep the read portable across dialects.
+        let enabled: i64 = row.try_get("enabled_int").unwrap_or(0);
         if status == "installed" && enabled != 0 {
             let risk = definition
                 .get("risk_level")
