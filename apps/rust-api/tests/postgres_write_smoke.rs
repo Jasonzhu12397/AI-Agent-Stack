@@ -17,6 +17,9 @@ use tower::ServiceExt;
 const SESSION: &str = "pg-writer-session";
 const TENANT: &str = "tenant-pg-writer";
 const PROJECT: &str = "project-pg-writer";
+const PROVIDER: &str = "provider-pg-writer";
+const MODEL_CONFIG: &str = "model-config-pg-writer";
+const AGENT_SLUG: &str = "pg-writer-agent";
 
 fn database_url() -> Option<String> {
     let url = std::env::var("DATABASE_URL").ok()?;
@@ -106,6 +109,30 @@ async fn seed(pool: &AnyPool) {
     .execute(pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, \
+         auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, \
+         created_at, updated_at) \
+         VALUES (?, ?, ?, 'Smoke provider', 'openai_compatible', 'api_key', 'smoke', \
+         'http://127.0.0.1:9', '', '{}', TRUE, '', NOW(), NOW())",
+    )
+    .bind(PROVIDER)
+    .bind(TENANT)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_modelconfig (id, provider_id, model_name, display_name, capabilities, \
+         context_window, max_output_tokens, input_cost_per_million, output_cost_per_million, \
+         version, enabled, fallback_model_id, created_at) \
+         VALUES (?, ?, 'smoke-model', 'Smoke model', '[]', 8192, 1024, 0, 0, 1, TRUE, NULL, NOW())",
+    )
+    .bind(MODEL_CONFIG)
+    .bind(PROVIDER)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn post_task(state: &AppState, key: &str) -> (StatusCode, serde_json::Value) {
@@ -124,6 +151,140 @@ async fn post_task(state: &AppState, key: &str) -> (StatusCode, serde_json::Valu
                 ))
                 .unwrap(),
         )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(json!(null)),
+    )
+}
+
+#[tokio::test]
+async fn creates_an_agent_run_and_chat_thread_through_http_on_postgres() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let (pool, scoped, schema) = scoped_schema(&url).await;
+    let state = AppState::new(Config::for_test(
+        "127.0.0.1:0".into(),
+        scoped,
+        Some("postgres-write-smoke".into()),
+    ))
+    .unwrap();
+    state.migrate_identity().await.unwrap();
+    seed(&pool).await;
+
+    let (status, agent) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agents/"),
+        Some(json!({
+            "name": "PG Writer Agent",
+            "slug": AGENT_SLUG,
+            "description": "Postgres write smoke agent",
+            "draft_config": {
+                "model_config_id": MODEL_CONFIG,
+                "system_prompt": "Answer briefly.",
+            },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{agent}");
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+
+    let (status, version) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/agents/{agent_id}/publish/"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{version}");
+    assert_eq!(version["version"], 1);
+
+    let (status, run) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/agents/{agent_id}/runs/"),
+        Some(json!({"input": "hello from the smoke test"})),
+        Some("pg-agent-run-key-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{run}");
+    let run_id = run["id"].as_str().unwrap().to_string();
+
+    let (status, replay) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/agents/{agent_id}/runs/"),
+        Some(json!({"input": "hello from the smoke test"})),
+        Some("pg-agent-run-key-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["id"], run_id);
+
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_agentrun")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 1, "the replay must not create a second run");
+
+    let (status, thread) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/"),
+        Some(json!({"title": "Smoke thread"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{thread}");
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+
+    let (status, message) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/messages/"),
+        Some(json!({"content": "hello from the smoke thread"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+
+    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_agentchatmessage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(messages, 1);
+
+    pool.close().await;
+    drop_schema(&url, &schema).await;
+}
+
+async fn send(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+    idempotency_key: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-session-token", SESSION)
+        .header("content-type", "application/json");
+    if let Some(key) = idempotency_key {
+        builder = builder.header("idempotency-key", key);
+    }
+    let body = body.map(|value| value.to_string()).unwrap_or_default();
+    let response = router(state.clone())
+        .oneshot(builder.body(Body::from(body)).unwrap())
         .await
         .unwrap();
     let status = response.status();
