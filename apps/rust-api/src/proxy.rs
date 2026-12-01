@@ -674,7 +674,8 @@ pub fn router(state: AppState) -> Router {
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/scheduled-jobs/{job_id}/",
-                axum::routing::patch(crate::scheduled_api::update_job)
+                get(crate::scheduled_api::get_job)
+                    .patch(crate::scheduled_api::update_job)
                     .delete(crate::scheduled_api::delete_job),
             )
             .route(

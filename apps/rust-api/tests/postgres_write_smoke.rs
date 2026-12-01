@@ -349,6 +349,113 @@ async fn creates_an_agent_run_and_chat_thread_through_http_on_postgres() {
             .unwrap();
     assert_eq!(installations, 1);
 
+    let (status, workflow) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/"),
+        Some(json!({
+            "name": "Smoke flow",
+            "slug": "smoke-flow",
+            "draft_definition": {
+                "nodes": [
+                    {"id": "start", "type": "start", "config": {}},
+                    {"id": "end", "type": "end", "config": {"source_node": "start"}},
+                ],
+                "edges": [{"source": "start", "target": "end"}],
+            },
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{workflow}");
+    let workflow_id = workflow["id"].as_str().unwrap().to_string();
+
+    let (status, validation) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflows/{workflow_id}/validate/"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{validation}");
+    assert_eq!(validation["is_valid"], true);
+
+    let (status, published) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflows/{workflow_id}/publish/"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{published}");
+    assert_eq!(published["version"], 1);
+
+    let (status, flow_run) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflows/{workflow_id}/runs/"),
+        Some(json!({"input": {"topic": "smoke"}, "deadline_seconds": 600})),
+        Some("pg-workflow-run-key-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{flow_run}");
+    let flow_run_id = flow_run["id"].as_str().unwrap().to_string();
+
+    let (status, replay_flow) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/workflows/{workflow_id}/runs/"),
+        Some(json!({"input": {"topic": "smoke"}, "deadline_seconds": 600})),
+        Some("pg-workflow-run-key-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replay_flow}");
+    assert_eq!(replay_flow["id"], flow_run_id);
+
+    let (status, fetched_flow_run) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/workflow-runs/{flow_run_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fetched_flow_run}");
+
+    let (status, job) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/"),
+        Some(json!({"name": "Smoke job", "prompt": "summarise the fleet"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap().to_string();
+
+    let (status, fired) = send(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/{job_id}/run-now/"),
+        Some(json!({})),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "{fired}");
+
+    let (status, job_detail) = send(
+        &state,
+        "GET",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/{job_id}/"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job_detail}");
+    assert_eq!(job_detail["id"], job_id);
+
     pool.close().await;
     drop_schema(&url, &schema).await;
 }

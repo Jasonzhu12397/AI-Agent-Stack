@@ -2725,26 +2725,29 @@ pub(crate) async fn scheduled_run(
             None => default_model(pool, state, tenant_id, user_id).await?,
         };
         let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query(
+        let postgres = is_postgres(state);
+        let ts = crate::sqldialect::timestamp(postgres);
+        let sql = format!(
             "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
              model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-             updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(tenant_id)
-        .bind(project_id)
-        .bind(user_id)
-        .bind(title.chars().take(200).collect::<String>())
-        .bind(model.as_deref())
-        .bind(if is_postgres(state) { "FALSE" } else { "0" })
-        .bind(execution_target)
-        .bind(effort)
-        .bind(if is_postgres(state) { "FALSE" } else { "0" })
-        .bind(&now)
-        .bind(&now)
-        .execute(pool)
-        .await
-        .map_err(|error| error.to_string())?;
+             updated_at) VALUES (?, ?, ?, ?, ?, ?, {}, ?, ?, '', {}, {ts}, {ts})",
+            crate::sqldialect::boolean(postgres, false),
+            crate::sqldialect::boolean(postgres, false)
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(&id)
+            .bind(tenant_id)
+            .bind(project_id)
+            .bind(user_id)
+            .bind(title.chars().take(200).collect::<String>())
+            .bind(model.as_deref())
+            .bind(execution_target)
+            .bind(effort)
+            .bind(&now)
+            .bind(&now)
+            .execute(pool)
+            .await
+            .map_err(|error| error.to_string())?;
         let thread = ThreadRecord {
             id,
             tenant_id: tenant_id.to_string(),

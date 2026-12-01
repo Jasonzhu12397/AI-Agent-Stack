@@ -119,12 +119,15 @@ pub async fn create_job(
     let id = uuid::Uuid::new_v4().to_string();
     let now = Utc::now();
     let next = next_occurrence(&cadence, hour as u32, weekday as u32, now);
-    let sql = "INSERT INTO core_scheduledchatjob (id, tenant_id, project_id, created_by_id, \
+    let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
+    let sql = format!(
+        "INSERT INTO core_scheduledchatjob (id, tenant_id, project_id, created_by_id, \
                name, prompt, cadence, hour, weekday, execution_target, effort, status, \
                next_run_at, last_run_at, last_error_code, created_at, updated_at, \
                model_config_id, thread_id) \
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, '', ?, ?, ?, NULL)";
-    if let Err(error) = sqlx::query(sql)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', {ts}, NULL, '', {ts}, {ts}, ?, NULL)"
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&id)
         .bind(&tenant_id)
         .bind(&project_id)
@@ -147,6 +150,30 @@ pub async fn create_job(
     }
     match job(pool, &state, &tenant_id, &project_id, &id).await {
         Ok(Some(item)) => (StatusCode::CREATED, Json(item)).into_response(),
+        Ok(None) => not_found(),
+        Err(error) => database_error(error),
+    }
+}
+
+pub async fn get_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id, job_id)): Path<(String, String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(error) => return database_error(error),
+    }
+    match job(pool, &state, &tenant_id, &project_id, &job_id).await {
+        Ok(Some(item)) => Json(item).into_response(),
         Ok(None) => not_found(),
         Err(error) => database_error(error),
     }
@@ -274,10 +301,13 @@ pub async fn update_job(
     } else {
         current["next_run_at"].as_str().unwrap_or("").to_string()
     };
-    let sql = "UPDATE core_scheduledchatjob SET name = ?, prompt = ?, cadence = ?, hour = ?, \
-               weekday = ?, execution_target = ?, effort = ?, status = ?, next_run_at = ?, \
-               updated_at = ? WHERE CAST(id AS TEXT) = ?";
-    if let Err(error) = sqlx::query(sql)
+    let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
+    let sql = format!(
+        "UPDATE core_scheduledchatjob SET name = ?, prompt = ?, cadence = ?, hour = ?, \
+               weekday = ?, execution_target = ?, effort = ?, status = ?, next_run_at = {ts}, \
+               updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&name)
         .bind(&prompt)
         .bind(&cadence)
@@ -500,12 +530,13 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
             "schedule",
         )
         .await;
+        let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
         let error_code = match outcome {
             Ok((thread_id, _, _, error_code)) => {
-                let _ = sqlx::query(
-                    "UPDATE core_scheduledchatjob SET thread_id = ?, last_run_at = ?, last_error_code = ?, \
-                     updated_at = ? WHERE CAST(id AS TEXT) = ?",
-                )
+                let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE core_scheduledchatjob SET thread_id = ?, last_run_at = {ts}, \
+                     last_error_code = ?, updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
+                )))
                 .bind(&thread_id)
                 .bind(&now_text)
                 .bind(&error_code)
@@ -518,10 +549,10 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
             Err(error) => {
                 tracing::warn!(job_id = %id, %error, "scheduled job execution failed");
                 let code = "SCHEDULED_RUN_FAILED";
-                let _ = sqlx::query(
-                    "UPDATE core_scheduledchatjob SET last_run_at = ?, last_error_code = ?, \
-                     updated_at = ? WHERE CAST(id AS TEXT) = ?",
-                )
+                let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE core_scheduledchatjob SET last_run_at = {ts}, last_error_code = ?, \
+                     updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
+                )))
                 .bind(&now_text)
                 .bind(code)
                 .bind(&now_text)
@@ -721,10 +752,11 @@ pub async fn run_job_now(
     let hour = current["hour"].as_u64().unwrap_or(9) as u32;
     let weekday = current["weekday"].as_u64().unwrap_or(0) as u32;
     let next = next_occurrence(cadence, hour, weekday, now);
-    if let Err(error) = sqlx::query(
-        "UPDATE core_scheduledchatjob SET thread_id = ?, last_run_at = ?, last_error_code = ?, \
-         next_run_at = ?, updated_at = ? WHERE CAST(id AS TEXT) = ?",
-    )
+    let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_scheduledchatjob SET thread_id = ?, last_run_at = {ts}, last_error_code = ?, \
+         next_run_at = {ts}, updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
+    )))
     .bind(&thread)
     .bind(format_time(&now))
     .bind(&error_code)
