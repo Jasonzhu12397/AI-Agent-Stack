@@ -61,6 +61,15 @@ pub fn chat_message_insert_with_error(postgres: bool) -> String {
     )
 }
 
+/// Backend-specific floating point type used when exposing cost columns.
+pub fn float_type(postgres: bool) -> &'static str {
+    if postgres {
+        "DOUBLE PRECISION"
+    } else {
+        "REAL"
+    }
+}
+
 /// Bumps a thread's `updated_at` with a dialect-correct timestamp bind.
 pub fn chat_thread_touch(postgres: bool) -> String {
     format!(

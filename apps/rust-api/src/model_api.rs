@@ -995,11 +995,14 @@ async fn config_rows(
     } else {
         "strftime('%Y-%m-%dT%H:%M:%fZ', config.created_at)".to_string()
     };
+    let real = crate::sqldialect::float_type(postgres);
     let base = format!(
         "SELECT CAST(config.id AS TEXT) AS id, CAST(config.provider_id AS TEXT) AS provider_id, \
          config.model_name, config.display_name, {capabilities} AS capabilities, \
-         config.context_window, config.max_output_tokens, config.input_cost_per_million, \
-         config.output_cost_per_million, config.version, CAST(config.enabled AS INTEGER) AS enabled_int, \
+         config.context_window, config.max_output_tokens, \
+         CAST(config.input_cost_per_million AS {real}) AS input_cost_per_million, \
+         CAST(config.output_cost_per_million AS {real}) AS output_cost_per_million, \
+         config.version, CAST(config.enabled AS INTEGER) AS enabled_int, \
          CAST(config.fallback_model_id AS TEXT) AS fallback_model, fallback.display_name AS fallback_model_name, \
          {created} AS created \
          FROM core_modelconfig config LEFT JOIN core_modelconfig fallback ON fallback.id = config.fallback_model_id \
@@ -2404,11 +2407,13 @@ async fn refresh_preset_models(
                 .collect()
         })
         .unwrap_or_default();
-    let rows = sqlx::query(
+    let real = crate::sqldialect::float_type(postgres);
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id AS TEXT) AS id, model_name, capabilities, CAST(enabled AS INTEGER) AS enabled_int, \
-         input_cost_per_million, output_cost_per_million FROM core_modelconfig \
-         WHERE CAST(provider_id AS TEXT) = ?",
-    )
+         CAST(input_cost_per_million AS {real}) AS input_cost_per_million, \
+         CAST(output_cost_per_million AS {real}) AS output_cost_per_million FROM core_modelconfig \
+         WHERE CAST(provider_id AS TEXT) = ?"
+    )))
     .bind(provider_id)
     .fetch_all(&mut **transaction)
     .await
@@ -2445,6 +2450,7 @@ async fn refresh_preset_models(
 
 async fn sync_account_models(
     transaction: &mut sqlx::Transaction<'_, sqlx::Any>,
+    postgres: bool,
     provider_id: &str,
     preset_key: &str,
     wanted: &[String],
@@ -2491,11 +2497,13 @@ async fn sync_account_models(
                 .collect()
         })
         .unwrap_or_default();
-    let rows = sqlx::query(
+    let real = crate::sqldialect::float_type(postgres);
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id AS TEXT) AS id, model_name, capabilities, CAST(enabled AS INTEGER) AS enabled_int, \
-         input_cost_per_million, output_cost_per_million FROM core_modelconfig \
-         WHERE CAST(provider_id AS TEXT) = ?",
-    )
+         CAST(input_cost_per_million AS {real}) AS input_cost_per_million, \
+         CAST(output_cost_per_million AS {real}) AS output_cost_per_million FROM core_modelconfig \
+         WHERE CAST(provider_id AS TEXT) = ?"
+    )))
     .bind(provider_id)
     .fetch_all(&mut **transaction)
     .await
@@ -2652,6 +2660,7 @@ pub async fn link_provider_account(
     if !available_models.is_empty() {
         if let Err(error) = sync_account_models(
             &mut transaction,
+            postgres,
             &provider_id,
             &row.preset_key,
             &available_models,
