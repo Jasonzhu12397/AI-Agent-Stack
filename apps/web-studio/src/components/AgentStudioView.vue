@@ -28,8 +28,21 @@ const selectedKnowledgeBaseIds = ref<string[]>([]);
 const selectedCapabilityNames = ref<string[]>([]);
 const selectedAgentId = ref("");
 const selectedModelId = ref("");
-const agentName = ref("New assistant");
-const agentSlug = ref("new-assistant");
+const agentName = ref("");
+const agentSlug = ref("");
+// The slug follows the name until the member edits it directly, so a Chinese
+// name still yields a URL-safe slug instead of blocking on the slug field.
+const slugEdited = ref(false);
+
+function syncSlug(): void {
+  if (slugEdited.value) return;
+  agentSlug.value = agentName.value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
 const systemPrompt = ref("You are a helpful assistant. Be accurate, concise and clear.");
 const runInput = ref("");
 const busy = ref(false);
@@ -175,7 +188,7 @@ onUnmounted(() => {
         <p class="eyebrow">AGENT BUILDER</p>
         <h3>Agents</h3>
       </div>
-      <el-tag type="info" effect="plain">{{ agents.length }} drafts</el-tag>
+      <el-tag type="info" effect="plain"><span>{{ agents.length }}</span> drafts</el-tag>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="true" show-icon @close="error = ''" />
     <el-empty v-if="!projectId" description="Select a project to build agents" :image-size="72" />
@@ -183,8 +196,8 @@ onUnmounted(() => {
       <div class="agent-builder-grid">
         <div class="agent-builder-form">
           <h4>Create agent draft</h4>
-          <el-input v-model="agentName" placeholder="Agent name" />
-          <el-input v-model="agentSlug" placeholder="URL slug" />
+          <el-input v-model="agentName" placeholder="Agent name" @input="syncSlug" />
+          <el-input v-model="agentSlug" placeholder="URL slug" @input="slugEdited = true" />
           <el-select v-model="selectedModelId" placeholder="Select chat model" class="full-width">
             <el-option
               v-for="model in models"

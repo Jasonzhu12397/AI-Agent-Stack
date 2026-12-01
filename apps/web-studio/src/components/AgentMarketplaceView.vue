@@ -385,7 +385,7 @@ onMounted(() => {
     <section class="integration-panel marketplace-browse">
       <div class="integration-panel-title">
         <h3>Browse catalog</h3>
-        <span>{{ catalogEntries.length }} plugins</span>
+        <span>{{ catalogEntries.length }} <span>plugins</span></span>
       </div>
       <div class="marketplace-filters">
         <el-input
