@@ -92,9 +92,9 @@ async fn pick_agent(
 ) -> Option<sqlx::any::AnyRow> {
     let enabled = crate::sqldialect::boolean(postgres, true);
     let sql = format!(
-        "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret \
-         FROM core_externalagent WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \
-         ORDER BY created_at ASC LIMIT 1"
+        "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret \\
+         FROM core_externalagent WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \\
+         AND last_status = 'online' ORDER BY created_at ASC LIMIT 1"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(tenant_id)
