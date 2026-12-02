@@ -525,6 +525,43 @@ watch(selectedProviderId, () => void loadModels());
 </template>
 
 <style scoped>
+.model-manager-simple {
+  display: grid;
+  gap: 16px;
+}
+
+.model-manager-model-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+}
+
+.model-manager-advanced,
+.model-manager-nested {
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--el-bg-color, #fff);
+}
+
+.model-manager-advanced > summary,
+.model-manager-nested > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--el-text-color-regular, #606266);
+}
+
+.model-manager-advanced-content {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.model-manager-nested {
+  background: var(--el-fill-color-lighter, #fafafa);
+}
+
 .model-row-actions {
   display: flex;
   align-items: center;
@@ -533,5 +570,25 @@ watch(selectedProviderId, () => void loadModels());
 
 .fallback-select {
   width: 220px;
+}
+
+@media (max-width: 760px) {
+  .model-manager-model-inputs {
+    grid-template-columns: 1fr;
+  }
+
+  .model-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .model-row-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .fallback-select {
+    width: min(100%, 220px);
+  }
 }
 </style>
