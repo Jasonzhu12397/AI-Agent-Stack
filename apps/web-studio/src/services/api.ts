@@ -3457,3 +3457,75 @@ export function runScheduledJobNow(
     body: JSON.stringify({}),
   });
 }
+
+export type ExternalAgent = {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  base_url: string;
+  protocol: string;
+  auth_type: string;
+  capabilities: Record<string, unknown>;
+  enabled: boolean;
+  last_status: string;
+  last_error: string;
+  last_tested_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExternalAgentSnapshot = {
+  results: ExternalAgent[];
+  protocols: string[];
+  auth_types: string[];
+};
+
+export type ExternalAgentTestResult = {
+  status: string;
+  http_status: number;
+  code: string | null;
+  protocol: string;
+  models: string[];
+};
+
+function externalAgentBase(tenantId: string, projectId: string): string {
+  return `/api/v1/tenants/${tenantId}/projects/${projectId}/external-agents/`;
+}
+
+export function getExternalAgents(
+  tenantId: string,
+  projectId: string,
+): Promise<ExternalAgentSnapshot> {
+  return request(externalAgentBase(tenantId, projectId));
+}
+
+export function createExternalAgent(
+  tenantId: string,
+  projectId: string,
+  payload: { name: string; base_url: string; protocol: string; auth_type: string; api_key?: string },
+): Promise<{ created: boolean; name: string }> {
+  return request(externalAgentBase(tenantId, projectId), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteExternalAgent(
+  tenantId: string,
+  projectId: string,
+  agentId: string,
+): Promise<{ deleted: boolean }> {
+  return request(`${externalAgentBase(tenantId, projectId)}${agentId}/`, { method: "DELETE" });
+}
+
+export function testExternalAgent(
+  tenantId: string,
+  projectId: string,
+  agentId: string,
+): Promise<ExternalAgentTestResult> {
+  return request(`${externalAgentBase(tenantId, projectId)}${agentId}/test/`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}

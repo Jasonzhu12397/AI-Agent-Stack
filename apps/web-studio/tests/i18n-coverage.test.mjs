@@ -64,6 +64,7 @@ const SAMPLE_VALUES = new Set([
   "optional, 1-4094",
   "vault/bmc/master-0",
   "vault/ca/lab",
+  "remote-fleet-agent",
 ]);
 
 const PROVIDER_LABELS = new Set(["中文"]);

@@ -29,6 +29,7 @@ pub mod data_export_api;
 pub mod deployment_hash;
 pub mod eph_network;
 pub mod etcd_api;
+pub mod external_ai_api;
 pub mod fleet_api;
 pub mod fleet_boot;
 pub mod fleet_machine_api;

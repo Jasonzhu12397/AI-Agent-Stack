@@ -10,6 +10,7 @@ import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
 import CloudVmsView from "../components/CloudVmsView.vue";
+import ExternalAiView from "../components/ExternalAiView.vue";
 import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
@@ -25,6 +26,7 @@ type WorkspaceSection =
   | "agents"
   | "teams"
   | "workflows"
+  | "external-ai"
   | "integrations"
   | "marketplace"
   | "knowledge"
@@ -41,6 +43,7 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/agents", section: "agents" },
   { path: "/teams", section: "teams" },
   { path: "/workflows", section: "workflows" },
+  { path: "/external-ai", section: "external-ai" },
   { path: "/integrations", section: "integrations" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },
@@ -88,6 +91,12 @@ const legacyRoutes: RouteRecordRaw[] = [
     name: "infrastructure",
     component: Metal3FleetView,
     meta: { section: "overview", requiresAuth: true },
+  },
+  {
+    path: "/external-ai",
+    name: "external-ai",
+    component: ExternalAiView,
+    meta: { section: "external-ai", requiresAuth: true },
   },
   {
     path: "/cloud-vms",

@@ -1,0 +1,177 @@
+use ai_agent_stack_api::config::Config;
+use ai_agent_stack_api::identity::session_token_hash;
+use ai_agent_stack_api::proxy::{router, AppState};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+const SECRET: &str = "local-only-change-before-production";
+const SESSION: &str = "external-ai-session";
+const TENANT: &str = "tenant-ext";
+const PROJECT: &str = "project-ext";
+const BASE: &str = "/api/v1/tenants/tenant-ext/projects/project-ext/external-agents/";
+
+async fn state() -> AppState {
+    let path = std::env::temp_dir().join(format!("rust-extai-{}.sqlite3", uuid::Uuid::new_v4()));
+    std::fs::File::create(&path).unwrap();
+    let url = format!("sqlite://{}", path.display());
+    let config = Config::for_test("127.0.0.1:0".into(), url, Some(SECRET.to_string()));
+    let state = AppState::new(config).unwrap();
+    state.migrate_identity().await.unwrap();
+    let pool = state.identity_pool.clone().expect("pool");
+    sqlx::query(
+        "INSERT INTO platform_users (id, username, email, is_staff, is_active) \
+         VALUES (1, 'extai', 'extai@example.com', 0, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_tenant (id, name, slug, created_at) \
+         VALUES (?, 'Ext', 'ext', CURRENT_TIMESTAMP)",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_project (id, name, slug, created_at, tenant_id) \
+         VALUES (?, 'Ext project', 'ext-project', CURRENT_TIMESTAMP, ?)",
+    )
+    .bind(PROJECT)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+         VALUES ('membership-ext', ?, 1, 'owner', CURRENT_TIMESTAMP)",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hash = session_token_hash(SESSION);
+    sqlx::query(
+        "INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) \
+         VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)",
+    )
+    .bind(&hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+    state
+}
+
+async fn call(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(
+            "cookie",
+            format!(
+                "sessionid={SESSION}; csrftoken={}",
+                "0123456789abcdef0123456789abcdef"
+            ),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json");
+    let request = match body {
+        Some(body) => builder.body(Body::from(body.to_string())).unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn rejects_loopback_and_metadata_targets() {
+    let state = state().await;
+    for url in [
+        "http://93.184.216.34/",
+        "https://127.0.0.1/",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.7/",
+    ] {
+        let (status, body) = call(
+            &state,
+            "POST",
+            BASE,
+            Some(json!({"name": "probe", "base_url": url, "protocol": "rest"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        assert_eq!(body["error"]["code"], "INVALID_URL");
+    }
+}
+
+#[tokio::test]
+async fn registers_lists_and_deletes_an_agent() {
+    let state = state().await;
+    let (status, _) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "Remote fleet",
+            "base_url": "https://93.184.216.34/",
+            "protocol": "rest",
+            "auth_type": "none"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(&state, "GET", BASE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"][0]["name"], "Remote fleet");
+    assert!(body["results"][0].get("sealed_secret").is_none());
+
+    let (status, _) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({"name": "Remote fleet", "base_url": "https://93.184.216.34/"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let id = body["results"][0]["id"].as_str().unwrap().to_string();
+    let (status, _) = call(&state, "DELETE", &format!("{BASE}{id}/"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = call(&state, "GET", BASE, None).await;
+    assert_eq!(body["results"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn refuses_protocols_that_are_not_implemented() {
+    let state = state().await;
+    for protocol in ["a2a", "mcp"] {
+        let (status, body) = call(
+            &state,
+            "POST",
+            BASE,
+            Some(json!({
+                "name": format!("{protocol}-agent"),
+                "base_url": "https://93.184.216.34/",
+                "protocol": protocol
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "INVALID_PROTOCOL");
+    }
+}

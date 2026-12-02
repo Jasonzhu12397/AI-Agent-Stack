@@ -169,6 +169,10 @@ impl AppState {
             version: "0009_inbox_notifications",
             sql: include_str!("../migrations/0009_inbox_notifications.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0010_external_agents",
+            sql: include_str!("../migrations/0010_external_agents.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -216,6 +220,19 @@ pub fn router(state: AppState) -> Router {
             .route("/api/v1/auth/login/", post(crate::auth::login))
             .route("/api/v1/auth/logout/", post(crate::auth::logout))
             .route("/api/v1/auth/me/", get(crate::native::current_user))
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/",
+                axum::routing::get(crate::external_ai_api::list)
+                    .post(crate::external_ai_api::create),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/{agent_id}/",
+                axum::routing::delete(crate::external_ai_api::delete),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/{agent_id}/test/",
+                axum::routing::post(crate::external_ai_api::test_connection),
+            )
             .route(
                 "/api/v1/notifications/inbox/",
                 get(crate::inbox_api::list).post(crate::inbox_api::mark_all_read),

@@ -37,6 +37,7 @@ const primaryItems = computed(() => [
 
 const moreItems = [
   { to: "/workflows", label: t("Workflow canvas") },
+  { to: "/external-ai", label: t("External AI") },
   { to: "/agents", label: t("Agent Studio") },
   { to: "/models", label: t("Model Manager") },
   { to: "/marketplace", label: t("Agent marketplace") },

@@ -1,0 +1,285 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import {
+  ApiError,
+  createExternalAgent,
+  deleteExternalAgent,
+  getExternalAgents,
+  testExternalAgent,
+  type ExternalAgent,
+} from "../services/api";
+import { activeProjectId, activeTenantId, loadWorkspace } from "../state/workspace";
+import { t, tf } from "../i18n";
+
+const agents = ref<ExternalAgent[]>([]);
+const protocols = ref<string[]>([]);
+const loading = ref(false);
+const busy = ref<string | null>(null);
+const message = ref("");
+const error = ref("");
+const form = ref({ name: "", base_url: "", protocol: "rest", auth_type: "none", api_key: "" });
+const hasScope = computed(() => Boolean(activeTenantId.value && activeProjectId.value));
+const canCreate = computed(
+  () =>
+    hasScope.value &&
+    form.value.name.trim() !== "" &&
+    form.value.base_url.trim() !== "" &&
+    (form.value.auth_type === "none" || form.value.api_key.trim() !== ""),
+);
+
+function explain(cause: unknown): string {
+  if (cause instanceof ApiError) return cause.message;
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function statusType(status: string): "success" | "warning" | "danger" | "info" {
+  if (status === "online") return "success";
+  if (status === "unauthorized") return "warning";
+  if (status === "failed" || status === "blocked") return "danger";
+  return "info";
+}
+
+async function load(refresh = false): Promise<void> {
+  if (!hasScope.value) {
+    agents.value = [];
+    return;
+  }
+  loading.value = true;
+  error.value = "";
+  try {
+    const response = await getExternalAgents(activeTenantId.value, activeProjectId.value);
+    agents.value = response.results;
+    protocols.value = response.protocols;
+  } catch (cause) {
+    error.value = explain(cause);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function submit(): Promise<void> {
+  if (!canCreate.value) return;
+  busy.value = "create";
+  error.value = "";
+  message.value = "";
+  try {
+    await createExternalAgent(activeTenantId.value, activeProjectId.value, {
+      name: form.value.name.trim(),
+      base_url: form.value.base_url.trim(),
+      protocol: form.value.protocol,
+      auth_type: form.value.auth_type,
+      api_key: form.value.api_key.trim() || undefined,
+    });
+    message.value = tf("External agent {0} registered.", form.value.name.trim());
+    form.value.name = "";
+    form.value.base_url = "";
+    form.value.api_key = "";
+    await load();
+  } catch (cause) {
+    error.value = explain(cause);
+  } finally {
+    busy.value = null;
+  }
+}
+
+async function probe(agent: ExternalAgent): Promise<void> {
+  busy.value = `${agent.id}:test`;
+  error.value = "";
+  message.value = "";
+  try {
+    const result = await testExternalAgent(activeTenantId.value, activeProjectId.value, agent.id);
+    message.value =
+      result.status === "online"
+        ? tf("External agent {0} is reachable (HTTP {1}).", agent.name, String(result.http_status))
+        : tf("External agent {0}: {1} (HTTP {2}).", agent.name, result.code ?? result.status, String(result.http_status));
+    await load();
+  } catch (cause) {
+    error.value = explain(cause);
+  } finally {
+    busy.value = null;
+  }
+}
+
+async function remove(agent: ExternalAgent): Promise<void> {
+  busy.value = `${agent.id}:delete`;
+  error.value = "";
+  message.value = "";
+  try {
+    await deleteExternalAgent(activeTenantId.value, activeProjectId.value, agent.id);
+    message.value = tf("External agent {0} removed.", agent.name);
+    await load();
+  } catch (cause) {
+    error.value = explain(cause);
+  } finally {
+    busy.value = null;
+  }
+}
+
+onMounted(async () => {
+  await loadWorkspace();
+  await load();
+});
+
+watch([activeTenantId, activeProjectId], () => void load());
+</script>
+
+<template>
+  <section class="external-ai">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">{{ t("Execution") }}</p>
+        <h1>{{ t("External AI") }}</h1>
+        <p class="subtitle">
+          {{ t("Register third-party agents as an execution environment. Secrets are sealed and never returned to the browser.") }}
+        </p>
+      </div>
+      <el-button :loading="loading" @click="load(true)">{{ t("Refresh") }}</el-button>
+    </header>
+
+    <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+    <el-alert v-if="message" :title="message" type="success" show-icon :closable="false" />
+    <el-alert
+      v-if="!hasScope"
+      :title="t('Select a tenant and project before registering an external agent.')"
+      type="warning"
+      show-icon
+      :closable="false"
+    />
+
+    <section class="card">
+      <div class="card-head">
+        <h2>{{ t("Register an agent") }}</h2>
+        <span class="hint">
+          {{ t("Only REST and OpenAI-compatible endpoints are executable today; A2A and MCP delegation are not implemented.") }}
+        </span>
+      </div>
+      <div class="form-grid">
+        <label>
+          <span>{{ t("Name") }}</span>
+          <el-input v-model="form.name" maxlength="120" placeholder="remote-fleet-agent" />
+        </label>
+        <label>
+          <span>{{ t("Base URL") }}</span>
+          <el-input v-model="form.base_url" placeholder="https://agent.example.com" />
+          <small>{{ t("HTTPS only. Loopback, private networks and metadata addresses are rejected.") }}</small>
+        </label>
+        <label>
+          <span>{{ t("Protocol") }}</span>
+          <el-select v-model="form.protocol">
+            <el-option
+              v-for="protocol in protocols.length ? protocols : ['rest', 'openai_compatible']"
+              :key="protocol"
+              :label="protocol"
+              :value="protocol"
+            />
+          </el-select>
+        </label>
+        <label>
+          <span>{{ t("Authentication") }}</span>
+          <el-select v-model="form.auth_type">
+            <el-option :label="t('None')" value="none" />
+            <el-option :label="t('API key')" value="api_key" />
+          </el-select>
+        </label>
+        <label v-if="form.auth_type === 'api_key'" class="wide">
+          <span>{{ t("API key") }}</span>
+          <el-input v-model="form.api_key" type="password" show-password />
+          <small>{{ t("Stored encrypted with the platform key; never echoed back by the API.") }}</small>
+        </label>
+      </div>
+      <div class="actions">
+        <el-button type="primary" :disabled="!canCreate" :loading="busy === 'create'" @click="submit">
+          {{ t("Register") }}
+        </el-button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>{{ t("Registered agents") }}</h2>
+      </div>
+      <el-table :data="agents" empty-text="—">
+        <el-table-column prop="name" :label="t('Name')" min-width="180" />
+        <el-table-column prop="protocol" :label="t('Protocol')" width="150" />
+        <el-table-column prop="auth_type" :label="t('Authentication')" width="140" />
+        <el-table-column :label="t('Status')" width="150">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.last_status)">{{ row.last_status }}</el-tag>
+            <small v-if="row.last_error" class="error-code">{{ row.last_error }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column prop="last_tested_at" :label="t('Last probe')" min-width="160" />
+        <el-table-column width="220">
+          <template #default="{ row }">
+            <el-button size="small" :loading="busy === `${row.id}:test`" @click="probe(row)">
+              {{ t("Test connection") }}
+            </el-button>
+            <el-button size="small" type="danger" plain :loading="busy === `${row.id}:delete`" @click="remove(row)">
+              {{ t("Remove") }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
+  </section>
+</template>
+
+<style scoped>
+.external-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.eyebrow {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+.subtitle {
+  margin: 6px 0 0;
+  max-width: 720px;
+  opacity: 0.75;
+}
+.card {
+  border: 1px solid var(--el-border-color);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--el-bg-color);
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.hint,
+.error-code {
+  font-size: 12px;
+  opacity: 0.65;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-grid .wide {
+  grid-column: 1 / -1;
+}
+.actions {
+  margin-top: 12px;
+}
+</style>
