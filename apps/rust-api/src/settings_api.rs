@@ -413,7 +413,14 @@ fn section_defaults(section: &str) -> Value {
             json!({"email_digest": "off", "mention_alerts": true, "system_alerts": true, "quiet_hours_enabled": false})
         }
         "work-mode" => {
-            json!({"confirm_destructive": true, "auto_save_draft": true, "execution_timeout_seconds": 300, "run_parallelism": 4})
+            json!({
+                "default_execution_mode": "review",
+                "require_confirmation": true,
+                "auto_continue": false,
+                "max_concurrency": 4,
+                "workspace_default_branch": "main",
+                "execution_timeout_seconds": 300
+            })
         }
         "data-controls" => {
             json!({"retention_days": 365, "allow_cloud_sync": false, "export_enabled": true})
@@ -463,7 +470,7 @@ fn fold_project(defaults: &Value, tenant: &Value, project: &Value) -> (Value, Va
 pub struct WorkModeLimits {
     pub execution_timeout_seconds: u64,
     pub run_parallelism: u32,
-    pub auto_save_draft: bool,
+    pub auto_continue: bool,
     pub confirm_destructive: bool,
 }
 
@@ -472,7 +479,7 @@ impl Default for WorkModeLimits {
         Self {
             execution_timeout_seconds: 300,
             run_parallelism: 4,
-            auto_save_draft: true,
+            auto_continue: false,
             confirm_destructive: true,
         }
     }
@@ -487,19 +494,19 @@ pub fn merge_work_mode(defaults: &Value, tenant: &Value, project: &Value) -> Wor
         .unwrap_or(fallback.execution_timeout_seconds)
         .clamp(30, 3600);
     let parallelism = effective
-        .get("run_parallelism")
+        .get("max_concurrency")
         .and_then(Value::as_u64)
         .unwrap_or(fallback.run_parallelism as u64)
-        .clamp(1, 16) as u32;
+        .clamp(1, 32) as u32;
     WorkModeLimits {
         execution_timeout_seconds: timeout,
         run_parallelism: parallelism,
-        auto_save_draft: effective
-            .get("auto_save_draft")
+        auto_continue: effective
+            .get("auto_continue")
             .and_then(Value::as_bool)
-            .unwrap_or(fallback.auto_save_draft),
+            .unwrap_or(fallback.auto_continue),
         confirm_destructive: effective
-            .get("confirm_destructive")
+            .get("require_confirmation")
             .and_then(Value::as_bool)
             .unwrap_or(fallback.confirm_destructive),
     }
@@ -546,11 +553,13 @@ fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value,
             ("notifications", "mention_alerts")
             | ("notifications", "system_alerts")
             | ("notifications", "quiet_hours_enabled") => boolean(value),
-            ("work-mode", "confirm_destructive") | ("work-mode", "auto_save_draft") => {
+            ("work-mode", "default_execution_mode") => choice(value, &["review", "auto"]),
+            ("work-mode", "require_confirmation") | ("work-mode", "auto_continue") => {
                 boolean(value)
             }
             ("work-mode", "execution_timeout_seconds") => integer(value, 30, 3600),
-            ("work-mode", "run_parallelism") => integer(value, 1, 16),
+            ("work-mode", "max_concurrency") => integer(value, 1, 32),
+            ("work-mode", "workspace_default_branch") => branch_name(value),
             ("data-controls", "retention_days") => integer(value, 1, 3650),
             ("data-controls", "allow_cloud_sync") | ("data-controls", "export_enabled") => {
                 boolean(value)
@@ -579,6 +588,18 @@ fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value,
             Value::Object(unknown),
         ));
     }
+    if section == "work-mode"
+        && cleaned
+            .get("default_execution_mode")
+            .and_then(Value::as_str)
+            == Some("auto")
+        && cleaned.get("require_confirmation").and_then(Value::as_bool) == Some(false)
+    {
+        invalid.insert(
+            "require_confirmation".to_string(),
+            json!(["automatic execution without confirmation is not allowed"]),
+        );
+    }
     if !invalid.is_empty() {
         return Err(invalid_response(
             "SETTINGS_INVALID_VALUE",
@@ -587,6 +608,22 @@ fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value,
         ));
     }
     Ok(Value::Object(cleaned))
+}
+
+fn branch_name(value: &Value) -> Option<String> {
+    let Some(text) = value.as_str() else {
+        return Some("must be a non-empty string".to_string());
+    };
+    let valid = !text.is_empty()
+        && text.len() <= 120
+        && text.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-' | '/')
+        });
+    if valid {
+        None
+    } else {
+        Some("must contain letters, digits, dot, dash, slash or underscore only".to_string())
+    }
 }
 
 fn choice(value: &Value, choices: &[&str]) -> Option<String> {
@@ -823,28 +860,29 @@ mod work_mode_tests {
 
     #[test]
     fn project_values_override_tenant_and_defaults() {
-        let defaults = json!({"confirm_destructive": true, "auto_save_draft": true, "execution_timeout_seconds": 300, "run_parallelism": 4});
+        let defaults = json!({"require_confirmation": true, "auto_continue": false, "execution_timeout_seconds": 300, "max_concurrency": 4});
         let tenant = json!({"execution_timeout_seconds": 120});
-        let project = json!({"run_parallelism": 8, "auto_save_draft": false});
+        let project = json!({"max_concurrency": 8, "auto_continue": true});
         let limits = merge_work_mode(&defaults, &tenant, &project);
         assert_eq!(limits.execution_timeout_seconds, 120);
         assert_eq!(limits.run_parallelism, 8);
-        assert!(!limits.auto_save_draft);
+        assert!(limits.auto_continue);
         assert!(limits.confirm_destructive);
     }
 
     #[test]
     fn out_of_range_and_wrong_types_fall_back() {
         let defaults = json!({});
-        let tenant = json!({"execution_timeout_seconds": 5, "run_parallelism": 40, "auto_save_draft": "yes"});
+        let tenant =
+            json!({"execution_timeout_seconds": 5, "max_concurrency": 40, "auto_continue": "yes"});
         let limits = merge_work_mode(&defaults, &tenant, &json!({}));
         assert_eq!(limits.execution_timeout_seconds, 30);
-        assert_eq!(limits.run_parallelism, 16);
-        assert!(limits.auto_save_draft);
+        assert_eq!(limits.run_parallelism, 32);
+        assert!(!limits.auto_continue);
         assert!(limits.confirm_destructive);
         let clamped = merge_work_mode(
             &defaults,
-            &json!({"execution_timeout_seconds": 99999, "run_parallelism": 0}),
+            &json!({"execution_timeout_seconds": 99999, "max_concurrency": 0}),
             &json!({}),
         );
         assert_eq!(clamped.execution_timeout_seconds, 3600);

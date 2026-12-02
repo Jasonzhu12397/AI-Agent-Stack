@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   MAX_CONCURRENCY_LIMIT,
+  MAX_TIMEOUT_SECONDS,
+  MIN_TIMEOUT_SECONDS,
   WORK_MODE_DEFAULTS,
   describeError,
   normalizeWorkMode,
@@ -20,11 +22,13 @@ test("test_work_mode_defaults", () => {
 test("test_work_mode_normalisation_clamps_and_filters", () => {
   const normalized = normalizeWorkMode({
     max_concurrency: 999,
+    execution_timeout_seconds: 1,
     workspace_default_branch: "bad branch!",
     default_execution_mode: "auto",
     auto_continue: true,
   });
   assert.equal(normalized.max_concurrency, MAX_CONCURRENCY_LIMIT);
+  assert.equal(normalized.execution_timeout_seconds, MIN_TIMEOUT_SECONDS);
   assert.equal(normalized.workspace_default_branch, WORK_MODE_DEFAULTS.workspace_default_branch);
   assert.equal(normalized.default_execution_mode, "auto");
   assert.equal(normalized.auto_continue, true);
@@ -41,6 +45,10 @@ test("test_work_mode_validation_codes", () => {
     validateWorkMode({ ...WORK_MODE_DEFAULTS, default_execution_mode: "auto", require_confirmation: false }).errors,
     { require_confirmation: "WORK_MODE_UNSAFE_AUTONOMY" },
   );
+  assert.deepEqual(validateWorkMode({ ...WORK_MODE_DEFAULTS, execution_timeout_seconds: 5000 }).errors, {
+    execution_timeout_seconds: "WORK_MODE_INVALID_TIMEOUT",
+  });
+  assert.match(describeError("WORK_MODE_INVALID_TIMEOUT"), new RegExp(`${MIN_TIMEOUT_SECONDS}.*${MAX_TIMEOUT_SECONDS}`));
   assert.equal(validateWorkMode(WORK_MODE_DEFAULTS).ok, true);
 });
 

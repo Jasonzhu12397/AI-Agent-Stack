@@ -8,6 +8,8 @@ import { activeProjectId, activeTenantId, ensureTenantContext, tenantContextErro
 import { fetchWorkMode, saveWorkMode } from "./api";
 import {
   MAX_CONCURRENCY_LIMIT,
+  MAX_TIMEOUT_SECONDS,
+  MIN_TIMEOUT_SECONDS,
   WORK_MODE_DEFAULTS,
   describeError,
   normalizeWorkMode,
@@ -104,6 +106,15 @@ void pageLabels;
       <el-form-item :label="t('Max concurrency')">
         <el-input-number v-model="draft.max_concurrency" :min="1" :max="MAX_CONCURRENCY_LIMIT" />
         <p class="muted">{{ t("Scope") }}: {{ t(sourceLabel(sources.max_concurrency ?? "default")) }}</p>
+      </el-form-item>
+      <el-form-item :label="t('Execution timeout (seconds)')">
+        <el-input-number
+          v-model="draft.execution_timeout_seconds"
+          :min="MIN_TIMEOUT_SECONDS"
+          :max="MAX_TIMEOUT_SECONDS"
+          :step="30"
+        />
+        <p class="muted">{{ t("Scope") }}: {{ t(sourceLabel(sources.execution_timeout_seconds ?? "default")) }}</p>
       </el-form-item>
       <el-form-item :label="t('Workspace default branch')">
         <el-input v-model="draft.workspace_default_branch" placeholder="main" />

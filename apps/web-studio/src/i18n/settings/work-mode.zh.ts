@@ -19,4 +19,6 @@ export const messages: Record<string, string> = {
   "Only project administrators can change project work-mode settings.": "仅项目管理员可修改项目工作模式设置。",
   "Automatic execution without confirmation is not allowed.": "不允许关闭确认并使用自动执行。",
   "Branch names may contain letters, digits, dot, dash, slash and underscore only.": "分支名仅允许字母、数字、点、短横线、斜杠与下划线。",
+  "Execution timeout (seconds)": "执行超时（秒）",
+  "The execution timeout must be between 30 and 3600 seconds.": "执行超时必须介于 30 与 3600 秒之间。",
 };

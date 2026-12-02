@@ -4,6 +4,7 @@ export type WorkModeValues = {
   auto_continue: boolean;
   max_concurrency: number;
   workspace_default_branch: string;
+  execution_timeout_seconds: number;
 };
 
 export const WORK_MODE_DEFAULTS: WorkModeValues = {
@@ -12,9 +13,12 @@ export const WORK_MODE_DEFAULTS: WorkModeValues = {
   auto_continue: false,
   max_concurrency: 4,
   workspace_default_branch: "main",
+  execution_timeout_seconds: 300,
 };
 
 export const MAX_CONCURRENCY_LIMIT = 32;
+export const MIN_TIMEOUT_SECONDS = 30;
+export const MAX_TIMEOUT_SECONDS = 3600;
 const BRANCH_PATTERN = /^[A-Za-z0-9._\-/]+$/;
 
 export function normalizeWorkMode(raw: unknown): WorkModeValues {
@@ -32,6 +36,12 @@ export function normalizeWorkMode(raw: unknown): WorkModeValues {
   if (typeof value.workspace_default_branch === "string" && BRANCH_PATTERN.test(value.workspace_default_branch)) {
     result.workspace_default_branch = value.workspace_default_branch;
   }
+  if (typeof value.execution_timeout_seconds === "number" && Number.isInteger(value.execution_timeout_seconds)) {
+    result.execution_timeout_seconds = Math.min(
+      MAX_TIMEOUT_SECONDS,
+      Math.max(MIN_TIMEOUT_SECONDS, value.execution_timeout_seconds),
+    );
+  }
   return result;
 }
 
@@ -43,6 +53,13 @@ export function validateWorkMode(values: WorkModeValues): { ok: boolean; errors:
   if (!BRANCH_PATTERN.test(values.workspace_default_branch)) {
     errors.workspace_default_branch = "WORK_MODE_INVALID_BRANCH";
   }
+  if (
+    !Number.isInteger(values.execution_timeout_seconds)
+    || values.execution_timeout_seconds < MIN_TIMEOUT_SECONDS
+    || values.execution_timeout_seconds > MAX_TIMEOUT_SECONDS
+  ) {
+    errors.execution_timeout_seconds = "WORK_MODE_INVALID_TIMEOUT";
+  }
   if (values.require_confirmation === false && values.default_execution_mode === "auto") {
     errors.require_confirmation = "WORK_MODE_UNSAFE_AUTONOMY";
   }
@@ -53,6 +70,8 @@ export function describeError(code: string): string {
   switch (code) {
     case "WORK_MODE_INVALID_CONCURRENCY":
       return `Concurrency must be an integer between 1 and ${MAX_CONCURRENCY_LIMIT}.`;
+    case "WORK_MODE_INVALID_TIMEOUT":
+      return `The execution timeout must be between ${MIN_TIMEOUT_SECONDS} and ${MAX_TIMEOUT_SECONDS} seconds.`;
     case "WORK_MODE_INVALID_BRANCH":
       return "Branch names may contain letters, digits, dot, dash, slash and underscore only.";
     case "WORK_MODE_UNSAFE_AUTONOMY":
@@ -85,6 +104,7 @@ export const pageLabels = [
   "Auto continue",
   "Max concurrency",
   "Workspace default branch",
+  "Execution timeout (seconds)",
   "Scope",
   "Tenant scope",
   "Project scope",

@@ -22,7 +22,7 @@ async fn state() -> AppState {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO core_projectsetting (id, \"values\", updated_at, tenant_id, project_id, section, updated_by_id) VALUES ('ps-1', '{\"execution_timeout_seconds\":45,\"run_parallelism\":2}', datetime('now'), 'wm-tenant', 'wm-project', 'work-mode', NULL)")
+    sqlx::query("INSERT INTO core_projectsetting (id, \"values\", updated_at, tenant_id, project_id, section, updated_by_id) VALUES ('ps-1', '{\"execution_timeout_seconds\":45,\"max_concurrency\":2}', datetime('now'), 'wm-tenant', 'wm-project', 'work-mode', NULL)")
         .execute(&pool)
         .await
         .unwrap();
