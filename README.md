@@ -6,6 +6,21 @@ AI Agent Stack is not a single chatbot or a collection of disconnected Agent dem
 
 **Current release: `v1.1.0`** — see [docs/release-v1.1.0.zh-CN.md](docs/release-v1.1.0.zh-CN.md) / [docs/release-v1.1.0.en.md](docs/release-v1.1.0.en.md), [CHANGELOG.md](CHANGELOG.md) and [LICENSE](LICENSE) (Apache-2.0).
 
+## Development documentation
+
+The current product direction, architecture boundaries, Chat UI interaction contract,
+Project templates and creation flow, execution modes (including External AI),
+model endpoint security, Agent/Workflow/Plugin governance, infrastructure Agent
+lifecycle, and verification requirements are maintained in
+[AI Agent Stack Development Plan 2.0](docs/development-plan-2.0.zh-CN.md).
+
+The 2.0 plan explicitly separates implemented code, tested behavior, pending
+work, and hardware/E2E acceptance. In particular, the Project selector and
+Execution Environment selector are separate concepts: a Project scopes data
+and permissions; an execution target selects the runtime. External AI must not
+receive infrastructure-control tools by default. Do not treat UI templates as
+created Projects or a configured connector as a working integration.
+
 ## Platform overview
 
 | SaaS capability | What the platform provides | Current state |
