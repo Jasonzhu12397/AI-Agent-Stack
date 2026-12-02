@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "../i18n";
 import { renderMarkdown } from "../services/markdown";
-import { targetIcon } from "../chat/executionTargets";
+import { targetDescription, targetIcon, targetTitle } from "../chat/executionTargets";
 import {
   chatAttachmentUrl,
   createChatThread,
@@ -128,12 +128,10 @@ const envTargets = ref<ExecutionTargetInfo[]>([]);
 // The panel answers from the server, so an offline boundary cannot be shown as
 // selectable just because the browser has a cached conversation.
 const targetInfo = computed(() => envTargets.value.find((item) => item.key === target.value));
-const targetLabel = computed(() => {
-  const info = targetInfo.value;
-  if (info) return info.label;
-  const fallback = envTargets.value[0];
-  return fallback ? fallback.label : t("Cloud computer");
-});
+const visibleEnvTargets = computed(() =>
+  envTargets.value.filter((item) => item.key !== "local"),
+);
+const targetLabel = computed(() => t(targetTitle(target.value)));
 
 const effort = computed<"auto" | "low">(() => thread.value?.effort ?? "auto");
 const planFirst = computed(() => thread.value?.plan_first ?? false);
@@ -728,7 +726,7 @@ onMounted(async () => {
             @change="uploadFiles(($event.target as HTMLInputElement).files)"
           />
 
-          <el-popover v-model:visible="envOpen" placement="top-start" :width="260" trigger="click">
+          <el-popover v-model:visible="envOpen" placement="top-start" :width="340" trigger="click">
             <template #reference>
               <button class="chat-chip" type="button">
                 {{ targetIcon(target) }} {{ targetLabel }}
@@ -737,26 +735,26 @@ onMounted(async () => {
             <div class="chat-menu chat-env-menu">
               <p class="chat-env-title">{{ t("Execution environment") }}</p>
               <button
-                v-for="item in envTargets"
+                v-for="item in visibleEnvTargets"
                 :key="item.key"
                 type="button"
                 class="chat-env-item"
                 :class="{ on: target === item.key, off: !item.available }"
                 :disabled="!item.available"
+                :aria-pressed="target === item.key"
                 @click="setTarget(item.key)"
               >
                 <span class="chat-env-icon">{{ targetIcon(item.key) }}</span>
                 <span class="chat-env-copy">
-                  <strong>{{ item.label }}</strong>
-                  <small>{{ t(item.detail === '' ? 'Not connected' : item.detail) }}</small>
+                  <strong>{{ t(targetTitle(item.key)) }}</strong>
+                  <small>{{ t(targetDescription(item.key)) }}</small>
+                  <small v-if="!item.available" class="chat-env-error">{{ item.detail || item.reason }}</small>
                 </span>
                 <span v-if="!item.available" class="chat-env-state">{{ t("Unavailable") }}</span>
-                <span v-else-if="target === item.key" class="chat-env-state">{{ t("Selected") }}</span>
+                <span v-else-if="target === item.key" class="chat-env-state chat-env-selected">✓</span>
+                <span v-else class="chat-env-state">{{ t("Online") }}</span>
               </button>
-              <p v-if="!envTargets.length" class="chat-env-title">{{ t("Loading environments") }}</p>
-              <p class="chat-env-note">
-                {{ t("Each environment has its own executor and tool surface. Switching starts a new conversation.") }}
-              </p>
+              <p v-if="!visibleEnvTargets.length" class="chat-env-title">{{ t("Loading environments") }}</p>
             </div>
           </el-popover>
 
@@ -1101,18 +1099,20 @@ onMounted(async () => {
 .chat-menu-input { width: 100%; box-sizing: border-box; margin: 2px 0; padding: 7px 9px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); color: var(--text-strong); font: inherit; font-size: 11.5px; }
 .chat-menu-input:focus { outline: none; border-color: #0a7f58; }
 .chat-menu button:disabled { color: #a9b6c0; cursor: not-allowed; background: transparent; }
-.chat-env-menu { width: 100%; gap: 4px; }
-.chat-env-title { margin: 2px 2px 4px; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
-.chat-env-menu .chat-env-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 8px 9px; border: 1px solid var(--hairline); border-radius: 9px; }
-.chat-env-menu .chat-env-item.on { border-color: #0a7f58; background: var(--accent-wash); }
-.chat-env-menu .chat-env-item.off { opacity: 0.55; }
-.chat-env-icon { font-size: 14px; }
-.chat-env-copy { display: grid; gap: 1px; min-width: 0; }
-.chat-env-copy strong { font-size: 11.5px; font-weight: 600; color: var(--text-strong); }
-.chat-env-copy small { font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-env-state { font-size: 9.5px; color: #0a7f58; }
-.chat-env-menu .chat-env-item.off .chat-env-state { color: #a9640a; }
-.chat-env-note { margin: 6px 2px 0; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
+.chat-env-menu { width: 100%; display: grid; gap: 6px; }
+.chat-env-title { margin: 2px 2px 5px; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.chat-env-menu .chat-env-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 9px; min-height: 66px; padding: 10px; border: 1px solid var(--hairline); border-radius: 10px; text-align: left; white-space: normal; }
+.chat-env-menu .chat-env-item:hover:not(:disabled) { border-color: var(--accent); }
+.chat-env-menu .chat-env-item.on { border-color: #0a7fba; background: color-mix(in srgb, var(--accent-wash) 72%, transparent); }
+.chat-env-menu .chat-env-item.off { opacity: 0.68; }
+.chat-env-icon { padding-top: 1px; font-size: 15px; color: var(--accent); }
+.chat-env-copy { display: grid; gap: 4px; min-width: 0; }
+.chat-env-copy strong { font-size: 11.5px; font-weight: 650; color: var(--text-strong); line-height: 1.35; }
+.chat-env-copy small { font-size: 10px; color: var(--text-muted); line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.chat-env-copy .chat-env-error { color: #b7791f; }
+.chat-env-state { padding-top: 1px; font-size: 9.5px; color: #0a9b72; white-space: nowrap; }
+.chat-env-menu .chat-env-item.off .chat-env-state { color: #c58a22; }
+.chat-env-selected { font-size: 14px; font-weight: 700; }
 .chat-detail { display: grid; gap: 18px; }
 .chat-detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--text-strong); }
 .chat-detail p { margin: 2px 0; color: var(--text-regular); font-size: 12px; }
