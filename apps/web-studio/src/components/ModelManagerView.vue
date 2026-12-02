@@ -405,7 +405,7 @@ watch(selectedProviderId, () => void loadModels());
         </div>
       </div>
 
-      <details class="model-manager-advanced">
+      <details class="model-manager-advanced" :open="!providers.length">
         <summary>Add or manage providers</summary>
         <div class="model-manager-advanced-content">
           <div class="model-manager-form">
