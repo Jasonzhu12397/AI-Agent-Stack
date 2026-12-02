@@ -1557,4 +1557,11 @@ export const zhCN: Record<string, string> = {
 "External agent {0} is reachable (HTTP {1}).": "外部 Agent {0} 可访问（HTTP {1}）。",
 "External agent {0}: {1} (HTTP {2}).": "外部 Agent {0}：{1}（HTTP {2}）。",
 "External agent {0} removed.": "外部 Agent {0} 已移除。",
+  "Project-specific conversations, knowledge, tools, and execution history.": "按项目隔离的会话、知识、工具与执行记录。",
+  "Project context": "项目上下文",
+  "Choose the project whose data, knowledge, and permissions apply to this conversation.": "选择本轮对话适用的项目，其数据、知识与权限将随之生效。",
+  "No projects are available in this workspace yet.": "当前工作空间还没有项目。",
+  "Suggested project templates": "建议的项目模板",
+  "Create and select": "创建并选择",
+  "Create a custom project": "自定义项目",
 };
