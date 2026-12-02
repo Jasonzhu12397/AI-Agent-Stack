@@ -1094,7 +1094,12 @@ def execute(
                     "namespace": metadata.get("namespace", ""),
                     "phase": status.get("phase", ""),
                     "node": status.get("nodeName", ""),
-                    "memory": spec.get("domain", {}).get("resources", {}).get("requests", {}).get("memory", ""),
+                    "memory": (
+                        spec.get("domain", {})
+                        .get("resources", {})
+                        .get("requests", {})
+                        .get("memory", "")
+                    ),
                     "created_at": metadata.get("creationTimestamp"),
                 }
             )
