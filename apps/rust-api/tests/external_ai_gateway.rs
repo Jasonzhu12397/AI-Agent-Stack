@@ -356,6 +356,7 @@ async fn a_thread_delegates_to_the_agent_it_names() {
         task.1.as_str()
     );
     assert_eq!(reply["assistant"]["usage"]["external_status"], "failed");
+    assert_eq!(reply["assistant"]["usage"]["external_agent"], "Second");
     assert_eq!(
         sqlx::query_scalar::<_, String>(
             "SELECT status FROM core_externalagenttask WHERE thread_id = ?",

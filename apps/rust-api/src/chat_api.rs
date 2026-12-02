@@ -1695,18 +1695,34 @@ async fn external_ai_turn(
                 }),
             )
         }
-        Err(failure) => (
-            format!(
-                "External AI delegation failed: {} ({})",
-                failure.message, failure.code
-            ),
-            failure.code,
-            json!({
-                "execution_target": "external_ai",
-                "external_task_id": failure.task_id,
-                "external_status": "failed",
-            }),
-        ),
+        Err(failure) => {
+            let failure_agent = match failure.task_id.as_deref() {
+                Some(task_id) => sqlx::query_scalar::<_, String>(
+                    "SELECT agent.name FROM core_externalagenttask task \
+                     JOIN core_externalagent agent ON agent.id = task.agent_id \
+                     WHERE CAST(task.id AS TEXT) = ?",
+                )
+                .bind(task_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten(),
+                None => None,
+            };
+            (
+                format!(
+                    "External AI delegation failed: {} ({})",
+                    failure.message, failure.code
+                ),
+                failure.code,
+                json!({
+                    "execution_target": "external_ai",
+                    "external_task_id": failure.task_id,
+                    "external_agent": failure_agent,
+                    "external_status": "failed",
+                }),
+            )
+        }
     };
     let usage_text = serde_json::to_string(&usage).unwrap_or_else(|_| "{}".to_string());
     let mut transaction = match pool.begin().await {
