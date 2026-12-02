@@ -176,6 +176,27 @@ const usageTotals = computed(() => {
   return { input, output };
 });
 
+function isExternalTurn(message: ChatMessage): boolean {
+  return message.role === "assistant" && message.usage?.execution_target === "external_ai";
+}
+
+function usageText(message: ChatMessage, key: string): string {
+  const value = message.usage?.[key];
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function delegationType(message: ChatMessage): "success" | "warning" | "danger" | "info" {
+  const status = usageText(message, "external_status") || (message.error_code ? "failed" : "succeeded");
+  if (status === "succeeded") return "success";
+  if (status === "queued" || status === "running") return "warning";
+  if (status === "failed" || status === "timed_out") return "danger";
+  return "info";
+}
+
+function shortTask(id: string): string {
+  return id ? id.slice(0, 8) : "";
+}
+
 function bubbleText(message: ChatMessage): string {
   if (message.error_code) return message.content || message.error_code;
   return message.content;
@@ -693,6 +714,22 @@ onMounted(async () => {
           >
             ⚠ {{ t("This model does not support tool calls; the scope above was passed as context only.") }}
           </p>
+          <div v-if="isExternalTurn(message)" class="chat-delegation">
+            <span class="chat-delegation-head">⇄ {{ t("External delegation") }}</span>
+            <span v-if="usageText(message, 'external_agent')" class="chat-delegation-agent">
+              {{ usageText(message, "external_agent") }}
+            </span>
+            <el-tag size="small" :type="delegationType(message)" effect="plain">
+              {{ usageText(message, "external_status") || (message.error_code ? "failed" : "succeeded") }}
+            </el-tag>
+            <code v-if="usageText(message, 'external_task_id')" class="chat-delegation-id">
+              {{ shortTask(usageText(message, "external_task_id")) }}
+            </code>
+            <span v-if="usageText(message, 'latency_ms')" class="chat-delegation-meta">
+              {{ usageText(message, "latency_ms") }}ms
+            </span>
+            <span v-if="message.error_code" class="chat-delegation-error">{{ message.error_code }}</span>
+          </div>
           <div
             v-if="message.role === 'assistant' && (message.context?.skills?.length || message.context?.plugins?.length)"
             class="chat-scope"
@@ -1156,6 +1193,12 @@ onMounted(async () => {
 .chat-tools strong { color: var(--text-strong); font-weight: 600; }
 .chat-tool-code { color: #a3231f; font: 9.5px "DM Mono", monospace; }
 .chat-tool-meta { margin-left: auto; color: var(--text-muted); }
+.chat-delegation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 7px 10px; border: 1px dashed var(--hairline); border-radius: 9px; background: var(--surface-soft); font-size: 10.5px; color: var(--text-muted); }
+.chat-delegation-head { color: #0a7f58; font-weight: 600; }
+.chat-delegation-agent { color: var(--text-strong); }
+.chat-delegation-id { font-size: 10px; opacity: 0.75; }
+.chat-delegation-meta { font-size: 10px; }
+.chat-delegation-error { color: #b54b3f; font-size: 10px; }
 .chat-tool-note { margin: 6px 0 0; color: #a9640a; font-size: 10.5px; }
 .chat-running { display: flex; align-items: center; gap: 8px; color: #0a7f58; font-size: 11.5px; }
 .chat-dots { display: inline-flex; gap: 3px; }

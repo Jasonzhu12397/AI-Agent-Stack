@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const api = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
+const view = readFileSync(new URL("../src/components/ExternalAiView.vue", import.meta.url), "utf8");
+const chat = readFileSync(new URL("../src/components/ChatWorkspaceView.vue", import.meta.url), "utf8");
+const zh = readFileSync(new URL("../src/i18n/zh.ts", import.meta.url), "utf8");
+
+test("external agent task history is fetched from the settled task API", () => {
+  assert.match(api, /export type ExternalAgentTask/);
+  assert.match(api, /external-agent-tasks\/`/);
+  assert.match(api, /export function getExternalAgentTasks/);
+});
+
+test("the External AI page lists delegated tasks with agent and settlement state", () => {
+  assert.match(view, /getExternalAgentTasks/);
+  assert.match(view, /const tasks = ref<ExternalAgentTask\[\]>/);
+  assert.match(view, /<h2>\{\{ t\("Delegated tasks"\) \}\}<\/h2>/);
+  assert.match(view, /taskType\(row\.status\)/);
+  assert.match(view, /prop="completed_at"/);
+});
+
+test("assistant replies on the external boundary surface their delegation receipt", () => {
+  assert.match(chat, /function isExternalTurn/);
+  assert.match(chat, /message\.usage\?\.execution_target === "external_ai"/);
+  assert.match(chat, /class="chat-delegation"/);
+  assert.match(chat, /usageText\(message, "external_task_id"\)/);
+});
+
+test("timeline labels are translated", () => {
+  for (const key of ["Delegated tasks", "External delegation", "Settled"]) {
+    assert.ok(zh.includes(`"${key}":`), `missing zh entry: ${key}`);
+  }
+});

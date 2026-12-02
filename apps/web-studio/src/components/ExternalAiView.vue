@@ -5,13 +5,16 @@ import {
   createExternalAgent,
   deleteExternalAgent,
   getExternalAgents,
+  getExternalAgentTasks,
   testExternalAgent,
   type ExternalAgent,
 } from "../services/api";
+import type { ExternalAgentTask } from "../services/api";
 import { activeProjectId, activeTenantId, loadWorkspace } from "../state/workspace";
 import { t, tf } from "../i18n";
 
 const agents = ref<ExternalAgent[]>([]);
+const tasks = ref<ExternalAgentTask[]>([]);
 const protocols = ref<string[]>([]);
 const loading = ref(false);
 const busy = ref<string | null>(null);
@@ -32,6 +35,17 @@ function explain(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+function taskType(status: string): "success" | "warning" | "danger" | "info" {
+  if (status === "succeeded") return "success";
+  if (status === "queued" || status === "running") return "warning";
+  if (status === "failed" || status === "timed_out") return "danger";
+  return "info";
+}
+
+function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
 function statusType(status: string): "success" | "warning" | "danger" | "info" {
   if (status === "online") return "success";
   if (status === "unauthorized") return "warning";
@@ -50,6 +64,8 @@ async function load(refresh = false): Promise<void> {
     const response = await getExternalAgents(activeTenantId.value, activeProjectId.value);
     agents.value = response.results;
     protocols.value = response.protocols;
+    const history = await getExternalAgentTasks(activeTenantId.value, activeProjectId.value);
+    tasks.value = history.results;
   } catch (cause) {
     error.value = explain(cause);
   } finally {
@@ -221,6 +237,36 @@ watch([activeTenantId, activeProjectId], () => void load());
         </el-table-column>
       </el-table>
     </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>{{ t("Delegated tasks") }}</h2>
+        <span class="hint">
+          {{ t("Every turn the Chat workspace delegated to an external agent, with its settled or failed state.") }}
+        </span>
+      </div>
+      <el-table :data="tasks" empty-text="—">
+        <el-table-column :label="t('Task')" width="110">
+          <template #default="{ row }">
+            <code class="task-id">{{ shortId(row.id) }}</code>
+          </template>
+        </el-table-column>
+        <el-table-column prop="agent_name" :label="t('Agent')" min-width="140" />
+        <el-table-column :label="t('Status')" width="130">
+          <template #default="{ row }">
+            <el-tag :type="taskType(row.status)">{{ row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="prompt" :label="t('Prompt')" min-width="220" show-overflow-tooltip />
+        <el-table-column :label="t('Error')" min-width="180">
+          <template #default="{ row }">
+            <span class="error-code">{{ row.error || "—" }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="created_at" :label="t('Created')" min-width="170" />
+        <el-table-column prop="completed_at" :label="t('Settled')" min-width="170" />
+      </el-table>
+    </section>
   </section>
 </template>
 
@@ -281,5 +327,9 @@ watch([activeTenantId, activeProjectId], () => void load());
 }
 .actions {
   margin-top: 12px;
+}
+.task-id {
+  font-size: 11px;
+  opacity: 0.75;
 }
 </style>

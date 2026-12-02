@@ -3510,6 +3510,27 @@ function externalAgentBase(tenantId: string, projectId: string): string {
   return `/api/v1/tenants/${tenantId}/projects/${projectId}/external-agents/`;
 }
 
+export type ExternalAgentTask = {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "timed_out";
+  prompt: string;
+  response: string;
+  error: string;
+  created_at: string | null;
+  completed_at: string | null;
+};
+
+export function getExternalAgentTasks(
+  tenantId: string,
+  projectId: string,
+): Promise<{ results: ExternalAgentTask[] }> {
+  return request<{ results: ExternalAgentTask[] }>(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/external-agent-tasks/`,
+  );
+}
+
 export function getExternalAgents(
   tenantId: string,
   projectId: string,
