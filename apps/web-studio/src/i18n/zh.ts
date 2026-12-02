@@ -1516,4 +1516,15 @@ export const zhCN: Record<string, string> = {
   "Test model response": "测试模型响应",
   "Embedding model ID": "向量模型 ID",
 
+  "Connect your API account": "连接你的 API 账号",
+  "Add the server-side environment variable reference configured by your operator. The API key itself is never sent to or stored by the browser.":
+    "填写管理员在服务端配置的环境变量引用。API Key 本身不会发送到浏览器，也不会保存在浏览器中。",
+  "Credential reference, e.g. env:PLATFORM_OPENAI_KEY": "凭据引用，例如 env:PLATFORM_OPENAI_KEY",
+  "Account label (optional)": "账号备注（可选）",
+  "Connect account": "连接账号",
+  "Disconnect": "断开连接",
+  "Connected": "已连接",
+  "Not connected": "未连接",
+  "Provider added, but its default model could not be created: {0}": "提供方已添加，但默认模型创建失败：{0}",
+  "Provider added, but its default model could not be created.": "提供方已添加，但默认模型创建失败。",
 };
