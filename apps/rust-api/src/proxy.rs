@@ -181,6 +181,10 @@ impl AppState {
             version: "0012_chat_external_agent",
             sql: include_str!("../migrations/0012_chat_external_agent.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0013_scheduled_external_agent",
+            sql: include_str!("../migrations/0013_scheduled_external_agent.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

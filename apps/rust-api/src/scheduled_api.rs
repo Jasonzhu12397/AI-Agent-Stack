@@ -110,6 +110,19 @@ pub async fn create_job(
             return invalid_job(&state_row.detail);
         }
     }
+    let external_agent_id = match crate::external_ai_gateway::selected_agent(
+        pool,
+        crate::tenancy::is_postgres(&state),
+        &tenant_id,
+        &project_id,
+        &target,
+        payload.get("external_agent_id").and_then(Value::as_str),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(cause) => return invalid_job(&cause.message),
+    };
     let effort = payload
         .get("effort")
         .and_then(Value::as_str)
@@ -139,8 +152,8 @@ pub async fn create_job(
         "INSERT INTO core_scheduledchatjob (id, tenant_id, project_id, created_by_id, \
                name, prompt, cadence, hour, weekday, execution_target, effort, status, \
                next_run_at, last_run_at, last_error_code, created_at, updated_at, \
-               model_config_id, thread_id) \
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', {ts}, NULL, '', {ts}, {ts}, ?, NULL)"
+               model_config_id, thread_id, external_agent_id) \
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', {ts}, NULL, '', {ts}, {ts}, ?, NULL, ?)"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&id)
@@ -158,6 +171,7 @@ pub async fn create_job(
         .bind(format_time(&now))
         .bind(format_time(&now))
         .bind(model_id)
+        .bind(external_agent_id)
         .execute(pool)
         .await
     {
@@ -226,6 +240,7 @@ pub async fn update_job(
         .as_str()
         .unwrap_or("cloud")
         .to_string();
+    let mut external_agent_id = current["external_agent_id"].as_str().map(str::to_string);
     let mut effort = current["effort"].as_str().unwrap_or("auto").to_string();
     let mut status = current["status"].as_str().unwrap_or("active").to_string();
     let mut reschedule = false;
@@ -324,6 +339,23 @@ pub async fn update_job(
             }
         }
         target = value;
+        external_agent_id = None;
+    }
+    if payload.get("external_agent_id").is_some() {
+        let requested = payload.get("external_agent_id").and_then(Value::as_str);
+        match crate::external_ai_gateway::selected_agent(
+            pool,
+            crate::tenancy::is_postgres(&state),
+            &tenant_id,
+            &project_id,
+            &target,
+            requested,
+        )
+        .await
+        {
+            Ok(value) => external_agent_id = value,
+            Err(cause) => return invalid_job(&cause.message),
+        }
     }
     let now = Utc::now();
     let next = if reschedule {
@@ -334,8 +366,8 @@ pub async fn update_job(
     let ts = crate::sqldialect::timestamp(crate::tenancy::is_postgres(&state));
     let sql = format!(
         "UPDATE core_scheduledchatjob SET name = ?, prompt = ?, cadence = ?, hour = ?, \
-               weekday = ?, execution_target = ?, effort = ?, status = ?, next_run_at = {ts}, \
-               updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
+               weekday = ?, execution_target = ?, external_agent_id = ?, effort = ?, status = ?, \
+               next_run_at = {ts}, updated_at = {ts} WHERE CAST(id AS TEXT) = ?"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&name)
@@ -344,6 +376,7 @@ pub async fn update_job(
         .bind(hour)
         .bind(weekday)
         .bind(&target)
+        .bind(external_agent_id)
         .bind(&effort)
         .bind(&status)
         .bind(&next)
@@ -442,6 +475,7 @@ fn job_sql(state: &AppState) -> String {
     format!(
         "SELECT CAST(job.id AS TEXT) AS id, job.name, job.prompt, job.cadence, job.hour, \
          job.weekday, job.execution_target, job.effort, job.status, \
+         CAST(job.external_agent_id AS TEXT) AS external_agent_id, \
          CAST(job.thread_id AS TEXT) AS thread_id, CAST(job.model_config_id AS TEXT) AS model_config_id, \
          {next} AS next_run_at, {last} AS last_run_at, job.last_error_code, {created} AS created_at, \
          {updated} AS updated_at FROM core_scheduledchatjob job \
@@ -460,6 +494,7 @@ fn job_json(row: &sqlx::any::AnyRow) -> Value {
         "hour": row.try_get::<i64, _>("hour").unwrap_or(0),
         "weekday": row.try_get::<i64, _>("weekday").unwrap_or(0),
         "execution_target": row.try_get::<String, _>("execution_target").unwrap_or_default(),
+        "external_agent_id": row.try_get::<Option<String>, _>("external_agent_id").ok().flatten(),
         "effort": row.try_get::<String, _>("effort").unwrap_or_default(),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "enabled": row.try_get::<String, _>("status").unwrap_or_default() == "active",
@@ -542,6 +577,7 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
             .try_get("execution_target")
             .unwrap_or_else(|_| "cloud".into());
         let effort: String = row.try_get("effort").unwrap_or_else(|_| "auto".into());
+        let external_agent_id: Option<String> = row.try_get("external_agent_id").ok().flatten();
         let thread_id: Option<String> = row.try_get("thread_id").ok().flatten();
         let model_id: Option<String> = row.try_get("model_config_id").ok().flatten();
         let outcome = crate::chat_api::scheduled_run(
@@ -555,6 +591,7 @@ pub async fn dispatch_due_jobs(state: &AppState, limit: i64) -> Result<usize, St
             model_id.as_deref(),
             &prompt,
             &execution_target,
+            external_agent_id.as_deref(),
             &effort,
             &id,
             "schedule",
@@ -768,6 +805,7 @@ pub async fn run_job_now(
         model_id.as_deref(),
         &prompt,
         target,
+        current["external_agent_id"].as_str(),
         effort,
         &job_id,
         "manual",

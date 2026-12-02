@@ -5,10 +5,12 @@ import { t, tf } from "../i18n";
 import {
   createScheduledJob,
   deleteScheduledJob,
+  getExternalAgents,
   getScheduledJobs,
   runScheduledJobNow,
   updateScheduledJob,
   type ExecutionTarget,
+  type ExternalAgent,
   type ScheduledJob,
 } from "../services/api";
 import { activeProjectId, activeTenantId, projects, refreshThreads } from "../state/workspace";
@@ -28,8 +30,13 @@ const form = ref({
   hour: 9,
   weekday: 0,
   execution_target: "cloud" as ExecutionTarget,
+  external_agent_id: null as string | null,
   effort: "auto" as "auto" | "low",
 });
+const externalAgents = ref<ExternalAgent[]>([]);
+const onlineAgents = computed(() =>
+  externalAgents.value.filter((agent) => agent.enabled && agent.last_status === "online"),
+);
 
 const hasWorkspace = computed(() => Boolean(activeTenantId.value && activeProjectId.value));
 const projectName = computed(
@@ -51,6 +58,9 @@ async function load(): Promise<void> {
   error.value = "";
   try {
     jobs.value = (await getScheduledJobs(activeTenantId.value, activeProjectId.value)).items;
+    externalAgents.value = (
+      await getExternalAgents(activeTenantId.value, activeProjectId.value)
+    ).results;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
@@ -72,12 +82,14 @@ async function create(): Promise<void> {
       hour: form.value.hour,
       weekday: form.value.weekday,
       execution_target: form.value.execution_target,
+      external_agent_id: form.value.execution_target === "external_ai" ? form.value.external_agent_id : null,
       effort: form.value.effort,
     });
     jobs.value = [...jobs.value, created];
     dialogOpen.value = false;
     form.value.name = "";
     form.value.prompt = "";
+    form.value.external_agent_id = null;
     notice.value = t("Schedule created");
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
@@ -247,6 +259,18 @@ onMounted(() => void load());
               <el-option :label="t('Local machine')" value="local" />
             </el-select>
           </label>
+          <label v-if="form.execution_target === 'external_ai'" class="scheduled-agent">
+            <span>{{ t("External agent") }}</span>
+            <el-select v-model="form.external_agent_id" clearable :placeholder="t('Earliest online agent')">
+              <el-option
+                v-for="agent in onlineAgents"
+                :key="agent.id"
+                :label="agent.name"
+                :value="agent.id"
+              />
+            </el-select>
+            <small v-if="onlineAgents.length === 0">{{ t("Run a connection test in External AI before scheduling this agent.") }}</small>
+          </label>
           <label>
             <span>{{ t("Reasoning") }}</span>
             <el-select v-model="form.effort">
@@ -279,6 +303,7 @@ onMounted(() => void load());
 .scheduled-card-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .scheduled-form { display: grid; gap: 12px; }
 .scheduled-form label { display: grid; gap: 6px; color: var(--text-muted); font-size: 11px; }
+.scheduled-agent { grid-column: 1 / -1; }
 .scheduled-form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 760px) {
   .scheduled-form-row { grid-template-columns: 1fr; }

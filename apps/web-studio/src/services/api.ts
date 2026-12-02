@@ -3109,6 +3109,7 @@ export function updateChatThread(
     archived?: boolean;
     model_config_id?: string | null;
     execution_target?: ExecutionTarget;
+    external_agent_id?: string | null;
     effort?: "auto" | "low";
     goal?: string;
     plan_first?: boolean;
@@ -3392,6 +3393,7 @@ export type ScheduledJob = {
   hour: number;
   weekday: number;
   execution_target: ExecutionTarget;
+  external_agent_id: string | null;
   effort: "auto" | "low";
   status: "active" | "paused";
   enabled: boolean;
@@ -3423,6 +3425,7 @@ export function createScheduledJob(
     hour: number;
     weekday?: number;
     execution_target?: ExecutionTarget;
+    external_agent_id?: string | null;
     effort?: "auto" | "low";
     model_config_id?: string | null;
   },

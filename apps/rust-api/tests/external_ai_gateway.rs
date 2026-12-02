@@ -254,6 +254,57 @@ async fn overdue_delegations_are_swept_to_timed_out() {
 }
 
 #[tokio::test]
+async fn a_scheduled_job_pins_the_agent_it_names() {
+    let state = state().await;
+    register_named_agent(&state, "Nightly", "https://example.com/").await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let agent: String = sqlx::query_scalar(
+        "SELECT CAST(id AS TEXT) FROM core_externalagent WHERE name = 'Nightly'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("{BASE}scheduled-jobs/"),
+        Some(json!({
+            "name": "Nightly fleet check",
+            "prompt": "Check the fleet",
+            "cadence": "daily",
+            "execution_target": "external_ai",
+            "external_agent_id": agent,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["external_agent_id"], agent);
+    let stored: String = sqlx::query_scalar(
+        "SELECT CAST(external_agent_id AS TEXT) FROM core_scheduledchatjob WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(body["id"].as_str().unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, agent);
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("{BASE}scheduled-jobs/"),
+        Some(json!({
+            "name": "Bad nightly job",
+            "prompt": "Check the fleet",
+            "cadence": "daily",
+            "execution_target": "external_ai",
+            "external_agent_id": "missing-agent",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
 async fn a_thread_delegates_to_the_agent_it_names() {
     let state = state().await;
     register_named_agent(&state, "First", "https://example.com/").await;

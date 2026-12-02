@@ -45,6 +45,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0010_external_agents",
             "0011_external_agent_tasks",
             "0012_chat_external_agent",
+            "0013_scheduled_external_agent",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

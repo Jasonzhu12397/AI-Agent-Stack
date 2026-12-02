@@ -2966,6 +2966,7 @@ pub(crate) async fn scheduled_run(
     model_id: Option<&str>,
     prompt_text: &str,
     execution_target: &str,
+    external_agent_id: Option<&str>,
     effort: &str,
     job_id: &str,
     trigger: &str,
@@ -2979,10 +2980,11 @@ pub(crate) async fn scheduled_run(
             .map(str::to_string)
             .or_else(|| thread.model_config_id.clone());
         sqlx::query(
-            "UPDATE core_agentchatthread SET execution_target = ?, effort = ?, \
-             model_config_id = ?, updated_at = ? WHERE CAST(id AS TEXT) = ?",
+            "UPDATE core_agentchatthread SET execution_target = ?, external_agent_id = ?, \
+             effort = ?, model_config_id = ?, updated_at = ? WHERE CAST(id AS TEXT) = ?",
         )
         .bind(execution_target)
+        .bind(external_agent_id)
         .bind(effort)
         .bind(model.as_deref())
         .bind(&now)
@@ -2992,6 +2994,7 @@ pub(crate) async fn scheduled_run(
         .map_err(|error| error.to_string())?;
         let mut updated = thread;
         updated.execution_target = execution_target.to_string();
+        updated.external_agent_id = external_agent_id.map(str::to_string);
         updated.effort = effort.to_string();
         updated.model_config_id = model.clone();
         (updated, model)
@@ -3005,8 +3008,9 @@ pub(crate) async fn scheduled_run(
         let ts = crate::sqldialect::timestamp(postgres);
         let sql = format!(
             "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
-             model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-             updated_at) VALUES (?, ?, ?, ?, ?, ?, {}, ?, ?, '', {}, {ts}, {ts})",
+             model_config_id, archived, execution_target, external_agent_id, effort, goal, \
+             plan_first, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, {}, ?, ?, ?, '', {}, {ts}, {ts})",
             crate::sqldialect::boolean(postgres, false),
             crate::sqldialect::boolean(postgres, false)
         );
@@ -3018,6 +3022,7 @@ pub(crate) async fn scheduled_run(
             .bind(title.chars().take(200).collect::<String>())
             .bind(model.as_deref())
             .bind(execution_target)
+            .bind(external_agent_id)
             .bind(effort)
             .bind(&now)
             .bind(&now)
@@ -3032,7 +3037,7 @@ pub(crate) async fn scheduled_run(
             model_config_id: model.clone(),
             archived: false,
             execution_target: execution_target.to_string(),
-            external_agent_id: None,
+            external_agent_id: external_agent_id.map(str::to_string),
             effort: effort.to_string(),
             goal: String::new(),
             plan_first: false,
