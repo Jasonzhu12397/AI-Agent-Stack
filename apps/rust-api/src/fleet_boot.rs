@@ -385,6 +385,344 @@ async fn boot_one(
     Ok(evidence)
 }
 
+// Per-machine BMC power control. This is the same Redfish transport the PXE
+// path uses, but scoped to a single approved machine so an operator can
+// power-cycle a host without touching the rest of the fleet.
+const POWER_ACTIONS: [(&str, &str); 5] = [
+    ("on", "On"),
+    ("off", "ForceOff"),
+    ("shutdown", "GracefulShutdown"),
+    ("reset", "ForceRestart"),
+    ("cycle", "PowerCycle"),
+];
+
+async fn bmc_session(
+    credential_ref: &str,
+    trust_ref: &str,
+    tenant_id: &str,
+    project_id: &str,
+) -> Result<(reqwest::Client, (String, String)), String> {
+    let secret_json = vault_secret(credential_ref, tenant_id, project_id).await?;
+    let secret: Value =
+        serde_json::from_str(&secret_json).map_err(|_| "BMC_CREDENTIAL_INVALID".to_string())?;
+    let username = secret
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let password = secret
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if username.is_empty() || password.is_empty() {
+        return Err("BMC_CREDENTIAL_INVALID".into());
+    }
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    if !trust_ref.is_empty() {
+        let pem = vault_secret(trust_ref, tenant_id, project_id).await?;
+        let certificate = reqwest::Certificate::from_pem(pem.as_bytes())
+            .map_err(|_| "BMC_TRUST_BUNDLE_INVALID".to_string())?;
+        builder = builder.add_root_certificate(certificate);
+    }
+    let client = builder
+        .build()
+        .map_err(|_| "BMC_REQUEST_FAILED".to_string())?;
+    Ok((client, (username, password)))
+}
+
+async fn bmc_system_path(
+    client: &reqwest::Client,
+    base: &str,
+    credential: &(String, String),
+) -> Result<String, String> {
+    let collection = redfish(
+        client,
+        reqwest::Method::GET,
+        &format!("{base}/redfish/v1/Systems"),
+        credential,
+        None,
+    )
+    .await?;
+    let members = collection
+        .get("Members")
+        .and_then(Value::as_array)
+        .ok_or("BMC_SYSTEM_MEMBER_COUNT_INVALID")?;
+    if members.len() != 1 {
+        return Err("BMC_SYSTEM_MEMBER_COUNT_INVALID".into());
+    }
+    let path = members[0]
+        .get("@odata.id")
+        .and_then(Value::as_str)
+        .ok_or("BMC_SYSTEM_PATH_INVALID")?;
+    let valid_path = path.starts_with("/redfish/v1/Systems/")
+        && path.trim_start_matches("/redfish/v1/Systems/").len() <= 64
+        && !path.contains("..")
+        && !path.contains('?');
+    if !valid_path {
+        return Err("BMC_SYSTEM_PATH_INVALID".into());
+    }
+    Ok(path.to_string())
+}
+
+/// Read the live power state and reset capability for one machine without
+/// changing anything, so the console can label buttons honestly.
+pub async fn power_state(
+    State(state): State<AppState>,
+    Path((tenant_id, project_id, machine_id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Database unavailable.",
+            "DATABASE_UNAVAILABLE",
+            json!({}),
+        );
+    };
+    let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
+            .await
+            .unwrap_or(false);
+    if !admin {
+        return fail(
+            StatusCode::FORBIDDEN,
+            "Tenant or project administrator role is required.",
+            "PERMISSION_DENIED",
+            json!({}),
+        );
+    }
+    let all: Vec<Machine> = machines(pool, &tenant_id, &project_id)
+        .await
+        .unwrap_or_default();
+    let Some(machine) = all.into_iter().find(|item| item.id == machine_id) else {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "No such machine.",
+            "MACHINE_NOT_FOUND",
+            json!({}),
+        );
+    };
+    let base = match bmc_base(&machine.endpoint) {
+        Ok(base) => base,
+        Err(code) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                code,
+                "BMC_ADDRESS_INVALID",
+                json!({}),
+            )
+        }
+    };
+    let (client, credential) = match bmc_session(
+        &machine.credential_ref,
+        &machine.trust_ref,
+        &tenant_id,
+        &project_id,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(code) => {
+            return fail(
+                StatusCode::BAD_GATEWAY,
+                &code,
+                "BMC_CREDENTIAL_UNAVAILABLE",
+                json!({}),
+            )
+        }
+    };
+    let path = match bmc_system_path(&client, &base, &credential).await {
+        Ok(path) => path,
+        Err(code) => return fail(StatusCode::BAD_GATEWAY, &code, "BMC_UNAVAILABLE", json!({})),
+    };
+    let system = match redfish(
+        &client,
+        reqwest::Method::GET,
+        &format!("{base}{path}"),
+        &credential,
+        None,
+    )
+    .await
+    {
+        Ok(system) => system,
+        Err(code) => return fail(StatusCode::BAD_GATEWAY, &code, "BMC_UNAVAILABLE", json!({})),
+    };
+    Json(json!({
+        "machine_id": machine.id,
+        "name": machine.name,
+        "power_state": system.get("PowerState").cloned().unwrap_or(Value::Null),
+        "system_uuid": system.get("UUID").cloned().unwrap_or(Value::Null),
+        "actions": POWER_ACTIONS.iter().map(|(action, _)| *action).collect::<Vec<_>>(),
+        "observed_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    }))
+    .into_response()
+}
+
+/// Apply one power action to one machine. The caller must send
+/// `confirm=POWER_ACTION` when `execution` is true, mirroring the PXE flow.
+pub async fn power(
+    State(state): State<AppState>,
+    Path((tenant_id, project_id, machine_id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Database unavailable.",
+            "DATABASE_UNAVAILABLE",
+            json!({}),
+        );
+    };
+    let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
+            .await
+            .unwrap_or(false);
+    if !admin {
+        return fail(
+            StatusCode::FORBIDDEN,
+            "Tenant or project administrator role is required.",
+            "PERMISSION_DENIED",
+            json!({}),
+        );
+    }
+    let Some((action, reset_type)) =
+        body.get("action")
+            .and_then(Value::as_str)
+            .and_then(|action| {
+                POWER_ACTIONS
+                    .iter()
+                    .find(|(name, _)| *name == action)
+                    .copied()
+            })
+    else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "action must be one of: on, off, shutdown, reset, cycle.",
+            "INVALID_POWER_ACTION",
+            json!({}),
+        );
+    };
+    let execute = body
+        .get("execution")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if execute && body.get("confirm").and_then(Value::as_str) != Some("POWER_ACTION") {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "execution requires confirm=POWER_ACTION.",
+            "EXECUTION_CONFIRMATION_REQUIRED",
+            json!({"confirmation": "POWER_ACTION"}),
+        );
+    }
+    let all: Vec<Machine> = machines(pool, &tenant_id, &project_id)
+        .await
+        .unwrap_or_default();
+    let Some(machine) = all.into_iter().find(|item| item.id == machine_id) else {
+        return fail(
+            StatusCode::NOT_FOUND,
+            "No such machine.",
+            "MACHINE_NOT_FOUND",
+            json!({}),
+        );
+    };
+    let base = match bmc_base(&machine.endpoint) {
+        Ok(base) => base,
+        Err(code) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                code,
+                "BMC_ADDRESS_INVALID",
+                json!({}),
+            )
+        }
+    };
+    let (client, credential) = match bmc_session(
+        &machine.credential_ref,
+        &machine.trust_ref,
+        &tenant_id,
+        &project_id,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(code) => {
+            return fail(
+                StatusCode::BAD_GATEWAY,
+                &code,
+                "BMC_CREDENTIAL_UNAVAILABLE",
+                json!({}),
+            )
+        }
+    };
+    let path = match bmc_system_path(&client, &base, &credential).await {
+        Ok(path) => path,
+        Err(code) => return fail(StatusCode::BAD_GATEWAY, &code, "BMC_UNAVAILABLE", json!({})),
+    };
+    let before = match redfish(
+        &client,
+        reqwest::Method::GET,
+        &format!("{base}{path}"),
+        &credential,
+        None,
+    )
+    .await
+    {
+        Ok(system) => system,
+        Err(code) => return fail(StatusCode::BAD_GATEWAY, &code, "BMC_UNAVAILABLE", json!({})),
+    };
+    let mut evidence = json!({
+        "machine_id": machine.id,
+        "name": machine.name,
+        "action": action,
+        "reset_type": reset_type,
+        "execution": execute,
+        "power_state_before": before.get("PowerState").cloned().unwrap_or(Value::Null),
+        "side_effects": false,
+    });
+    if execute {
+        match redfish(
+            &client,
+            reqwest::Method::POST,
+            &format!("{base}{path}/Actions/ComputerSystem.Reset"),
+            &credential,
+            Some(json!({"ResetType": reset_type})),
+        )
+        .await
+        {
+            Ok(response) => {
+                evidence["side_effects"] = json!(true);
+                evidence["reset_response"] = response;
+            }
+            Err(code) => {
+                return fail(
+                    StatusCode::BAD_GATEWAY,
+                    &code,
+                    "BMC_POWER_ACTION_FAILED",
+                    json!({"action": action}),
+                )
+            }
+        }
+    }
+    Json(evidence).into_response()
+}
+
 struct Machine {
     id: String,
     name: String,

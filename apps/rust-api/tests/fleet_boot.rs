@@ -135,3 +135,61 @@ async fn discovery_reports_no_machines() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["code"], "MACHINES_NOT_FOUND");
 }
+
+async fn post_power(state: &AppState, machine: &str, payload: Value) -> (StatusCode, Value) {
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/tenants/tenant/projects/project/fleet/machines/{machine}/power/"
+                ))
+                .header(
+                    "cookie",
+                    "sessionid=session-1; csrftoken=0123456789abcdef0123456789abcdef",
+                )
+                .header(
+                    "x-csrftoken",
+                    format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+                )
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn power_rejects_an_unknown_action() {
+    let state = state().await;
+    let (status, body) = post_power(&state, "machine-1", json!({"action": "melt"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "INVALID_POWER_ACTION");
+}
+
+#[tokio::test]
+async fn power_requires_confirmation_before_touching_the_bmc() {
+    let state = state().await;
+    let (status, body) = post_power(
+        &state,
+        "machine-1",
+        json!({"action": "on", "execution": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "EXECUTION_CONFIRMATION_REQUIRED");
+}
+
+#[tokio::test]
+async fn power_reports_a_missing_machine() {
+    let state = state().await;
+    let (status, body) = post_power(&state, "machine-1", json!({"action": "on"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "MACHINE_NOT_FOUND");
+}

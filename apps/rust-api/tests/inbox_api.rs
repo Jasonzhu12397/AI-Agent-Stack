@@ -59,7 +59,10 @@ async fn call(state: &AppState, method: &str, uri: &str) -> (StatusCode, Value) 
     let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn set_preference(state: &AppState, in_app: bool) {
@@ -80,13 +83,15 @@ async fn failures_land_in_the_inbox_and_can_be_read() {
     let pool = state.identity_pool.as_ref().unwrap();
     let recorded = inbox_api::record(
         pool,
-        "tenant-a",
-        Some("project-a"),
-        1,
-        "task.failed",
-        "workflow run failed",
-        "The run exceeded its timeout.",
-        "/workflows?task=t1",
+        inbox_api::Notice {
+            tenant_id: "tenant-a",
+            project_id: Some("project-a"),
+            user_id: 1,
+            kind: "task.failed",
+            title: "workflow run failed",
+            body: "The run exceeded its timeout.",
+            link: "/workflows?task=t1",
+        },
     )
     .await
     .unwrap();
@@ -118,13 +123,15 @@ async fn disabling_in_app_delivery_skips_the_row() {
     let pool = state.identity_pool.as_ref().unwrap();
     let recorded = inbox_api::record(
         pool,
-        "tenant-a",
-        None,
-        1,
-        "task.failed",
-        "quiet",
-        "",
-        "/workflows",
+        inbox_api::Notice {
+            tenant_id: "tenant-a",
+            project_id: None,
+            user_id: 1,
+            kind: "task.failed",
+            title: "quiet",
+            body: "",
+            link: "/workflows",
+        },
     )
     .await
     .unwrap();
@@ -138,9 +145,20 @@ async fn marking_everything_read_is_idempotent() {
     let state = state().await;
     let pool = state.identity_pool.as_ref().unwrap();
     for title in ["one", "two"] {
-        inbox_api::record(pool, "t", None, 1, "task.failed", title, "", "/w")
-            .await
-            .unwrap();
+        inbox_api::record(
+            pool,
+            inbox_api::Notice {
+                tenant_id: "t",
+                project_id: None,
+                user_id: 1,
+                kind: "task.failed",
+                title,
+                body: "",
+                link: "/w",
+            },
+        )
+        .await
+        .unwrap();
     }
     let (status, body) = call(&state, "POST", "/api/v1/notifications/inbox/").await;
     assert_eq!(status, StatusCode::OK);

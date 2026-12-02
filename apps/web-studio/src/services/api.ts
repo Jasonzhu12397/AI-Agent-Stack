@@ -1133,6 +1133,51 @@ export function ingestFleetBmhInventory(
   );
 }
 
+export type MachinePowerState = {
+  machine_id: string;
+  name: string;
+  power_state: string | null;
+  system_uuid: string | null;
+  actions: string[];
+  observed_at: string;
+};
+
+export type MachinePowerResult = {
+  machine_id: string;
+  name: string;
+  action: string;
+  reset_type: string;
+  execution: boolean;
+  power_state_before: string | null;
+  side_effects: boolean;
+};
+
+export function readMachinePower(
+  tenantId: string,
+  projectId: string,
+  machineId: string,
+): Promise<MachinePowerState> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/fleet/machines/${machineId}/power/`,
+  );
+}
+
+export function powerMachine(
+  tenantId: string,
+  projectId: string,
+  machineId: string,
+  action: string,
+  execution: boolean,
+): Promise<MachinePowerResult> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/fleet/machines/${machineId}/power/`,
+    {
+      method: "POST",
+      body: JSON.stringify({ action, execution, ...(execution ? { confirm: "POWER_ACTION" } : {}) }),
+    },
+  );
+}
+
 export function pxeBootFleetMachines(
   tenantId: string,
   projectId: string,

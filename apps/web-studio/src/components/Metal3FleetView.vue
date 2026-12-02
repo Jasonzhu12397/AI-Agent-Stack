@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t, tf } from "../i18n";
+import { ElMessage } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   createAgentCommand,
@@ -7,6 +8,8 @@ import {
   getFleetMachines,
   collectFleetNetwork,
   pxeBootFleetMachines,
+  powerMachine,
+  readMachinePower,
   runFleetDiscovery,
   type FleetDiscoveryResult,
   ingestFleetBmhInventory,
@@ -77,6 +80,8 @@ const collectMessage = ref("");
 const pxeBootBusy = ref(false);
 const pxeBootMessage = ref("");
 const pxeBootResults = ref<PxeBootResult | null>(null);
+const powerBusy = ref("");
+const powerStates = ref<Record<string, string>>({});
 const bmhDialogVisible = ref(false);
 const bmhDocumentText = ref("");
 const bmhIngestBusy = ref(false);
@@ -478,6 +483,44 @@ async function saveSriovConfig(): Promise<void> {
     sriovSaveMessage.value = cause instanceof Error ? cause.message : "Unable to save SR-IOV configuration.";
   } finally {
     sriovSaving.value = false;
+  }
+}
+
+async function loadPowerState(machine: FleetMachine): Promise<void> {
+  const tenant = selectedTenantId.value;
+  const project = selectedProjectId.value;
+  if (!tenant || !project || !machine.machine_id) return;
+  try {
+    const snapshot = await readMachinePower(tenant, project, machine.machine_id);
+    powerStates.value = {
+      ...powerStates.value,
+      [machine.machine_id]: snapshot.power_state || t("Unknown"),
+    };
+  } catch {
+    powerStates.value = { ...powerStates.value, [machine.machine_id]: t("Unavailable") };
+  }
+}
+
+async function runPowerAction(machine: FleetMachine, action: string): Promise<void> {
+  const tenant = selectedTenantId.value;
+  const project = selectedProjectId.value;
+  if (!tenant || !project || !machine.machine_id) return;
+  if (action === "state") {
+    await loadPowerState(machine);
+    return;
+  }
+  if (action !== "on" && !window.confirm(tf("Apply {0} to {1}?", action, machine.bmh_name || machine.machine_id))) {
+    return;
+  }
+  powerBusy.value = `${machine.machine_id}:${action}`;
+  try {
+    const result = await powerMachine(tenant, project, machine.machine_id, action, true);
+    ElMessage.success(tf("Power action {0} accepted for {1}.", action, result.name));
+    await loadPowerState(machine);
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : t("The power action was rejected."));
+  } finally {
+    powerBusy.value = "";
   }
 }
 
@@ -1664,6 +1707,30 @@ onUnmounted(() => {
                 :disabled="!scope.row.machine_id"
                 @click="openBmcDialog(scope.row)"
               >BMC</el-button>
+              <el-dropdown
+                v-if="scope.row.machine_id"
+                trigger="click"
+                @command="(action: string) => runPowerAction(scope.row, action)"
+              >
+                <el-button size="small" plain :loading="powerBusy.startsWith(scope.row.machine_id)">
+                  {{ t("Power") }}
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="state" @click="loadPowerState(scope.row)">
+                      {{ t("Read state") }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="on">{{ t("Power on") }}</el-dropdown-item>
+                    <el-dropdown-item command="shutdown">{{ t("Graceful shutdown") }}</el-dropdown-item>
+                    <el-dropdown-item command="off">{{ t("Force off") }}</el-dropdown-item>
+                    <el-dropdown-item command="reset">{{ t("Force restart") }}</el-dropdown-item>
+                    <el-dropdown-item command="cycle">{{ t("Power cycle") }}</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <span v-if="powerStates[scope.row.machine_id]" class="muted">
+                {{ powerStates[scope.row.machine_id] }}
+              </span>
               <el-dropdown
                 v-if="scope.row.lifecycle_targets.length"
                 trigger="click"

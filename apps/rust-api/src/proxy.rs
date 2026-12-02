@@ -466,6 +466,11 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::fleet_boot::pxe_boot),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/fleet/machines/{machine_id}/power/",
+                axum::routing::get(crate::fleet_boot::power_state)
+                    .post(crate::fleet_boot::power),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/fleet/machines/bmh-inventory/",
                 axum::routing::post(crate::fleet_api::bmh_inventory),
             )

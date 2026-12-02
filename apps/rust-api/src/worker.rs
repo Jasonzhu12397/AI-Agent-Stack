@@ -120,13 +120,15 @@ pub async fn run_once(state: &AppState, worker_id: &str) -> Result<bool, String>
             let link = format!("/workflows?task={}", task.id);
             if let Err(notify) = crate::inbox_api::record(
                 pool,
-                &task.tenant_id,
-                Some(&task.project_id),
-                task.created_by_id,
-                "task.failed",
-                &title,
-                &error,
-                &link,
+                crate::inbox_api::Notice {
+                    tenant_id: &task.tenant_id,
+                    project_id: Some(&task.project_id),
+                    user_id: task.created_by_id,
+                    kind: "task.failed",
+                    title: &title,
+                    body: &error,
+                    link: &link,
+                },
             )
             .await
             {

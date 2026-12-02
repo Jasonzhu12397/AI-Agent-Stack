@@ -39,17 +39,18 @@ pub async fn allows_in_app(pool: &AnyPool, user_id: i64) -> bool {
 }
 
 /// Write one inbox row when the user still accepts in-app delivery.
-pub async fn record(
-    pool: &AnyPool,
-    tenant_id: &str,
-    project_id: Option<&str>,
-    user_id: i64,
-    kind: &str,
-    title: &str,
-    body: &str,
-    link: &str,
-) -> Result<bool, String> {
-    if !allows_in_app(pool, user_id).await {
+pub struct Notice<'a> {
+    pub tenant_id: &'a str,
+    pub project_id: Option<&'a str>,
+    pub user_id: i64,
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub link: &'a str,
+}
+
+pub async fn record(pool: &AnyPool, notice: Notice<'_>) -> Result<bool, String> {
+    if !allows_in_app(pool, notice.user_id).await {
         return Ok(false);
     }
     let now: String = sqlx::query_scalar("SELECT CAST(CURRENT_TIMESTAMP AS TEXT)")
@@ -62,13 +63,13 @@ pub async fn record(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
     )
     .bind(uuid::Uuid::new_v4().simple().to_string())
-    .bind(tenant_id)
-    .bind(project_id)
-    .bind(user_id)
-    .bind(kind)
-    .bind(truncate(title, 200))
-    .bind(body)
-    .bind(link)
+    .bind(notice.tenant_id)
+    .bind(notice.project_id)
+    .bind(notice.user_id)
+    .bind(notice.kind)
+    .bind(truncate(notice.title, 200))
+    .bind(notice.body)
+    .bind(notice.link)
     .bind(&now)
     .execute(pool)
     .await
