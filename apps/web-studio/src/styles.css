@@ -6,10 +6,12 @@
  * html[data-resolved-theme] outranks both html.dark and the :root layer. */
 html[data-resolved-theme="dark"] {
   --el-color-primary: #00c882;
-  --el-color-primary-light-3: #33d59b;
-  --el-color-primary-light-5: #66e1b5;
-  --el-color-primary-light-7: #99eccf;
-  --el-color-primary-light-8: #b3f2dd;
+  /* "Lighter" shades are mixes toward black on a dark canvas: Element uses
+   * them for hover/disabled surfaces, where a light tint would wash out. */
+  --el-color-primary-light-3: #00a36c;
+  --el-color-primary-light-5: #008659;
+  --el-color-primary-light-7: #006b47;
+  --el-color-primary-light-8: #005c3c;
   --el-color-primary-light-9: #16342b;
   --el-color-primary-dark-2: #00a06a;
   --el-color-success: #00c882;
