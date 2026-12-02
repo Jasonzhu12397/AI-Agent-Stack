@@ -1562,6 +1562,10 @@ export const zhCN: Record<string, string> = {
   "Choose the project whose data, knowledge, and permissions apply to this conversation.": "选择本轮对话适用的项目，其数据、知识与权限将随之生效。",
   "No projects are available in this workspace yet.": "当前工作空间还没有项目。",
   "Suggested project templates": "建议的项目模板",
+  "Project templates": "项目模板",
+  "Search projects": "搜索项目",
+  "No projects match your search.": "没有找到匹配的项目。",
+  "Select project": "选择项目",
   "Create and select": "创建并选择",
   "Create a custom project": "自定义项目",
 };
