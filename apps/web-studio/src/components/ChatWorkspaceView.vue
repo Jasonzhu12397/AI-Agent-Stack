@@ -672,40 +672,63 @@ onMounted(async () => {
             </div>
           </el-popover>
 
-          <el-popover v-model:visible="projectOpen" placement="top-start" :width="220" trigger="click">
+          <el-popover v-model:visible="projectOpen" placement="top-start" :width="340" trigger="click">
             <template #reference>
               <button class="chat-chip" type="button">
-                ▤ {{ t("Project") }}
+                ▤ {{ projectName || t("Project") }}
               </button>
             </template>
-            <div class="chat-menu">
-              <p class="chat-menu-label">{{ t("Project") }}</p>
-              <button
-                v-for="project in projects"
-                :key="project.id"
-                type="button"
-                :class="{ on: project.id === activeProjectId }"
-                @click="pickProject(project.id)"
-              >
-                {{ project.name }}
-              </button>
-              <p class="chat-menu-label">{{ t("New project") }}</p>
-              <input
-                v-model="newProjectName"
-                class="chat-menu-input"
-                type="text"
-                :placeholder="t('Project name')"
-                maxlength="120"
-                @keydown.enter.prevent="submitProject"
-              />
-              <button
-                type="button"
-                :disabled="!newProjectName.trim() || creatingProject"
-                @click="submitProject"
-              >
-                {{ creatingProject ? t("Creating") : t("Create") }}
-              </button>
-              <p v-if="projectError" class="chat-menu-empty">{{ projectError }}</p>
+            <div class="chat-project-picker">
+              <div class="chat-project-picker-heading">
+                <div>
+                  <strong>{{ t("Project context") }}</strong>
+                  <p>{{ t("Choose the project whose data, knowledge, and permissions apply to this conversation.") }}</p>
+                </div>
+                <span>{{ projects.length }}</span>
+              </div>
+              <div v-if="projects.length" class="chat-project-list">
+                <button
+                  v-for="project in projects"
+                  :key="project.id"
+                  type="button"
+                  class="chat-project-option"
+                  :class="{ on: project.id === conversationProjectId }"
+                  @click="pickProject(project.id)"
+                >
+                  <span class="chat-project-option-icon">▤</span>
+                  <span class="chat-project-option-copy">
+                    <strong>{{ project.name }}</strong>
+                    <small>{{ projectDescription(project) }}</small>
+                  </span>
+                  <span v-if="project.id === conversationProjectId" class="chat-project-check">✓</span>
+                </button>
+              </div>
+              <p v-else class="chat-menu-empty">{{ t("No projects are available in this workspace yet.") }}</p>
+              <p class="chat-menu-label">{{ t("Suggested project templates") }}</p>
+              <div class="chat-project-templates">
+                <button
+                  v-for="template in projectTemplates.filter((item) => !projects.some((project) => project.slug === item.slug))"
+                  :key="template.slug"
+                  type="button"
+                  class="chat-project-template"
+                  :disabled="creatingProject"
+                  @click="useProjectTemplate(template)"
+                >
+                  <strong>{{ template.name }}</strong>
+                  <small>{{ template.description }}</small>
+                  <span>{{ t("Create and select") }} →</span>
+                </button>
+              </div>
+              <div class="chat-project-create">
+                <p class="chat-menu-label">{{ t("Create a custom project") }}</p>
+                <div class="chat-project-create-row">
+                  <input v-model="newProjectName" class="chat-menu-input" type="text" :placeholder="t('Project name')" maxlength="120" @keydown.enter.prevent="submitProject" />
+                  <button type="button" :disabled="!newProjectName.trim() || creatingProject" @click="submitProject">
+                    {{ creatingProject ? t("Creating") : t("Create") }}
+                  </button>
+                </div>
+                <p v-if="projectError" class="chat-menu-empty">{{ projectError }}</p>
+              </div>
             </div>
           </el-popover>
 
@@ -946,6 +969,26 @@ onMounted(async () => {
 .chat-send:disabled { background: #b9cbd4; cursor: not-allowed; }
 .chat-send.stop { background: #a3231f; }
 .chat-hint { max-width: 860px; margin: 6px auto 0; color: var(--text-muted); font-size: 10px; text-align: center; }
+.chat-project-picker { display: grid; gap: 10px; max-height: min(68vh, 560px); overflow-y: auto; }
+.chat-project-picker-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 2px 2px 8px; border-bottom: 1px solid var(--hairline); }
+.chat-project-picker-heading strong { color: var(--text-strong); font-size: 12px; }
+.chat-project-picker-heading p { margin: 4px 0 0; color: var(--text-muted); font-size: 10.5px; line-height: 1.5; }
+.chat-project-picker-heading > span { min-width: 22px; padding: 3px 6px; border-radius: 999px; background: var(--surface-soft); color: var(--text-muted); font-size: 10px; text-align: center; }
+.chat-project-list, .chat-project-templates { display: grid; gap: 6px; }
+.chat-menu .chat-project-option, .chat-menu .chat-project-template { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); text-align: left; }
+.chat-menu .chat-project-option.on { border-color: #0a7f58; background: var(--accent-wash); }
+.chat-project-option-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--surface-soft); color: #0a7f58; }
+.chat-project-option-copy { display: grid; min-width: 0; gap: 3px; }
+.chat-project-option-copy strong, .chat-project-template strong { color: var(--text-strong); font-size: 11px; font-weight: 600; }
+.chat-project-option-copy small, .chat-project-template small { color: var(--text-muted); font-size: 9.5px; line-height: 1.45; }
+.chat-project-check { color: #0a7f58; font-size: 13px; font-weight: 700; }
+.chat-menu .chat-project-template { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.chat-menu .chat-project-template > span { color: #0a7f58; font-size: 9.5px; font-weight: 600; }
+.chat-project-create { padding-top: 8px; border-top: 1px solid var(--hairline); }
+.chat-project-create-row { display: flex; align-items: center; gap: 6px; }
+.chat-project-create-row .chat-menu-input { min-width: 0; flex: 1; }
+.chat-project-create-row button { padding: 7px 10px; border: 0; border-radius: 7px; background: #0a7f58; color: #fff; font: inherit; font-size: 10.5px; cursor: pointer; }
+.chat-project-create-row button:disabled { opacity: .5; cursor: not-allowed; }
 .chat-menu { display: grid; gap: 2px; }
 .chat-menu-scroll { max-height: 300px; overflow-y: auto; }
 .chat-menu-label { margin: 6px 0 2px; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
