@@ -364,7 +364,7 @@ export function createTenant(name: string, slug: string): Promise<Tenant> {
 }
 
 export function getProjects(tenantId: string): Promise<Page<Project>> {
-  return request<Page<Project>>(`/api/v1/tenants/${tenantId}/projects/`);
+  return request<Page<Project>>(`/api/v1/tenants/${tenantId}/projects/?page=1&page_size=100`);
 }
 
 export function createProject(
