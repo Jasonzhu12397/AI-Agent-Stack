@@ -1373,9 +1373,15 @@ async fn treats_fresh_heartbeats_as_online_on_postgres() {
     assert_eq!(plan["created"], true, "{plan}");
     assert_eq!(plan["deployment"]["eph_node"], "pg-writer-eph", "{plan}");
 
-    // No runner process answers here, so the run must reach the dispatch step
-    // and expire there; "offline" or DATABASE_ERROR would mean the lookup failed.
-    let local = chat_tools::execute(&scope, "local_system_info", &json!({})).await;
+    // local_system_info belongs to the local runner boundary, not the Cloud
+    // control plane, so the probe runs under its own scope. No runner process
+    // answers here, so the run must reach the dispatch step and expire there;
+    // "offline" or DATABASE_ERROR would mean the lookup failed.
+    let local_scope = chat_tools::ToolScope {
+        execution_target: "local",
+        ..scope
+    };
+    let local = chat_tools::execute(&local_scope, "local_system_info", &json!({})).await;
     match local {
         Ok(value) => assert_eq!(value["ok"], true, "{value}"),
         Err((code, detail)) => {
