@@ -4,6 +4,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use tower::Layer as _;
 
 use crate::config::Config;
 
@@ -877,12 +878,42 @@ pub fn router(state: AppState) -> Router {
             )
             .route("/api/v1/", get(api_root));
     }
-    router
+    let router = router
         .route("/metrics", get(crate::metrics::scrape))
         .layer(axum::middleware::from_fn(crate::metrics::track))
         .layer(axum::middleware::from_fn(peer_address_layer))
         .fallback(spa_fallback)
-        .with_state(state)
+        .with_state(state);
+    // Route matching runs before ordinary router layers, so a tunnelled
+    // PUT/PATCH/DELETE has to be rewritten around the whole router instead of
+    // inside it. Without this, every write the studio tunnels through POST
+    // answers 405 and no settings or resource edit can be saved.
+    Router::new()
+        .fallback_service(tower::util::MapRequestLayer::new(apply_method_override).layer(router))
+}
+
+/// Proxies in front of this origin may reject PUT/PATCH/DELETE outright, so the
+/// studio sends them as POST with `X-HTTP-Method-Override`. Only the three
+/// tunneled verbs are accepted; anything else keeps the method it arrived with.
+fn apply_method_override<B>(mut request: axum::http::Request<B>) -> axum::http::Request<B> {
+    let override_name = request
+        .headers()
+        .get("x-http-method-override")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    if let Some(name) = override_name {
+        if let Ok(method) =
+            axum::http::Method::from_bytes(name.trim().to_ascii_uppercase().as_bytes())
+        {
+            if matches!(
+                method,
+                axum::http::Method::PUT | axum::http::Method::PATCH | axum::http::Method::DELETE
+            ) {
+                *request.method_mut() = method;
+            }
+        }
+    }
+    request
 }
 
 async fn api_root() -> Json<Value> {

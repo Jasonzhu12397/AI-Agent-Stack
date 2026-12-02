@@ -216,7 +216,9 @@ fn namespace_defaults(namespace: &str) -> Option<Value> {
             "theme": "system",
             "density": "comfortable",
             "font_size": "medium",
+            "font_scale": 1.0,
             "reduce_motion": false,
+            "reduced_motion": false,
         })),
         "shortcuts" => Some(json!({})),
         "notification-delivery" => Some(json!({
@@ -262,7 +264,8 @@ fn validate(namespace: &str, values: &Value) -> Result<Value, (StatusCode, Value
             ("appearance", "theme") => choice(value, &["light", "dark", "system"]),
             ("appearance", "density") => choice(value, &["comfortable", "compact"]),
             ("appearance", "font_size") => choice(value, &["small", "medium", "large"]),
-            ("appearance", "reduce_motion") => boolean(value),
+            ("appearance", "font_scale") => font_scale(value),
+            ("appearance", "reduce_motion") | ("appearance", "reduced_motion") => boolean(value),
             ("notification-delivery", "in_app")
             | ("notification-delivery", "email")
             | ("notification-delivery", "push") => boolean(value),
@@ -366,6 +369,16 @@ fn choice(value: &Value, choices: &[&str]) -> Option<String> {
         Some(text) if !text.trim().is_empty() && choices.contains(&text) => None,
         Some(_) => Some(format!("must be one of: {}", choices.join(", "))),
         None => Some("must be a non-empty string".to_string()),
+    }
+}
+
+/// The studio stores a numeric scale (0.875–1.5); the enum form is kept for
+/// clients that still send small/medium/large.
+fn font_scale(value: &Value) -> Option<String> {
+    match value.as_f64() {
+        Some(scale) if (0.875..=1.5).contains(&scale) => None,
+        Some(_) => Some("must be between 0.875 and 1.5".to_string()),
+        None => Some("must be a number".to_string()),
     }
 }
 

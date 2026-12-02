@@ -331,3 +331,74 @@ async fn manages_tenant_and_project_settings_with_inheritance() {
     assert_eq!(body["sources"]["items_per_page"], json!("tenant"));
     assert_eq!(body["sources"]["default_landing_page"], json!("project"));
 }
+
+/// The studio tunnels PUT/PATCH/DELETE through POST because proxies in front of
+/// it may reject those verbs; the API has to honour the override before routing.
+#[tokio::test]
+async fn honours_the_method_override_header() {
+    let state = state().await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/users/me/preferences/appearance/")
+        .header("x-http-method-override", "PATCH")
+        .header(
+            "cookie",
+            format!(
+                "sessionid={SESSION}; csrftoken={}",
+                "0123456789abcdef0123456789abcdef"
+            ),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"theme": "dark", "font_scale": 1.25, "reduced_motion": true}).to_string(),
+        ))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["values"]["theme"], json!("dark"));
+    assert_eq!(body["values"]["font_scale"], json!(1.25));
+
+    // An override the studio never sends must not rewrite the request.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/users/me/preferences/appearance/")
+        .header("x-http-method-override", "TRACE")
+        .header(
+            "cookie",
+            format!(
+                "sessionid={SESSION}; csrftoken={}",
+                "0123456789abcdef0123456789abcdef"
+            ),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"theme": "light"}).to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn validates_the_numeric_font_scale() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "PATCH",
+        "/api/v1/users/me/preferences/appearance/",
+        Some(json!({"font_scale": 3.0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], json!("SETTINGS_INVALID_VALUE"));
+}
