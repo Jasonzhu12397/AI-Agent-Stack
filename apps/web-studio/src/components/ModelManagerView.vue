@@ -74,6 +74,26 @@ async function addAccountProvider(): Promise<void> {
       left.name.localeCompare(right.name),
     );
     selectedProviderId.value = provider.id;
+    const defaultModel = preset.models[0];
+    if (defaultModel) {
+      try {
+        const model = await createModelConfig(
+          props.tenantId,
+          provider.id,
+          defaultModel.model_name,
+          defaultModel.display_name,
+        );
+        models.value = [model];
+        routingCandidates.value = [model, ...routingCandidates.value];
+        modelName.value = defaultModel.model_name;
+        modelDisplayName.value = defaultModel.display_name;
+      } catch (cause) {
+        error.value = cause instanceof Error
+          ? `Provider added, but its default model could not be created: ${cause.message}`
+          : "Provider added, but its default model could not be created.";
+      }
+    }
+    await loadRoutingCandidates();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to add the platform.";
   } finally {
@@ -357,6 +377,49 @@ watch(selectedProviderId, () => void loadModels());
         />
       </div>
 
+      <div
+        v-if="selectedProvider?.auth_mode === 'user_account'"
+        class="model-manager-form"
+      >
+        <h4>Connect your API account</h4>
+        <p class="task-note">
+          Add the server-side environment variable reference configured by your operator.
+          The API key itself is never sent to or stored by the browser.
+        </p>
+        <el-input
+          v-model="accountCredentialRef"
+          placeholder="Credential reference, e.g. env:PLATFORM_OPENAI_KEY"
+        />
+        <el-input v-model="linkedAccountLabel" placeholder="Account label (optional)" />
+        <div class="byo-actions">
+          <el-button
+            type="success"
+            :loading="busy"
+            :disabled="!accountCredentialRef.trim()"
+            @click="linkAccount"
+          >{{ selectedProvider.account?.linked ? "Update account" : "Connect account" }}</el-button>
+          <el-button
+            v-if="selectedProvider.account?.linked"
+            :loading="busy"
+            @click="unlinkAccount"
+          >Disconnect</el-button>
+        </div>
+        <div v-if="selectedProvider.account" class="byo-quota">
+          <el-tag :type="selectedProvider.account.exhausted ? 'danger' : 'success'" effect="dark">
+            {{ selectedProvider.account.linked ? "Connected" : "Not connected" }}
+          </el-tag>
+          <span>
+            {{ selectedProvider.account.used_today }} /
+            {{ selectedProvider.account.free_daily_tokens }} tokens used today
+          </span>
+          <el-progress
+            :percentage="quotaPercent(selectedProvider.account)"
+            :status="selectedProvider.account.exhausted ? 'exception' : 'success'"
+            :stroke-width="10"
+          />
+        </div>
+      </div>
+
       <div v-if="selectedProvider" class="model-manager-form">
         <h4>2. Add a chat model</h4>
         <div class="model-manager-model-inputs">
@@ -456,40 +519,7 @@ watch(selectedProviderId, () => void loadModels());
                 :disabled="!selectedPreset"
                 @click="addAccountProvider"
               >Add {{ selectedPreset?.label ?? "platform" }}</el-button>
-              <template v-if="selectedProvider?.auth_mode === 'user_account'">
-                <el-input
-                  v-model="accountCredentialRef"
-                  placeholder="Credential reference, e.g. env:MY_OPENAI_KEY"
-                />
-                <el-input v-model="linkedAccountLabel" placeholder="Account label (optional)" />
-                <div class="byo-actions">
-                  <el-button
-                    type="success"
-                    :loading="busy"
-                    :disabled="!accountCredentialRef.trim()"
-                    @click="linkAccount"
-                  >{{ selectedProvider.account?.linked ? "Update account" : "Link account" }}</el-button>
-                  <el-button
-                    v-if="selectedProvider.account?.linked"
-                    :loading="busy"
-                    @click="unlinkAccount"
-                  >Unlink</el-button>
-                </div>
-                <div v-if="selectedProvider.account" class="byo-quota">
-                  <el-tag :type="selectedProvider.account.exhausted ? 'danger' : 'success'" effect="dark">
-                    {{ selectedProvider.account.linked ? "Linked" : "Not linked" }}
-                  </el-tag>
-                  <span>
-                    {{ selectedProvider.account.used_today }} /
-                    {{ selectedProvider.account.free_daily_tokens }} tokens used today
-                  </span>
-                  <el-progress
-                    :percentage="quotaPercent(selectedProvider.account)"
-                    :status="selectedProvider.account.exhausted ? 'exception' : 'success'"
-                    :stroke-width="10"
-                  />
-                </div>
-              </template>
+
             </div>
           </details>
 
