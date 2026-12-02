@@ -28,6 +28,12 @@ test("assistant replies on the external boundary surface their delegation receip
   assert.match(chat, /usageText\(message, "external_task_id"\)/);
 });
 
+test("the ledger summarises real task outcomes, not a static banner", () => {
+  assert.match(view, /const taskSummary = computed/);
+  assert.match(view, /taskSummary\.median/);
+  assert.match(view, /class="task-summary"/);
+});
+
 test("a task can be opened without leaving the ledger", () => {
   assert.match(view, /function inspectTask/);
   assert.match(view, /v-model="taskOpen"/);

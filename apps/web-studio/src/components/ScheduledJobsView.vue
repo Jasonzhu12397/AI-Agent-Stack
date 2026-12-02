@@ -148,6 +148,11 @@ function openThread(job: ScheduledJob): void {
   );
 }
 
+function agentLabel(job: ScheduledJob): string {
+  if (!job.external_agent_id) return t("Earliest online agent");
+  return externalAgents.value.find((agent) => agent.id === job.external_agent_id)?.name ?? job.external_agent_id.slice(0, 8);
+}
+
 function scheduleText(job: ScheduledJob): string {
   if (job.cadence === "hourly") return t("Every hour");
   const hour = String(job.hour).padStart(2, "0") + ":00";
@@ -205,6 +210,7 @@ onMounted(() => void load());
           <p class="scheduled-prompt">{{ job.prompt }}</p>
           <div class="scheduled-meta">
             <span>◷ {{ scheduleText(job) }}</span>
+            <span v-if="job.execution_target === 'external_ai'">⇄ {{ agentLabel(job) }}</span>
             <span>{{ t("Next run") }}: {{ timeText(job.next_run_at) }}</span>
             <span>{{ t("Last run") }}: {{ timeText(job.last_run_at) }}</span>
           </div>

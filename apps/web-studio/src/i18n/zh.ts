@@ -1264,6 +1264,8 @@ export const zhCN: Record<string, string> = {
   "Settled": "结算时间",
   "External delegation": "外部委派",
   "External agent": "外部 Agent",
+  "Calls": "调用次数",
+  "Median latency": "延迟中位数",
   "Earliest online agent": "最早的在线 Agent",
   "Run a connection test in External AI before scheduling this agent.": "调度前请先在 External AI 中完成该 Agent 的连接测试。",
   "This external agent is disabled": "该外部 Agent 已停用",

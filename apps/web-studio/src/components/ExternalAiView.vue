@@ -16,6 +16,25 @@ import { t, tf } from "../i18n";
 const agents = ref<ExternalAgent[]>([]);
 const tasks = ref<ExternalAgentTask[]>([]);
 const taskOpen = ref(false);
+const taskSummary = computed(() => {
+  const settled = tasks.value.filter((task) => task.status === "succeeded").length;
+  const failed = tasks.value.filter(
+    (task) => task.status === "failed" || task.status === "timed_out",
+  ).length;
+  const latencies = tasks.value
+    .filter((task) => task.created_at && task.completed_at)
+    .map((task) => new Date(task.completed_at as string).getTime() - new Date(task.created_at as string).getTime())
+    .filter((value) => Number.isFinite(value) && value >= 0)
+    .sort((left, right) => left - right);
+  const median = latencies.length ? latencies[Math.floor(latencies.length / 2)] : null;
+  return {
+    total: tasks.value.length,
+    settled,
+    failed,
+    running: tasks.value.filter((task) => task.status === "queued" || task.status === "running").length,
+    median,
+  };
+});
 const taskDetail = ref<ExternalAgentTask | null>(null);
 const protocols = ref<string[]>([]);
 const loading = ref(false);
@@ -252,6 +271,15 @@ watch([activeTenantId, activeProjectId], () => void load());
           {{ t("Every turn the Chat workspace delegated to an external agent, with its settled or failed state.") }}
         </span>
       </div>
+      <div class="task-summary">
+        <span><strong>{{ taskSummary.total }}</strong> {{ t("Calls") }}</span>
+        <span><strong>{{ taskSummary.settled }}</strong> {{ t("Succeeded") }}</span>
+        <span><strong>{{ taskSummary.failed }}</strong> {{ t("Failed") }}</span>
+        <span v-if="taskSummary.running"><strong>{{ taskSummary.running }}</strong> {{ t("Running") }}</span>
+        <span v-if="taskSummary.median !== null">
+          {{ t("Median latency") }} <strong>{{ taskSummary.median }}ms</strong>
+        </span>
+      </div>
       <el-table :data="tasks" empty-text="—">
         <el-table-column :label="t('Task')" width="110">
           <template #default="{ row }">
@@ -377,6 +405,18 @@ watch([activeTenantId, activeProjectId], () => void load());
   padding: 10px;
   border-radius: 8px;
   background: var(--el-fill-color-light);
+}
+.task-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.task-summary strong {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
 }
 .task-id {
   font-size: 11px;
