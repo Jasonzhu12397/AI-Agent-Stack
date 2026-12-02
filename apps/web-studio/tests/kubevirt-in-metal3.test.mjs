@@ -7,7 +7,7 @@ const rust = readFileSync(new URL("../../../apps/rust-api/src/agent_runtime_api.
 const agent = readFileSync(new URL("../../../apps/target_agent/main.py", import.meta.url), "utf8");
 
 test("KubeVirt is a Metal3 view fed by a real Target Agent command", () => {
-  assert.match(view, /type FleetTab = [^;]*"kubevirt"/);
+  assert.match(view, /type FleetTab =[\s\S]*?"kubevirt"/);
   assert.match(view, /createAgentCommand\(agent\.id, "target\.kubevirt\.observe", \{\}\)/);
   assert.match(rust, /"target\.kubevirt\.observe"/);
   assert.match(agent, /if action == "target\.kubevirt\.observe":/);

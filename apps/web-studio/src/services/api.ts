@@ -3641,3 +3641,29 @@ export function getPaymentReconciliation(
     `/api/v1/tenants/${tenantId}/billing/reconciliation/?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
   );
 }
+
+export type OfflineRepoFile = {
+  path: string;
+  category: string;
+  size: number;
+  sha256: string;
+};
+
+export type OfflineRepoImage = {
+  name: string;
+  reference: string;
+  source: string;
+};
+
+export type OfflineReproBundle = {
+  available: boolean;
+  root?: string;
+  file_count?: number;
+  files?: OfflineRepoFile[];
+  images?: OfflineRepoImage[];
+  error?: string;
+};
+
+export function getOfflineRepoBundle(): Promise<OfflineReproBundle> {
+  return request<OfflineReproBundle>("/api/v1/offline-repo/");
+}

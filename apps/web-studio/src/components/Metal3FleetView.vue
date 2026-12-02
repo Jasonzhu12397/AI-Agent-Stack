@@ -21,6 +21,7 @@ import {
   verifyFleetMachineNetwork,
   getProjectAgentCommands,
   getAgentCommands,
+  getOfflineRepoBundle,
   getClusterDeployments,
   checkClusterDeploymentEtcdBackup,
   getClusterDeploymentEtcdBackup,
@@ -46,6 +47,7 @@ import {
   type ClusterDeployment,
   type Project,
   type Tenant,
+  type OfflineReproBundle,
 } from "../services/api";
 import InfrastructureAgentsView from "./InfrastructureAgentsView.vue";
 import SriovDevicePluginEditor from "./SriovDevicePluginEditor.vue";
@@ -56,7 +58,15 @@ import {
   getKubernetesUpgradePreflight,
 } from "../domain/kubernetesUpgrade";
 
-type FleetTab = "dashboard" | "fleet" | "eph" | "clusters" | "kubevirt" | "terminal" | "operations";
+type FleetTab =
+  | "dashboard"
+  | "fleet"
+  | "eph"
+  | "clusters"
+  | "kubevirt"
+  | "offline"
+  | "terminal"
+  | "operations";
 
 const tabs: { id: FleetTab; label: string }[] = [
   { id: "dashboard", label: "Overview" },
@@ -64,6 +74,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
+  { id: "offline", label: "Offline repo" },
   { id: "terminal", label: "Execution Terminal" },
   { id: "operations", label: "Operations Console" },
 ];
@@ -204,6 +215,36 @@ const kubevirtError = ref("");
 const kubevirtCount = ref(0);
 const kubevirtNamespaces = ref<string[]>([]);
 const kubevirtVms = ref<KubevirtVm[]>([]);
+const offlineBundle = ref<OfflineReproBundle | null>(null);
+const offlineBusy = ref(false);
+const offlineError = ref("");
+const offlineCategory = ref("ALL");
+
+const offlineFiles = computed(() => {
+  const files = offlineBundle.value?.files ?? [];
+  if (offlineCategory.value === "ALL") return files;
+  return files.filter((file) => file.category === offlineCategory.value);
+});
+const offlineCategories = computed(() => {
+  const seen = new Set((offlineBundle.value?.files ?? []).map((file) => file.category));
+  return Array.from(seen).sort();
+});
+
+async function loadOfflineBundle(): Promise<void> {
+  offlineBusy.value = true;
+  offlineError.value = "";
+  try {
+    const bundle = await getOfflineRepoBundle();
+    offlineBundle.value = bundle;
+    if (!bundle.available) {
+      offlineError.value = bundle.error ?? t("The offline bundle is not present on this host.");
+    }
+  } catch (cause) {
+    offlineError.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    offlineBusy.value = false;
+  }
+}
 
 watch(
   targetAgents,
@@ -2359,6 +2400,49 @@ onUnmounted(() => {
       </section>
     </template>
 
+    <template v-else-if="activeTab === 'offline'">
+      <section class="fleet-panel">
+        <div class="fleet-panel-head">
+          <div>
+            <h3>{{ t("Offline deployment bundle") }}</h3>
+            <p class="fleet-hint">
+              {{ t("Files and image references are read from the bundle actually present on this host.") }}
+            </p>
+          </div>
+          <el-button size="small" :loading="offlineBusy" @click="loadOfflineBundle">
+            {{ t("Reload bundle") }}
+          </el-button>
+        </div>
+        <el-alert v-if="offlineError" :title="offlineError" type="warning" show-icon :closable="false" />
+        <div v-if="offlineBundle?.available" class="offline-summary">
+          <span><strong>{{ offlineBundle.file_count }}</strong> {{ t("Files") }}</span>
+          <span><strong>{{ offlineBundle.images?.length ?? 0 }}</strong> {{ t("Image references") }}</span>
+          <span class="offline-root">{{ offlineBundle.root }}</span>
+        </div>
+        <div v-if="offlineBundle?.available" class="offline-categories">
+          <el-radio-group v-model="offlineCategory" size="small">
+            <el-radio-button value="ALL">{{ t("All") }}</el-radio-button>
+            <el-radio-button v-for="item in offlineCategories" :key="item" :value="item">
+              {{ item }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+        <el-table v-if="offlineBundle?.available" :data="offlineFiles" empty-text="—">
+          <el-table-column prop="path" :label="t('Path')" min-width="280" />
+          <el-table-column prop="category" :label="t('Category')" width="140" />
+          <el-table-column :label="t('Size')" width="100">
+            <template #default="{ row }">{{ Math.round(row.size / 1024) }} KB</template>
+          </el-table-column>
+          <el-table-column prop="sha256" :label="t('SHA-256')" min-width="280" show-overflow-tooltip />
+        </el-table>
+        <el-table v-if="offlineBundle?.images?.length" :data="offlineBundle.images" empty-text="—">
+          <el-table-column prop="name" :label="t('Image')" min-width="200" />
+          <el-table-column prop="reference" :label="t('Reference')" min-width="280" />
+          <el-table-column prop="source" :label="t('Source')" min-width="160" />
+        </el-table>
+      </section>
+    </template>
+
     <template v-else-if="activeTab === 'kubevirt'">
       <section class="fleet-panel">
         <div class="fleet-panel-head">
@@ -2834,6 +2918,17 @@ onUnmounted(() => {
 .identity-conflict-count { display: block; margin-top: 4px; color: var(--el-color-danger); font-size: 11px; }
 .fleet-footnote { color: var(--text-muted); font-size: 10px; line-height: 1.6; }
 .eph-node-card { padding: 18px; margin-bottom: 12px; }
+.offline-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.offline-summary strong { color: var(--text-strong); }
+.offline-root { font-family: monospace; opacity: 0.75; }
+.offline-categories { margin-bottom: 10px; }
 .kubevirt-actions { display: flex; align-items: center; gap: 8px; }
 .kubevirt-summary { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0; font-size: 12px; color: var(--text-muted); }
 .kubevirt-summary strong { color: var(--text-strong); }

@@ -224,7 +224,11 @@ pub fn router(state: AppState) -> Router {
             "/admin/{table}/{id}/",
             get(crate::admin_ui::detail).post(crate::admin_ui::update),
         )
-        .route("/api/v1/edge/info", get(info));
+        .route("/api/v1/edge/info", get(info))
+        .route(
+            "/api/v1/offline-repo/",
+            get(crate::offline_repo_api::get_bundle),
+        );
     {
         router = router
             .route("/api/v1/auth/csrf/", get(crate::auth::csrf))
