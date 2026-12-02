@@ -28,6 +28,12 @@ test("assistant replies on the external boundary surface their delegation receip
   assert.match(chat, /usageText\(message, "external_task_id"\)/);
 });
 
+test("a task can be opened without leaving the ledger", () => {
+  assert.match(view, /function inspectTask/);
+  assert.match(view, /v-model="taskOpen"/);
+  assert.match(view, /taskDetail\.response/);
+});
+
 test("timeline labels are translated", () => {
   for (const key of ["Delegated tasks", "External delegation", "Settled"]) {
     assert.ok(zh.includes(`"${key}":`), `missing zh entry: ${key}`);

@@ -15,6 +15,8 @@ import { t, tf } from "../i18n";
 
 const agents = ref<ExternalAgent[]>([]);
 const tasks = ref<ExternalAgentTask[]>([]);
+const taskOpen = ref(false);
+const taskDetail = ref<ExternalAgentTask | null>(null);
 const protocols = ref<string[]>([]);
 const loading = ref(false);
 const busy = ref<string | null>(null);
@@ -40,6 +42,11 @@ function taskType(status: string): "success" | "warning" | "danger" | "info" {
   if (status === "queued" || status === "running") return "warning";
   if (status === "failed" || status === "timed_out") return "danger";
   return "info";
+}
+
+function inspectTask(task: ExternalAgentTask): void {
+  taskDetail.value = task;
+  taskOpen.value = true;
 }
 
 function shortId(id: string): string {
@@ -265,7 +272,28 @@ watch([activeTenantId, activeProjectId], () => void load());
         </el-table-column>
         <el-table-column prop="created_at" :label="t('Created')" min-width="170" />
         <el-table-column prop="completed_at" :label="t('Settled')" min-width="170" />
+        <el-table-column width="90">
+          <template #default="{ row }">
+            <el-button size="small" text @click="inspectTask(row)">{{ t("View") }}</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+      <el-drawer v-model="taskOpen" :title="t('Delegated task')" size="480px">
+        <div v-if="taskDetail" class="task-detail">
+          <dl>
+            <dt>{{ t("Task") }}</dt><dd><code>{{ shortId(taskDetail.id) }}</code></dd>
+            <dt>{{ t("Agent") }}</dt><dd>{{ taskDetail.agent_name }}</dd>
+            <dt>{{ t("Status") }}</dt><dd><el-tag :type="taskType(taskDetail.status)">{{ taskDetail.status }}</el-tag></dd>
+            <dt>{{ t("Created") }}</dt><dd>{{ taskDetail.created_at || "—" }}</dd>
+            <dt>{{ t("Settled") }}</dt><dd>{{ taskDetail.completed_at || "—" }}</dd>
+            <dt>{{ t("Error") }}</dt><dd>{{ taskDetail.error || "—" }}</dd>
+          </dl>
+          <h3>{{ t("Prompt") }}</h3>
+          <pre>{{ taskDetail.prompt || "—" }}</pre>
+          <h3>{{ t("Response") }}</h3>
+          <pre>{{ taskDetail.response || "—" }}</pre>
+        </div>
+      </el-drawer>
     </section>
   </section>
 </template>
@@ -327,6 +355,28 @@ watch([activeTenantId, activeProjectId], () => void load());
 }
 .actions {
   margin-top: 12px;
+}
+.task-detail dl {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 6px 12px;
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+.task-detail dt {
+  opacity: 0.6;
+}
+.task-detail dd {
+  margin: 0;
+  word-break: break-all;
+}
+.task-detail pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
 }
 .task-id {
   font-size: 11px;
