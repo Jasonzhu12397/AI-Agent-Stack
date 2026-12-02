@@ -54,11 +54,75 @@ def build_console() -> None:
     run([npm, "exec", "--", "vite", "build"], cwd=WEB_STUDIO)
 
 
-def build_api() -> None:
-    cargo = shutil.which("cargo")
+def cargo_binary() -> str | None:
+    found = shutil.which("cargo")
+    if found:
+        return found
+    for candidate in (Path.home() / ".cargo" / "bin" / "cargo", Path("/usr/local/cargo/bin/cargo")):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def persist_cargo_path(cargo: str) -> None:
+    """Plain shells skip the devcontainer environment, so record the bin dir."""
+    marker = "# ai-agent-stack: cargo bin"
+    directory = str(Path(cargo).parent)
+    for rc in (Path.home() / ".bashrc", Path.home() / ".profile"):
+        try:
+            text = rc.read_text() if rc.exists() else ""
+            if marker in text:
+                continue
+            with rc.open("a") as handle:
+                handle.write(f'\nexport PATH="{directory}:$PATH" {marker}\n')
+        except OSError as error:
+            log(f"could not update {rc}: {error}")
+
+
+def ensure_rust() -> str:
+    """The image ships no Rust toolchain, so a fresh codespace installs one."""
+    cargo = cargo_binary()
+    if cargo:
+        return cargo
+    curl = shutil.which("curl")
+    if curl is None:
+        raise RuntimeError("curl is missing; cannot download the Rust toolchain")
+    script = DATA_DIR / "rustup-init.sh"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    run([curl, "--proto", "=https", "--tlsv1.2", "-sSf", "https://sh.rustup.rs", "-o", str(script)], cwd=REPO_ROOT)
+    run(
+        [
+            "sh",
+            str(script),
+            "-y",
+            "--profile",
+            "minimal",
+            "--component",
+            "rustfmt",
+            "--component",
+            "clippy",
+        ],
+        cwd=REPO_ROOT,
+        env={"RUSTUP_INIT_SKIP_PATH_CHECK": "yes"},
+    )
+    cargo = cargo_binary()
     if cargo is None:
-        raise RuntimeError("cargo is missing; install the Rust toolchain")
-    run([cargo, "build", "--release", "--locked"], cwd=RUST_API)
+        raise RuntimeError("rustup finished but cargo is still missing from PATH")
+    persist_cargo_path(cargo)
+    return cargo
+
+
+def build_api() -> None:
+    cargo = ensure_rust()
+    run(
+        [cargo, "build", "--locked"],
+        cwd=RUST_API,
+        env={
+            "PATH": f"{Path(cargo).parent}:{os.environ.get('PATH', '')}",
+            "CARGO_BUILD_JOBS": os.getenv("CARGO_BUILD_JOBS", "2"),
+            "CARGO_NET_RETRY": "5",
+        },
+    )
 
 
 def main() -> None:

@@ -22,7 +22,8 @@ DATA_DIR = REPO_ROOT / ".devdata"
 PID_FILE = DATA_DIR / "servers.json"
 API_PORT = 8001
 WEB_PORT = 8000
-BINARY = RUST_API / "target" / "release" / "ai-agent-stack-api"
+DEBUG_BINARY = RUST_API / "target" / "debug" / "ai-agent-stack-api"
+RELEASE_BINARY = RUST_API / "target" / "release" / "ai-agent-stack-api"
 
 
 def log(message: str) -> None:
@@ -64,19 +65,39 @@ def spawn(command: list[str], *, cwd: Path, log_name: str, env: dict) -> int:
     return process.pid
 
 
+def cargo_binary() -> str | None:
+    found = shutil.which("cargo")
+    if found:
+        return found
+    for candidate in (Path.home() / ".cargo" / "bin" / "cargo", Path("/usr/local/cargo/bin/cargo")):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 def ensure_binary() -> Path:
-    if BINARY.exists():
-        return BINARY
-    cargo = shutil.which("cargo")
+    # A two-core codespace cannot afford a release build of the whole graph;
+    # the debug profile serves exactly the same console and builds far sooner.
+    for binary in (DEBUG_BINARY, RELEASE_BINARY):
+        if binary.exists():
+            return binary
+    cargo = cargo_binary()
     if cargo is None:
         raise RuntimeError("cargo is missing; run .devcontainer/bootstrap.py first")
     log("building the Rust API")
     subprocess.run(
-        [cargo, "build", "--release", "--locked"],
+        [cargo, "build", "--locked"],
         cwd=str(RUST_API),
         check=True,
+        env={
+            **os.environ,
+            "PATH": f"{Path(cargo).parent}:{os.environ.get('PATH', '')}",
+            "CARGO_BUILD_JOBS": os.getenv("CARGO_BUILD_JOBS", "2"),
+        },
     )
-    return BINARY
+    if not DEBUG_BINARY.exists():
+        raise RuntimeError("cargo finished but the debug binary is missing")
+    return DEBUG_BINARY
 
 
 def main() -> None:
