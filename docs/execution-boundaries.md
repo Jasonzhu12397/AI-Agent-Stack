@@ -30,6 +30,23 @@ served by the cloud control plane.
 5. `GET .../execution-targets/` reports live availability per boundary; the
    composer disables what the server marks unavailable and shows the reason.
 
+## External AI delegation
+
+A thread on `external_ai` stores `external_agent_id`. Creation and retargeting
+validate it through the same registry rule as scheduled jobs (same tenant and
+project, enabled, connectivity test passed), and `POST .../messages/` delegates
+to that agent through `external_ai_gateway`. A schedule stores its own
+`external_agent_id`; when it runs, `scheduled_run` writes the id onto the thread
+it creates or refreshes, so a nightly job cannot silently reach a different
+agent.
+
+Every attempt is persisted in `core_externalagenttask` with agent, status,
+prompt, response, error and timestamps. `GET .../external-agent-tasks/` returns
+the last 50 rows; the External AI page shows them with outcome counts and median
+latency, and an operator can open one to read the exact response. The chat
+receipt on an external turn carries the agent, task id, status and failure code.
+No monetary cost is shown because third-party pricing is not modelled.
+
 ## Switching
 
 A thread keeps the boundary it was created under. Switching in the composer
@@ -38,8 +55,10 @@ from one boundary never appears to have run in another.
 
 ## Not covered yet
 
-- External AI task delegation and callbacks (the registry and probe exist; the
-  delegated execution path does not).
+- Asynchronous external agents that accept a task and answer only by callback:
+  the callback endpoint exists, but a 202 response without an output field is
+  still treated as a failed delegation.
+- External call cost in the budget system.
 - EPH → Target handover tooling inside chat beyond command dispatch.
 - Real-hardware acceptance; availability reflects enrolment and heartbeats, not a
   provisioning success.
