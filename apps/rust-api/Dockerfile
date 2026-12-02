@@ -24,7 +24,10 @@ RUN apt-get update \
 COPY --from=build /src/target/release/ai-agent-stack-api /usr/local/bin/rust-api
 ENV RUST_LOG=info RUST_API_LISTEN=0.0.0.0:8080
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=5s --retries=10 CMD curl --fail --silent http://127.0.0.1:8080/health/ready || exit 1
+# The readiness probe now queries the database, so allow the first migration to
+# finish before Docker starts counting failures.
+HEALTHCHECK --interval=15s --timeout=5s --retries=10 --start-period=60s \
+    CMD curl --fail --silent http://127.0.0.1:8080/health/ready || exit 1
 ENTRYPOINT ["/usr/local/bin/rust-api"]
 
 # `docker build --target with-studio` puts the compiled studio behind the API

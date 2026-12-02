@@ -46,10 +46,13 @@ services:
         - --fail
         - --silent
         - http://127.0.0.1:8080/health/ready
+      # /health/ready now probes the database, so a cold start has to survive
+      # migrations before the first successful check; 20x15s leaves 5 minutes
+      # after the start period instead of restarting the API mid-migration.
       interval: 15s
       timeout: 5s
-      retries: 10
-      start_period: 60s
+      retries: 20
+      start_period: 90s
 
   agent-mtls-ingress:
     image: haproxy:3.2-alpine

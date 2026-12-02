@@ -257,9 +257,40 @@ jobs:
         if: always()
         run: docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
+  studio-image:
+    name: Single-listener studio image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the with-studio target
+        run: docker build -f apps/rust-api/Dockerfile --target with-studio -t agent-stack:studio .
+      - name: Serve the studio from the API listener
+        run: |
+          docker run -d --name studio -p 18080:8080 \
+            -e APP_ENV=development \
+            -e DATABASE_URL=sqlite:///tmp/studio.db \
+            -e PLATFORM_SECRET_KEY=studio-image-ci-secret-0123456789ab \
+            -e RUST_API_SECURE_COOKIES=false \
+            agent-stack:studio
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail --max-time 5 http://127.0.0.1:18080/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --silent --fail --max-time 5 http://127.0.0.1:18080/health/ready
+          # The bundle has to come from the API listener, not a second web tier.
+          curl --silent --fail --max-time 5 http://127.0.0.1:18080/ | grep -q "AI Agent Studio"
+          curl --silent --fail --max-time 5 http://127.0.0.1:18080/api/v1/edge/info
+      - name: Show container logs
+        if: always()
+        run: docker logs studio || true
+      - name: Stop the container
+        if: always()
+        run: docker rm -f studio || true
+
   quality-gate:
     name: Required quality gate
-    needs: [rust-api, static, web, compose-config, metal3-crds, agent-images, compose-e2e]
+    needs: [rust-api, static, web, compose-config, metal3-crds, agent-images, compose-e2e, studio-image]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -278,6 +309,7 @@ jobs:
           check static "${{ needs['static'].result }}"
           check web "${{ needs['web'].result }}"
           check compose-config "${{ needs['compose-config'].result }}"
+          check studio-image "${{ needs['studio-image'].result }}"
           check metal3-crds "${{ needs['metal3-crds'].result }}"
           check agent-images "${{ needs['agent-images'].result }}"
           check compose-e2e "${{ needs['compose-e2e'].result }}"

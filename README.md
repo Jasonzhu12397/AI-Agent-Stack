@@ -199,7 +199,10 @@ cargo run
 
 - Rust API: http://localhost:8080/api/v1/
 - Liveness: http://localhost:8080/health/live
-- Readiness: http://localhost:8080/health/ready
+- Readiness: http://localhost:8080/health/ready — queries the database and
+  answers `503` with `{"status":"degraded","database":"unavailable"}` when the
+  pool cannot answer, otherwise `{"status":"ready","database":"ok",
+  "database_dialect":"postgresql"|"sqlite"}`
 
 The API requires PostgreSQL and the environment variables documented by
 `apps/rust-api/src/config.rs`. Start Vue Studio separately using its
