@@ -1527,4 +1527,9 @@ export const zhCN: Record<string, string> = {
   "Not connected": "未连接",
   "Provider added, but its default model could not be created: {0}": "提供方已添加，但默认模型创建失败：{0}",
   "Provider added, but its default model could not be created.": "提供方已添加，但默认模型创建失败。",
+  "Add a provider": "添加模型提供方",
+  "Choose OpenAI, DeepSeek, Qwen...": "选择 OpenAI、DeepSeek、通义千问等",
+  "Add provider and default model": "添加提供方及默认模型",
+  "Choose a provider to prefill its API endpoint and recommended model. Credentials remain server-side references.":
+    "选择提供方后自动填写 API 地址和推荐模型。凭据仍以服务端引用方式保存。",
 };
