@@ -141,21 +141,25 @@ pub async fn availability(
     }
     let Some(node_type) = node_type_for(key) else {
         if key == "external_ai" {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM core_externalagent WHERE tenant_id = ? AND project_id = ? \
-                 AND enabled = 1",
-            )
-            .bind(tenant_id)
-            .bind(project_id)
-            .fetch_one(pool)
-            .await
-            .map_err(|error| error.to_string())?;
+            let enabled = crate::sqldialect::boolean(postgres, true);
+            let sql = format!(
+                "SELECT COUNT(*) FROM core_externalagent WHERE tenant_id = ? AND project_id = ? \\
+                 AND enabled = {enabled} AND last_status = 'online'",
+            );
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(tenant_id)
+                .bind(project_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|error| error.to_string())?;
             return Ok(if count > 0 {
-                Availability::yes(format!("{count} external agent(s) registered"))
+                Availability::yes(format!(
+                    "{count} external agent(s) passed the last connectivity test"
+                ))
             } else {
                 Availability::no(
-                    "no_external_agent",
-                    "No external agent is registered in this project.",
+                    "no_healthy_external_agent",
+                    "No enabled external agent has a successful connectivity test in this project. Test an agent in External AI settings.",
                 )
             });
         }
