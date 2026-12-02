@@ -20,6 +20,7 @@ import {
   submitFirmwareUpgrade,
   verifyFleetMachineNetwork,
   getProjectAgentCommands,
+  getAgentCommands,
   getClusterDeployments,
   checkClusterDeploymentEtcdBackup,
   getClusterDeploymentEtcdBackup,
@@ -55,13 +56,14 @@ import {
   getKubernetesUpgradePreflight,
 } from "../domain/kubernetesUpgrade";
 
-type FleetTab = "dashboard" | "fleet" | "eph" | "clusters" | "terminal" | "operations";
+type FleetTab = "dashboard" | "fleet" | "eph" | "clusters" | "kubevirt" | "terminal" | "operations";
 
 const tabs: { id: FleetTab; label: string }[] = [
   { id: "dashboard", label: "Overview" },
   { id: "fleet", label: "Fleet Inventory" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
+  { id: "kubevirt", label: "KubeVirt" },
   { id: "terminal", label: "Execution Terminal" },
   { id: "operations", label: "Operations Console" },
 ];
@@ -188,6 +190,78 @@ let refreshGeneration = 0;
 
 const ephNodes = computed(() => nodes.value.filter((node) => node.node_type === "eph_node"));
 const targetAgents = computed(() => nodes.value.filter((node) => node.node_type === "target_cluster"));
+type KubevirtVm = {
+  name: string;
+  namespace: string;
+  phase: string;
+  node: string;
+  memory: string;
+  created_at: string | null;
+};
+const kubevirtAgentId = ref("");
+const kubevirtBusy = ref(false);
+const kubevirtError = ref("");
+const kubevirtCount = ref(0);
+const kubevirtNamespaces = ref<string[]>([]);
+const kubevirtVms = ref<KubevirtVm[]>([]);
+
+watch(
+  targetAgents,
+  (agents) => {
+    if (!kubevirtAgentId.value && agents.length) kubevirtAgentId.value = agents[0].id;
+  },
+  { immediate: true },
+);
+
+async function inspectKubevirt(): Promise<void> {
+  const agent = nodes.value.find(
+    (node) => node.id === kubevirtAgentId.value && node.node_type === "target_cluster",
+  );
+  if (!agent || agent.status !== "online") {
+    kubevirtError.value = t("The Target Agent must be online before KubeVirt can be inspected.");
+    return;
+  }
+  kubevirtBusy.value = true;
+  kubevirtError.value = "";
+  kubevirtVms.value = [];
+  kubevirtCount.value = 0;
+  kubevirtNamespaces.value = [];
+  try {
+    const submitted = await createAgentCommand(agent.id, "target.kubevirt.observe", {});
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const page = await getAgentCommands(agent.id);
+      const command = page.results.find((entry) => entry.id === submitted.id);
+      if (!command) continue;
+      if (command.status === "failed") {
+        kubevirtError.value = String(
+          (command.error as Record<string, unknown> | null)?.code ??
+            (command.error as Record<string, unknown> | null)?.detail ??
+            "KubeVirt inventory failed",
+        );
+        return;
+      }
+      if (command.status !== "succeeded") continue;
+      const result = command.result as
+        | { available?: boolean; count?: number; namespaces?: string[]; items?: KubevirtVm[] }
+        | null;
+      if (!result?.available) {
+        kubevirtError.value = t("KubeVirt is not reachable in this target cluster.");
+        return;
+      }
+      kubevirtCount.value = result.count ?? result.items?.length ?? 0;
+      kubevirtNamespaces.value = result.namespaces ?? [];
+      kubevirtVms.value = result.items ?? [];
+      return;
+    }
+    kubevirtError.value = t("The Target Agent did not answer the KubeVirt inventory in time.");
+  } catch (cause) {
+    kubevirtError.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    kubevirtBusy.value = false;
+  }
+}
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
 const failedDeployments = computed(() => deployments.value.filter((item) => item.status === "failed"));
 const activeDeployments = computed(() =>
@@ -2285,6 +2359,59 @@ onUnmounted(() => {
       </section>
     </template>
 
+    <template v-else-if="activeTab === 'kubevirt'">
+      <section class="fleet-panel">
+        <div class="fleet-panel-head">
+          <div>
+            <h3>{{ t("KubeVirt") }}</h3>
+            <p class="fleet-hint">
+              {{ t("Virtual machines are read from the selected target cluster, not from a cached inventory.") }}
+            </p>
+          </div>
+          <div class="kubevirt-actions">
+            <el-select v-model="kubevirtAgentId" size="small" :placeholder="t('Target Agent')" style="width: 240px">
+              <el-option
+                v-for="agent in targetAgents"
+                :key="agent.id"
+                :label="`${agent.name} · ${agent.status}`"
+                :value="agent.id"
+              />
+            </el-select>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="kubevirtBusy"
+              :disabled="!kubevirtAgentId"
+              @click="inspectKubevirt"
+            >
+              {{ t("Inspect KubeVirt") }}
+            </el-button>
+          </div>
+        </div>
+        <el-alert v-if="kubevirtError" :title="kubevirtError" type="error" show-icon :closable="false" />
+        <p v-else-if="!targetAgents.length" class="fleet-hint">
+          {{ t("No Target Agent is enrolled in this project yet.") }}
+        </p>
+        <div v-if="kubevirtCount || kubevirtVms.length" class="kubevirt-summary">
+          <span><strong>{{ kubevirtCount }}</strong> {{ t("Virtual machines") }}</span>
+          <span v-if="kubevirtNamespaces.length">
+            {{ t("Namespace") }}: {{ kubevirtNamespaces.join(", ") }}
+          </span>
+        </div>
+        <el-table v-if="kubevirtVms.length" :data="kubevirtVms" empty-text="—">
+          <el-table-column prop="name" :label="t('Name')" min-width="180" />
+          <el-table-column prop="namespace" :label="t('Namespace')" width="160" />
+          <el-table-column prop="phase" :label="t('Phase')" width="120" />
+          <el-table-column prop="node" :label="t('Node')" min-width="160" />
+          <el-table-column prop="memory" :label="t('Memory')" width="110" />
+          <el-table-column prop="created_at" :label="t('Created')" min-width="170" />
+        </el-table>
+        <p v-else-if="!kubevirtBusy && !kubevirtError && kubevirtCount === 0" class="fleet-hint">
+          {{ t("Run an inventory to list KubeVirt virtual machines in this target cluster.") }}
+        </p>
+      </section>
+    </template>
+
     <template v-else-if="activeTab === 'terminal'">
       <section class="fleet-terminal">
         <div class="fleet-terminal-bar">
@@ -2707,6 +2834,9 @@ onUnmounted(() => {
 .identity-conflict-count { display: block; margin-top: 4px; color: var(--el-color-danger); font-size: 11px; }
 .fleet-footnote { color: var(--text-muted); font-size: 10px; line-height: 1.6; }
 .eph-node-card { padding: 18px; margin-bottom: 12px; }
+.kubevirt-actions { display: flex; align-items: center; gap: 8px; }
+.kubevirt-summary { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0; font-size: 12px; color: var(--text-muted); }
+.kubevirt-summary strong { color: var(--text-strong); }
 .eph-node-header { display: flex; justify-content: space-between; align-items: flex-start; }
 .eph-node-header h3 { margin: 5px 0 0; font-size: 18px; color: var(--text-strong); }
 .eph-node-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }

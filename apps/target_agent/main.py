@@ -128,6 +128,7 @@ CAPABILITIES = [
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
     "target.metal3.observe",
+    "target.kubevirt.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
@@ -1057,6 +1058,57 @@ def execute(
         }
     if action in ("target.capi.pivot.dry_run", "target.capi.pivot"):
         return execute_capi_pivot(command, lease_lost_event)
+    if action == "target.kubevirt.observe":
+        result = _kubectl(
+            ["get", "virtualmachineinstances.virtualmachine.kubevirt.io", "-A", "-o", "json"],
+            timeout=30,
+            max_output_bytes=8 * 1024 * 1024,
+        )
+        if not result["available"]:
+            return {
+                "status": "failed",
+                "error_code": "TARGET_KUBEVIRT_OBSERVE_FAILED",
+                "output": {
+                    "available": False,
+                    "error": result.get("error") or result.get("stderr"),
+                },
+                "side_effects": False,
+            }
+        try:
+            document = json.loads(result["stdout"] or "{}")
+        except ValueError:
+            return {
+                "status": "failed",
+                "error_code": "TARGET_KUBEVIRT_INVENTORY_INVALID",
+                "output": {"available": True},
+                "side_effects": False,
+            }
+        items = []
+        for entry in document.get("items", []) if isinstance(document, dict) else []:
+            metadata = entry.get("metadata", {}) if isinstance(entry, dict) else {}
+            status = entry.get("status", {}) if isinstance(entry, dict) else {}
+            spec = entry.get("spec", {}) if isinstance(entry, dict) else {}
+            items.append(
+                {
+                    "name": metadata.get("name", ""),
+                    "namespace": metadata.get("namespace", ""),
+                    "phase": status.get("phase", ""),
+                    "node": status.get("nodeName", ""),
+                    "memory": spec.get("domain", {}).get("resources", {}).get("requests", {}).get("memory", ""),
+                    "created_at": metadata.get("creationTimestamp"),
+                }
+            )
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": {
+                "available": True,
+                "count": len(items),
+                "namespaces": sorted({item["namespace"] for item in items if item["namespace"]}),
+                "items": items,
+            },
+            "side_effects": False,
+        }
     if action == "target.metal3.verify_ownership":
         try:
             evidence = _observe_target_metal3_ownership(

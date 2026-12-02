@@ -707,6 +707,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
     "target.metal3.observe",
+    "target.kubevirt.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",

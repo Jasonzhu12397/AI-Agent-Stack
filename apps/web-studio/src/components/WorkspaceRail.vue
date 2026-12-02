@@ -22,6 +22,45 @@ const route = useRoute();
 const router = useRouter();
 
 const projectsOpen = ref(true);
+const RAIL_GROUPS_KEY = "agent-stack:rail-collapsed-groups";
+const collapsedGroups = ref<string[]>(
+  (() => {
+    try {
+      const raw = localStorage.getItem(RAIL_GROUPS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  })(),
+);
+
+function groupOpen(key: string): boolean {
+  if (collapsedGroups.value.includes(key)) return false;
+  return true;
+}
+
+function toggleGroup(key: string): void {
+  const next = collapsedGroups.value.includes(key)
+    ? collapsedGroups.value.filter((item) => item !== key)
+    : [...collapsedGroups.value, key];
+  collapsedGroups.value = next;
+  try {
+    localStorage.setItem(RAIL_GROUPS_KEY, JSON.stringify(next));
+  } catch {
+    // A blocked storage write must not break navigation.
+  }
+}
+
+// The group that owns the current route always stays expanded, so a collapsed
+// section can never hide the page the user is already reading.
+const openGroups = computed(() => {
+  const open = new Set(navGroups.value.filter((group) => groupOpen(group.key)).map((group) => group.key));
+  for (const group of navGroups.value) {
+    if (group.items.some((item) => isActive(item.to))) open.add(group.key);
+  }
+  return open;
+});
 
 // Every surface the control plane exposes is reachable from the rail itself.
 // Earlier builds hid eleven of them behind a "More" popover, which made the
@@ -141,17 +180,27 @@ onMounted(() => {
 
       <nav class="rail-groups">
         <div v-for="group in navGroups" :key="group.key" class="rail-group">
-          <p class="rail-group-label">{{ group.label }}</p>
-          <router-link
-            v-for="item in group.items"
-            :key="item.to"
-            :to="item.to"
-            class="rail-item"
-            :class="{ active: isActive(item.to) }"
+          <button
+            class="rail-group-label"
+            type="button"
+            :aria-expanded="openGroups.has(group.key)"
+            @click="toggleGroup(group.key)"
           >
-            <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
-            <span>{{ item.label }}</span>
-          </router-link>
+            <span>{{ group.label }}</span>
+            <span class="rail-group-chevron" :class="{ open: openGroups.has(group.key) }">▸</span>
+          </button>
+          <template v-if="openGroups.has(group.key)">
+            <router-link
+              v-for="item in group.items"
+              :key="item.to"
+              :to="item.to"
+              class="rail-item"
+              :class="{ active: isActive(item.to) }"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
+              <span>{{ item.label }}</span>
+            </router-link>
+          </template>
         </div>
       </nav>
 
@@ -253,14 +302,25 @@ onMounted(() => {
 .rail-groups { display: grid; gap: 10px; margin-top: 8px; }
 .rail-group { display: grid; gap: 1px; }
 .rail-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
   margin: 6px 0 2px;
-  padding: 0 10px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--text-muted);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
+  cursor: pointer;
 }
+.rail-group-label:hover { background: var(--surface-raised); }
+.rail-group-chevron { font-size: 9px; transition: transform 0.18s ease; }
+.rail-group-chevron.open { transform: rotate(90deg); }
 .rail-item { text-decoration: none; }
 .rail-scope { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); display: grid; gap: 8px; }
 .rail-scope-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
