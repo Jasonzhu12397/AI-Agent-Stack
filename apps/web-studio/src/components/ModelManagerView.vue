@@ -356,6 +356,29 @@ watch(selectedProviderId, () => void loadModels());
 
     <div v-if="tenantId" class="model-manager-simple">
       <div class="model-manager-form">
+        <h4>Add a provider</h4>
+        <div class="model-manager-model-inputs">
+          <el-select v-model="presetKey" placeholder="Choose OpenAI, DeepSeek, Qwen..." class="full-width">
+            <el-option
+              v-for="preset in catalog?.presets ?? []"
+              :key="preset.key"
+              :label="preset.label"
+              :value="preset.key"
+            />
+          </el-select>
+          <el-button
+            type="primary"
+            :loading="busy"
+            :disabled="!selectedPreset"
+            @click="addAccountProvider"
+          >Add provider and default model</el-button>
+        </div>
+        <p class="task-note">
+          Choose a provider to prefill its API endpoint and recommended model. Credentials remain server-side references.
+        </p>
+      </div>
+
+      <div class="model-manager-form">
         <h4>1. Choose a provider</h4>
         <el-select
           v-model="selectedProviderId"
@@ -495,31 +518,6 @@ watch(selectedProviderId, () => void loadModels());
               <el-input v-model="providerName" placeholder="Provider name" />
               <el-input v-model="fakeResponse" type="textarea" :rows="2" placeholder="Test model response" />
               <el-button type="primary" plain :loading="busy" @click="addFakeProvider">Add test provider</el-button>
-            </div>
-          </details>
-
-          <details class="model-manager-nested">
-            <summary>Use my platform account</summary>
-            <div class="model-manager-advanced-content">
-              <p class="task-note">
-                Link an eligible OpenAI, Google, DeepSeek or Qwen account. Usage and allowance depend on the provider.
-              </p>
-              <el-select v-model="presetKey" class="full-width">
-                <el-option
-                  v-for="preset in catalog?.presets ?? []"
-                  :key="preset.key"
-                  :label="preset.label"
-                  :value="preset.key"
-                />
-              </el-select>
-              <el-button
-                type="primary"
-                plain
-                :loading="busy"
-                :disabled="!selectedPreset"
-                @click="addAccountProvider"
-              >Add {{ selectedPreset?.label ?? "platform" }}</el-button>
-
             </div>
           </details>
 
