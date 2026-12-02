@@ -16,6 +16,10 @@ import {
   type RoadmapItem,
 } from "./services/api";
 import { currentUser, setAuthenticated, resetAuthCache } from "./router";
+import CommandPalette from "./components/CommandPalette.vue";
+import { cacheShortcuts, installShortcuts, readCachedShortcuts, type ShortcutHandlers } from "./settings/shortcuts/runtime";
+import { syncShortcutCache } from "./settings/shortcuts/bootstrap";
+import { fetchShortcutPreferences, fetchShortcutRegistry } from "./settings/shortcuts/api";
 
 const route = useRoute();
 const router = useRouter();
@@ -33,6 +37,68 @@ const appVersion = __APP_VERSION__;
 // same snapshot without a second request.
 
 const authError = ref("");
+const paletteOpen = ref(false);
+const railCollapsed = ref(false);
+const shortcutBindings = ref<Record<string, string>>({});
+let disposeShortcuts: (() => void) | undefined;
+
+function shortcutStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function openSettings(): void {
+  void router.push("/settings/account");
+}
+
+function toggleRail(): void {
+  railCollapsed.value = !railCollapsed.value;
+}
+
+function newAgent(): void {
+  void router.push("/agents");
+  window.dispatchEvent(new CustomEvent("studio:new-agent"));
+}
+
+function runWorkflow(): void {
+  void router.push("/workflows");
+  window.dispatchEvent(new CustomEvent("studio:run-workflow"));
+}
+
+const shortcutHandlers: ShortcutHandlers = {
+  "command.palette": () => {
+    paletteOpen.value = true;
+  },
+  "settings.open": openSettings,
+  "sidebar.toggle": toggleRail,
+  "agent.new": newAgent,
+  "workflow.run": runWorkflow,
+};
+
+function onPaletteAction(id: string): void {
+  shortcutHandlers[id as keyof ShortcutHandlers]?.();
+}
+
+async function loadShortcutBindings(): Promise<void> {
+  const storage = shortcutStorage();
+  // Registry defaults first so the dispatcher works before Settings is ever opened.
+  shortcutBindings.value = await syncShortcutCache(storage, fetchShortcutRegistry);
+  try {
+    const preferences = await fetchShortcutPreferences();
+    // The server only echoes saved overrides; an untouched account returns an
+    // empty map, so the registry defaults gathered above must survive the merge.
+    const effective = preferences?.effective ?? {};
+    if (Object.keys(effective).length > 0) {
+      shortcutBindings.value = { ...shortcutBindings.value, ...effective };
+      cacheShortcuts(shortcutBindings.value, storage);
+    }
+  } catch {
+    /* signed out or offline: keep the cached/default bindings */
+  }
+}
 // Milestone states come from the API, which derives them from rows the
 // platform actually produced, so this page cannot drift from reality.
 const roadmap = ref<RoadmapItem[]>([]);
@@ -159,9 +225,13 @@ onMounted(() => {
   void loadRoadmap();
   startHealthPolling();
   window.addEventListener("agent-stack:session-expired", onSessionExpired);
+  shortcutBindings.value = readCachedShortcuts(shortcutStorage());
+  disposeShortcuts = installShortcuts({ handlers: shortcutHandlers, storage: shortcutStorage() });
+  void loadShortcutBindings();
 });
 onUnmounted(() => {
   window.removeEventListener("agent-stack:session-expired", onSessionExpired);
+  disposeShortcuts?.();
   if (timer !== undefined) window.clearInterval(timer);
 });
 </script>
@@ -169,7 +239,16 @@ onUnmounted(() => {
 <template>
   <el-config-provider :locale="elementLocale">
     <router-view v-if="isAuthPage" @authenticated="onAuthenticated" />
-    <div v-else class="layout-shell">
+    <div v-else class="layout-shell" :class="{ 'layout-shell--rail-collapsed': railCollapsed }">
+      <button
+        v-if="railCollapsed"
+        class="rail-restore"
+        type="button"
+        :title="t('Show sidebar')"
+        @click="railCollapsed = false"
+      >
+        ☰
+      </button>
       <WorkspaceRail
         :user="currentUser?.username"
         @new-chat="startConversation('chat')"
@@ -266,5 +345,11 @@ onUnmounted(() => {
     </main>
       </div>
     </div>
+    <CommandPalette
+      :open="paletteOpen"
+      :shortcuts="shortcutBindings"
+      @close="paletteOpen = false"
+      @action="onPaletteAction"
+    />
   </el-config-provider>
 </template>

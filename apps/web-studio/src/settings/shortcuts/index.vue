@@ -15,6 +15,7 @@ import {
   type ShortcutBindings,
   type ShortcutRegistryEntry,
 } from "./logic";
+import { cacheShortcuts } from "./runtime";
 
 const registry = ref<ShortcutRegistryEntry[]>([]);
 const bindings = ref<ShortcutBindings>({});
@@ -31,8 +32,17 @@ const resource = useSettingsResource(async () => {
   const preferences = await fetchShortcutPreferences();
   defaults.value = buildBindings(registry.value, null);
   bindings.value = buildBindings(registry.value, preferences.effective);
+  cacheShortcuts(bindings.value, shortcutStorage());
   return { registry: registry.value, bindings: bindings.value };
 });
+
+function shortcutStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 function update(id: string, raw: string): void {
   const normalized = normalizeCombination(raw);
@@ -64,6 +74,7 @@ async function save(): Promise<void> {
   try {
     const echoed = await saveShortcutPreferences(bindings.value);
     bindings.value = buildBindings(registry.value, echoed.effective);
+    cacheShortcuts(bindings.value, shortcutStorage());
     saveState.value = "saved";
   } catch (cause) {
     saveState.value = "error";

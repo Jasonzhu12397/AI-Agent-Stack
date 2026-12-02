@@ -1481,4 +1481,12 @@ export const zhCN: Record<string, string> = {
     "必须填写目标版本和至少一个 YAML 文档。",
   "Unable to request the network plugin change.":
     "无法请求网络插件变更。",
+  "New agent": "新建 Agent",
+  "Run current workflow": "运行当前工作流",
+  "Audit": "审计",
+  "No matching command": "没有匹配的命令",
+  "Esc to close": "按 Esc 关闭",
+  "Command palette": "命令面板",
+  "Type a command or page": "输入命令或页面名称",
+  "Show sidebar": "展开侧边栏",
 };

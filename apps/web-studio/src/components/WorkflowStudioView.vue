@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
 import { t, tf } from "../i18n";
 import {
   appendEdge,
@@ -1262,17 +1263,27 @@ watch(
   },
 );
 
+function onShortcutRunWorkflow(): void {
+  if (!selectedWorkflow.value?.current_version) {
+    ElMessage.warning("Publish this workflow before running it.");
+    return;
+  }
+  void runWorkflow();
+}
+
 onMounted(() => {
   void loadWorkflows();
   void loadCatalog();
   window.addEventListener("pointermove", onCanvasPointerMove);
   window.addEventListener("pointerup", onCanvasPointerUp);
+  window.addEventListener("studio:run-workflow", onShortcutRunWorkflow);
   refreshTimer = window.setInterval(() => void loadRuns(), 5000);
 });
 onUnmounted(() => {
   if (refreshTimer !== undefined) window.clearInterval(refreshTimer);
   window.removeEventListener("pointermove", onCanvasPointerMove);
   window.removeEventListener("pointerup", onCanvasPointerUp);
+  window.removeEventListener("studio:run-workflow", onShortcutRunWorkflow);
 });
 </script>
 

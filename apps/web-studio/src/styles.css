@@ -171,6 +171,25 @@ body.app-shell #app { display: flex; flex-direction: column; }
    scrolls on its own. Neither column is a third "task" pane: task details open
    as a drawer or a dialog from inside the console. */
 .layout-shell { display: flex; flex: 1; min-height: 0; min-width: 0; }
+/* Mod+B hides the rail; the floating handle keeps the way back discoverable. */
+.layout-shell--rail-collapsed .workspace-rail { display: none; }
+/* Keep the floating handle from sitting on top of the brand mark. */
+.layout-shell--rail-collapsed .layout-main { padding-left: 52px; }
+.rail-restore {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 60;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-regular);
+  cursor: pointer;
+  line-height: 1;
+}
+.rail-restore:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
 .layout-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 /* The chat console sizes itself to the viewport, so the column must not scroll. */
 .layout-main-fixed { overflow: hidden; }

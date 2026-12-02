@@ -172,12 +172,23 @@ watch(
   () => [props.tenantId, props.projectId],
   () => void loadWorkspace(),
 );
+function onShortcutNewAgent(): void {
+  // Mod+N opens the creation form the way a "new agent" button would; posting
+  // an empty draft would only bounce off the API's name validation.
+  const field = document.querySelector<HTMLInputElement>('.agent-studio input[placeholder="Agent name"]');
+  field?.scrollIntoView({ block: "center" });
+  field?.focus();
+  error.value = "";
+}
+
 onMounted(() => {
   void loadWorkspace();
   refreshTimer = window.setInterval(() => void loadRuns(), 3000);
+  window.addEventListener("studio:new-agent", onShortcutNewAgent);
 });
 onUnmounted(() => {
   if (refreshTimer !== undefined) window.clearInterval(refreshTimer);
+  window.removeEventListener("studio:new-agent", onShortcutNewAgent);
 });
 </script>
 
