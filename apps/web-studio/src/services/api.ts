@@ -3667,3 +3667,31 @@ export type OfflineReproBundle = {
 export function getOfflineRepoBundle(): Promise<OfflineReproBundle> {
   return request<OfflineReproBundle>("/api/v1/offline-repo/");
 }
+
+export type KnowledgeSearchHit = {
+  score?: number;
+  text?: string;
+  content?: string;
+  document_id?: string;
+  title?: string;
+};
+
+export type KnowledgeSearchResult = {
+  query: string;
+  knowledge_base_id: string;
+  count: number;
+  results: KnowledgeSearchHit[];
+};
+
+export function searchKnowledge(
+  tenantId: string,
+  projectId: string,
+  knowledgeBaseId: string,
+  query: string,
+  limit = 8,
+): Promise<KnowledgeSearchResult> {
+  return request<KnowledgeSearchResult>(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/knowledge-search/`,
+    { method: "POST", body: JSON.stringify({ knowledge_base_id: knowledgeBaseId, query, limit }) },
+  );
+}

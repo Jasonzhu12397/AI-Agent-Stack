@@ -1216,3 +1216,80 @@ async fn delete_vectors(
     let _ = state;
     Ok(())
 }
+
+/// Retrieval test for the knowledge console. Runs the same hybrid retriever the
+/// chat path uses and returns the real chunks, so a governance view can show
+/// what a query will actually ground on.
+pub async fn search_documents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Ok(payload) = parse_object(&body) else {
+        return legacy_error(
+            "Request body must be a JSON object.",
+            StatusCode::BAD_REQUEST,
+            "INVALID_BODY",
+        );
+    };
+    let query = payload
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let knowledge_base_id = payload
+        .get("knowledge_base_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if query.is_empty() || knowledge_base_id.is_empty() {
+        return legacy_error(
+            "query and knowledge_base_id are required.",
+            StatusCode::BAD_REQUEST,
+            "INVALID_BODY",
+        );
+    }
+    let limit = payload
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(8)
+        .clamp(1, 50);
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    match project_access(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(error) => return database_error(error),
+    }
+    match crate::rag::retrieve(
+        &state,
+        &tenant_id,
+        &project_id,
+        user.id,
+        &knowledge_base_id,
+        &query,
+        limit,
+    )
+    .await
+    {
+        Ok(results) => Json(json!({
+            "query": query,
+            "knowledge_base_id": knowledge_base_id,
+            "count": results.len(),
+            "results": results,
+        }))
+        .into_response(),
+        Err(message) => legacy_error(
+            &message,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "RETRIEVAL_UNAVAILABLE",
+        ),
+    }
+}

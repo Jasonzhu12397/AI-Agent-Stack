@@ -6,11 +6,13 @@ import {
   deleteKnowledgeDocument,
   getKnowledgeBases,
   getKnowledgeDocuments,
+  searchKnowledge,
   getModelConfigs,
   getModelProviders,
   retryKnowledgeDocument,
   type KnowledgeBase,
   type KnowledgeDocument,
+  type KnowledgeSearchHit,
   type ModelConfig,
 } from "../services/api";
 import { getKnowledgeDocumentError, getKnowledgeDocumentStatus } from "../domain/knowledgeDocument";
@@ -29,6 +31,30 @@ const error = ref("");
 const busy = ref(false);
 const deletingDocumentId = ref("");
 let timer: number | undefined;
+const retrievalQuery = ref("");
+const retrievalHits = ref<KnowledgeSearchHit[]>([]);
+const retrievalBusy = ref(false);
+const retrievalError = ref("");
+
+async function runRetrieval(): Promise<void> {
+  if (!baseId.value || !retrievalQuery.value.trim()) return;
+  retrievalBusy.value = true;
+  retrievalError.value = "";
+  try {
+    const result = await searchKnowledge(
+      props.tenantId,
+      props.projectId,
+      baseId.value,
+      retrievalQuery.value.trim(),
+    );
+    retrievalHits.value = result.results;
+  } catch (cause) {
+    retrievalError.value = cause instanceof Error ? cause.message : "Retrieval failed.";
+    retrievalHits.value = [];
+  } finally {
+    retrievalBusy.value = false;
+  }
+}
 
 async function loadDocs(): Promise<void> {
   if (!baseId.value) {
@@ -238,7 +264,35 @@ onUnmounted(() => {
         </el-table-column>
       </el-table>
       <el-empty v-else description="No documents yet" :image-size="72" />
-      <p class="task-note">Worker ingestion stores chunks in Qdrant. Only text input is enabled in this milestone.</p>
+      <h4>Retrieval test</h4>
+      <div class="retrieval-bar">
+        <el-select v-model="baseId" placeholder="Knowledge base" style="width: 220px">
+          <el-option v-for="item in bases" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select>
+        <el-input
+          v-model="retrievalQuery"
+          placeholder="Query the same hybrid retriever the chat path uses"
+          @keyup.enter="runRetrieval"
+        />
+        <el-button
+          type="primary"
+          :disabled="!baseId || !retrievalQuery.trim()"
+          :loading="retrievalBusy"
+          @click="runRetrieval"
+        >Search</el-button>
+      </div>
+      <el-alert v-if="retrievalError" :title="retrievalError" type="error" :closable="false" />
+      <el-table v-if="retrievalHits.length" :data="retrievalHits" size="small">
+        <el-table-column label="Score" width="90">
+          <template #default="{ row }">{{ row.score?.toFixed(4) ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column label="Chunk" min-width="420">
+          <template #default="{ row }">{{ row.text ?? row.content ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column prop="document_id" label="Document" width="180" show-overflow-tooltip />
+      </el-table>
+      <el-empty v-else-if="retrievalQuery && !retrievalBusy && !retrievalError" description="No chunks matched" :image-size="60" />
+      <p class="task-note">Worker ingestion stores chunks in Qdrant. Retrieval results are read from that index, never mocked.</p>
     </template>
   </section>
 </template>

@@ -953,6 +953,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::data_export_api::expire),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/knowledge-search/",
+                axum::routing::post(crate::knowledge_api::search_documents),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/knowledge-bases/",
                 get(crate::knowledge_api::list_knowledge_bases)
                     .post(crate::knowledge_api::create_knowledge_base),
