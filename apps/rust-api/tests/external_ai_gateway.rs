@@ -288,14 +288,33 @@ async fn a_thread_delegates_to_the_agent_it_names() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{reply}");
 
-    let recorded: String = sqlx::query_scalar(
-        "SELECT CAST(agent_id AS TEXT) FROM core_externalagenttask WHERE thread_id = ?",
+    let task: (String, String) = sqlx::query_as(
+        "SELECT CAST(agent_id AS TEXT), CAST(id AS TEXT) FROM core_externalagenttask WHERE thread_id = ?",
     )
     .bind(&id)
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!(recorded, second, "the delegation must use the named agent");
+    assert_eq!(task.0, second, "the delegation must use the named agent");
+    assert_eq!(
+        reply["assistant"]["usage"]["execution_target"],
+        "external_ai"
+    );
+    assert_eq!(
+        reply["assistant"]["usage"]["external_task_id"],
+        task.1.as_str()
+    );
+    assert_eq!(reply["assistant"]["usage"]["external_status"], "failed");
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT status FROM core_externalagenttask WHERE thread_id = ?",
+        )
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        "failed"
+    );
 
     let (status, body) = call(
         &state,

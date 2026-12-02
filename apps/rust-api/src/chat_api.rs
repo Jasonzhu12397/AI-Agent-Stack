@@ -1704,6 +1704,7 @@ async fn external_ai_turn(
             json!({
                 "execution_target": "external_ai",
                 "external_task_id": failure.task_id,
+                "external_status": "failed",
             }),
         ),
     };
