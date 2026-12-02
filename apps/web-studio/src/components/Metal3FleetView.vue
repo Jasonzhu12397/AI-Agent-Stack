@@ -2604,73 +2604,73 @@ onUnmounted(() => {
 
 
 <style scoped>
-.metal3-fleet { display: grid; gap: 18px; color: #121f28; }
+.metal3-fleet { display: grid; gap: 18px; color: var(--text-strong); }
 .fleet-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
-.fleet-heading h2 { margin: 4px 0 6px; font-size: 26px; color: #121f28; }
+.fleet-heading h2 { margin: 4px 0 6px; font-size: 26px; color: var(--text-strong); }
 .fleet-heading p:not(.eyebrow) { margin: 0; color: #0a7f58; font-size: 13px; }
 .eyebrow { margin: 0; color: #0a7f58; font-size: 10px; font-weight: 800; letter-spacing: .16em; }
 .fleet-scope { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fleet-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid #e3eaf2; flex-wrap: wrap; }
-.fleet-tabs button { padding: 12px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #566976; font-size: 12px; cursor: pointer; }
-.fleet-tabs button.active { border-bottom-color: #00a96d; color: #0a7f58; background: #e6f7f1; }
+.fleet-tabs button { padding: 12px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+.fleet-tabs button.active { border-bottom-color: #00a96d; color: #0a7f58; background: var(--accent-wash-soft); }
 .fleet-live { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; color: #0a7f58; font-size: 10px; letter-spacing: .1em; }
 .fleet-live i { width: 7px; height: 7px; border-radius: 50%; background: #00a96d; box-shadow: 0 0 10px rgba(57, 201, 154, .7); }
 .fleet-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.fleet-metrics article, .fleet-panel, .eph-node-card { border: 1px solid #e3eaf2; border-radius: 12px; background: #ffffff; }
+.fleet-metrics article, .fleet-panel, .eph-node-card { border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); }
 .fleet-metrics article { padding: 16px 18px; display: grid; gap: 8px; }
 .fleet-metrics article span { color: #0a7f58; font-size: 11px; }
-.fleet-metrics article strong { color: #121f28; font-size: 26px; font-weight: 700; }
-.fleet-metrics article small { color: #566976; font-size: 10px; }
+.fleet-metrics article strong { color: var(--text-strong); font-size: 26px; font-weight: 700; }
+.fleet-metrics article small { color: var(--text-muted); font-size: 10px; }
 .fleet-two-column { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .fleet-panel { padding: 16px; min-width: 0; }
 .fleet-inventory-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .fleet-inventory-controls .el-input { width: min(320px, 100%); }
 .fleet-inventory-controls .el-select { width: 160px; }
 .fleet-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.fleet-panel-heading h3 { margin: 0; color: #121f28; font-size: 14px; }
-.fleet-panel-heading span { color: #566976; font-size: 9px; letter-spacing: .12em; }
+.fleet-panel-heading h3 { margin: 0; color: var(--text-strong); font-size: 14px; }
+.fleet-panel-heading span { color: var(--text-muted); font-size: 9px; letter-spacing: .12em; }
 .fleet-version-control { display: flex; align-items: center; gap: 7px; }
-.fleet-version-current, .fleet-version-message { display: block; margin-top: 4px; color: #566976; font-size: 10px; line-height: 1.4; }
+.fleet-version-current, .fleet-version-message { display: block; margin-top: 4px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
 .fleet-node-row, .fleet-deployment-row { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-top: 1px solid #e3eaf2; }
-.fleet-node-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #e6f7f1; color: #0a7f58; }
+.fleet-node-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--accent-wash-soft); color: #0a7f58; }
 .fleet-node-glyph { font-size: 18px; line-height: 1; }
 .fleet-node-main, .fleet-deployment-row > div { min-width: 0; display: grid; gap: 4px; flex: 1; }
-.fleet-node-main strong, .fleet-deployment-row strong { color: #121f28; font-size: 12px; }
-.fleet-node-main small, .fleet-deployment-row small { color: #566976; font-size: 10px; }
+.fleet-node-main strong, .fleet-deployment-row strong { color: var(--text-strong); font-size: 12px; }
+.fleet-node-main small, .fleet-deployment-row small { color: var(--text-muted); font-size: 10px; }
 .identity-conflict-count { display: block; margin-top: 4px; color: var(--el-color-danger); font-size: 11px; }
-.fleet-footnote { color: #566976; font-size: 10px; line-height: 1.6; }
+.fleet-footnote { color: var(--text-muted); font-size: 10px; line-height: 1.6; }
 .eph-node-card { padding: 18px; margin-bottom: 12px; }
 .eph-node-header { display: flex; justify-content: space-between; align-items: flex-start; }
-.eph-node-header h3 { margin: 5px 0 0; font-size: 18px; color: #121f28; }
+.eph-node-header h3 { margin: 5px 0 0; font-size: 18px; color: var(--text-strong); }
 .eph-node-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
 .eph-node-grid div { display: grid; gap: 6px; }
-.eph-node-grid span { color: #566976; font-size: 10px; }
+.eph-node-grid span { color: var(--text-muted); font-size: 10px; }
 .eph-node-grid strong { color: #0a7f58; font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
 .fleet-capabilities { display: flex; flex-wrap: wrap; gap: 6px; }
-.fleet-capabilities span { padding: 5px 8px; border-radius: 6px; border: 1px solid #e3eaf2; background: #e6f7f1; color: #0a7f58; font-size: 10px; }
-.fleet-terminal { overflow: hidden; border: 1px solid #e3eaf2; border-radius: 12px; background: #ffffff; }
+.fleet-capabilities span { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--hairline); background: var(--accent-wash-soft); color: #0a7f58; font-size: 10px; }
+.fleet-terminal { overflow: hidden; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); }
 .fleet-terminal-bar { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #e3eaf2; color: #0a7f58; font-size: 9px; letter-spacing: .12em; }
 .fleet-terminal-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e3eaf2; color: #0a7f58; font-size: 10px; }
 .fleet-terminal-controls .el-select { width: 170px; }
-.fleet-upgrade-plans { margin: 12px 0 16px; padding: 14px; border: 1px solid #e3eaf2; border-radius: 10px; background: #f6fafd; }
+.fleet-upgrade-plans { margin: 12px 0 16px; padding: 14px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-soft); }
 .fleet-upgrade-plan { padding: 12px 0; border-top: 1px solid #e3eaf2; }
 .fleet-upgrade-plan-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .fleet-upgrade-plan-heading > div { display: grid; gap: 4px; }
-.fleet-upgrade-plan-heading strong, .fleet-upgrade-steps strong { color: #121f28; font-size: 12px; }
-.fleet-upgrade-plan-heading small, .fleet-upgrade-steps small { color: #566976; font-size: 10px; }
+.fleet-upgrade-plan-heading strong, .fleet-upgrade-steps strong { color: var(--text-strong); font-size: 12px; }
+.fleet-upgrade-plan-heading small, .fleet-upgrade-steps small { color: var(--text-muted); font-size: 10px; }
 .fleet-upgrade-steps { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
 .fleet-upgrade-steps li { display: flex; align-items: center; gap: 10px; }
 .fleet-upgrade-steps li > div { display: grid; gap: 3px; flex: 1; }
-.fleet-upgrade-step-sequence { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #e6f7f1; color: #0a7f58; font-size: 10px; }
-.fleet-upgrade-pending, .fleet-upgrade-safety { color: #566976; font-size: 10px; }
+.fleet-upgrade-step-sequence { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-wash-soft); color: #0a7f58; font-size: 10px; }
+.fleet-upgrade-pending, .fleet-upgrade-safety { color: var(--text-muted); font-size: 10px; }
 .fleet-upgrade-failure { display: grid; gap: 5px; color: #d92d20; }
 .fleet-upgrade-failure span { color: #d92d20; overflow-wrap: anywhere; }
 .fleet-upgrade-safety { margin: 8px 0 0; color: #b97a00; }
 .fleet-terminal-body { max-height: 600px; overflow: auto; padding: 12px 16px; }
 .fleet-terminal-line { display: grid; grid-template-columns: 150px 110px minmax(140px, 1fr) auto; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #e3eaf2; }
-.terminal-time, .terminal-node { color: #566976; font-size: 10px; }
+.terminal-time, .terminal-node { color: var(--text-muted); font-size: 10px; }
 .terminal-command { color: #0a7f58; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
-.fleet-terminal-line pre { grid-column: 1 / -1; margin: 0; max-height: 110px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #566976; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.5; }
+.fleet-terminal-line pre { grid-column: 1 / -1; margin: 0; max-height: 110px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.5; }
 @media (max-width: 1000px) {
   .fleet-heading { align-items: flex-start; flex-direction: column; }
   .fleet-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

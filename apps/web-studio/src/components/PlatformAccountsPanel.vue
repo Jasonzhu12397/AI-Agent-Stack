@@ -356,7 +356,7 @@ defineExpose({ openPreset: openDialog });
 }
 .hint {
   margin: 0 0 12px;
-  color: #6b7785;
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -369,7 +369,7 @@ defineExpose({ openPreset: openDialog });
   border: 1px solid #e3e8ee;
   border-radius: 8px;
   padding: 12px 14px;
-  background: #fff;
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -388,7 +388,7 @@ defineExpose({ openPreset: openDialog });
 .platform-quota {
   margin: 0;
   font-size: 12px;
-  color: #6b7785;
+  color: var(--text-muted);
 }
 .platform-quota {
   color: #0e7c86;

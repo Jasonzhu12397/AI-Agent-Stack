@@ -58,5 +58,19 @@ test("the Element Plus token layer overrides the light text colour", () => {
   assert.ok(match, "the dark token layer is expected at :root");
   const value = match[1].trim().toLowerCase();
   assert.notEqual(value, "#303133", "the library default must not survive");
-  assert.match(value, /^#[0-9a-f]{6}/);
+  assert.match(value, /^(#[0-9a-f]{6}|var\(--)/);
+});
+
+test("theme tokens have a dark counterpart", () => {
+  const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
+  const element = css.match(/html\[data-resolved-theme="dark"\]\s*\{(.*?)\}/s);
+  assert.ok(element, "a dark Element Plus layer is required for the appearance setting");
+  for (const token of ["--el-color-primary", "--el-bg-color", "--el-text-color-primary"]) {
+    assert.match(element[1], new RegExp(`${token}:`), `${token} must be redefined for dark`);
+  }
+  const surfaces = css.match(/(?:^|\n)\[data-resolved-theme="dark"\]\s*\{(.*?)\}/s);
+  assert.ok(surfaces, "a dark surface layer is required for the appearance setting");
+  for (const token of ["--surface", "--page", "--text-strong"]) {
+    assert.match(surfaces[1], new RegExp(`${token}:`), `${token} must be redefined for dark`);
+  }
 });

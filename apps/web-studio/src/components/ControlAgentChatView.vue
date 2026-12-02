@@ -646,8 +646,8 @@ function fallbackNotice(message: ChatMessage): string {
   height: calc(100dvh - 232px);
   min-height: 520px;
   overflow: hidden;
-  background: #fff;
-  border: 1px solid #e3eaf2;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
   border-radius: 12px;
 }
 .agent-chat > .el-alert {
@@ -662,7 +662,7 @@ function fallbackNotice(message: ChatMessage): string {
   gap: 10px;
   padding: 9px 12px;
   border-bottom: 1px solid #eef2f6;
-  background: #fff;
+  background: var(--surface);
 }
 .bar-icon {
   display: inline-flex;
@@ -710,12 +710,12 @@ function fallbackNotice(message: ChatMessage): string {
 .bar-text h3 {
   margin: 0;
   font-size: 15px;
-  color: #121f28;
+  color: var(--text-strong);
 }
 .bar-text p {
   margin: 1px 0 0;
   overflow: hidden;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -736,7 +736,7 @@ function fallbackNotice(message: ChatMessage): string {
 }
 .rail-label {
   margin: 0 0 8px;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 10.5px;
   letter-spacing: 0.1em;
 }
@@ -763,7 +763,7 @@ function fallbackNotice(message: ChatMessage): string {
 .thread-item p {
   margin: 2px 0 0;
   overflow: hidden;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -829,7 +829,7 @@ function fallbackNotice(message: ChatMessage): string {
   padding: 10px 14px;
   border: 1px solid #e9eff4;
   border-radius: 14px 14px 14px 4px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 1px 2px rgba(16, 32, 44, 0.04);
   min-width: 0;
 }
@@ -842,7 +842,7 @@ function fallbackNotice(message: ChatMessage): string {
   font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   line-height: 1.7;
-  color: #16232d;
+  color: var(--text-strong);
   white-space: normal;
 }
 .msg-time {
@@ -868,7 +868,7 @@ function fallbackNotice(message: ChatMessage): string {
   gap: 8px;
   padding: 8px 12px 10px;
   border-top: 1px solid #eef2f6;
-  background: #fff;
+  background: var(--surface);
 }
 .chip-bar {
   display: flex;
@@ -889,7 +889,7 @@ function fallbackNotice(message: ChatMessage): string {
   flex: 0 0 auto;
   border: 1px solid #e4eaf0;
   border-radius: 15px;
-  background: #fff;
+  background: var(--surface);
   color: #33434f;
   font: inherit;
   font-size: 12.5px;
@@ -937,7 +937,7 @@ function fallbackNotice(message: ChatMessage): string {
   padding: 6px 6px 6px 12px;
   border: 1px solid #dfe7ee;
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface);
 }
 .composer-input:focus-within {
   border-color: #96d7c5;
@@ -997,12 +997,12 @@ function fallbackNotice(message: ChatMessage): string {
 }
 .chat-welcome h2 {
   margin: 6px 0 0;
-  color: #121f28;
+  color: var(--text-strong);
   font-size: 20px;
 }
 .welcome-sub {
   margin: 0;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 13px;
 }
 .suggestions {
@@ -1016,8 +1016,8 @@ function fallbackNotice(message: ChatMessage): string {
   padding: 10px 12px;
   border: 1px solid #e4eaf0;
   border-radius: 10px;
-  background: #fff;
-  color: #121f28;
+  background: var(--surface);
+  color: var(--text-strong);
   font: inherit;
   font-size: 13px;
   text-align: left;
@@ -1045,7 +1045,7 @@ function fallbackNotice(message: ChatMessage): string {
   width: min(560px, 100%);
   max-height: 78dvh;
   border-radius: 18px 18px 0 0;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 -18px 48px rgba(5, 8, 15, 0.18);
   animation: sheet-in 0.18s ease-out;
 }
@@ -1075,12 +1075,12 @@ function fallbackNotice(message: ChatMessage): string {
 .sheet-head h4 {
   margin: 0;
   font-size: 15px;
-  color: #121f28;
+  color: var(--text-strong);
 }
 .sheet-close {
   border: none;
   background: none;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 15px;
   cursor: pointer;
 }
@@ -1094,7 +1094,7 @@ function fallbackNotice(message: ChatMessage): string {
 .sheet-hint,
 .sheet-empty {
   margin: 4px 6px 8px;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 12px;
 }
 .sheet-body :deep(.context-select) {
@@ -1110,7 +1110,7 @@ function fallbackNotice(message: ChatMessage): string {
   border: none;
   border-radius: 10px;
   background: transparent;
-  color: #16232d;
+  color: var(--text-strong);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -1145,7 +1145,7 @@ function fallbackNotice(message: ChatMessage): string {
 }
 .row-text small {
   overflow: hidden;
-  color: #7c8a97;
+  color: var(--text-muted);
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;

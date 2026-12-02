@@ -5,9 +5,9 @@ import { ApiError } from "../../services/http";
 import SettingsPageShell from "../shared/SettingsPageShell.vue";
 import { useSettingsResource } from "../shared/useSettingsResource";
 import { fetchAppearance, saveAppearance } from "./api";
+import { cacheAppearance } from "./boot";
 import {
   APPEARANCE_DEFAULTS,
-  APPEARANCE_STORAGE_KEY,
   applyAppearance,
   describeError,
   normalizeAppearance,
@@ -31,22 +31,20 @@ function browserStorage(): Storage | null {
 }
 
 function persistLocally(settings: AppearanceSettings): void {
-  const storage = browserStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    /* quota or private mode: the server copy remains authoritative */
-  }
+  cacheAppearance(settings);
+}
+
+function prefersDark(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 const resource = useSettingsResource(
   async () => {
     draft.value = readCachedAppearance(browserStorage());
-    applyAppearance(draft.value, document.documentElement);
+    applyAppearance(draft.value, document.documentElement, prefersDark());
     const payload = await fetchAppearance();
     draft.value = normalizeAppearance(payload.values);
-    applyAppearance(draft.value, document.documentElement);
+    applyAppearance(draft.value, document.documentElement, prefersDark());
     persistLocally(draft.value);
     return payload;
   },
@@ -54,7 +52,7 @@ const resource = useSettingsResource(
 );
 
 watch(draft, (value) => {
-  applyAppearance(value, document.documentElement);
+  applyAppearance(value, document.documentElement, prefersDark());
 }, { deep: true });
 
 async function save(): Promise<void> {
@@ -69,6 +67,7 @@ async function save(): Promise<void> {
   try {
     const payload = await saveAppearance(draft.value);
     draft.value = normalizeAppearance(payload.values);
+    applyAppearance(draft.value, document.documentElement, prefersDark());
     persistLocally(draft.value);
     saveState.value = "saved";
   } catch (cause) {

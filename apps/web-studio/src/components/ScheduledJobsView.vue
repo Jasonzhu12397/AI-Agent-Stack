@@ -265,16 +265,16 @@ onMounted(() => void load());
 .scheduled-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .scheduled-head h2 { margin: 2px 0 6px; font-size: 22px; }
 .scheduled-actions { display: flex; align-items: center; gap: 8px; }
-.scheduled-empty { padding: 40px; text-align: center; background: #fff; border: 1px solid #e3eaf2; border-radius: 12px; color: #6c7d8a; display: grid; gap: 12px; justify-items: center; }
+.scheduled-empty { padding: 40px; text-align: center; background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px; color: var(--text-muted); display: grid; gap: 12px; justify-items: center; }
 .scheduled-list { display: grid; gap: 10px; }
-.scheduled-card { display: flex; justify-content: space-between; gap: 16px; padding: 16px; background: #fff; border: 1px solid #e3eaf2; border-radius: 12px; flex-wrap: wrap; }
+.scheduled-card { display: flex; justify-content: space-between; gap: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px; flex-wrap: wrap; }
 .scheduled-card-main { min-width: 0; flex: 1; display: grid; gap: 6px; }
 .scheduled-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.scheduled-prompt { margin: 0; color: #4c5f6b; font-size: 12px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.scheduled-meta { display: flex; gap: 14px; flex-wrap: wrap; color: #8296a4; font-size: 11px; }
+.scheduled-prompt { margin: 0; color: var(--text-regular); font-size: 12px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.scheduled-meta { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-muted); font-size: 11px; }
 .scheduled-card-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .scheduled-form { display: grid; gap: 12px; }
-.scheduled-form label { display: grid; gap: 6px; color: #566976; font-size: 11px; }
+.scheduled-form label { display: grid; gap: 6px; color: var(--text-muted); font-size: 11px; }
 .scheduled-form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 760px) {
   .scheduled-form-row { grid-template-columns: 1fr; }

@@ -79,14 +79,27 @@ export function readCachedAppearance(storage?: AppearanceStorage): AppearanceSet
 export type AppearanceRoot = {
   dataset: Record<string, string | undefined>;
   style: { setProperty(name: string, value: string): void };
+  classList?: { toggle(token: string, force?: boolean): boolean };
 };
 
-export function applyAppearance(settings: AppearanceSettings, root: AppearanceRoot): void {
+/**
+ * Writes the resolved theme, not the raw preference: a "system" setting has to
+ * become light or dark before CSS can act on it. Element Plus keys its dark
+ * tokens off `html.dark`, so the class follows the same resolved value.
+ */
+export function applyAppearance(
+  settings: AppearanceSettings,
+  root: AppearanceRoot,
+  prefersDark = false,
+): void {
   const normalized = normalizeAppearance(settings);
+  const resolved = resolveTheme(normalized.theme, prefersDark);
   root.dataset.theme = normalized.theme;
+  root.dataset.resolvedTheme = resolved;
   root.dataset.density = normalized.density;
   root.dataset.reducedMotion = normalized.reduced_motion ? "true" : "false";
   root.style.setProperty("--app-font-scale", String(normalized.font_scale));
+  root.classList?.toggle("dark", resolved === "dark");
 }
 
 export function resolveTheme(theme: AppearanceSettings["theme"], prefersDark: boolean): "light" | "dark" {

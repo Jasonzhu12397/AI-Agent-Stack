@@ -67,6 +67,24 @@ test("test_apply_appearance_writes_root_dataset", () => {
   assert.equal(root.styles["--app-font-scale"], "1.25");
 });
 
+test("test_apply_appearance_resolves_system_to_a_theme_css_can_use", () => {
+  const classes = new Set();
+  const root = {
+    dataset: {},
+    style: { setProperty: () => undefined },
+    classList: { toggle: (token, force) => { if (force) classes.add(token); else classes.delete(token); return force; } },
+  };
+  applyAppearance(
+    { theme: "system", density: "comfortable", font_scale: 1, reduced_motion: false },
+    root,
+    true,
+  );
+  assert.equal(root.dataset.theme, "system");
+  assert.equal(root.dataset.resolvedTheme, "dark");
+  assert.ok(classes.has("dark"), "Element Plus dark tokens need html.dark");
+});
+
+
 test("test_resolve_system_theme", () => {
   assert.equal(resolveTheme("system", true), "dark");
   assert.equal(resolveTheme("system", false), "light");
