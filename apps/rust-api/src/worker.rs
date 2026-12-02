@@ -175,16 +175,35 @@ async fn execute(
             })))
         }
         "workflow.run" | "team.run" => {
-            let result = crate::workflow_runtime::execute(
-                state,
-                &task.id,
-                &task.tenant_id,
-                &task.project_id,
-                task.created_by_id,
-                worker_id,
-                &task.lease_token,
+            let limits = match state.identity_pool.as_ref() {
+                Some(pool) => {
+                    crate::settings_api::work_mode_limits(pool, &task.tenant_id, &task.project_id)
+                        .await
+                        .unwrap_or_default()
+                }
+                None => crate::settings_api::WorkModeLimits::default(),
+            };
+            let deadline = Duration::from_secs(limits.execution_timeout_seconds);
+            let attempt = tokio::time::timeout(
+                deadline,
+                crate::workflow_runtime::execute(
+                    state,
+                    &task.id,
+                    &task.tenant_id,
+                    &task.project_id,
+                    task.created_by_id,
+                    worker_id,
+                    &task.lease_token,
+                ),
             )
             .await;
+            let result = match attempt {
+                Ok(result) => result,
+                Err(_) => Err(crate::workflow_runtime::WorkflowError::Failed(format!(
+                    "Workflow run exceeded the project timeout of {} seconds.",
+                    limits.execution_timeout_seconds
+                ))),
+            };
             match result {
                 Ok(output) => {
                     let pool = state.identity_pool.as_ref().unwrap();

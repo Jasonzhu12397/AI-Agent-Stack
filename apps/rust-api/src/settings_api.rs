@@ -457,6 +457,80 @@ fn fold_project(defaults: &Value, tenant: &Value, project: &Value) -> (Value, Va
     (Value::Object(effective), Value::Object(sources))
 }
 
+/// Project work-mode settings, folded from defaults, tenant and project rows.
+/// These bound real execution, not just the settings table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkModeLimits {
+    pub execution_timeout_seconds: u64,
+    pub run_parallelism: u32,
+    pub auto_save_draft: bool,
+    pub confirm_destructive: bool,
+}
+
+impl Default for WorkModeLimits {
+    fn default() -> Self {
+        Self {
+            execution_timeout_seconds: 300,
+            run_parallelism: 4,
+            auto_save_draft: true,
+            confirm_destructive: true,
+        }
+    }
+}
+
+pub fn merge_work_mode(defaults: &Value, tenant: &Value, project: &Value) -> WorkModeLimits {
+    let (effective, _) = fold_project(defaults, tenant, project);
+    let fallback = WorkModeLimits::default();
+    let timeout = effective
+        .get("execution_timeout_seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(fallback.execution_timeout_seconds)
+        .clamp(30, 3600);
+    let parallelism = effective
+        .get("run_parallelism")
+        .and_then(Value::as_u64)
+        .unwrap_or(fallback.run_parallelism as u64)
+        .clamp(1, 16) as u32;
+    WorkModeLimits {
+        execution_timeout_seconds: timeout,
+        run_parallelism: parallelism,
+        auto_save_draft: effective
+            .get("auto_save_draft")
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback.auto_save_draft),
+        confirm_destructive: effective
+            .get("confirm_destructive")
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback.confirm_destructive),
+    }
+}
+
+pub async fn work_mode_limits(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+) -> Result<WorkModeLimits, String> {
+    let tenant_scope = Scope {
+        tenant: tenant_id.to_string(),
+        project: None,
+    };
+    let project_scope = Scope {
+        tenant: tenant_id.to_string(),
+        project: Some(project_id.to_string()),
+    };
+    let tenant = read_values(pool, &tenant_scope, "work-mode")
+        .await
+        .unwrap_or_else(|_| json!({}));
+    let project = read_values(pool, &project_scope, "work-mode")
+        .await
+        .unwrap_or_else(|_| json!({}));
+    Ok(merge_work_mode(
+        &section_defaults("work-mode"),
+        &tenant,
+        &project,
+    ))
+}
+
 fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value, Response> {
     let mut cleaned = Map::new();
     let mut unknown = Map::new();
@@ -740,4 +814,40 @@ fn invalid_response(code: &str, message: &str, details: Value) -> Response {
 fn error(code: &str, message: &str, status: StatusCode) -> Response {
     let body = Json(json!({"error": {"code": code, "message": message, "details": {}}}));
     (status, body).into_response()
+}
+
+#[cfg(test)]
+mod work_mode_tests {
+    use super::merge_work_mode;
+    use serde_json::json;
+
+    #[test]
+    fn project_values_override_tenant_and_defaults() {
+        let defaults = json!({"confirm_destructive": true, "auto_save_draft": true, "execution_timeout_seconds": 300, "run_parallelism": 4});
+        let tenant = json!({"execution_timeout_seconds": 120});
+        let project = json!({"run_parallelism": 8, "auto_save_draft": false});
+        let limits = merge_work_mode(&defaults, &tenant, &project);
+        assert_eq!(limits.execution_timeout_seconds, 120);
+        assert_eq!(limits.run_parallelism, 8);
+        assert!(!limits.auto_save_draft);
+        assert!(limits.confirm_destructive);
+    }
+
+    #[test]
+    fn out_of_range_and_wrong_types_fall_back() {
+        let defaults = json!({});
+        let tenant = json!({"execution_timeout_seconds": 5, "run_parallelism": 40, "auto_save_draft": "yes"});
+        let limits = merge_work_mode(&defaults, &tenant, &json!({}));
+        assert_eq!(limits.execution_timeout_seconds, 30);
+        assert_eq!(limits.run_parallelism, 16);
+        assert!(limits.auto_save_draft);
+        assert!(limits.confirm_destructive);
+        let clamped = merge_work_mode(
+            &defaults,
+            &json!({"execution_timeout_seconds": 99999, "run_parallelism": 0}),
+            &json!({}),
+        );
+        assert_eq!(clamped.execution_timeout_seconds, 3600);
+        assert_eq!(clamped.run_parallelism, 1);
+    }
 }
