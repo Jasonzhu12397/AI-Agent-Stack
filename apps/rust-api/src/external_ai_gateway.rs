@@ -86,20 +86,23 @@ fn rand_bytes() -> [u8; 32] {
 /// in the project, so the choice is deterministic and visible in the registry.
 async fn pick_agent(
     pool: &AnyPool,
+    postgres: bool,
     tenant_id: &str,
     project_id: &str,
 ) -> Option<sqlx::any::AnyRow> {
-    sqlx::query(
+    let enabled = crate::sqldialect::boolean(postgres, true);
+    let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret \
-         FROM core_externalagent WHERE tenant_id = ? AND project_id = ? AND enabled = 1 \
-         ORDER BY created_at ASC LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
+         FROM core_externalagent WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \
+         ORDER BY created_at ASC LIMIT 1"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(tenant_id)
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
 }
 
 fn extract_text(protocol: &str, body: &Value) -> Option<String> {
@@ -127,7 +130,8 @@ pub async fn delegate(
     prompt: &str,
     idempotency_key: &str,
 ) -> Result<Value, DelegateError> {
-    let Some(agent) = pick_agent(pool, tenant_id, project_id).await else {
+    let postgres = crate::tenancy::is_postgres(state);
+    let Some(agent) = pick_agent(pool, postgres, tenant_id, project_id).await else {
         return Err(DelegateError::new(
             StatusCode::CONFLICT,
             "NO_EXTERNAL_AGENT",
