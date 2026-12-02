@@ -3041,6 +3041,7 @@ export type ChatThread = {
   model_config_id: string | null;
   archived: boolean;
   execution_target: ExecutionTarget;
+  external_agent_id: string | null;
   effort: "auto" | "low";
   goal: string;
   plan_first: boolean;
@@ -3092,6 +3093,7 @@ export function createChatThread(
     title?: string;
     model_config_id?: string | null;
     execution_target?: ExecutionTarget;
+    external_agent_id?: string | null;
   } = {},
 ): Promise<ChatThread> {
   return request<ChatThread>(

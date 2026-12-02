@@ -38,7 +38,8 @@ pub async fn list_threads(
          CAST(thread.project_id AS TEXT) AS project_id, \
          CAST(thread.model_config_id AS TEXT) AS model_config_id, \
          CAST(thread.archived AS INTEGER) AS archived_int, thread.execution_target, \
-         thread.effort, thread.goal, CAST(thread.plan_first AS INTEGER) AS plan_first_int, \
+         thread.external_agent_id, thread.effort, thread.goal, \
+         CAST(thread.plan_first AS INTEGER) AS plan_first_int, \
          {created} AS created, {updated} AS updated FROM core_agentchatthread thread \
          WHERE CAST(thread.tenant_id AS TEXT) = ? AND CAST(thread.project_id AS TEXT) = ? \
            AND thread.archived = {false_literal} ORDER BY thread.updated_at DESC LIMIT 50"
@@ -103,6 +104,7 @@ pub async fn create_thread(
     } else {
         title
     };
+    let postgres = crate::tenancy::is_postgres(&state);
     let mut execution_target = "cloud".to_string();
     if let Some(value) = payload.get("execution_target") {
         let target = value.as_str().unwrap_or("").trim();
@@ -113,7 +115,6 @@ pub async fn create_thread(
                 "INVALID_EXECUTION_TARGET",
             );
         }
-        let postgres = crate::tenancy::is_postgres(&state);
         match crate::execution_targets::availability(
             pool,
             postgres,
@@ -135,6 +136,19 @@ pub async fn create_thread(
         }
         execution_target = target.to_string();
     }
+    let external_agent_id = match crate::external_ai_gateway::selected_agent(
+        pool,
+        postgres,
+        &tenant_id,
+        &project_id,
+        &execution_target,
+        payload.get("external_agent_id").and_then(Value::as_str),
+    )
+    .await
+    {
+        Ok(agent) => agent,
+        Err(failure) => return failure.response(),
+    };
     let mut effort = "auto".to_string();
     if let Some(value) = payload.get("effort") {
         let effort_value = value.as_str().unwrap_or("").trim();
@@ -196,9 +210,9 @@ pub async fn create_thread(
     };
     let insert = format!(
         "INSERT INTO core_agentchatthread (id, tenant_id, project_id, created_by_id, title, \
-         model_config_id, archived, execution_target, effort, goal, plan_first, created_at, \
-         updated_at) VALUES (?, ?, ?, ?, ?, ?, {archived_literal}, ?, ?, ?, {plan_literal}, \
-         {timestamps})"
+         model_config_id, archived, execution_target, external_agent_id, effort, goal, plan_first, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, {archived_literal}, ?, ?, ?, ?, \
+         {plan_literal}, {timestamps})"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(insert))
         .bind(&thread_id)
@@ -208,6 +222,7 @@ pub async fn create_thread(
         .bind(&title)
         .bind(&model_config_id)
         .bind(&execution_target)
+        .bind(&external_agent_id)
         .bind(&effort)
         .bind(&goal)
         .bind(&now)
@@ -326,6 +341,22 @@ pub async fn update_thread(
             target.to_string()
         }
     };
+    let external_agent_id = match crate::external_ai_gateway::selected_agent(
+        pool,
+        crate::tenancy::is_postgres(&state),
+        &record.tenant_id,
+        &record.project_id,
+        &execution_target,
+        payload
+            .get("external_agent_id")
+            .and_then(Value::as_str)
+            .or(record.external_agent_id.as_deref()),
+    )
+    .await
+    {
+        Ok(agent) => agent,
+        Err(failure) => return failure.response(),
+    };
     let effort = match payload.get("effort") {
         None => record.effort.clone(),
         Some(value) => {
@@ -373,6 +404,7 @@ pub async fn update_thread(
     .bind(&title)
     .bind(&model_config_id)
     .bind(&execution_target)
+    .bind(&external_agent_id)
     .bind(&effort)
     .bind(&goal)
     .bind(&now)
@@ -1630,11 +1662,14 @@ async fn external_ai_turn(
     let outcome = crate::external_ai_gateway::delegate(
         state,
         pool,
-        &thread.tenant_id,
-        &thread.project_id,
-        &thread.id,
-        content,
-        &idempotency,
+        &crate::external_ai_gateway::DelegationRequest {
+            tenant_id: &thread.tenant_id,
+            project_id: &thread.project_id,
+            thread_id: &thread.id,
+            prompt: content,
+            idempotency_key: &idempotency,
+            agent_id: thread.external_agent_id.as_deref(),
+        },
     )
     .await;
 
@@ -1931,6 +1966,7 @@ struct ThreadRecord {
     model_config_id: Option<String>,
     archived: bool,
     execution_target: String,
+    external_agent_id: Option<String>,
     effort: String,
     goal: String,
     plan_first: bool,
@@ -1946,6 +1982,7 @@ fn thread_json(record: &ThreadRecord) -> Value {
         "model_config_id": record.model_config_id,
         "archived": record.archived,
         "execution_target": record.execution_target,
+        "external_agent_id": record.external_agent_id,
         "effort": record.effort,
         "goal": record.goal,
         "plan_first": record.plan_first,
@@ -1966,7 +2003,8 @@ async fn thread_row(
          CAST(thread.project_id AS TEXT) AS project_id, thread.title, \
          CAST(thread.model_config_id AS TEXT) AS model_config_id, \
          CAST(thread.archived AS INTEGER) AS archived_int, thread.execution_target, \
-         thread.effort, thread.goal, CAST(thread.plan_first AS INTEGER) AS plan_first_int, \
+         thread.external_agent_id, thread.effort, thread.goal, \
+         CAST(thread.plan_first AS INTEGER) AS plan_first_int, \
          {created} AS created, {updated} AS updated FROM core_agentchatthread thread \
          WHERE CAST(thread.id AS TEXT) = ?"
     );
@@ -1987,6 +2025,7 @@ fn thread_from_row(row: &sqlx::any::AnyRow) -> ThreadRecord {
         model_config_id: row.try_get("model_config_id").ok(),
         archived: row.try_get::<i64, _>("archived_int").unwrap_or(0) != 0,
         execution_target: row.try_get("execution_target").unwrap_or_default(),
+        external_agent_id: row.try_get("external_agent_id").ok(),
         effort: row.try_get("effort").unwrap_or_default(),
         goal: row.try_get("goal").unwrap_or_default(),
         plan_first: row.try_get::<i64, _>("plan_first_int").unwrap_or(0) != 0,
@@ -2992,6 +3031,7 @@ pub(crate) async fn scheduled_run(
             model_config_id: model.clone(),
             archived: false,
             execution_target: execution_target.to_string(),
+            external_agent_id: None,
             effort: effort.to_string(),
             goal: String::new(),
             plan_first: false,

@@ -143,8 +143,9 @@ pub async fn availability(
         if key == "external_ai" {
             let enabled = crate::sqldialect::boolean(postgres, true);
             let sql = format!(
-                "SELECT COUNT(*) FROM core_externalagent WHERE tenant_id = ? AND project_id = ? \\
-                 AND enabled = {enabled} AND last_status = 'online'",
+                "SELECT COUNT(*) FROM core_externalagent \
+                 WHERE tenant_id = ? AND project_id = ? \
+                   AND enabled = {enabled} AND last_status = 'online'",
             );
             let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(tenant_id)

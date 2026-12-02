@@ -75,8 +75,8 @@ pub fn float_type(postgres: bool) -> &'static str {
 pub fn chat_thread_update(postgres: bool, archived: bool, plan_first: bool) -> String {
     format!(
         "UPDATE core_agentchatthread SET title = ?, model_config_id = ?, archived = {}, \
-         execution_target = ?, effort = ?, goal = ?, plan_first = {}, updated_at = {} \
-         WHERE CAST(id AS TEXT) = ?",
+         execution_target = ?, external_agent_id = ?, effort = ?, goal = ?, plan_first = {}, \
+         updated_at = {} WHERE CAST(id AS TEXT) = ?",
         boolean(postgres, archived),
         boolean(postgres, plan_first),
         timestamp(postgres)

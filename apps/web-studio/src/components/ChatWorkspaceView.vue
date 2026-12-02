@@ -13,6 +13,7 @@ import {
   installChatPlugin,
   getChatThread,
   getExecutionTargets,
+  getExternalAgents,
   getKnowledgeBases,
   getKnowledgeDocuments,
   sendChatMessage,
@@ -116,6 +117,9 @@ const goalOpen = ref(false);
 const goalDraft = ref("");
 const knowledgeOpen = ref(false);
 const pendingTarget = ref<ExecutionTarget | null>(null);
+const pendingAgentId = ref<string | null>(null);
+const externalAgents = ref<{ id: string; name: string; base_url: string; enabled: boolean; last_status: string }[]>([]);
+const agentTouched = ref(false);
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const transcript = ref<HTMLElement | null>(null);
@@ -130,7 +134,17 @@ const envTargets = ref<ExecutionTargetInfo[]>([]);
 const visibleEnvTargets = computed(() =>
   envTargets.value.filter((item) => VISIBLE_EXECUTION_TARGETS.includes(item.key)),
 );
-const targetLabel = computed(() => t(targetTitle(target.value)));
+const targetInfo = computed(() => envTargets.value.find((item) => item.key === target.value));
+const selectedExternalAgent = computed(() =>
+  externalAgents.value.find((item) => item.id === thread.value?.external_agent_id) ?? null,
+);
+const targetLabel = computed(() => {
+  const title = t(targetTitle(target.value));
+  if (thread.value?.execution_target === "external_ai" && selectedExternalAgent.value) {
+    return `${title} · ${selectedExternalAgent.value.name}`;
+  }
+  return title;
+});
 
 const effort = computed<"auto" | "low">(() => thread.value?.effort ?? "auto");
 const planFirst = computed(() => thread.value?.plan_first ?? false);
@@ -148,7 +162,9 @@ const conversationProjectId = computed(
 const projectName = computed(
   () => projects.value.find((item) => item.id === conversationProjectId.value)?.name ?? "",
 );
-const canSend = computed(() => draft.value.trim().length > 0 && !sending.value);
+const canSend = computed(
+  () => draft.value.trim().length > 0 && !sending.value && targetInfo.value?.available !== false,
+);
 const usageTotals = computed(() => {
   let input = 0;
   let output = 0;
@@ -225,6 +241,9 @@ async function ensureThread(): Promise<string> {
   const created = await createChatThread(activeTenantId.value, activeProjectId.value, {
     model_config_id: selectedModelId.value || null,
     execution_target: pendingTarget.value ?? undefined,
+    ...(pendingTarget.value === "external_ai" && pendingAgentId.value
+      ? { external_agent_id: pendingAgentId.value }
+      : {}),
   });
   setActiveThread(created.id);
   thread.value = created;
@@ -256,6 +275,23 @@ async function loadTargets(): Promise<void> {
   }
 }
 
+async function loadExternalAgents(): Promise<void> {
+  if (!hasWorkspace.value) return;
+  try {
+    const snapshot = await getExternalAgents(activeTenantId.value, activeProjectId.value);
+    externalAgents.value = snapshot.results;
+  } catch (cause) {
+    externalAgents.value = [];
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+function openEnvironments(): void {
+  addOpen.value = false;
+  envOpen.value = true;
+  if (!agentTouched.value) void loadExternalAgents();
+}
+
 function setTarget(value: ExecutionTarget): void {
   const info = envTargets.value.find((item) => item.key === value);
   if (info && !info.available) {
@@ -266,10 +302,39 @@ function setTarget(value: ExecutionTarget): void {
     envOpen.value = false;
     return;
   }
+  // The external boundary must name the agent it delegates to, so the card
+  // opens the registered agent list instead of creating a thread immediately.
+  if (value === "external_ai") {
+    agentTouched.value = true;
+    void loadExternalAgents();
+    return;
+  }
+  pendingAgentId.value = null;
   envOpen.value = false;
   // Switching boundaries starts a fresh conversation: a thread keeps the
   // target it was created under, so reusing it would run the old executor.
   void startConversationIn(value);
+}
+
+function chooseExternalAgent(agent: {
+  id: string;
+  name: string;
+  enabled: boolean;
+  last_status: string;
+}): void {
+  if (!agent.enabled) {
+    error.value = `${agent.name}: ${t("This external agent is disabled")}`;
+    return;
+  }
+  // The gateway only delegates to agents whose connectivity test passed, so the
+  // picker refuses an unverified row instead of letting the turn fail later.
+  if (agent.last_status !== "online") {
+    error.value = `${agent.name}: ${t("Run a connection test in External AI before delegating to this agent")}`;
+    return;
+  }
+  pendingAgentId.value = agent.id;
+  envOpen.value = false;
+  void startConversationIn("external_ai");
 }
 
 async function startConversationIn(value: ExecutionTarget): Promise<void> {
@@ -285,6 +350,7 @@ async function startConversationIn(value: ExecutionTarget): Promise<void> {
     await newConversation("chat");
   } finally {
     pendingTarget.value = null;
+    pendingAgentId.value = null;
   }
 }
 
@@ -365,6 +431,9 @@ async function newConversation(mode: "chat" | "task" = "chat"): Promise<void> {
     const created = await createChatThread(activeTenantId.value, activeProjectId.value, {
       model_config_id: selectedModelId.value || null,
       execution_target: pendingTarget.value ?? undefined,
+      ...(pendingTarget.value === "external_ai" && pendingAgentId.value
+        ? { external_agent_id: pendingAgentId.value }
+        : {}),
     });
     if (mode === "task") {
       const updated = await updateChatThread(created.id, { plan_first: true });
@@ -712,7 +781,7 @@ onMounted(async () => {
                 {{ planFirst ? t("Plan mode on") : t("Plan mode") }}
               </button>
               <button type="button" @click="detailOpen = true">{{ t("Creative material") }}</button>
-              <button type="button" @click="addOpen = false; envOpen = true">
+              <button type="button" @click="openEnvironments()">
                 {{ t("Execution environment") }}
               </button>
             </div>
@@ -725,35 +794,79 @@ onMounted(async () => {
             @change="uploadFiles(($event.target as HTMLInputElement).files)"
           />
 
-          <el-popover v-model:visible="envOpen" placement="top-start" :width="340" trigger="click">
+          <el-popover v-model:visible="envOpen" placement="top-start" :width="380" trigger="click">
             <template #reference>
               <button class="chat-chip" type="button">
                 {{ targetIcon(target) }} {{ targetLabel }}
               </button>
             </template>
-            <div class="chat-menu chat-env-menu">
-              <p class="chat-env-title">{{ t("Execution environment") }}</p>
-              <button
-                v-for="item in visibleEnvTargets"
-                :key="item.key"
-                type="button"
-                class="chat-env-item"
-                :class="{ on: target === item.key, off: !item.available }"
-                :disabled="!item.available"
-                :aria-pressed="target === item.key"
-                @click="setTarget(item.key)"
-              >
-                <span class="chat-env-icon">{{ targetIcon(item.key) }}</span>
-                <span class="chat-env-copy">
-                  <strong>{{ t(targetTitle(item.key)) }}</strong>
-                  <small>{{ t(targetDescription(item.key)) }}</small>
-                  <small v-if="!item.available" class="chat-env-error">{{ item.detail || item.reason }}</small>
-                </span>
-                <span v-if="!item.available" class="chat-env-state">{{ t("Unavailable") }}</span>
-                <span v-else-if="target === item.key" class="chat-env-state chat-env-selected">✓</span>
-                <span v-else class="chat-env-state">{{ t("Online") }}</span>
-              </button>
-              <p v-if="!visibleEnvTargets.length" class="chat-env-title">{{ t("Loading environments") }}</p>
+            <div class="chat-env-panel">
+              <div class="chat-env-panel-head">
+                <div>
+                  <strong>{{ t("Execution environment") }}</strong>
+                  <p>{{ t("Each environment has its own executor and tool surface. Switching starts a new conversation.") }}</p>
+                </div>
+                <span class="chat-env-count">{{ visibleEnvTargets.length }}</span>
+              </div>
+              <div v-if="visibleEnvTargets.length" class="chat-env-grid" role="radiogroup">
+                <button
+                  v-for="item in visibleEnvTargets"
+                  :key="item.key"
+                  type="button"
+                  role="radio"
+                  class="chat-env-card"
+                  :class="{ selected: target === item.key, unavailable: !item.available }"
+                  :aria-checked="target === item.key"
+                  :aria-disabled="!item.available"
+                  :disabled="!item.available"
+                  @click="setTarget(item.key)"
+                >
+                  <span class="chat-env-card-top">
+                    <span class="chat-env-card-icon">{{ targetIcon(item.key) }}</span>
+                    <strong>{{ t(targetTitle(item.key)) }}</strong>
+                    <span
+                      class="chat-env-dot"
+                      :class="{ live: item.available, down: !item.available }"
+                      :title="item.available ? t('Connected') : t('Not connected')"
+                    />
+                  </span>
+                  <small class="chat-env-card-copy">{{ t(targetDescription(item.key)) }}</small>
+                  <small v-if="!item.available" class="chat-env-card-error">{{ item.detail || item.reason }}</small>
+                  <span class="chat-env-card-foot">
+                    <span v-if="!item.available" class="down">{{ t("Unavailable") }}</span>
+                    <span v-else-if="target === item.key" class="selected">{{ t("Selected") }}</span>
+                    <span v-else class="live">{{ t("Connected") }}</span>
+                  </span>
+                </button>
+              </div>
+              <p v-else class="chat-env-title">{{ t("Loading environments") }}</p>
+
+              <div v-if="target === 'external_ai'" class="chat-env-agents">
+                <p class="chat-env-subtitle">{{ t("Registered external agents") }}</p>
+                <button
+                  v-for="agent in externalAgents"
+                  :key="agent.id"
+                  type="button"
+                  class="chat-agent-card"
+                  :class="{ selected: agent.id === selectedExternalAgent?.id, off: !agent.enabled }"
+                  :disabled="!agent.enabled || agent.last_status !== 'online'"
+                  @click="chooseExternalAgent(agent)"
+                >
+                  <span class="chat-agent-copy">
+                    <strong>{{ agent.name }}</strong>
+                    <small>{{ agent.base_url }}</small>
+                  </span>
+                  <span class="chat-agent-state">
+                    {{ agent.enabled ? (agent.last_status || t("Untested")) : t("Disabled") }}
+                  </span>
+                </button>
+                <p v-if="!externalAgents.length" class="chat-env-note">
+                  {{ t("No external agent is registered in this project yet. Add one in External AI first.") }}
+                </p>
+              </div>
+              <p class="chat-env-note">
+                {{ t("EPH only runs bootstrap work, Target only runs cluster takeover and operations, and External AI delegates to the agent you pick.") }}
+              </p>
             </div>
           </el-popover>
 
@@ -1112,6 +1225,40 @@ onMounted(async () => {
 .chat-env-state { padding-top: 1px; font-size: 9.5px; color: #0a9b72; white-space: nowrap; }
 .chat-env-menu .chat-env-item.off .chat-env-state { color: #c58a22; }
 .chat-env-selected { font-size: 14px; font-weight: 700; }
+/* Card selector: each boundary shows its own connection dot and the reason
+   the server gave when it is unreachable. */
+.chat-env-panel { display: grid; gap: 10px; }
+.chat-env-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.chat-env-panel-head strong { font-size: 12.5px; color: var(--text-strong); }
+.chat-env-panel-head p { margin: 2px 0 0; color: var(--text-muted); font-size: 10.5px; line-height: 1.45; }
+.chat-env-count { color: var(--text-muted); font-size: 10px; }
+.chat-env-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.chat-env-card { display: grid; gap: 5px; padding: 10px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); text-align: left; font: inherit; cursor: pointer; }
+.chat-env-card:hover:not(:disabled) { border-color: var(--accent); }
+.chat-env-card.selected { border-color: #0a7fba; background: color-mix(in srgb, var(--accent-wash) 72%, transparent); }
+.chat-env-card.unavailable { opacity: 0.68; cursor: not-allowed; }
+.chat-env-card-top { display: flex; align-items: center; gap: 6px; }
+.chat-env-card-icon { color: var(--accent); font-size: 13px; }
+.chat-env-card-top strong { font-size: 11.5px; font-weight: 650; color: var(--text-strong); line-height: 1.35; }
+.chat-env-dot { width: 6px; height: 6px; margin-left: auto; flex: 0 0 auto; border-radius: 50%; }
+.chat-env-dot.live { background: #0a9b72; }
+.chat-env-dot.down { background: #c58a22; }
+.chat-env-card-copy { color: var(--text-muted); font-size: 10px; line-height: 1.45; }
+.chat-env-card-error { color: #b7791f; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-env-card-foot { font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase; }
+.chat-env-card-foot .down { color: #c58a22; }
+.chat-env-card-foot .selected { color: var(--accent); font-weight: 700; }
+.chat-env-card-foot .live { color: #0a9b72; }
+.chat-env-agents { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.chat-env-subtitle { margin: 0; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
+.chat-agent-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 9px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); font: inherit; text-align: left; cursor: pointer; }
+.chat-agent-card:hover:not(:disabled) { border-color: var(--accent); }
+.chat-agent-card.selected { border-color: #0a7fba; background: var(--accent-wash); }
+.chat-agent-card.off { opacity: 0.55; cursor: not-allowed; }
+.chat-agent-copy strong { display: block; font-size: 11.5px; font-weight: 600; color: var(--text-strong); }
+.chat-agent-copy small { color: var(--text-muted); font-size: 9.5px; overflow-wrap: anywhere; }
+.chat-agent-state { color: var(--text-muted); font-size: 9.5px; white-space: nowrap; }
+.chat-env-note { margin: 2px; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
 .chat-detail { display: grid; gap: 18px; }
 .chat-detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--text-strong); }
 .chat-detail p { margin: 2px 0; color: var(--text-regular); font-size: 12px; }

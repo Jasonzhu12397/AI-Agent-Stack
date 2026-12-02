@@ -89,20 +89,75 @@ async fn pick_agent(
     postgres: bool,
     tenant_id: &str,
     project_id: &str,
+    requested: Option<&str>,
 ) -> Option<sqlx::any::AnyRow> {
     let enabled = crate::sqldialect::boolean(postgres, true);
-    let sql = format!(
-        "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret \\
-         FROM core_externalagent WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \\
-         AND last_status = 'online' ORDER BY created_at ASC LIMIT 1"
-    );
-    sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(tenant_id)
-        .bind(project_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
+    // Only an agent whose connectivity probe passed may receive work: an
+    // enabled row that was never verified would fail mid-turn.
+    let verified = "last_status = 'online'";
+    let columns =
+        "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret";
+    match requested {
+        // A conversation names the agent it delegates to, so the choice survives
+        // reloads and the registry shows the same target the composer picked.
+        Some(agent_id) => {
+            let sql = format!(
+                "{columns} FROM core_externalagent \
+                 WHERE CAST(id AS TEXT) = ? AND tenant_id = ? AND project_id = ? \
+                   AND enabled = {enabled} AND {verified} LIMIT 1"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(agent_id)
+                .bind(tenant_id)
+                .bind(project_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+        }
+        None => {
+            let sql = format!(
+                "{columns} FROM core_externalagent \
+                 WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \
+                   AND {verified} ORDER BY created_at ASC LIMIT 1"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(tenant_id)
+                .bind(project_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+        }
+    }
+}
+
+/// Validate the agent a conversation asks for. A target other than `external_ai`
+/// carries no agent, and a named agent must be an enabled, connectivity-verified
+/// registration in the same project so a cross-project id cannot be smuggled in.
+pub(crate) async fn selected_agent(
+    pool: &AnyPool,
+    postgres: bool,
+    tenant_id: &str,
+    project_id: &str,
+    execution_target: &str,
+    requested: Option<&str>,
+) -> Result<Option<String>, DelegateError> {
+    if execution_target != "external_ai" {
+        return Ok(None);
+    }
+    let agent_id = requested.map(str::trim).filter(|value| !value.is_empty());
+    let Some(agent_id) = agent_id else {
+        return Ok(None);
+    };
+    match pick_agent(pool, postgres, tenant_id, project_id, Some(agent_id)).await {
+        Some(row) => Ok(Some(row.try_get("id").unwrap_or_default())),
+        None => Err(DelegateError::new(
+            StatusCode::BAD_REQUEST,
+            "EXTERNAL_AGENT_NOT_FOUND",
+            "external_agent_id must name an enabled agent registered in this project whose connectivity test passed.",
+        )),
+    }
 }
 
 fn extract_text(protocol: &str, body: &Value) -> Option<String> {
@@ -120,18 +175,33 @@ fn extract_text(protocol: &str, body: &Value) -> Option<String> {
     None
 }
 
+/// One delegation attempt. Grouped so the call site never confuses the thread
+/// with the agent it should reach.
+pub struct DelegationRequest<'a> {
+    pub tenant_id: &'a str,
+    pub project_id: &'a str,
+    pub thread_id: &'a str,
+    pub prompt: &'a str,
+    pub idempotency_key: &'a str,
+    pub agent_id: Option<&'a str>,
+}
+
 /// Delegate one turn and record the attempt in `core_externalagenttask`.
 pub async fn delegate(
     state: &AppState,
     pool: &AnyPool,
-    tenant_id: &str,
-    project_id: &str,
-    thread_id: &str,
-    prompt: &str,
-    idempotency_key: &str,
+    request: &DelegationRequest<'_>,
 ) -> Result<Value, DelegateError> {
+    let DelegationRequest {
+        tenant_id,
+        project_id,
+        thread_id,
+        prompt,
+        idempotency_key,
+        agent_id,
+    } = *request;
     let postgres = crate::tenancy::is_postgres(state);
-    let Some(agent) = pick_agent(pool, postgres, tenant_id, project_id).await else {
+    let Some(agent) = pick_agent(pool, postgres, tenant_id, project_id, agent_id).await else {
         return Err(DelegateError::new(
             StatusCode::CONFLICT,
             "NO_EXTERNAL_AGENT",

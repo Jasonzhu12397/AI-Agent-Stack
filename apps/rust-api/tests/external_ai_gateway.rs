@@ -101,14 +101,25 @@ async fn call(
 }
 
 async fn register_agent(state: &AppState, url: &str) {
+    register_named_agent(state, "Remote", url).await;
+}
+
+async fn register_named_agent(state: &AppState, name: &str, url: &str) {
     let (status, body) = call(
         state,
         "POST",
         &format!("{BASE}external-agents/"),
-        Some(json!({"name": "Remote", "base_url": url, "protocol": "rest", "auth_type": "none"})),
+        Some(json!({"name": name, "base_url": url, "protocol": "rest", "auth_type": "none"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // The gateway only delegates to agents whose connectivity test passed.
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_externalagent SET last_status = 'online' WHERE name = ?")
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -240,4 +251,62 @@ async fn overdue_delegations_are_swept_to_timed_out() {
     let (status, body) = call(&state, "GET", &format!("{BASE}external-agent-tasks/"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["results"][0]["status"], "timed_out");
+}
+
+#[tokio::test]
+async fn a_thread_delegates_to_the_agent_it_names() {
+    let state = state().await;
+    register_named_agent(&state, "First", "https://example.com/").await;
+    register_named_agent(&state, "Second", "https://example.com/").await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let second: String =
+        sqlx::query_scalar("SELECT CAST(id AS TEXT) FROM core_externalagent WHERE name = 'Second'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+
+    let (status, thread) = call(
+        &state,
+        "POST",
+        &format!("{BASE}agent-chat/threads/"),
+        Some(
+            json!({"title": "Named agent", "execution_target": "external_ai",
+                    "external_agent_id": second}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{thread}");
+    assert_eq!(thread["external_agent_id"], second);
+    let id = thread["id"].as_str().unwrap().to_string();
+
+    let (status, reply) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{id}/messages/"),
+        Some(json!({"content": "Check the fleet"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+
+    let recorded: String = sqlx::query_scalar(
+        "SELECT CAST(agent_id AS TEXT) FROM core_externalagenttask WHERE thread_id = ?",
+    )
+    .bind(&id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, second, "the delegation must use the named agent");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("{BASE}agent-chat/threads/"),
+        Some(
+            json!({"title": "Bad agent", "execution_target": "external_ai",
+                    "external_agent_id": "not-a-registered-agent"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "EXTERNAL_AGENT_NOT_FOUND");
 }
