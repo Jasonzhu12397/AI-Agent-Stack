@@ -94,6 +94,12 @@ const projectOpen = ref(false);
 const newProjectName = ref("");
 const creatingProject = ref(false);
 const projectError = ref("");
+
+const projectTemplates = [
+  { slug: "enterprise-data-ai-connectors", name: "Enterprise Data & AI Connectors", description: "Workspace, maps, weather, and enterprise API integrations." },
+  { slug: "infrastructure-sre-ops", name: "Infrastructure & SRE Ops", description: "Kubernetes fleet orchestration, zero-trust automation, and cloud operations." },
+  { slug: "baremetal-cloud-native-infra", name: "BareMetal & Cloud Native Infra", description: "Metal3, Ironic, bare-metal provisioning, and GPU Kubernetes clusters." },
+];
 const goalOpen = ref(false);
 const goalDraft = ref("");
 const knowledgeOpen = ref(false);
@@ -258,6 +264,33 @@ async function submitProject(): Promise<void> {
   } finally {
     creatingProject.value = false;
   }
+}
+
+async function useProjectTemplate(template: (typeof projectTemplates)[number]): Promise<void> {
+  if (creatingProject.value) return;
+  const existing = projects.value.find((project) => project.slug === template.slug);
+  if (existing) {
+    await pickProject(existing.id);
+    return;
+  }
+  creatingProject.value = true;
+  projectError.value = "";
+  try {
+    await createWorkspaceProject(template.name);
+    projectOpen.value = false;
+    await loadContext();
+    await loadThread("");
+    notice.value = t("Project created");
+  } catch (cause) {
+    projectError.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    creatingProject.value = false;
+  }
+}
+
+function projectDescription(project: { slug: string; name: string }): string {
+  return projectTemplates.find((item) => item.slug === project.slug)?.description
+    ?? t("Project-specific conversations, knowledge, tools, and execution history.");
 }
 
 async function newConversation(mode: "chat" | "task" = "chat"): Promise<void> {
