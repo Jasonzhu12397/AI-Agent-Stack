@@ -94,6 +94,14 @@ const projectOpen = ref(false);
 const newProjectName = ref("");
 const creatingProject = ref(false);
 const projectError = ref("");
+const projectSearch = ref("");
+const visibleProjects = computed(() => {
+  const query = projectSearch.value.trim().toLocaleLowerCase();
+  if (!query) return projects.value;
+  return projects.value.filter((project) =>
+    `${project.name} ${project.slug}`.toLocaleLowerCase().includes(query),
+  );
+});
 
 const projectTemplates = [
   { slug: "enterprise-data-ai-connectors", name: "Enterprise Data & AI Connectors", description: "Workspace, maps, weather, and enterprise API integrations." },
@@ -276,7 +284,7 @@ async function useProjectTemplate(template: (typeof projectTemplates)[number]): 
   creatingProject.value = true;
   projectError.value = "";
   try {
-    await createWorkspaceProject(template.name);
+    await createWorkspaceProject(template.name, template.slug);
     projectOpen.value = false;
     await loadContext();
     await loadThread("");
@@ -686,9 +694,16 @@ onMounted(async () => {
                 </div>
                 <span>{{ projects.length }}</span>
               </div>
-              <div v-if="projects.length" class="chat-project-list">
+              <input
+                v-model="projectSearch"
+                class="chat-menu-input chat-project-search"
+                type="search"
+                :placeholder="t('Search projects')"
+                aria-label="Search projects"
+              />
+              <div v-if="visibleProjects.length" class="chat-project-list">
                 <button
-                  v-for="project in projects"
+                  v-for="project in visibleProjects"
                   :key="project.id"
                   type="button"
                   class="chat-project-option"
@@ -703,11 +718,12 @@ onMounted(async () => {
                   <span v-if="project.id === conversationProjectId" class="chat-project-check">✓</span>
                 </button>
               </div>
+              <p v-else-if="projects.length" class="chat-menu-empty">{{ t("No projects match your search.") }}</p>
               <p v-else class="chat-menu-empty">{{ t("No projects are available in this workspace yet.") }}</p>
-              <p class="chat-menu-label">{{ t("Suggested project templates") }}</p>
+              <p class="chat-menu-label">{{ t("Project templates") }}</p>
               <div class="chat-project-templates">
                 <button
-                  v-for="template in projectTemplates.filter((item) => !projects.some((project) => project.slug === item.slug))"
+                  v-for="template in projectTemplates"
                   :key="template.slug"
                   type="button"
                   class="chat-project-template"
@@ -716,7 +732,7 @@ onMounted(async () => {
                 >
                   <strong>{{ template.name }}</strong>
                   <small>{{ template.description }}</small>
-                  <span>{{ t("Create and select") }} →</span>
+                  <span>{{ projects.some((project) => project.slug === template.slug) ? t("Select project") : t("Create and select") }} →</span>
                 </button>
               </div>
               <div class="chat-project-create">
@@ -975,15 +991,17 @@ onMounted(async () => {
 .chat-project-picker-heading p { margin: 4px 0 0; color: var(--text-muted); font-size: 10.5px; line-height: 1.5; }
 .chat-project-picker-heading > span { min-width: 22px; padding: 3px 6px; border-radius: 999px; background: var(--surface-soft); color: var(--text-muted); font-size: 10px; text-align: center; }
 .chat-project-list, .chat-project-templates { display: grid; gap: 6px; }
-.chat-menu .chat-project-option, .chat-menu .chat-project-template { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); text-align: left; }
-.chat-menu .chat-project-option.on { border-color: #0a7f58; background: var(--accent-wash); }
+.chat-project-picker .chat-project-option, .chat-project-picker .chat-project-template { display: grid; width: 100%; min-width: 0; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); color: var(--text-strong); text-align: left; cursor: pointer; }
+.chat-project-picker .chat-project-option:hover, .chat-project-picker .chat-project-template:hover { border-color: #0a7f58; background: var(--surface-soft); }
+.chat-project-picker .chat-project-option.on { border-color: #0a7f58; background: var(--accent-wash); }
 .chat-project-option-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--surface-soft); color: #0a7f58; }
 .chat-project-option-copy { display: grid; min-width: 0; gap: 3px; }
 .chat-project-option-copy strong, .chat-project-template strong { color: var(--text-strong); font-size: 11px; font-weight: 600; }
 .chat-project-option-copy small, .chat-project-template small { color: var(--text-muted); font-size: 9.5px; line-height: 1.45; }
 .chat-project-check { color: #0a7f58; font-size: 13px; font-weight: 700; }
-.chat-menu .chat-project-template { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.chat-menu .chat-project-template > span { color: #0a7f58; font-size: 9.5px; font-weight: 600; }
+.chat-project-picker .chat-project-template { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.chat-project-picker .chat-project-template > span { color: #0a7f58; font-size: 9.5px; font-weight: 600; }
+.chat-project-search { margin: 0; }
 .chat-project-create { padding-top: 8px; border-top: 1px solid var(--hairline); }
 .chat-project-create-row { display: flex; align-items: center; gap: 6px; }
 .chat-project-create-row .chat-menu-input { min-width: 0; flex: 1; }
