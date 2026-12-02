@@ -7,38 +7,43 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 async fn state() -> AppState {
-    let path = std::env::temp_dir().join(format!("rust-eph-{}.sqlite3", uuid::Uuid::new_v4()));
-    std::fs::File::create(&path).unwrap();
+    // Boot the real migration chain instead of a hand-written slice: the old
+    // fixture omitted NOT NULL columns (plan_hash was the first casualty) and
+    // quietly stopped resembling the schema the router actually queries.
+    let path = std::env::temp_dir().join(format!(
+        "rust-eph-migrated-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
     let url = format!("sqlite://{}", path.display());
-    sqlx::any::install_default_drivers();
-    let pool = sqlx::AnyPool::connect(&url).await.unwrap();
-    for statement in [
-        "CREATE TABLE auth_user (id INTEGER PRIMARY KEY, username VARCHAR(150) NOT NULL, email VARCHAR(254) NOT NULL, is_staff INTEGER NOT NULL, is_active INTEGER NOT NULL)",
-
-        "CREATE TABLE platform_users (id INTEGER PRIMARY KEY, username VARCHAR(150) NOT NULL UNIQUE, email VARCHAR(254) NOT NULL DEFAULT '', is_staff INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)",
-
-        "CREATE TABLE platform_credentials (user_id INTEGER NOT NULL, credential_type VARCHAR(32) NOT NULL, credential_hash TEXT NOT NULL, PRIMARY KEY (user_id, credential_type))",
-
-        "CREATE TABLE rust_sessions (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL)",
-        "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, preflight_result TEXT, updated_at DATETIME)",
-        "CREATE TABLE core_infrastructurenetworkprofile (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, profile TEXT NOT NULL, created_at DATETIME, updated_at DATETIME)",
-    ] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
-    }
-    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', 'tenant', 1, 'owner', datetime('now'))").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug) VALUES ('project', 'tenant', 'Project', 'project')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm1', 'project', 1, 'editor', datetime('now'))").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_clusterdeployment (id, tenant_id, project_id, preflight_result) VALUES ('deploy-1', 'tenant', 'project', '{}')").execute(&pool).await.unwrap();
-    let session = session_token_hash("session-1");
-    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(session).execute(&pool).await.unwrap();
-    pool.close().await;
     let config = Config::for_test("127.0.0.1:0".into(), url, Some("secret".to_string()));
-    AppState::new(config).unwrap()
+    let state = AppState::new(config).unwrap();
+    state.migrate_identity().await.unwrap();
+    let pool = state.identity_pool.as_ref().unwrap();
+    let statements: [String; 7] = [
+        "INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)".to_string(),
+        "INSERT INTO core_tenant (id, name, slug, created_at) VALUES ('tenant', 'Tenant', 'tenant', CURRENT_TIMESTAMP)".to_string(),
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', 'tenant', 1, 'owner', CURRENT_TIMESTAMP)".to_string(),
+        "INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES ('project', 'tenant', 'Project', 'project', CURRENT_TIMESTAMP)".to_string(),
+        "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES ('pm1', 'project', 1, 'editor', CURRENT_TIMESTAMP)".to_string(),
+        "INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, capabilities, labels, credential_hash, client_certificate_fingerprint, status, created_at, updated_at, created_by_id, project_id, tenant_id) VALUES ('node-1', 'thumbnail-node', 'eph', 'thumbnail', '0.1.0', '{}', '{}', 'seed-hash', 'sha256:seed-fingerprint', 'online', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1, 'project', 'tenant')".to_string(),
+        format!(
+            "INSERT INTO core_clusterdeployment (id, cluster_name, kubernetes_version, spec, status, idempotency_key, plan_hash, preflight_result, created_at, updated_at, eph_node_id, project_id, requested_by_id, tenant_id) VALUES ('deploy-1', 'thumbnail', 'v1.32.0', '{{}}', 'DRAFT', 'seed-idempotency', '{}', '{{}}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'node-1', 'project', 1, 'tenant')",
+            "0".repeat(64)
+        ),
+    ];
+    for statement in statements {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let session = session_token_hash("session-1");
+    sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
+        .bind(session)
+        .execute(pool)
+        .await
+        .unwrap();
+    state
 }
 
 async fn post(state: &AppState, id: &str) -> (StatusCode, Value) {
