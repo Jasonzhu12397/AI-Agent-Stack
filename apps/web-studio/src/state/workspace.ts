@@ -126,16 +126,31 @@ function projectSlug(name: string): string {
   return slug || `project-${Date.now().toString(36)}`;
 }
 
-export async function createWorkspaceProject(name: string): Promise<Project> {
+export async function createWorkspaceProject(
+  name: string,
+  requestedSlug?: string,
+): Promise<Project> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("Project name is required");
   if (!activeTenantId.value) {
     activeTenantId.value = tenants.value[0]?.id ?? "";
   }
   if (!activeTenantId.value) throw new Error("Choose a tenant first");
+
   const existing = new Set(projects.value.map((project) => project.slug));
-  let slug = projectSlug(trimmed);
-  if (existing.has(slug)) slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
+  const baseSlug = (requestedSlug?.trim() || projectSlug(trimmed))
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 48) || projectSlug(trimmed);
+  let slug = baseSlug;
+  let suffix = 2;
+  while (existing.has(slug)) {
+    slug = `${baseSlug}-${suffix}`;
+    suffix += 1;
+  }
+
   const project = await createProject(activeTenantId.value, trimmed, slug);
   projects.value = [...projects.value, project];
   activeProjectId.value = project.id;
