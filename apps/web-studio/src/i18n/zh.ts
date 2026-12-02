@@ -1577,7 +1577,7 @@ export const zhCN: Record<string, string> = {
   "Cloud Sandbox (Cloud Isolated Execution)": "Cloud Sandbox（云端隔离执行）",
   "EPH-Agent (Bootstrap Cluster Execution)": "EPH-Agent（Bootstrap 集群执行）",
   "Target-Agent (Target Kubernetes Cluster)": "Target-Agent（目标 Kubernetes 集群）",
-  "Independent execution environment: connect third-party AI agents and remote tools through A2A, MCP, or OpenAPI.": "独立执行环境：通过 A2A、MCP 或 OpenAPI 连接第三方 AI Agent 与远程工具服务。",
+  "Connect third-party AI agents through the currently supported REST or OpenAI-compatible adapters. A2A, MCP, and OpenAPI adapters are not enabled yet.": "通过当前已支持的 REST 或 OpenAI-compatible 适配器连接第三方 AI Agent。A2A、MCP 与 OpenAPI 适配器尚未启用。",
   "Isolated cloud execution for general AI chat and coding, or coordinating EPH/Target-Agent tasks.": "云端隔离执行环境：用于通用 AI 对话与编程，或协调 EPH-Agent / Target-Agent 任务。",
   "Single-node EPH-like OS bootstrap environment for first-time Redfish, Ironic, and BMH provisioning.": "单节点 EPH-like OS Bootstrap 集群引导环境，用于首次 Redfish、Ironic 与 BMH 裸金属引导。",
   "Target Kubernetes control plane for BMH takeover, Multi-CNI operations, and cluster self-healing.": "目标 Kubernetes 集群控制面，用于 BMH 清单接管、Multi-CNI 运维与集群故障自愈。",

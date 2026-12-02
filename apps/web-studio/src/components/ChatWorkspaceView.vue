@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "../i18n";
 import { renderMarkdown } from "../services/markdown";
-import { targetDescription, targetIcon, targetTitle } from "../chat/executionTargets";
+import { targetDescription, targetIcon, targetTitle, VISIBLE_EXECUTION_TARGETS } from "../chat/executionTargets";
 import {
   chatAttachmentUrl,
   createChatThread,
@@ -127,9 +127,8 @@ const target = computed<ExecutionTarget>(() => thread.value?.execution_target ??
 const envTargets = ref<ExecutionTargetInfo[]>([]);
 // The panel answers from the server, so an offline boundary cannot be shown as
 // selectable just because the browser has a cached conversation.
-const targetInfo = computed(() => envTargets.value.find((item) => item.key === target.value));
 const visibleEnvTargets = computed(() =>
-  envTargets.value.filter((item) => item.key !== "local"),
+  envTargets.value.filter((item) => VISIBLE_EXECUTION_TARGETS.includes(item.key)),
 );
 const targetLabel = computed(() => t(targetTitle(target.value)));
 
