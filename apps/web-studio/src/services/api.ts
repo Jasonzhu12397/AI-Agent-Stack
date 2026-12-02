@@ -3577,3 +3577,67 @@ export function getExecutionTargets(
 ): Promise<{ results: ExecutionTargetInfo[] }> {
   return request(`/api/v1/tenants/${tenantId}/projects/${projectId}/execution-targets/`);
 }
+
+export type PaymentCredentialReport = {
+  channel: string;
+  required: string[];
+  slots: string[];
+  filled: string[];
+  missing: string[];
+  configured: boolean;
+};
+
+export function getPaymentCredentials(
+  tenantId: string,
+  channel: string,
+): Promise<PaymentCredentialReport> {
+  return request<PaymentCredentialReport>(
+    `/api/v1/tenants/${tenantId}/billing/payments/credentials/${channel}/`,
+  );
+}
+
+export function putPaymentCredentials(
+  tenantId: string,
+  channel: string,
+  values: Record<string, string>,
+): Promise<PaymentCredentialReport> {
+  return request<PaymentCredentialReport>(
+    `/api/v1/tenants/${tenantId}/billing/payments/credentials/${channel}/`,
+    { method: "PUT", body: JSON.stringify({ values }) },
+  );
+}
+
+export function verifyPaymentCredentials(
+  tenantId: string,
+  channel: string,
+  probe: boolean,
+): Promise<{ channel: string; valid: boolean; issues?: string[]; probe?: boolean }> {
+  return request(
+    `/api/v1/tenants/${tenantId}/billing/payments/credentials/${channel}/verify/${
+      probe ? "?probe=1" : ""
+    }`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export type PaymentReconciliation = {
+  start: string;
+  end: string;
+  order_count: number;
+  status_counts: Record<string, number>;
+  channel_amounts: Record<string, { order_count: number; amount_cents: number; refunded_cents: number }>;
+  refund_slice_count: number;
+  unavailable_channels: string[];
+  discrepancies: unknown[];
+  refund_discrepancies: unknown[];
+};
+
+export function getPaymentReconciliation(
+  tenantId: string,
+  start: string,
+  end: string,
+): Promise<PaymentReconciliation> {
+  return request<PaymentReconciliation>(
+    `/api/v1/tenants/${tenantId}/billing/reconciliation/?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+  );
+}

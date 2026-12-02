@@ -115,6 +115,7 @@ const navGroups = computed(() => [
     label: t("Govern"),
     items: [
       { to: "/governance", label: t("Governance"), icon: "⚖" },
+      { to: "/payments", label: t("Payments"), icon: "¥" },
       { to: "/audit", label: t("Audit and activity"), icon: "≡" },
       { to: "/organization", label: t("Organization"), icon: "⚑" },
       { to: "/docs", label: t("Docs and matrix"), icon: "▥" },

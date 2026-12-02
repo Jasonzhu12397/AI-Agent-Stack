@@ -11,6 +11,7 @@ import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
 import CloudVmsView from "../components/CloudVmsView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
+import PaymentsView from "../components/PaymentsView.vue";
 import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
@@ -91,6 +92,12 @@ const legacyRoutes: RouteRecordRaw[] = [
     name: "infrastructure",
     component: Metal3FleetView,
     meta: { section: "overview", requiresAuth: true },
+  },
+  {
+    path: "/payments",
+    name: "payments",
+    component: PaymentsView,
+    meta: { section: "governance", requiresAuth: true },
   },
   {
     path: "/external-ai",
