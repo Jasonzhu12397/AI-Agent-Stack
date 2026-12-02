@@ -94,7 +94,10 @@ async fn call(
     let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn register_agent(state: &AppState, url: &str) {
@@ -197,7 +200,10 @@ async fn callbacks_settle_once_and_reject_a_replayed_token() {
     let (status, body) = call(
         &state,
         "POST",
-        &format!("/api/v1/external-agents/callbacks/{task_id}/{}/", "0".repeat(64)),
+        &format!(
+            "/api/v1/external-agents/callbacks/{task_id}/{}/",
+            "0".repeat(64)
+        ),
         Some(json!({"status": "succeeded", "output": "spoofed"})),
     )
     .await;
