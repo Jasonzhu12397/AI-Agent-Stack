@@ -14,10 +14,39 @@ pub struct AppState {
     pub client: reqwest::Client,
 }
 
+/// SQLite refuses to open a database file that does not exist yet, so a
+/// fresh `sqlite:///data/app.db` deployment used to die in the migration
+/// ledger with "(code: 14) unable to open database file". Touch the file (and
+/// its directory) before the lazy pool is handed out.
+pub fn prepare_sqlite_database(url: &str) -> Result<(), String> {
+    let Some(rest) = url.strip_prefix("sqlite://") else {
+        return Ok(());
+    };
+    let path = rest.split('?').next().unwrap_or("");
+    if path.is_empty() || path.starts_with(":memory:") {
+        return Ok(());
+    }
+    let path = std::path::Path::new(path);
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+    Ok(())
+}
+
 impl AppState {
     pub fn new(config: Config) -> Result<Self, String> {
         let identity_pool = match &config.database_url {
             Some(url) => {
+                prepare_sqlite_database(url)?;
                 sqlx::any::install_default_drivers();
                 Some(
                     sqlx::AnyPool::connect_lazy(url)
@@ -943,4 +972,39 @@ async fn info() -> Json<ApiInfo> {
         websocket: true,
         server_sent_events: true,
     })
+}
+
+#[cfg(test)]
+mod sqlite_boot_tests {
+    use super::prepare_sqlite_database;
+
+    #[test]
+    fn creates_the_file_and_its_directory() {
+        let dir = std::env::temp_dir().join(format!("sqlite-boot-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("nested").join("preview.db");
+        let url = format!("sqlite://{}", path.display());
+        prepare_sqlite_database(&url).unwrap();
+        assert!(path.exists());
+        prepare_sqlite_database(&url).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ignores_other_engines_and_memory() {
+        prepare_sqlite_database("postgres://u@h/db").unwrap();
+        prepare_sqlite_database("sqlite://").unwrap();
+        prepare_sqlite_database("sqlite://:memory:").unwrap();
+        prepare_sqlite_database("sqlite::memory:").unwrap();
+    }
+
+    #[test]
+    fn strips_query_parameters() {
+        let dir = std::env::temp_dir().join(format!("sqlite-boot-q-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        prepare_sqlite_database(&url).unwrap();
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
