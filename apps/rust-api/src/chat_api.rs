@@ -1252,6 +1252,9 @@ pub async fn create_message(
             )
         }
     };
+    if thread.execution_target == "external_ai" {
+        return external_ai_turn(&state, pool, &headers, &thread, &user, &content, &context).await;
+    }
     let requested_model = payload
         .get("model_config_id")
         .and_then(Value::as_str)
@@ -1555,6 +1558,203 @@ pub async fn create_message(
     let response = json!({
         "user": new_message_json(&user_message_id, "user", &content, Some(&user.username), &context, &json!({}), &json!([])),
         "assistant": new_message_json(&assistant_id, "assistant", &reply, None, &reply_context, &usage, &json!(tool_log)),
+    });
+    (StatusCode::CREATED, Json(response)).into_response()
+}
+
+/// One turn in the External AI boundary: no internal model is called and no
+/// platform tool is offered. The external agent's answer is stored verbatim.
+async fn external_ai_turn(
+    state: &AppState,
+    pool: &AnyPool,
+    headers: &HeaderMap,
+    thread: &ThreadRecord,
+    user: &crate::context::SessionUser,
+    content: &str,
+    context: &Value,
+) -> Response {
+    let postgres = is_postgres(state);
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+    let user_message_id = uuid::Uuid::new_v4().to_string();
+    let mut title = thread.title.clone();
+    if title.is_empty() || title == "New conversation" {
+        title = content
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(60)
+            .collect();
+    }
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error.to_string()),
+    };
+    let user_sql = format!(
+        "INSERT INTO core_agentchatmessage (id, thread_id, role, content, author_id, context, \
+         usage, tool_calls, error_code, created_at) VALUES (?, ?, 'user', ?, ?, ?, '{{}}', '[]', '', {})",
+        crate::sqldialect::timestamp(postgres)
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(user_sql))
+        .bind(&user_message_id)
+        .bind(&thread.id)
+        .bind(content)
+        .bind(user.id)
+        .bind(serde_json::to_string(context).unwrap_or_else(|_| "{}".to_string()))
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
+    {
+        let _ = transaction.rollback().await;
+        return database_error(error.to_string());
+    }
+    let touch_sql = format!(
+        "UPDATE core_agentchatthread SET title = ?, updated_at = {} WHERE CAST(id AS TEXT) = ?",
+        crate::sqldialect::timestamp(postgres)
+    );
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(touch_sql))
+        .bind(&title)
+        .bind(&now)
+        .bind(&thread.id)
+        .execute(&mut *transaction)
+        .await
+    {
+        let _ = transaction.rollback().await;
+        return database_error(error.to_string());
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error.to_string());
+    }
+
+    let idempotency = format!("chat:{}:{}", thread.id, user_message_id);
+    let outcome = crate::external_ai_gateway::delegate(
+        state,
+        pool,
+        &thread.tenant_id,
+        &thread.project_id,
+        &thread.id,
+        content,
+        &idempotency,
+    )
+    .await;
+
+    let assistant_id = uuid::Uuid::new_v4().to_string();
+    let assistant_now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+    let (reply, error_code, usage) = match &outcome {
+        Ok(value) => {
+            let output = value
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            (
+                output,
+                "",
+                json!({
+                    "execution_target": "external_ai",
+                    "external_task_id": value.get("task_id"),
+                    "external_agent": value.get("agent"),
+                    "external_status": value.get("status"),
+                    "external_reused": value.get("reused"),
+                    "latency_ms": value.get("latency_ms"),
+                }),
+            )
+        }
+        Err(failure) => (
+            format!(
+                "External AI delegation failed: {} ({})",
+                failure.message, failure.code
+            ),
+            failure.code,
+            json!({
+                "execution_target": "external_ai",
+                "external_task_id": failure.task_id,
+            }),
+        ),
+    };
+    let usage_text = serde_json::to_string(&usage).unwrap_or_else(|_| "{}".to_string());
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error.to_string()),
+    };
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(
+        crate::sqldialect::chat_message_insert_with_error(postgres),
+    ))
+    .bind(&assistant_id)
+    .bind(&thread.id)
+    .bind(&reply)
+    .bind(&usage_text)
+    .bind("[]")
+    .bind(error_code)
+    .bind(&assistant_now)
+    .execute(&mut *transaction)
+    .await
+    {
+        let _ = transaction.rollback().await;
+        return database_error(error.to_string());
+    }
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(crate::sqldialect::chat_thread_touch(
+        postgres,
+    )))
+    .bind(&assistant_now)
+    .bind(&thread.id)
+    .execute(&mut *transaction)
+    .await
+    {
+        let _ = transaction.rollback().await;
+        return database_error(error.to_string());
+    }
+    if let Err(error) = crate::audit::record_event_in_transaction(
+        &mut transaction,
+        postgres,
+        &crate::audit::AuditEvent {
+            tenant_id: Some(&thread.tenant_id),
+            project_id: Some(&thread.project_id),
+            event_type: "external_ai.delegation",
+            resource_type: "agent_chat_thread",
+            resource_id: &thread.id,
+            outcome: if outcome.is_ok() {
+                "success"
+            } else {
+                "failure"
+            },
+            actor_id: Some(user.id),
+            request_id: headers
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or(""),
+            remote_addr: None,
+            user_agent: headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or(""),
+            metadata: json!({"thread_id": thread.id, "agent": usage.get("external_agent")}),
+        },
+    )
+    .await
+    {
+        let _ = transaction.rollback().await;
+        eprintln!("EXT_AUDIT_FAIL: {error}");
+        return database_error(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error.to_string());
+    }
+    let mut assistant = new_message_json(
+        &assistant_id,
+        "assistant",
+        &reply,
+        None,
+        &json!({}),
+        &usage,
+        &json!([]),
+    );
+    if let Some(object) = assistant.as_object_mut() {
+        object.insert("error_code".to_string(), json!(error_code));
+    }
+    let response = json!({
+        "user": new_message_json(&user_message_id, "user", content, Some(&user.username), context, &json!({}), &json!([])),
+        "assistant": assistant,
     });
     (StatusCode::CREATED, Json(response)).into_response()
 }

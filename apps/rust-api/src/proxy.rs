@@ -173,6 +173,10 @@ impl AppState {
             version: "0010_external_agents",
             sql: include_str!("../migrations/0010_external_agents.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0011_external_agent_tasks",
+            sql: include_str!("../migrations/0011_external_agent_tasks.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -223,6 +227,14 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/execution-targets/",
                 axum::routing::get(crate::chat_api::execution_targets),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agent-tasks/",
+                axum::routing::get(crate::external_ai_gateway::list_tasks),
+            )
+            .route(
+                "/api/v1/external-agents/callbacks/{task_id}/{token}/",
+                axum::routing::post(crate::external_ai_gateway::callback),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/",

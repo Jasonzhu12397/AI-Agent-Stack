@@ -22,7 +22,7 @@ use crate::proxy::AppState;
 const SCOPE: &str = "external-agent";
 const PROTOCOLS: [&str; 2] = ["openai_compatible", "rest"];
 const AUTH_TYPES: [&str; 2] = ["none", "api_key"];
-const MAX_RESPONSE_BYTES: u64 = 65_536;
+pub(crate) const MAX_RESPONSE_BYTES: u64 = 65_536;
 
 fn error(status: StatusCode, code: &str, message: &str, details: Value) -> Response {
     (
@@ -67,7 +67,7 @@ fn usable_ip(address: IpAddr) -> bool {
 /// Reject anything that could reach loopback, a private network or the cloud
 /// metadata endpoints. Hostnames must resolve, and every answer must be public,
 /// which closes the DNS-rebinding window between validation and connection.
-async fn validate_target(raw: &str) -> Result<reqwest::Url, &'static str> {
+pub(crate) async fn validate_target(raw: &str) -> Result<reqwest::Url, &'static str> {
     let url = reqwest::Url::parse(raw).map_err(|_| "EXTERNAL_AGENT_URL_INVALID")?;
     if url.scheme() != "https" {
         return Err("EXTERNAL_AGENT_URL_NOT_HTTPS");
