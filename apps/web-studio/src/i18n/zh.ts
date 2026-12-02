@@ -1494,4 +1494,26 @@ export const zhCN: Record<string, string> = {
   "No notifications yet.": "暂无通知。",
   "Loading notifications": "正在加载通知",
   "The notification could not be marked read.": "无法将该通知标记为已读。",
+  "Connect a provider, add a model, and test it. Advanced settings stay out of the way.":
+    "先接入提供方，再添加模型并测试。高级设置收在次要位置。",
+  "1. Choose a provider": "1. 选择提供方",
+  "2. Add a chat model": "2. 添加对话模型",
+  "3. Your models": "3. 你的模型",
+  "Add model": "添加模型",
+  "Add or manage providers": "添加或管理提供方",
+  "Add provider": "添加提供方",
+  "Add test provider": "添加测试提供方",
+  "Test": "测试",
+  "Use a server-side env: reference for credentials. Never paste API keys into this form.":
+    "请使用服务端环境变量引用作为凭据，切勿在本表单中粘贴 API Key。",
+  "Local test provider": "本地测试提供方",
+  "Use my platform account": "使用我的平台账号",
+  "Link an eligible OpenAI, Google, DeepSeek or Qwen account. Usage and allowance depend on the provider.":
+    "关联符合条件的 OpenAI、Google、DeepSeek 或千问账号。用量与额度由提供方决定。",
+  "Embedding model (knowledge base)": "向量模型（知识库）",
+  "Requires a selected OpenAI-compatible provider.": "需要先选择兼容 OpenAI 的提供方。",
+  "Select a provider": "选择提供方",
+  "Test model response": "测试模型响应",
+  "Embedding model ID": "向量模型 ID",
+
 };
