@@ -165,6 +165,10 @@ impl AppState {
             version: "0008_admin_least_privilege",
             sql: include_str!("../migrations/0008_admin_least_privilege.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0009_inbox_notifications",
+            sql: include_str!("../migrations/0009_inbox_notifications.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -212,6 +216,14 @@ pub fn router(state: AppState) -> Router {
             .route("/api/v1/auth/login/", post(crate::auth::login))
             .route("/api/v1/auth/logout/", post(crate::auth::logout))
             .route("/api/v1/auth/me/", get(crate::native::current_user))
+            .route(
+                "/api/v1/notifications/inbox/",
+                get(crate::inbox_api::list).post(crate::inbox_api::mark_all_read),
+            )
+            .route(
+                "/api/v1/notifications/inbox/{id}/read/",
+                post(crate::inbox_api::mark_read),
+            )
             .route("/api/v1/platform/roadmap/", get(crate::platform_api::roadmap))
             .route(
                 "/api/v1/agent-runtime/heartbeat/",

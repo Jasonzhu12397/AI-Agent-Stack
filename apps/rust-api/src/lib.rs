@@ -33,6 +33,7 @@ pub mod fleet_api;
 pub mod fleet_boot;
 pub mod fleet_machine_api;
 pub mod identity;
+pub mod inbox_api;
 pub mod infra_api;
 pub mod ironic_spec;
 pub mod knowledge_api;

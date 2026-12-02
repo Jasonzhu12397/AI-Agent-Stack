@@ -116,6 +116,22 @@ pub async fn run_once(state: &AppState, worker_id: &str) -> Result<bool, String>
         Err(error) => {
             tracing::warn!(task_id = %task.id, %error, "task failed");
             finish_failure(pool, state, &task, &error).await?;
+            let title = format!("{} failed", task.task_type.replace('.', " "));
+            let link = format!("/workflows?task={}", task.id);
+            if let Err(notify) = crate::inbox_api::record(
+                pool,
+                &task.tenant_id,
+                Some(&task.project_id),
+                task.created_by_id,
+                "task.failed",
+                &title,
+                &error,
+                &link,
+            )
+            .await
+            {
+                tracing::warn!(task_id = %task.id, notify_error = %notify, "inbox notification failed");
+            }
             Ok(true)
         }
     }

@@ -17,6 +17,7 @@ import {
 } from "./services/api";
 import { currentUser, setAuthenticated, resetAuthCache } from "./router";
 import CommandPalette from "./components/CommandPalette.vue";
+import NotificationBell from "./components/NotificationBell.vue";
 import { cacheShortcuts, installShortcuts, readCachedShortcuts, type ShortcutHandlers } from "./settings/shortcuts/runtime";
 import { syncShortcutCache } from "./settings/shortcuts/bootstrap";
 import { fetchShortcutPreferences, fetchShortcutRegistry } from "./settings/shortcuts/api";
@@ -266,6 +267,7 @@ onUnmounted(() => {
         </router-link>
         <div class="account-actions">
           <el-tag class="version-chip" effect="plain" type="info" size="small">v{{ appVersion }}</el-tag>
+          <NotificationBell v-if="currentUser" />
           <span v-if="currentUser" class="account-name">{{ currentUser.username }}</span>
           <el-button-group class="locale-switch" size="small">
             <el-button :type="locale === 'en' ? 'primary' : 'default'" @click="setLocale('en')">English</el-button>

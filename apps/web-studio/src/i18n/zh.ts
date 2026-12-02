@@ -1489,4 +1489,9 @@ export const zhCN: Record<string, string> = {
   "Command palette": "命令面板",
   "Type a command or page": "输入命令或页面名称",
   "Show sidebar": "展开侧边栏",
+  "Notifications": "通知",
+  "Mark all read": "全部标记为已读",
+  "No notifications yet.": "暂无通知。",
+  "Loading notifications": "正在加载通知",
+  "The notification could not be marked read.": "无法将该通知标记为已读。",
 };
