@@ -320,14 +320,29 @@ watch(selectedProviderId, () => void loadModels());
       <div>
         <p class="eyebrow">MODEL GATEWAY</p>
         <h3>Model manager</h3>
+        <p class="task-note">Connect a provider, add a model, and test it. Advanced settings stay out of the way.</p>
       </div>
       <el-tag type="info" effect="plain">{{ providers.length }} providers</el-tag>
     </div>
-    <el-alert v-if="error" :title="error" type="error" :closable="true" show-icon @close="error = ''" />
-    <div v-if="tenantId" class="model-manager-grid">
+
+    <el-alert
+      v-if="error"
+      :title="error"
+      type="error"
+      :closable="true"
+      show-icon
+      @close="error = ''"
+    />
+
+    <div v-if="tenantId" class="model-manager-simple">
       <div class="model-manager-form">
-        <h4>Provider registry</h4>
-        <el-select v-model="selectedProviderId" placeholder="Select provider" class="full-width">
+        <h4>1. Choose a provider</h4>
+        <el-select
+          v-model="selectedProviderId"
+          placeholder="Select a provider"
+          class="full-width"
+          clearable
+        >
           <el-option
             v-for="provider in providers"
             :key="provider.id"
@@ -335,127 +350,168 @@ watch(selectedProviderId, () => void loadModels());
             :value="provider.id"
           />
         </el-select>
-        <el-input v-model="providerName" placeholder="New fake provider name" />
-        <el-input v-model="fakeResponse" type="textarea" :rows="2" placeholder="Deterministic fake response" />
-        <el-button type="primary" plain :loading="busy" @click="addFakeProvider">Add fake provider</el-button>
-        <el-divider content-position="left">OpenAI-compatible provider</el-divider>
-        <el-input v-model="openAIProviderName" placeholder="Provider name" />
-        <el-input v-model="openAIBaseUrl" placeholder="Base URL, e.g. http://ollama:11434/v1" />
-        <el-input v-model="openAICredentialRef" placeholder="Credential reference, e.g. env:OLLAMA_KEY (optional locally)" />
-        <el-button
-          type="primary"
-          plain
-          :loading="busy"
-          :disabled="!openAIProviderName.trim() || !openAIBaseUrl.trim()"
-          @click="addOpenAIProvider"
-        >Add OpenAI-compatible provider</el-button>
-        <p class="task-note">The server must allowlist the endpoint host. Never enter API key values here; use env: references.</p>
-      </div>
-      <div class="model-manager-form">
-        <h4>Model configuration</h4>
-        <el-input v-model="modelName" placeholder="Model identifier" />
-        <el-input v-model="modelDisplayName" placeholder="Display name" />
-        <el-button type="primary" :disabled="!selectedProviderId" :loading="busy" @click="addModel">Add chat model version</el-button>
-        <el-divider content-position="left">Embedding model</el-divider>
-        <el-input v-model="embeddingModelName" placeholder="Embedding model identifier" />
-        <el-input v-model="embeddingDisplayName" placeholder="Embedding display name" />
-        <el-button
-          type="success"
-          plain
-           :disabled="!selectedProvider || selectedProvider.provider_type === 'fake'"
-          :loading="busy"
-          @click="addEmbeddingModel"
-        >Add embedding model</el-button>
-        <p class="task-note">Embedding models require an OpenAI-compatible provider. Model versions are immutable and credentials remain server-side references.</p>
-      </div>
-    </div>
-    <div v-if="tenantId" class="model-manager-form byo-panel">
-      <h4>Use your own platform account</h4>
-      <p class="task-note">
-        Attach your own account on OpenAI, Google, DeepSeek or Qwen. Calls made with a linked
-        account draw on a free daily allowance and never touch the tenant's purchased balance.
-      </p>
-      <el-select v-model="presetKey" class="full-width">
-        <el-option
-          v-for="preset in catalog?.presets ?? []"
-          :key="preset.key"
-          :label="preset.label"
-          :value="preset.key"
+        <el-empty
+          v-if="!providers.length"
+          description="No providers yet. Add one below to get started."
+          :image-size="56"
         />
-      </el-select>
-      <el-button
-        type="primary"
-        plain
-        :loading="busy"
-        :disabled="!selectedPreset"
-        @click="addAccountProvider"
-      >Add {{ selectedPreset?.label ?? "platform" }} with my own account</el-button>
-      <template v-if="selectedProvider?.auth_mode === 'user_account'">
-        <el-divider content-position="left">{{ selectedProvider.name }}</el-divider>
-        <el-input v-model="accountCredentialRef" placeholder="Your credential reference, e.g. env:MY_OPENAI_KEY" />
-        <el-input v-model="linkedAccountLabel" placeholder="Account label (optional)" />
-        <div class="byo-actions">
+      </div>
+
+      <div v-if="selectedProvider" class="model-manager-form">
+        <h4>2. Add a chat model</h4>
+        <div class="model-manager-model-inputs">
+          <el-input v-model="modelName" placeholder="Model ID, e.g. gpt-4.1-mini" />
+          <el-input v-model="modelDisplayName" placeholder="Display name" />
           <el-button
-            type="success"
+            type="primary"
+            :disabled="!modelName.trim() || !modelDisplayName.trim()"
             :loading="busy"
-            :disabled="!accountCredentialRef.trim()"
-            @click="linkAccount"
-          >{{ selectedProvider.account?.linked ? "Update linked account" : "Link my account" }}</el-button>
-          <el-button
-            v-if="selectedProvider.account?.linked"
-            :loading="busy"
-            @click="unlinkAccount"
-          >Unlink</el-button>
-        </div>
-        <div v-if="selectedProvider.account" class="byo-quota">
-          <el-tag :type="selectedProvider.account.exhausted ? 'danger' : 'success'" effect="dark">
-            {{ selectedProvider.account.linked ? "Linked" : "Not linked" }}
-          </el-tag>
-          <span>
-            Free allowance today: {{ selectedProvider.account.used_today }} /
-            {{ selectedProvider.account.free_daily_tokens }} tokens
-          </span>
-          <el-progress
-            :percentage="quotaPercent(selectedProvider.account)"
-            :status="selectedProvider.account.exhausted ? 'exception' : 'success'"
-            :stroke-width="10"
-          />
-        </div>
-      </template>
-    </div>
-    <div v-if="models.length" class="model-list">
-      <div v-for="model in models" :key="model.id" class="model-row">
-        <div>
-          <strong>{{ model.display_name }}</strong>
-          <p>{{ model.model_name }} · v{{ model.version }} · {{ model.context_window }} context</p>
-        </div>
-        <div class="model-row-actions">
-          <el-select
-            v-if="model.capabilities.includes('chat')"
-            :model-value="model.fallback_model ?? ''"
-            size="small"
-            placeholder="No fallback"
-            class="fallback-select"
-            @change="(value: string) => setFallback(model, value)"
-          >
-            <el-option label="No fallback" value="" />
-            <el-option
-              v-for="candidate in fallbackCandidatesFor(model)"
-              :key="candidate.id"
-              :label="candidate.display_name"
-              :value="candidate.id"
-            />
-          </el-select>
-          <el-button
-            v-if="model.capabilities.includes('chat')"
-            size="small"
-            :loading="busy"
-            @click="runModelTest(model)"
-          >Test model</el-button>
+            @click="addModel"
+          >Add model</el-button>
         </div>
       </div>
+
+      <div v-if="models.length" class="model-manager-form">
+        <h4>3. Your models</h4>
+        <div v-for="model in models" :key="model.id" class="model-row">
+          <div>
+            <strong>{{ model.display_name }}</strong>
+            <p>{{ model.model_name }} · v{{ model.version }}</p>
+          </div>
+          <div class="model-row-actions">
+            <el-select
+              v-if="model.capabilities.includes('chat')"
+              :model-value="model.fallback_model ?? ''"
+              size="small"
+              placeholder="No fallback"
+              class="fallback-select"
+              @change="(value: string) => setFallback(model, value)"
+            >
+              <el-option label="No fallback" value="" />
+              <el-option
+                v-for="candidate in fallbackCandidatesFor(model)"
+                :key="candidate.id"
+                :label="candidate.display_name"
+                :value="candidate.id"
+              />
+            </el-select>
+            <el-button
+              v-if="model.capabilities.includes('chat')"
+              size="small"
+              :loading="busy"
+              @click="runModelTest(model)"
+            >Test</el-button>
+          </div>
+        </div>
+      </div>
+
+      <details class="model-manager-advanced">
+        <summary>Add or manage providers</summary>
+        <div class="model-manager-advanced-content">
+          <div class="model-manager-form">
+            <h4>OpenAI-compatible provider</h4>
+            <el-input v-model="openAIProviderName" placeholder="Provider name, e.g. Local Ollama" />
+            <el-input v-model="openAIBaseUrl" placeholder="Base URL, e.g. http://ollama:11434/v1" />
+            <el-input
+              v-model="openAICredentialRef"
+              placeholder="Credential reference, e.g. env:OLLAMA_KEY (optional locally)"
+            />
+            <el-button
+              type="primary"
+              plain
+              :loading="busy"
+              :disabled="!openAIProviderName.trim() || !openAIBaseUrl.trim()"
+              @click="addOpenAIProvider"
+            >Add provider</el-button>
+            <p class="task-note">Use a server-side env: reference for credentials. Never paste API keys into this form.</p>
+          </div>
+
+          <details class="model-manager-nested">
+            <summary>Local test provider</summary>
+            <div class="model-manager-advanced-content">
+              <el-input v-model="providerName" placeholder="Provider name" />
+              <el-input v-model="fakeResponse" type="textarea" :rows="2" placeholder="Test model response" />
+              <el-button type="primary" plain :loading="busy" @click="addFakeProvider">Add test provider</el-button>
+            </div>
+          </details>
+
+          <details class="model-manager-nested">
+            <summary>Use my platform account</summary>
+            <div class="model-manager-advanced-content">
+              <p class="task-note">
+                Link an eligible OpenAI, Google, DeepSeek or Qwen account. Usage and allowance depend on the provider.
+              </p>
+              <el-select v-model="presetKey" class="full-width">
+                <el-option
+                  v-for="preset in catalog?.presets ?? []"
+                  :key="preset.key"
+                  :label="preset.label"
+                  :value="preset.key"
+                />
+              </el-select>
+              <el-button
+                type="primary"
+                plain
+                :loading="busy"
+                :disabled="!selectedPreset"
+                @click="addAccountProvider"
+              >Add {{ selectedPreset?.label ?? "platform" }}</el-button>
+              <template v-if="selectedProvider?.auth_mode === 'user_account'">
+                <el-input
+                  v-model="accountCredentialRef"
+                  placeholder="Credential reference, e.g. env:MY_OPENAI_KEY"
+                />
+                <el-input v-model="linkedAccountLabel" placeholder="Account label (optional)" />
+                <div class="byo-actions">
+                  <el-button
+                    type="success"
+                    :loading="busy"
+                    :disabled="!accountCredentialRef.trim()"
+                    @click="linkAccount"
+                  >{{ selectedProvider.account?.linked ? "Update account" : "Link account" }}</el-button>
+                  <el-button
+                    v-if="selectedProvider.account?.linked"
+                    :loading="busy"
+                    @click="unlinkAccount"
+                  >Unlink</el-button>
+                </div>
+                <div v-if="selectedProvider.account" class="byo-quota">
+                  <el-tag :type="selectedProvider.account.exhausted ? 'danger' : 'success'" effect="dark">
+                    {{ selectedProvider.account.linked ? "Linked" : "Not linked" }}
+                  </el-tag>
+                  <span>
+                    {{ selectedProvider.account.used_today }} /
+                    {{ selectedProvider.account.free_daily_tokens }} tokens used today
+                  </span>
+                  <el-progress
+                    :percentage="quotaPercent(selectedProvider.account)"
+                    :status="selectedProvider.account.exhausted ? 'exception' : 'success'"
+                    :stroke-width="10"
+                  />
+                </div>
+              </template>
+            </div>
+          </details>
+
+          <details class="model-manager-nested">
+            <summary>Embedding model (knowledge base)</summary>
+            <div class="model-manager-advanced-content">
+              <el-input v-model="embeddingModelName" placeholder="Embedding model ID" />
+              <el-input v-model="embeddingDisplayName" placeholder="Display name" />
+              <el-button
+                type="success"
+                plain
+                :disabled="!selectedProvider || selectedProvider.provider_type === 'fake'"
+                :loading="busy"
+                @click="addEmbeddingModel"
+              >Add embedding model</el-button>
+              <p class="task-note">Requires a selected OpenAI-compatible provider.</p>
+            </div>
+          </details>
+        </div>
+      </details>
     </div>
-    <el-empty v-else description="Select a provider or add a local fake provider" :image-size="72" />
+
     <div v-if="testResult" class="model-test-result">
       <div class="model-test-meta">
         <el-tag type="success">Connection successful</el-tag>
