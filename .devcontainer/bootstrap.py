@@ -89,7 +89,19 @@ def ensure_rust() -> str:
         raise RuntimeError("curl is missing; cannot download the Rust toolchain")
     script = DATA_DIR / "rustup-init.sh"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    run([curl, "--proto", "=https", "--tlsv1.2", "-sSf", "https://sh.rustup.rs", "-o", str(script)], cwd=REPO_ROOT)
+    run(
+        [
+            curl,
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "-sSf",
+            "https://sh.rustup.rs",
+            "-o",
+            str(script),
+        ],
+        cwd=REPO_ROOT,
+    )
     run(
         [
             "sh",
