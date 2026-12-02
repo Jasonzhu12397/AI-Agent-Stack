@@ -43,14 +43,46 @@ pub fn prepare_sqlite_database(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// SQLite serialises writers. A pool full of idle readers against one file
+/// surfaces as "(code: 5) database is locked" on ordinary saves, so the pool
+/// stays small and every connection waits for the write lock instead of
+/// failing, while WAL keeps reads from blocking that lock.
+pub(crate) fn sqlite_pool_options() -> sqlx::any::AnyPoolOptions {
+    sqlx::any::AnyPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                for pragma in [
+                    "PRAGMA busy_timeout = 5000",
+                    "PRAGMA journal_mode = WAL",
+                    "PRAGMA synchronous = NORMAL",
+                ] {
+                    sqlx::query(pragma).execute(&mut *connection).await?;
+                }
+                Ok(())
+            })
+        })
+}
+
 impl AppState {
     pub fn new(config: Config) -> Result<Self, String> {
+        let sqlite = config
+            .database_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("sqlite"));
         let identity_pool = match &config.database_url {
             Some(url) => {
                 prepare_sqlite_database(url)?;
                 sqlx::any::install_default_drivers();
+                let options = if sqlite {
+                    sqlite_pool_options()
+                } else {
+                    sqlx::any::AnyPoolOptions::new()
+                };
                 Some(
-                    sqlx::AnyPool::connect_lazy(url)
+                    options
+                        .connect_lazy(url)
                         .map_err(|error| format!("DATABASE_URL is invalid: {error}"))?,
                 )
             }
@@ -1007,7 +1039,35 @@ async fn info() -> Json<ApiInfo> {
 
 #[cfg(test)]
 mod sqlite_boot_tests {
-    use super::prepare_sqlite_database;
+    use super::{prepare_sqlite_database, sqlite_pool_options};
+
+    #[tokio::test]
+    async fn connections_wait_for_the_write_lock_instead_of_failing() {
+        let dir = std::env::temp_dir().join(format!("sqlite-pragmas-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("pool.db");
+        let url = format!("sqlite://{}", path.display());
+        prepare_sqlite_database(&url).unwrap();
+        sqlx::any::install_default_drivers();
+        let pool = sqlite_pool_options()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("pool connects");
+        let row = sqlx::query("PRAGMA busy_timeout")
+            .fetch_one(&pool)
+            .await
+            .expect("busy_timeout readable");
+        let timeout: i64 = sqlx::Row::get(&row, 0);
+        assert_eq!(timeout, 5000);
+        let row = sqlx::query("PRAGMA journal_mode")
+            .fetch_one(&pool)
+            .await
+            .expect("journal mode readable");
+        let mode: String = sqlx::Row::get(&row, 0);
+        assert_eq!(mode.to_lowercase(), "wal");
+        pool.close().await;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn creates_the_file_and_its_directory() {
