@@ -3023,13 +3023,24 @@ export type ChatMessage = {
   created_at: string;
   author?: string | null;
 };
+export type ExecutionTarget = "external_ai" | "cloud" | "eph" | "target" | "local";
+
+export type ExecutionTargetInfo = {
+  key: ExecutionTarget;
+  label: string;
+  tools: string[];
+  available: boolean;
+  reason: string;
+  detail: string;
+};
+
 export type ChatThread = {
   id: string;
   title: string;
   project_id: string;
   model_config_id: string | null;
   archived: boolean;
-  execution_target: "cloud" | "local";
+  execution_target: ExecutionTarget;
   effort: "auto" | "low";
   goal: string;
   plan_first: boolean;
@@ -3077,7 +3088,11 @@ export function getChatThreads(
 export function createChatThread(
   tenantId: string,
   projectId: string,
-  payload: { title?: string; model_config_id?: string | null } = {},
+  payload: {
+    title?: string;
+    model_config_id?: string | null;
+    execution_target?: ExecutionTarget;
+  } = {},
 ): Promise<ChatThread> {
   return request<ChatThread>(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/agent-chat/threads/`,
@@ -3091,7 +3106,7 @@ export function updateChatThread(
     title?: string;
     archived?: boolean;
     model_config_id?: string | null;
-    execution_target?: "cloud" | "local";
+    execution_target?: ExecutionTarget;
     effort?: "auto" | "low";
     goal?: string;
     plan_first?: boolean;
@@ -3374,7 +3389,7 @@ export type ScheduledJob = {
   cadence: "hourly" | "daily" | "weekly";
   hour: number;
   weekday: number;
-  execution_target: "cloud" | "local";
+  execution_target: ExecutionTarget;
   effort: "auto" | "low";
   status: "active" | "paused";
   enabled: boolean;
@@ -3405,7 +3420,7 @@ export function createScheduledJob(
     cadence: "hourly" | "daily" | "weekly";
     hour: number;
     weekday?: number;
-    execution_target?: "cloud" | "local";
+    execution_target?: ExecutionTarget;
     effort?: "auto" | "low";
     model_config_id?: string | null;
   },
@@ -3428,7 +3443,7 @@ export function updateScheduledJob(
     weekday?: number;
     enabled?: boolean;
     effort?: "auto" | "low";
-    execution_target?: "cloud" | "local";
+    execution_target?: ExecutionTarget;
   },
 ): Promise<ScheduledJob> {
   return request(`${scheduledBase(tenantId, projectId)}/${jobId}/`, {
@@ -3528,4 +3543,11 @@ export function testExternalAgent(
     method: "POST",
     body: JSON.stringify({}),
   });
+}
+
+export function getExecutionTargets(
+  tenantId: string,
+  projectId: string,
+): Promise<{ results: ExecutionTargetInfo[] }> {
+  return request(`/api/v1/tenants/${tenantId}/projects/${projectId}/execution-targets/`);
 }

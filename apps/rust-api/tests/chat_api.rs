@@ -65,6 +65,8 @@ async fn state() -> AppState {
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version) VALUES ('bbbbbbbb-1111-1111-1111-111111111111', 'provider-1', 'Echo', 'demo-echo', '[\"chat\",\"tools\"]', 8192, 2048, 1, 1)")
         .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at) VALUES ('node-2', ?, ?, 'local-1', 'local_runner', 'online', CURRENT_TIMESTAMP)")
+        .bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_agentnode (id, tenant_id, project_id, name, node_type, status, last_seen_at) VALUES ('node-1', ?, ?, 'eph-1', 'eph_node', 'online', CURRENT_TIMESTAMP)")
         .bind(TENANT).bind(PROJECT).execute(&pool).await.unwrap();
     let data = session_token_hash(SESSION);

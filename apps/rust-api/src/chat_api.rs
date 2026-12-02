@@ -106,12 +106,32 @@ pub async fn create_thread(
     let mut execution_target = "cloud".to_string();
     if let Some(value) = payload.get("execution_target") {
         let target = value.as_str().unwrap_or("").trim();
-        if !matches!(target, "cloud" | "local") {
+        if !crate::execution_targets::is_known(target) {
             return legacy_error(
-                "execution_target must be cloud or local.",
+                "execution_target must be one of external_ai, cloud, eph, target or local.",
                 StatusCode::BAD_REQUEST,
                 "INVALID_EXECUTION_TARGET",
             );
+        }
+        let postgres = crate::tenancy::is_postgres(&state);
+        match crate::execution_targets::availability(
+            pool,
+            postgres,
+            &tenant_id,
+            &project_id,
+            target,
+        )
+        .await
+        {
+            Ok(state_row) if state_row.available => {}
+            Ok(state_row) => {
+                return legacy_error(
+                    &state_row.detail,
+                    StatusCode::CONFLICT,
+                    "EXECUTION_TARGET_UNAVAILABLE",
+                )
+            }
+            Err(error) => return database_error(error),
         }
         execution_target = target.to_string();
     }
@@ -276,12 +296,32 @@ pub async fn update_thread(
         None => record.execution_target.clone(),
         Some(value) => {
             let target = value.as_str().unwrap_or("").trim();
-            if !matches!(target, "cloud" | "local") {
+            if !crate::execution_targets::is_known(target) {
                 return legacy_error(
-                    "execution_target must be cloud or local.",
+                    "execution_target must be one of external_ai, cloud, eph, target or local.",
                     StatusCode::BAD_REQUEST,
                     "INVALID_EXECUTION_TARGET",
                 );
+            }
+            let postgres = crate::tenancy::is_postgres(&state);
+            match crate::execution_targets::availability(
+                pool,
+                postgres,
+                &record.tenant_id,
+                &record.project_id,
+                target,
+            )
+            .await
+            {
+                Ok(state_row) if state_row.available => {}
+                Ok(state_row) => {
+                    return legacy_error(
+                        &state_row.detail,
+                        StatusCode::CONFLICT,
+                        "EXECUTION_TARGET_UNAVAILABLE",
+                    )
+                }
+                Err(error) => return database_error(error),
             }
             target.to_string()
         }
@@ -561,11 +601,7 @@ async fn chat_prompt(
     if thread.plan_first {
         lines.push("Answer with an execution plan first: numbered steps, the owner of each step, then the risks.".to_string());
     }
-    if thread.execution_target == "local" {
-        lines.push("Execution environment: the local machine workspace. Do not assume a cloud cluster is reachable.".to_string());
-    } else {
-        lines.push("Execution environment: the cloud control plane. Work is dispatched to Cloud Control, EPH and Target agents.".to_string());
-    }
+    lines.push(crate::execution_targets::prompt_line(&thread.execution_target).to_string());
     if thread.effort == "low" {
         lines.push(
             "Reasoning level: low. Be brief, prefer the shortest answer that is still correct."
@@ -1406,6 +1442,7 @@ pub async fn create_message(
                 project_id: &thread.project_id,
                 thread_id: &thread.id,
                 user_id: user.id,
+                execution_target: &thread.execution_target,
             };
             let result = crate::chat_tools::execute(&scope, name, &arguments).await;
             let (ok, code) = match &result {
@@ -2873,6 +2910,7 @@ pub(crate) async fn scheduled_run(
                                     project_id: &thread.project_id,
                                     thread_id: &thread.id,
                                     user_id,
+                                    execution_target: &thread.execution_target,
                                 };
                                 let result =
                                     crate::chat_tools::execute(&scope, name, &arguments).await;
@@ -3044,4 +3082,26 @@ mod provider_http_error_tests {
             .unwrap()
             .contains("HTTP 429"));
     }
+}
+
+/// Live availability of all five execution boundaries for this project.
+pub async fn execution_targets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    match project_editor(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => return forbidden(),
+        Err(error) => return database_error(error),
+    }
+    Json(crate::execution_targets::catalog(&state, pool, &tenant_id, &project_id).await)
+        .into_response()
 }

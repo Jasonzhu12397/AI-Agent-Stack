@@ -40,6 +40,7 @@ fn scope<'a>(pool: &'a sqlx::AnyPool) -> chat_tools::ToolScope<'a> {
         project_id: PROJECT,
         thread_id: THREAD,
         user_id: 1,
+        execution_target: "cloud",
     }
 }
 

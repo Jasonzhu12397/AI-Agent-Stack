@@ -92,8 +92,23 @@ pub async fn create_job(
         .and_then(Value::as_str)
         .unwrap_or("cloud")
         .to_string();
-    if !["cloud", "local"].contains(&target.as_str()) {
-        return invalid_job("execution_target must be cloud or local.");
+    if !crate::execution_targets::is_known(&target) {
+        return invalid_job(
+            "execution_target must be one of external_ai, cloud, eph, target or local.",
+        );
+    }
+    if let Ok(state_row) = crate::execution_targets::availability(
+        pool,
+        crate::tenancy::is_postgres(&state),
+        &tenant_id,
+        &project_id,
+        &target,
+    )
+    .await
+    {
+        if !state_row.available {
+            return invalid_job(&state_row.detail);
+        }
     }
     let effort = payload
         .get("effort")
@@ -290,8 +305,23 @@ pub async fn update_job(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if !["cloud", "local"].contains(&value.as_str()) {
-            return invalid_job("execution_target must be cloud or local.");
+        if !crate::execution_targets::is_known(&value) {
+            return invalid_job(
+                "execution_target must be one of external_ai, cloud, eph, target or local.",
+            );
+        }
+        if let Ok(state_row) = crate::execution_targets::availability(
+            pool,
+            crate::tenancy::is_postgres(&state),
+            &tenant_id,
+            &project_id,
+            &value,
+        )
+        .await
+        {
+            if !state_row.available {
+                return invalid_job(&state_row.detail);
+            }
         }
         target = value;
     }

@@ -1567,4 +1567,8 @@ export const zhCN: Record<string, string> = {
   "No projects match your search.": "没有找到匹配的项目。",
   "Create and select": "创建并选择",
   "Create a custom project": "自定义项目",
+  "Execution environment": "执行环境",
+  "Selected": "已选择",
+  "Loading environments": "正在加载执行环境",
+  "Each environment has its own executor and tool surface. Switching starts a new conversation.": "每种执行环境有各自的执行器与工具范围；切换会开启新的会话。",
 };

@@ -8,6 +8,7 @@ import {
   getScheduledJobs,
   runScheduledJobNow,
   updateScheduledJob,
+  type ExecutionTarget,
   type ScheduledJob,
 } from "../services/api";
 import { activeProjectId, activeTenantId, projects, refreshThreads } from "../state/workspace";
@@ -26,7 +27,7 @@ const form = ref({
   cadence: "daily" as "hourly" | "daily" | "weekly",
   hour: 9,
   weekday: 0,
-  execution_target: "cloud" as "cloud" | "local",
+  execution_target: "cloud" as ExecutionTarget,
   effort: "auto" as "auto" | "low",
 });
 
@@ -239,7 +240,10 @@ onMounted(() => void load());
           <label>
             <span>{{ t("Environment") }}</span>
             <el-select v-model="form.execution_target">
-              <el-option :label="t('Cloud computer')" value="cloud" />
+              <el-option :label="t('Cloud control plane')" value="cloud" />
+              <el-option :label="t('EPH bootstrap')" value="eph" />
+              <el-option :label="t('Target cluster')" value="target" />
+              <el-option :label="t('External AI')" value="external_ai" />
               <el-option :label="t('Local machine')" value="local" />
             </el-select>
           </label>

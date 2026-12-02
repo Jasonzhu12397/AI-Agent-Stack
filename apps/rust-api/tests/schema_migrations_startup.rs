@@ -41,6 +41,8 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0006_admin_grants",
             "0007_login_throttle",
             "0008_admin_least_privilege",
+            "0009_inbox_notifications",
+            "0010_external_agents",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

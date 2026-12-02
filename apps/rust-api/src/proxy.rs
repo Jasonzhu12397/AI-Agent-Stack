@@ -221,6 +221,10 @@ pub fn router(state: AppState) -> Router {
             .route("/api/v1/auth/logout/", post(crate::auth::logout))
             .route("/api/v1/auth/me/", get(crate::native::current_user))
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/execution-targets/",
+                axum::routing::get(crate::chat_api::execution_targets),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/",
                 axum::routing::get(crate::external_ai_api::list)
                     .post(crate::external_ai_api::create),

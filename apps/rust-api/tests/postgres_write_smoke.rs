@@ -1357,6 +1357,7 @@ async fn treats_fresh_heartbeats_as_online_on_postgres() {
         project_id: PROJECT,
         thread_id: "pg-writer-thread",
         user_id,
+        execution_target: "cloud",
     };
     let plan = chat_tools::execute(
         &scope,

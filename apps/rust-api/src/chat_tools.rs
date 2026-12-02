@@ -143,7 +143,8 @@ pub fn definitions() -> Vec<Value> {
     list
 }
 
-/// Platform tools plus the local probes only when the thread targets the local workspace.
+/// Tools the selected execution boundary may reach. The filter lives in
+/// `execution_targets` so the same allowlist also guards execution.
 pub fn definitions_for(execution_target: &str) -> Vec<Value> {
     definitions()
         .into_iter()
@@ -152,7 +153,7 @@ pub fn definitions_for(execution_target: &str) -> Vec<Value> {
                 .pointer("/function/name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            execution_target == "local" || !name.starts_with("local_")
+            crate::execution_targets::allows_tool(execution_target, name)
         })
         .collect()
 }
@@ -787,6 +788,7 @@ async fn run_local(
         project_id,
         thread_id,
         user_id,
+        execution_target: _,
     } = *scope;
     let freshness = crate::sqldialect::now_minus(postgres, 120);
     let node_sql = format!(
@@ -1052,6 +1054,7 @@ pub struct ToolScope<'a> {
     pub project_id: &'a str,
     pub thread_id: &'a str,
     pub user_id: i64,
+    pub execution_target: &'a str,
 }
 
 /// Execute one platform tool; errors are codes the model can relay verbatim.
@@ -1067,7 +1070,17 @@ pub async fn execute(
         project_id,
         thread_id,
         user_id,
+        execution_target,
     } = *scope;
+    if !crate::execution_targets::allows_tool(execution_target, name) {
+        return Err((
+            "TOOL_NOT_ALLOWED_FOR_TARGET".into(),
+            format!(
+                "{name} is outside the {} execution boundary.",
+                crate::execution_targets::label(execution_target)
+            ),
+        ));
+    }
     match name {
         "stack_list_nodes" => list_nodes(pool, tenant_id, project_id, arguments).await,
         "stack_list_deployments" => list_deployments(pool, tenant_id, project_id, arguments).await,

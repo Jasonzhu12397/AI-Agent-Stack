@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { t } from "../i18n";
 import { renderMarkdown } from "../services/markdown";
+import { targetIcon } from "../chat/executionTargets";
 import {
   chatAttachmentUrl,
   createChatThread,
@@ -11,6 +12,7 @@ import {
   getChatContext,
   installChatPlugin,
   getChatThread,
+  getExecutionTargets,
   getKnowledgeBases,
   getKnowledgeDocuments,
   sendChatMessage,
@@ -22,6 +24,8 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatToolCall,
+  type ExecutionTarget,
+  type ExecutionTargetInfo,
   type KnowledgeBase,
   type KnowledgeDocument,
 } from "../services/api";
@@ -111,6 +115,7 @@ const projectTemplates = [
 const goalOpen = ref(false);
 const goalDraft = ref("");
 const knowledgeOpen = ref(false);
+const pendingTarget = ref<ExecutionTarget | null>(null);
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const transcript = ref<HTMLElement | null>(null);
@@ -118,7 +123,18 @@ const composer = ref<HTMLTextAreaElement | null>(null);
 
 const hasWorkspace = computed(() => Boolean(activeTenantId.value && activeProjectId.value));
 const title = computed(() => thread.value?.title ?? t("New conversation"));
-const target = computed<"cloud" | "local">(() => thread.value?.execution_target ?? "cloud");
+const target = computed<ExecutionTarget>(() => thread.value?.execution_target ?? "cloud");
+const envTargets = ref<ExecutionTargetInfo[]>([]);
+// The panel answers from the server, so an offline boundary cannot be shown as
+// selectable just because the browser has a cached conversation.
+const targetInfo = computed(() => envTargets.value.find((item) => item.key === target.value));
+const targetLabel = computed(() => {
+  const info = targetInfo.value;
+  if (info) return info.label;
+  const fallback = envTargets.value[0];
+  return fallback ? fallback.label : t("Cloud computer");
+});
+
 const effort = computed<"auto" | "low">(() => thread.value?.effort ?? "auto");
 const planFirst = computed(() => thread.value?.plan_first ?? false);
 const goal = computed(() => thread.value?.goal ?? "");
@@ -211,6 +227,7 @@ async function ensureThread(): Promise<string> {
   if (!hasWorkspace.value) throw new Error(t("Choose a project first"));
   const created = await createChatThread(activeTenantId.value, activeProjectId.value, {
     model_config_id: selectedModelId.value || null,
+    execution_target: pendingTarget.value ?? undefined,
   });
   setActiveThread(created.id);
   thread.value = created;
@@ -228,9 +245,50 @@ async function patchThread(payload: Partial<ChatThread>): Promise<void> {
   }
 }
 
-function setTarget(value: "cloud" | "local"): void {
+async function loadTargets(): Promise<void> {
+  if (!hasWorkspace.value) {
+    envTargets.value = [];
+    return;
+  }
+  try {
+    const response = await getExecutionTargets(activeTenantId.value, activeProjectId.value);
+    envTargets.value = response.results;
+  } catch (cause) {
+    envTargets.value = [];
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+function setTarget(value: ExecutionTarget): void {
+  const info = envTargets.value.find((item) => item.key === value);
+  if (info && !info.available) {
+    error.value = `${info.label}: ${info.detail}`;
+    return;
+  }
+  if (value === target.value) {
+    envOpen.value = false;
+    return;
+  }
   envOpen.value = false;
-  void patchThread({ execution_target: value });
+  // Switching boundaries starts a fresh conversation: a thread keeps the
+  // target it was created under, so reusing it would run the old executor.
+  void startConversationIn(value);
+}
+
+async function startConversationIn(value: ExecutionTarget): Promise<void> {
+  if (thread.value?.id) {
+    setActiveThread("");
+    thread.value = null;
+    messages.value = [];
+    attachments.value = [];
+    selectedAttachments.value = [];
+  }
+  pendingTarget.value = value;
+  try {
+    await newConversation("chat");
+  } finally {
+    pendingTarget.value = null;
+  }
 }
 
 function setEffort(value: "auto" | "low"): void {
@@ -309,6 +367,7 @@ async function newConversation(mode: "chat" | "task" = "chat"): Promise<void> {
   try {
     const created = await createChatThread(activeTenantId.value, activeProjectId.value, {
       model_config_id: selectedModelId.value || null,
+      execution_target: pendingTarget.value ?? undefined,
     });
     if (mode === "task") {
       const updated = await updateChatThread(created.id, { plan_first: true });
@@ -440,7 +499,10 @@ function stop(): void {
 function footerStatus(message: ChatMessage): string {
   const usage = message.usage ?? {};
   const parts: string[] = [t("Control Agent")];
-  parts.push(usage.execution_target === "local" ? t("Local machine") : t("Cloud computer"));
+  const usageTarget = (usage.execution_target as ExecutionTarget) ?? target.value;
+  parts.push(
+    envTargets.value.find((item) => item.key === usageTarget)?.label ?? t("Cloud computer"),
+  );
   if (usage.effort) parts.push(usage.effort === "low" ? t("Reasoning low") : t("Reasoning auto"));
   if (usage.model) parts.push(String(usage.model));
   if (usage.latency_ms) parts.push(`${Math.round(Number(usage.latency_ms) / 100) / 10}s`);
@@ -467,12 +529,14 @@ function relativeTime(value: string | null): string {
 
 watch(activeThreadId, (value) => void loadThread(value));
 watch([activeTenantId, activeProjectId], () => {
+  void loadTargets();
   void loadContext();
   void loadThread(activeThreadId.value);
 });
 watch(newChatSignal, () => void newConversation(newChatMode.value));
 
 onMounted(async () => {
+  await loadTargets();
   await loadContext();
   if (activeThreadId.value) await loadThread(activeThreadId.value);
 });
@@ -484,7 +548,7 @@ onMounted(async () => {
       <div class="chat-title">
         <span class="chat-title-text">{{ title }}</span>
         <el-tag size="small" effect="plain" :type="target === 'local' ? 'info' : 'success'">
-          {{ target === "local" ? t("Local machine") : t("Cloud computer") }}
+          {{ targetIcon(target) }} {{ targetLabel }}
         </el-tag>
         <el-tag v-if="planFirst" size="small" effect="plain" type="warning">{{ t("Plan first") }}</el-tag>
         <el-tag v-if="goal" size="small" effect="plain">{{ t("Goal set") }}</el-tag>
@@ -582,7 +646,7 @@ onMounted(async () => {
         <div class="chat-body">
           <div class="chat-body-head">
             <strong>{{ t("Control Agent") }}</strong>
-            <span>{{ target === "local" ? t("Local machine") : t("Cloud computer") }}</span>
+            <span>{{ targetIcon(target) }} {{ targetLabel }}</span>
           </div>
           <div class="chat-running">
             <span class="chat-dots"><i /><i /><i /></span>
@@ -652,7 +716,7 @@ onMounted(async () => {
               </button>
               <button type="button" @click="detailOpen = true">{{ t("Creative material") }}</button>
               <button type="button" @click="addOpen = false; envOpen = true">
-                {{ t("Cloud or local machine") }}
+                {{ t("Execution environment") }}
               </button>
             </div>
           </el-popover>
@@ -667,16 +731,32 @@ onMounted(async () => {
           <el-popover v-model:visible="envOpen" placement="top-start" :width="260" trigger="click">
             <template #reference>
               <button class="chat-chip" type="button">
-                {{ target === "local" ? "⌂" : "☁" }} {{ target === "local" ? t("Local machine") : t("Cloud computer") }}
+                {{ targetIcon(target) }} {{ targetLabel }}
               </button>
             </template>
-            <div class="chat-menu">
-              <button type="button" :class="{ on: target === 'cloud' }" @click="setTarget('cloud')">
-                ☁ {{ t("Cloud computer") }} — {{ t("Cloud Control, EPH and Target agents") }}
+            <div class="chat-menu chat-env-menu">
+              <p class="chat-env-title">{{ t("Execution environment") }}</p>
+              <button
+                v-for="item in envTargets"
+                :key="item.key"
+                type="button"
+                class="chat-env-item"
+                :class="{ on: target === item.key, off: !item.available }"
+                :disabled="!item.available"
+                @click="setTarget(item.key)"
+              >
+                <span class="chat-env-icon">{{ targetIcon(item.key) }}</span>
+                <span class="chat-env-copy">
+                  <strong>{{ item.label }}</strong>
+                  <small>{{ t(item.detail === '' ? 'Not connected' : item.detail) }}</small>
+                </span>
+                <span v-if="!item.available" class="chat-env-state">{{ t("Unavailable") }}</span>
+                <span v-else-if="target === item.key" class="chat-env-state">{{ t("Selected") }}</span>
               </button>
-              <button type="button" :class="{ on: target === 'local' }" @click="setTarget('local')">
-                ⌂ {{ t("Local machine") }} — {{ t("run against the local workspace") }}
-              </button>
+              <p v-if="!envTargets.length" class="chat-env-title">{{ t("Loading environments") }}</p>
+              <p class="chat-env-note">
+                {{ t("Each environment has its own executor and tool surface. Switching starts a new conversation.") }}
+              </p>
             </div>
           </el-popover>
 
@@ -861,7 +941,8 @@ onMounted(async () => {
         <section>
           <h4>{{ t("Scope") }}</h4>
           <p>{{ t("Project") }}: {{ projectName || t("none") }}</p>
-          <p>{{ t("Environment") }}: {{ target === "local" ? t("Local machine") : t("Cloud computer") }}</p>
+          <p>{{ t("Environment") }}: {{ targetLabel }}</p>
+          <p v-if="targetInfo">{{ targetInfo.detail }}</p>
           <p>{{ t("Reasoning") }}: {{ effort }}</p>
           <p>{{ t("Plan first") }}: {{ planFirst ? t("on") : t("off") }}</p>
           <p>{{ t("Goal") }}: {{ goal || t("not set") }}</p>
@@ -1020,6 +1101,18 @@ onMounted(async () => {
 .chat-menu-input { width: 100%; box-sizing: border-box; margin: 2px 0; padding: 7px 9px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); color: var(--text-strong); font: inherit; font-size: 11.5px; }
 .chat-menu-input:focus { outline: none; border-color: #0a7f58; }
 .chat-menu button:disabled { color: #a9b6c0; cursor: not-allowed; background: transparent; }
+.chat-env-menu { width: 100%; gap: 4px; }
+.chat-env-title { margin: 2px 2px 4px; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.chat-env-menu .chat-env-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 8px 9px; border: 1px solid var(--hairline); border-radius: 9px; }
+.chat-env-menu .chat-env-item.on { border-color: #0a7f58; background: var(--accent-wash); }
+.chat-env-menu .chat-env-item.off { opacity: 0.55; }
+.chat-env-icon { font-size: 14px; }
+.chat-env-copy { display: grid; gap: 1px; min-width: 0; }
+.chat-env-copy strong { font-size: 11.5px; font-weight: 600; color: var(--text-strong); }
+.chat-env-copy small { font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-env-state { font-size: 9.5px; color: #0a7f58; }
+.chat-env-menu .chat-env-item.off .chat-env-state { color: #a9640a; }
+.chat-env-note { margin: 6px 2px 0; color: var(--text-muted); font-size: 10px; line-height: 1.5; }
 .chat-detail { display: grid; gap: 18px; }
 .chat-detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--text-strong); }
 .chat-detail p { margin: 2px 0; color: var(--text-regular); font-size: 12px; }

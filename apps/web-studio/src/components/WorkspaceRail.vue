@@ -165,7 +165,9 @@ onMounted(() => {
               <span class="rail-thread-title">{{ thread.title }}</span>
               <span class="rail-thread-meta">
                 <span v-if="thread.last_message">{{ relative(thread.last_message.created_at) }}</span>
-                <span v-if="thread.execution_target === 'local'" class="rail-env">⌂</span>
+                <span v-if="thread.execution_target !== 'cloud'" class="rail-env">
+                  {{ { external_ai: "◈", eph: "⚙", target: "◎", local: "⌂" }[thread.execution_target] ?? "" }}
+                </span>
               </span>
             </button>
           </li>
