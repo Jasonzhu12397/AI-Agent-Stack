@@ -1565,7 +1565,6 @@ export const zhCN: Record<string, string> = {
   "Project templates": "项目模板",
   "Search projects": "搜索项目",
   "No projects match your search.": "没有找到匹配的项目。",
-  "Select project": "选择项目",
   "Create and select": "创建并选择",
   "Create a custom project": "自定义项目",
 };
