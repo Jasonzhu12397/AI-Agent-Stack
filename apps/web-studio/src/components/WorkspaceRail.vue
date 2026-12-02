@@ -21,34 +21,67 @@ const emit = defineEmits<{ (event: "new-chat"): void; (event: "new-task"): void 
 const route = useRoute();
 const router = useRouter();
 
-const moreOpen = ref(false);
 const projectsOpen = ref(true);
 
-// The rail's primary entries. Each one goes to a real page: the work bench,
-// the recurring-turn scheduler, the plugin and skill hub, the knowledge bases.
-const primaryItems = computed(() => [
+// Every surface the control plane exposes is reachable from the rail itself.
+// Earlier builds hid eleven of them behind a "More" popover, which made the
+// product look like it had lost whole workbenches; the groups below keep the
+// full inventory visible while staying scannable.
+const quickActions = computed(() => [
   { key: "newTask", label: t("New task"), icon: "✎", action: "new-task" as const },
   { key: "newChat", label: t("New conversation"), icon: "＋", action: "new-chat" as const },
-  { key: "workbench", label: t("Workbench"), icon: "▦", to: "/" },
-  { key: "scheduled", label: t("Scheduled tasks"), icon: "◷", to: "/scheduled" },
-  { key: "plugins", label: t("Plugins · Skills · Partners"), icon: "⧉", to: "/integrations" },
-  { key: "knowledge", label: t("Knowledge"), icon: "▤", to: "/knowledge" },
 ]);
 
-const moreItems = [
-  { to: "/workflows", label: t("Workflow canvas") },
-  { to: "/external-ai", label: t("External AI") },
-  { to: "/agents", label: t("Agent Studio") },
-  { to: "/models", label: t("Model Manager") },
-  { to: "/marketplace", label: t("Agent marketplace") },
-  { to: "/registry", label: t("Image registry") },
-  { to: "/infrastructure", label: t("Metal3 fleet") },
-  { to: "/cloud-vms", label: t("Cloud VMs") },
-  { to: "/governance", label: t("Governance") },
-  { to: "/audit", label: t("Audit and activity") },
-  { to: "/organization", label: t("Organization") },
-  { to: "/docs", label: t("Docs and matrix") },
-];
+const navGroups = computed(() => [
+  {
+    key: "create",
+    label: t("Create"),
+    items: [
+      { to: "/", label: t("Workbench"), icon: "▦" },
+      { to: "/chat", label: t("Control Agent"), icon: "✧" },
+      { to: "/scheduled", label: t("Scheduled tasks"), icon: "◷" },
+    ],
+  },
+  {
+    key: "build",
+    label: t("Build"),
+    items: [
+      { to: "/agents", label: t("Agent Studio"), icon: "◈" },
+      { to: "/teams", label: t("Agent teams"), icon: "◉" },
+      { to: "/workflows", label: t("Workflow canvas"), icon: "⌗" },
+      { to: "/models", label: t("Model Manager"), icon: "◎" },
+      { to: "/marketplace", label: t("Agent marketplace"), icon: "◍" },
+      { to: "/knowledge", label: t("Knowledge"), icon: "▤" },
+    ],
+  },
+  {
+    key: "connect",
+    label: t("Connect"),
+    items: [
+      { to: "/integrations", label: t("Plugins · Skills · Partners"), icon: "⧉" },
+      { to: "/external-ai", label: t("External AI"), icon: "⇄" },
+    ],
+  },
+  {
+    key: "operate",
+    label: t("Operate"),
+    items: [
+      { to: "/infrastructure", label: t("Metal3 fleet"), icon: "▣" },
+      { to: "/cloud-vms", label: t("Cloud VMs"), icon: "▢" },
+      { to: "/registry", label: t("Image registry"), icon: "❏" },
+    ],
+  },
+  {
+    key: "govern",
+    label: t("Govern"),
+    items: [
+      { to: "/governance", label: t("Governance"), icon: "⚖" },
+      { to: "/audit", label: t("Audit and activity"), icon: "≡" },
+      { to: "/organization", label: t("Organization"), icon: "⚑" },
+      { to: "/docs", label: t("Docs and matrix"), icon: "▥" },
+    ],
+  },
+]);
 
 function isActive(path: string): boolean {
   if (path === "/") return route.path === "/";
@@ -70,16 +103,9 @@ async function switchTenant(tenantId: string): Promise<void> {
   await router.push("/chat");
 }
 
-function openPrimary(item: { action?: "new-task" | "new-chat"; to?: string }): void {
-  if (item.action === "new-chat") {
-    emit("new-chat");
-    return;
-  }
-  if (item.action === "new-task") {
-    emit("new-task");
-    return;
-  }
-  if (item.to) void router.push(item.to);
+function runQuickAction(action: "new-task" | "new-chat"): void {
+  if (action === "new-chat") emit("new-chat");
+  else emit("new-task");
 }
 
 function relative(time: string): string {
@@ -102,29 +128,31 @@ onMounted(() => {
     <div class="rail-scroll">
       <nav class="rail-primary">
         <button
-          v-for="item in primaryItems"
+          v-for="item in quickActions"
           :key="item.key"
-          class="rail-item"
-          :class="{ active: item.to && isActive(item.to) }"
+          class="rail-item rail-quick"
           type="button"
-          @click="openPrimary(item)"
+          @click="runQuickAction(item.action)"
         >
           <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
         </button>
-        <el-popover v-model:visible="moreOpen" placement="right-start" :width="220" trigger="click">
-          <template #reference>
-            <button class="rail-item" type="button">
-              <span class="rail-icon" aria-hidden="true">•••</span>
-              <span>{{ t("More") }}</span>
-            </button>
-          </template>
-          <div class="rail-more">
-            <router-link v-for="item in moreItems" :key="item.to" :to="item.to" @click="moreOpen = false">
-              {{ item.label }}
-            </router-link>
-          </div>
-        </el-popover>
+      </nav>
+
+      <nav class="rail-groups">
+        <div v-for="group in navGroups" :key="group.key" class="rail-group">
+          <p class="rail-group-label">{{ group.label }}</p>
+          <router-link
+            v-for="item in group.items"
+            :key="item.to"
+            :to="item.to"
+            class="rail-item"
+            :class="{ active: isActive(item.to) }"
+          >
+            <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
+            <span>{{ item.label }}</span>
+          </router-link>
+        </div>
       </nav>
 
       <section class="rail-scope">
@@ -222,9 +250,18 @@ onMounted(() => {
 .rail-item.active { background: var(--accent-wash); color: #0a7f58; font-weight: 600; }
 .rail-icon { width: 16px; color: var(--text-muted); font-size: 12px; text-align: center; }
 .rail-item.active .rail-icon { color: #0a7f58; }
-.rail-more { display: grid; gap: 2px; }
-.rail-more a { padding: 6px 8px; border-radius: 6px; color: var(--text-strong); font-size: 12px; }
-.rail-more a:hover { background: var(--hover-wash); }
+.rail-groups { display: grid; gap: 10px; margin-top: 8px; }
+.rail-group { display: grid; gap: 1px; }
+.rail-group-label {
+  margin: 6px 0 2px;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.rail-item { text-decoration: none; }
 .rail-scope { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); display: grid; gap: 8px; }
 .rail-scope-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
 .rail-mini { border: none; background: none; color: #0a7f58; font: inherit; font-size: 10px; cursor: pointer; padding: 0; }
