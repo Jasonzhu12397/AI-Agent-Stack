@@ -12,19 +12,11 @@ async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-account-{}.sqlite3", uuid::Uuid::new_v4()));
     std::fs::File::create(&path).unwrap();
     let url = format!("sqlite://{}", path.display());
-    sqlx::any::install_default_drivers();
-    let pool = sqlx::AnyPool::connect(&url).await.unwrap();
-    for statement in [
-        "CREATE TABLE platform_users (id INTEGER PRIMARY KEY, username VARCHAR(150) NOT NULL UNIQUE, email VARCHAR(254) NOT NULL DEFAULT '', is_staff INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1)",
-        "CREATE TABLE platform_credentials (user_id INTEGER NOT NULL, credential_type VARCHAR(32) NOT NULL, credential_hash TEXT NOT NULL, PRIMARY KEY (user_id, credential_type))",
-        "CREATE TABLE rust_sessions (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE platform_user_profiles (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE, display_name VARCHAR(160) NOT NULL, timezone VARCHAR(64) NOT NULL, locale VARCHAR(16) NOT NULL, updated_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
-        "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(80) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(160) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(64), user_agent VARCHAR(300) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
-    ] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
-    }
+    let config = Config::for_test("127.0.0.1:0".into(), url, None);
+    let state = AppState::new(config).unwrap();
+    state.migrate_identity().await.unwrap();
+    let pool = state.identity_pool.clone().expect("identity pool");
+
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1), (2, 'bob', 'bob@example.com', 0, 1)")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO platform_credentials (user_id, credential_type, credential_hash) VALUES (1, 'password', 'pbkdf2_sha256$demo'), (2, 'password', '!disabled')")
@@ -52,11 +44,11 @@ async fn state() -> AppState {
             .await
             .unwrap();
     }
+    sqlx::query("INSERT INTO core_tenant (id, name, slug, created_at) VALUES ('privacy-tenant', 'Privacy Tenant', 'privacy-tenant', datetime('now'))")
+        .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('membership-1', 'privacy-tenant', 1, 'owner', datetime('now'))")
         .execute(&pool).await.unwrap();
-    pool.close().await;
-    let config = Config::for_test("127.0.0.1:0".into(), url, None);
-    AppState::new(config).unwrap()
+    state
 }
 
 async fn request(state: &AppState, method: &str, body: Option<Value>) -> (StatusCode, Value) {

@@ -98,4 +98,19 @@ Maintain a feature-by-feature matrix with: reference location, Vue implementatio
 
 ## Current known non-completion
 
-This document is an acceptance contract, not a claim that parity is already achieved. Previously identified gaps include full visual DAG editing, the HUMAN_APPROVAL node and approval-resume semantics, provider-specific live connector handlers beyond trusted HTTP/OpenAPI operations, OAuth/Vault/KMS credential brokering, MCP client/server runtime, full approval/idempotency semantics, complete Fleet operation workflows, real CAPI/Metal3/Ironic provisioning and pivot, Target Agent takeover, EPH reclaim, and physical SR-IOV/DPDK validation. A TOOL node is now implemented for project-installed, approved, low/medium-risk read-only or idempotent connector tools; it remains fail-closed for high/critical-risk tools and requires a healthy unambiguous connection. Re-audit the current branch and update this list only with test-backed evidence.
+This document is an acceptance contract, not a claim that parity is already achieved.
+
+Previously listed gaps that now have implementation and tests (no longer open):
+
+- **Workflow HUMAN_APPROVAL.** The canvas offers an approval node, `workflow_runtime::suspend_for_approval` parks the run, and an approve/reject decision requeues the step. Evidence: `tests/workflow_reads.rs::run_detail_and_approval_decisions`, the `awaiting_approval` assertions in `tests/postgres_write_smoke.rs`, and the approval panel in `WorkflowStudioView.vue`.
+- **Settings centre.** All thirteen routes exist behind authentication, and the appearance and keyboard preferences change the running shell rather than only the settings table: theme tokens, font scale, density, reduced motion, command palette and rail toggle. Evidence: `tests/settings-appearance.test.mjs`, `tests/settings-styles.test.mjs`, `tests/shortcut-runtime.test.mjs`, `tests/preferences_api.rs`.
+- **Tunnelled write verbs.** PUT/PATCH/DELETE sent as POST with `X-HTTP-Method-Override` are honoured at the outer router, so saves from both front-end transports no longer return 405. Evidence: `tests/preferences_api.rs::honours_the_method_override_header`.
+
+Still open:
+
+- **High-risk tool execution gate.** Approval parks a workflow step, but no gate releases a high/critical-risk connector tool call; those remain fail-closed.
+- **Connector depth.** Provider-specific live handlers beyond trusted HTTP/OpenAPI operations, OAuth/Vault/KMS credential brokering, and the MCP client/server runtime.
+- **Infrastructure.** Complete Fleet operation workflows, real CAPI/Metal3/Ironic provisioning and pivot, Target Agent takeover, EPH reclaim, and physical SR-IOV/DPDK validation.
+- **Fixture drift.** Several `apps/rust-api/tests` suites still hand-write their SQLite schema instead of running the real migrations, so a new column can be missed; only `cluster_sync_api.rs` has been converted.
+
+Re-audit the current branch and update this list only with test-backed evidence.
