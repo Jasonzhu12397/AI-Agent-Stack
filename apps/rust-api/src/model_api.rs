@@ -219,40 +219,24 @@ pub async fn create_provider(
                 );
             }
         } else {
-            let Some(url) = Url::parse(&final_base).ok() else {
-                return validation_error("base_url", "Enter a valid URL.");
+            let verdict = match crate::model_endpoint::validate(
+                &final_base,
+                &std::env::var("MODEL_PROVIDER_ALLOWED_HOSTS").unwrap_or_default(),
+                &std::env::var("LOCAL_MODEL_ALLOWED_HOSTS").unwrap_or_default(),
+            ) {
+                Ok(verdict) => verdict,
+                Err(violation) => {
+                    return validation_error("base_url", violation.detail());
+                }
             };
-            let host = url.host_str().unwrap_or("").to_lowercase();
-            let remote = allowed_hosts("MODEL_PROVIDER_ALLOWED_HOSTS");
-            let local = allowed_hosts("LOCAL_MODEL_ALLOWED_HOSTS");
-            let local_http = url.scheme() == "http" && local.contains(&host);
-            let remote_https = url.scheme() == "https" && remote.contains(&host);
-            if host.is_empty() || !(local_http || remote_https) {
-                return validation_error(
-                    "base_url",
-                    "Use HTTPS with MODEL_PROVIDER_ALLOWED_HOSTS for remote providers, or HTTP with LOCAL_MODEL_ALLOWED_HOSTS for local model servers.",
-                );
-            }
-            let bad_port = remote_https && url.port().is_some() && url.port() != Some(443);
-            if !url.username().is_empty()
-                || url.password().is_some()
-                || url.query().is_some()
-                || url.fragment().is_some()
-                || bad_port
-            {
-                return validation_error(
-                    "base_url",
-                    "Provider URL contains unsupported components.",
-                );
-            }
             let credential_ok = env_reference(&final_credential);
-            if local_http && !final_credential.is_empty() && !credential_ok {
+            if verdict.local_http && !final_credential.is_empty() && !credential_ok {
                 return validation_error(
                     "credential_ref",
                     "Use an environment reference such as env:LOCAL_MODEL_KEY.",
                 );
             }
-            if remote_https && !credential_ok {
+            if !verdict.local_http && !credential_ok {
                 return validation_error(
                     "credential_ref",
                     "Remote providers require an env: credential reference.",
@@ -1322,15 +1306,6 @@ fn contains_secret(value: &Value) -> bool {
         Value::Array(items) => items.iter().any(contains_secret),
         _ => false,
     }
-}
-
-fn allowed_hosts(variable: &str) -> HashSet<String> {
-    std::env::var(variable)
-        .unwrap_or_default()
-        .split(',')
-        .map(|value| value.trim().to_lowercase())
-        .filter(|value| !value.is_empty())
-        .collect()
 }
 
 fn env_reference(value: &str) -> bool {

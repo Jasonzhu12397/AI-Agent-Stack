@@ -784,33 +784,28 @@ fn provider_http_error(model: &ChatModel, code: u16, detail: Option<String>) -> 
 }
 
 pub(crate) fn model_endpoint_is_allowed(base_url: &str) -> bool {
-    model_endpoint_in_allowlist(
+    model_endpoint_violation(base_url).is_none()
+}
+
+pub(crate) fn model_endpoint_violation(base_url: &str) -> Option<crate::model_endpoint::Violation> {
+    model_endpoint_violation_in_allowlist(
         base_url,
         &std::env::var("MODEL_PROVIDER_ALLOWED_HOSTS").unwrap_or_default(),
         &std::env::var("LOCAL_MODEL_ALLOWED_HOSTS").unwrap_or_default(),
     )
 }
 
+fn model_endpoint_violation_in_allowlist(
+    base_url: &str,
+    remote: &str,
+    local: &str,
+) -> Option<crate::model_endpoint::Violation> {
+    crate::model_endpoint::validate(base_url, remote, local).err()
+}
+
+#[cfg(test)]
 fn model_endpoint_in_allowlist(base_url: &str, remote: &str, local: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(base_url) else {
-        return false;
-    };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    if host.is_empty() {
-        return false;
-    }
-    let listed = |allowlist: &str| {
-        allowlist
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .any(|entry| entry.eq_ignore_ascii_case(&host))
-    };
-    match parsed.scheme() {
-        "https" => listed(remote),
-        "http" => listed(local),
-        _ => false,
-    }
+    model_endpoint_violation_in_allowlist(base_url, remote, local).is_none()
 }
 
 fn gateway_preflight(
@@ -818,12 +813,14 @@ fn gateway_preflight(
     messages: &[Value],
     tools: &[Value],
 ) -> Result<(), Response> {
-    if model.provider_type != "fake" && !model_endpoint_is_allowed(&model.base_url) {
-        return Err(legacy_error(
-            "Model endpoints must use HTTPS or an allowlisted local HTTP endpoint.",
-            StatusCode::BAD_GATEWAY,
-            "MODEL_ENDPOINT_SCHEME_INVALID",
-        ));
+    if model.provider_type != "fake" {
+        if let Some(violation) = model_endpoint_violation(&model.base_url) {
+            return Err(legacy_error(
+                &format!("{} ({})", violation.detail(), violation.reason()),
+                StatusCode::BAD_GATEWAY,
+                "MODEL_ENDPOINT_SCHEME_INVALID",
+            ));
+        }
     }
     if !model.enabled {
         return Err(legacy_error(

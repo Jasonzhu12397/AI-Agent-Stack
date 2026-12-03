@@ -47,6 +47,7 @@ pub mod login_rate_limit;
 pub mod mcp_api;
 pub mod metrics;
 pub mod model_api;
+pub mod model_endpoint;
 pub mod native;
 pub mod notification_api;
 pub mod offline_repo_api;
