@@ -178,3 +178,31 @@ fn retry_is_limited_to_llm_and_agent_nodes() {
     });
     assert!(validate(&too_many).unwrap_err().contains("max_attempts"));
 }
+
+#[test]
+fn fallback_models_and_agents_are_scoped_and_unique() {
+    let valid = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "work", "type": "agent", "config": {
+                "agent_version_id": "00000000-0000-0000-0000-000000000001",
+                "fallback_agent_version_ids": ["00000000-0000-0000-0000-000000000002"]
+            }},
+            {"id": "end", "type": "end", "config": {"source_node": "work"}}
+        ],
+        "edges": [{"source": "start", "target": "work"}, {"source": "work", "target": "end"}]
+    });
+    assert!(validate(&valid).is_ok());
+    let wrong_type = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "work", "type": "tool", "config": {
+                "capability": "stack.list_nodes",
+                "fallback_model_config_ids": ["00000000-0000-0000-0000-000000000002"]
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "work"}, {"source": "work", "target": "end"}]
+    });
+    assert!(validate(&wrong_type).unwrap_err().contains("fallbacks"));
+}

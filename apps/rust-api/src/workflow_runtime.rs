@@ -809,6 +809,59 @@ async fn execute_node_with_retry(
     run_state: &mut Map<String, Value>,
     run: &WorkflowRun,
 ) -> Result<Value, String> {
+    let primary = match node.node_type.as_str() {
+        "llm" => Some(("fallback_model_config_ids", "model_config_id")),
+        "agent" => Some(("fallback_agent_version_ids", "agent_version_id")),
+        _ => None,
+    };
+    let fallbacks: Vec<String> = primary
+        .and_then(|(key, _)| node.config.get(key))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    match execute_node_with_retries(ctx, graph, node, run_state, run).await {
+        Ok(output) => Ok(output),
+        Err(primary_error) => {
+            let Some((fallback_key, primary_key)) = primary else {
+                return Err(primary_error);
+            };
+            let mut last_error = primary_error;
+            for fallback in fallbacks {
+                let mut config = node.config.clone();
+                config.insert(primary_key.into(), json!(fallback));
+                config.remove(fallback_key);
+                let alternate = Node {
+                    id: format!(
+                        "{}-fallback-{}",
+                        node.id,
+                        &fallback[..8.min(fallback.len())]
+                    ),
+                    node_type: node.node_type.clone(),
+                    config,
+                };
+                match execute_node(ctx, graph, &alternate, run_state, run).await {
+                    Ok(output) => return Ok(output),
+                    Err(error) => last_error = error,
+                }
+            }
+            Err(last_error)
+        }
+    }
+}
+
+async fn execute_node_with_retries(
+    ctx: &NodeContext<'_>,
+    graph: &Graph,
+    node: &Node,
+    run_state: &mut Map<String, Value>,
+    run: &WorkflowRun,
+) -> Result<Value, String> {
     let retry = node.config.get("retry").and_then(Value::as_object);
     let max_attempts = retry
         .and_then(|value| value.get("max_attempts"))

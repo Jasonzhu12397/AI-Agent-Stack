@@ -336,6 +336,50 @@ fn validate_config(
             }
         }
     }
+    let fallback_key = if node_type == "llm" {
+        Some("fallback_model_config_ids")
+    } else if node_type == "agent" {
+        Some("fallback_agent_version_ids")
+    } else {
+        None
+    };
+    if let Some(key) = fallback_key {
+        if let Some(value) = config.get(key) {
+            let list = value
+                .as_array()
+                .ok_or_else(|| format!("Node {node_id} {key} must be an array."))?;
+            if list.len() > 3 {
+                return Err(format!("Node {node_id} {key} supports at most 3 entries."));
+            }
+            let mut seen = HashSet::new();
+            for item in list {
+                let id = item
+                    .as_str()
+                    .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+                    .ok_or_else(|| format!("Node {node_id} {key} entries must be UUIDs."))?;
+                if !seen.insert(id) {
+                    return Err(format!("Node {node_id} {key} cannot repeat an entry."));
+                }
+            }
+            let primary = if node_type == "llm" {
+                "model_config_id"
+            } else {
+                "agent_version_id"
+            };
+            let primary_id = config.get(primary).and_then(Value::as_str).unwrap_or("");
+            if list.iter().any(|item| item.as_str() == Some(primary_id)) {
+                return Err(format!(
+                    "Node {node_id} {key} cannot repeat the primary {primary}."
+                ));
+            }
+        }
+    } else if config.contains_key("fallback_model_config_ids")
+        || config.contains_key("fallback_agent_version_ids")
+    {
+        return Err(format!(
+            "Node {node_id} fallbacks are only supported on llm and agent nodes."
+        ));
+    }
     if let Some(retry) = config.get("retry") {
         if !["llm", "agent"].contains(&node_type) {
             return Err(format!(
