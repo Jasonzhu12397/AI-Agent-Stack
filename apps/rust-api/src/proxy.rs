@@ -456,6 +456,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::get(crate::plugin_api::list_capabilities),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/mcp-tools/",
+                axum::routing::get(crate::mcp_api::list_tool_inventory),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/mcp/",
                 axum::routing::post(crate::mcp_api::serve),
             )

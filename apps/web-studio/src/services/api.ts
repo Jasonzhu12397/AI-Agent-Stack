@@ -3695,3 +3695,55 @@ export function searchKnowledge(
     { method: "POST", body: JSON.stringify({ knowledge_base_id: knowledgeBaseId, query, limit }) },
   );
 }
+
+export type McpToolDefinition = {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+};
+
+export type McpToolInventory = {
+  protocol_version: string;
+  endpoint: string;
+  transport: string;
+  tools: McpToolDefinition[];
+};
+
+export function getMcpToolInventory(
+  tenantId: string,
+  projectId: string,
+): Promise<McpToolInventory> {
+  return request<McpToolInventory>(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/mcp-tools/`,
+  );
+}
+
+export type McpToolCallResult = {
+  content?: { type: string; text?: string }[];
+  structuredContent?: unknown;
+  isError?: boolean;
+};
+
+export async function callMcpTool(
+  tenantId: string,
+  projectId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const response = await request<{
+    jsonrpc: string;
+    result?: McpToolCallResult;
+    error?: { code: number; message: string };
+  }>(`/api/v1/tenants/${tenantId}/projects/${projectId}/mcp/`, {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: `console-${Date.now()}`,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  if (response.error) throw new Error(response.error.message);
+  return response.result ?? {};
+}

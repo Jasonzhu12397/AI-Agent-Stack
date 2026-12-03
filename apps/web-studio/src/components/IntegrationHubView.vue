@@ -9,6 +9,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { t } from "../i18n";
 import PluginStudioDialog from "./PluginStudioDialog.vue";
 import PlatformAccountsPanel from "./PlatformAccountsPanel.vue";
+import McpToolPanel from "./McpToolPanel.vue";
 import {
   activateAgentPluginVersion,
   completeAgentPluginOAuth,
@@ -848,6 +849,7 @@ function lastInvocation(name: string): string {
         </tbody>
       </table>
     </section>
+    <McpToolPanel :tenant-id="props.tenantId" :project-id="props.projectId" />
   </section>
 </template>
 

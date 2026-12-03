@@ -902,6 +902,49 @@ pub async fn serve(
     }
 }
 
+/// `GET /api/v1/tenants/{t}/projects/{p}/mcp-tools/`
+///
+/// The console needs the same tool inventory that `tools/list` returns over
+/// JSON-RPC. It is read-only and project scoped: a viewer can inspect the
+/// surface, but invoking a tool still requires editor permission at the RPC
+/// endpoint.
+pub async fn list_tool_inventory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail": "Database is unavailable."})),
+        )
+            .into_response();
+    };
+    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => Json(json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "endpoint": format!("/api/v1/tenants/{tenant_id}/projects/{project_id}/mcp/"),
+            "transport": "http_json_rpc",
+            "tools": tools()["tools"].clone(),
+        }))
+        .into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"detail": "Project not found."})),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"detail": error.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod granted_capability_tests {
     use super::{
