@@ -565,3 +565,76 @@ EPH single-node Kubernetes ready
 ---
 
 **文档维护规则：** 代码先于文档时，必须在同一变更中更新文档；文档先于代码时，必须标记为 Planned。任何“已完成”声明都必须链接到对应代码、测试或部署证据。
+
+
+---
+
+## 2026-12-03 documentation status update
+
+> This section is the current documentation baseline for the repository state reviewed on 2026-12-03. It supersedes older status snapshots below where they conflict. The reviewed `main` HEAD at the time of this update was `2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`. This is a documentation update, not a new code implementation or a claim that every listed capability has passed end-to-end acceptance.
+
+### Status vocabulary
+
+| Status | Meaning |
+|---|---|
+| `PLANNED` | Design or requirement only; no complete implementation evidence |
+| `IN_PROGRESS` | Partial implementation exists; material behavior is missing |
+| `CODE_COMPLETE` | Implementation appears present, but required automated/integration evidence is incomplete |
+| `TESTED` | Relevant automated tests passed; real-provider/production/hardware acceptance may still be outstanding |
+| `VERIFIED` | Required real integration or production/hardware acceptance evidence exists for the stated scope |
+| `BLOCKED` | Cannot be completed until a named dependency, credential, environment, or decision is available |
+
+Do not promote a feature to `VERIFIED` based only on file existence, a mock, a unit test, a successful build, or a green unrelated CI job.
+
+### Current gap register
+
+| Area | Required outcome | Documentation status | Acceptance evidence still required |
+|---|---|---|---|
+| Project context | Built-in project templates, custom project creation, durable persistence, search, switching, refresh recovery and tenant/project isolation | `IN_PROGRESS` / re-audit required | Rust API + PostgreSQL tests, permission tests, browser tests for template selection/create/switch/refresh |
+| Chat and Composer | Reference-aligned dark UI; independent Project and Execution Target selectors; model, Skills, Plugins, attachments, send/stop and task details | `IN_PROGRESS` / visual parity not yet accepted | Playwright interaction coverage and screenshots from the running app at supported desktop/mobile sizes |
+| Execution Targets | External AI, Cloud Control Sandbox, EPH-Agent, Target-Agent and Local Runner with server-derived health and capability boundaries | `IN_PROGRESS` / live target checks required | Per-target health/identity/authorization tests; verify External AI cannot access infrastructure tools; no simulated online state |
+| External AI | Third-party Agent integration over supported A2A/MCP/OpenAPI/HTTP contracts, isolated credentials, explicit project grants and structured results | `IN_PROGRESS` / protocol and provider scope must be verified individually | Live partner/sandbox contract tests, OAuth lifecycle, timeout/retry, revocation, audit and capability-isolation tests |
+| Model Gateway | Provider configuration, endpoint validation, model capability metadata, routing and fallback | `IN_PROGRESS` | HTTPS/local allowlist tests, DNS pinning/rebinding, redirect checks, response/request size limits, provider compatibility and fallback tests |
+| Security | SSRF defenses, atomic login throttling, concurrent OAuth refresh safety, secret isolation, plugin uninstall race safety and reliable audit | `IN_PROGRESS` until each control has test evidence | Adversarial, concurrency, failure-injection and regression tests; verify fail-closed behavior |
+| Agent Teams | Versioned roster, sequential/coordinator/parallel/router execution, per-member state and bounded concurrency | `CODE_COMPLETE` only where implementation and tests support the exact strategy; otherwise `IN_PROGRESS` | Parallel failure/cancellation, concurrency caps, idempotency, per-member tool grants and budget accounting |
+| Skills | Discover, create, validate, version, publish, install, grant, execute, revoke and uninstall lifecycle | `IN_PROGRESS` | End-to-end lifecycle, schema validation, permission isolation, version pinning and malicious-content tests |
+| Plugins / MCP | Discover/import, generated schemas, review, install, grant, credentials, connection test, invoke, audit and uninstall; MCP HTTP/stdio/server modes as supported | `IN_PROGRESS` by transport/provider; never infer full support from a catalog entry | Real MCP server/provider tests, OAuth refresh and revoke, uninstall-vs-invocation race tests, SSRF and audit consistency |
+| Workflow | Visual DAG editing plus execution semantics for branches, parallel joins, loops, approvals, deadlines, retries and recovery | `IN_PROGRESS` across editor/runtime parity | UI/API contract tests, restart recovery, approval resume, loop bounds, parallel joins, compensation and fault injection |
+| Token Budget | Atomic reservation, usage settlement, per-tenant/project/user limits, concurrency safety and overage prevention | `CODE_COMPLETE` only for tested paths; production concurrency/provider accounting remains pending | High-concurrency worker tests, provider-reported usage reconciliation, cancellation/failure settlement and over-budget rejection |
+| Billing | Subscription plans, entitlement checks, invoices and payment-provider integration | `PLANNED` / `IN_PROGRESS` only where code-backed | Provider sandbox transactions, webhook signature/replay tests, entitlement enforcement, refunds and reconciliation |
+| Knowledge / RAG | ACL-aware ingestion/retrieval, embedding compatibility, reindex, deletion and durable object storage | `IN_PROGRESS` for full production lifecycle | Live vector-store tests, tenant ACL tests, object-store integration, deletion/reindex and restart recovery |
+| Realtime operations | Chat/Agent/Workflow/deployment event streaming and durable run logs | `IN_PROGRESS` | Reconnect/replay, event ordering, authorization, backpressure and long-running task tests |
+| Infrastructure orchestration | Cloud Control → EPH single-node bootstrap → CAPI/Metal3/Ironic → Target control plane → CAPI Pivot → BMH migration → EPH cleanup → Workers | `CODE_COMPLETE` only for individual code-backed phases; end-to-end hardware acceptance remains outstanding | Real EPH and Target clusters, BMC/Redfish/IPA, Ironic provisioning, CAPI Pivot, identity/ownership evidence, cleanup and worker join |
+| Networking | Control/data/storage network separation, Multus, OVS/Calico, SR-IOV VF allocation and DPDK dataplane | `IN_PROGRESS` / hardware-lab required | Supported NIC/driver/firmware matrix, VF allocation, MTU, routing, packet/throughput tests and failure recovery |
+| Day-2 operations | Upgrade, scale, repair, reclaim, rollback and disaster recovery | `IN_PROGRESS` / acceptance scope to be completed | Repeatable upgrade/rollback and failure-recovery exercises on a representative cluster |
+| Production readiness | OIDC, secrets/KMS, mTLS rotation, backup/restore, HA, SLO, alerting, supply-chain signing and load tests | `IN_PROGRESS` | Security review, restore drill, HA/failover tests, SLO evidence, image provenance and capacity tests |
+| Documentation governance | README, development plan, architecture inventory and verification matrix share one status vocabulary and evidence links | `IN_PROGRESS` | Every status change links to a commit, test run, integration report or hardware acceptance record |
+
+### Required implementation order
+
+1. Close Project and Chat/Composer behavior, including independent Project and Execution Target selection and the five execution modes.
+2. Close the model/security root causes before widening provider or plugin access.
+3. Complete Agent Team, Skills, Plugin/MCP and Workflow lifecycle and failure semantics.
+4. Prove token-budget enforcement under concurrent workers and real provider usage; then complete subscription billing.
+5. Complete the EPH → Target takeover chain with real CAPI/Metal3/Ironic and physical hardware evidence.
+6. Complete Day-2 operations, production readiness and evidence-linked release acceptance.
+
+### Infrastructure acceptance boundary
+
+The intended infrastructure lifecycle is:
+
+`Cloud Control` → `EPH Agent (single-node bootstrap)` → `CAPI / CAPM3 / BMO / Ironic` → `Target Control Plane` → `Target Agent` → `CAPI Pivot` → `BMH ownership migration` → `EPH cleanup` → `Worker provisioning` → `NTP / Multi-CNI / SR-IOV / DPDK postflight`.
+
+A phase is not complete merely because a plan, manifest, adapter, dry-run, mock or checkpoint exists. Each side effect must have an idempotent executor, durable record, postflight observation and a failure/retry test. Physical deployment and data-plane claims require a real hardware lab; kind/mock tests are not substitutes.
+
+### Rust-only backend boundary
+
+The SaaS HTTP/API runtime is Rust/Axum. Do not reintroduce Django, FastAPI, Python ASGI, Python ORM migrations, or a Python API fallback. Python may remain only in explicitly scoped Agent/tooling/build/operations code where it is not a second SaaS API runtime. Any old Python API references in historical inventories or migration notes must be labelled historical, not current architecture.
+
+### Evidence and update rules
+
+- Record the exact `main` commit SHA and date for every new status snapshot.
+- Link each `TESTED` or `VERIFIED` claim to the specific test, CI run, integration report or hardware evidence.
+- Keep external credentials, live provider access and hardware-lab requirements explicit.
+- Record blockers and incomplete items; do not silently remove them from the matrix.
+- Update README, this plan, architecture inventories and verification matrix together when status semantics or architecture boundaries change.
