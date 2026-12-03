@@ -5,6 +5,10 @@
 > 盘点口径：本清单只依据仓库 `Jasonzhu12397/AI-Agent-Stack` main 分支当前代码核对，不把设计目标、文档规划或前端模板冒充成已完成功能。
 > 盘点日期：2026-11-19；复核基线 HEAD：`d52e50bdbb8d53f31eb7b5d3f80b42c901dfa5ee`。
 
+> **重要：历史快照说明（2026-12-03）**  
+> 本文件原始盘点基线为 2026-11-19（HEAD `d52e50b...`），其中包含当时的 Python/Django/FastAPI 目录、接口和测试描述，不能作为当前运行架构或当前功能状态的依据。当前 SaaS API 架构为 Rust/Axum；请以 [开发文档 2.0 当前状态登记](./development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update)、[验证矩阵](./verification-matrix.md#current-main-status-snapshot-2026-12-03) 和当前 `main` 代码为准。旧章节仅保留为历史迁移记录，未逐项复核的状态不应沿用为当前结论。  
+> 当前文档更新所核对的 `main` HEAD：`2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`。
+
 ## 0. 三态定义（本清单统一口径）
 
 | 标记 | 含义 | 判定标准 |
