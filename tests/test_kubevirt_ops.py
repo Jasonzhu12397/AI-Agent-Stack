@@ -20,6 +20,7 @@ def test_manifest_carries_pinning_hugepages_and_networks():
     assert spec["domain"]["memory"]["hugepages"]["pageSize"] == "1Gi"
     assert [network["name"] for network in spec["networks"]] == ["default", "sriov", "ovn"]
     assert spec["networks"][2]["multus"]["networkName"] == "vnf-subnet"
+    assert manifest["spec"]["template"]["metadata"]["labels"]["agent-stack.io/pool"] == "pool1"
 
 
 def test_manifest_rejects_unsafe_names_and_memory():
@@ -38,7 +39,7 @@ def test_manifest_rejects_unsafe_names_and_memory():
 def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
     import apps.target_agent.kubevirt_ops as ops
 
-    def fake_items(kind):
+    def fake_items(kind, _pool_label):
         if kind == "vm":
             return (
                 [
@@ -49,6 +50,7 @@ def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
                         "node": "n1",
                         "memory": "8Gi",
                         "app": "",
+                        "pool_label": "",
                     }
                 ],
                 None,
@@ -61,6 +63,7 @@ def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
                     "phase": "Running",
                     "node": "n2",
                     "app": "upf",
+                    "pool_label": "",
                 }
             ],
             None,

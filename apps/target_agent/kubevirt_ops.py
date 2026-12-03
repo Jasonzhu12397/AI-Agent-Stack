@@ -115,6 +115,7 @@ def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
     }
     if hugepages:
         domain["memory"] = {"hugepages": {"pageSize": hugepages}}
+    pool = _text(payload, "pool") or namespace
     strategy = "Always" if payload.get("start", True) else "Halted"
     return {
         "apiVersion": "kubevirt.io/v1",
@@ -123,7 +124,12 @@ def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
         "spec": {
             "runStrategy": strategy,
             "template": {
-                "metadata": {"labels": {"kubevirt.io/vm": name}},
+                "metadata": {
+                    "labels": {
+                        "kubevirt.io/vm": name,
+                        "agent-stack.io/pool": pool,
+                    }
+                },
                 "spec": {
                     "domain": domain,
                     "networks": networks,
@@ -237,7 +243,10 @@ def observe_kube_ovn() -> dict[str, Any]:
     return {"available": True, "vpcs": vpcs, "subnets": subnets, "error": None}
 
 
-def _workload_items(kind: str) -> tuple[list[dict[str, Any]], str | None]:
+def _workload_items(
+    kind: str,
+    pool_label: str,
+) -> tuple[list[dict[str, Any]], str | None]:
     arguments = (
         ["get", "virtualmachineinstances.virtualmachine.kubevirt.io", "-A", "-o", "json"]
         if kind == "vm"
@@ -271,6 +280,7 @@ def _workload_items(kind: str) -> tuple[list[dict[str, Any]], str | None]:
                     "node": status.get("nodeName", ""),
                     "memory": memory,
                     "app": labels.get("app") or labels.get("kubevirt.io/vm") or "",
+                    "pool_label": labels.get(pool_label, ""),
                 }
             )
         else:
@@ -283,6 +293,7 @@ def _workload_items(kind: str) -> tuple[list[dict[str, Any]], str | None]:
                     "app": labels.get("app")
                     or labels.get("app.kubernetes.io/name")
                     or "",
+                    "pool_label": labels.get(pool_label, ""),
                 }
             )
     return items, None
@@ -303,8 +314,14 @@ def observe_workload_pools(payload: dict[str, Any] | None = None) -> dict[str, A
 
     payload = payload or {}
     namespace_filter = str(payload.get("namespace") or "").strip()
-    vms, vm_error = _workload_items("vm")
-    pods, pod_error = _workload_items("pod")
+    group_by = str(payload.get("group_by") or "namespace").strip()
+    if group_by not in {"namespace", "label"}:
+        raise KubeVirtOperationError("group_by must be namespace or label")
+    pool_label = str(payload.get("pool_label") or "agent-stack.io/pool").strip()
+    if group_by == "label" and not pool_label:
+        raise KubeVirtOperationError("pool_label is required for label grouping")
+    vms, vm_error = _workload_items("vm", pool_label)
+    pods, pod_error = _workload_items("pod", pool_label)
     if vm_error and pod_error:
         return {
             "available": False,
@@ -314,15 +331,26 @@ def observe_workload_pools(payload: dict[str, Any] | None = None) -> dict[str, A
     if namespace_filter:
         vms = [item for item in vms if item["namespace"] == namespace_filter]
         pods = [item for item in pods if item["namespace"] == namespace_filter]
+    system_namespaces = {"kube-system", "kube-public", "kube-node-lease"}
+    if payload.get("exclude_system", True):
+        pods = [item for item in pods if item["namespace"] not in system_namespaces]
     grouped: dict[str, dict[str, Any]] = {}
     for item in vms:
-        namespace = item["namespace"] or "default"
-        pool = grouped.setdefault(namespace, {"name": namespace, "vms": [], "pods": []})
+        pool_name = (
+            item["pool_label"] or item["namespace"] or "default"
+            if group_by == "label"
+            else item["namespace"] or "default"
+        )
+        pool = grouped.setdefault(pool_name, {"name": pool_name, "vms": [], "pods": []})
         pool["vms"].append(item)
         pool["role"] = "VNF_VM"
     for item in pods:
-        namespace = item["namespace"] or "default"
-        pool = grouped.setdefault(namespace, {"name": namespace, "vms": [], "pods": []})
+        pool_name = (
+            item["pool_label"] or item["namespace"] or "default"
+            if group_by == "label"
+            else item["namespace"] or "default"
+        )
+        pool = grouped.setdefault(pool_name, {"name": pool_name, "vms": [], "pods": []})
         pool["pods"].append(item)
         pool["role"] = "CNF_POD" if not pool["vms"] else "MIXED"
     pools = []
@@ -340,6 +368,8 @@ def observe_workload_pools(payload: dict[str, Any] | None = None) -> dict[str, A
     pools.sort(key=lambda item: item["name"])
     return {
         "available": True,
+        "group_by": group_by,
+        "pool_label": pool_label if group_by == "label" else None,
         "pools": pools,
         "vm_count": len(vms),
         "pod_count": len(pods),

@@ -229,6 +229,7 @@ const vmForm = ref({
   cpu_pinning: true,
   sriov_network: "",
   kube_ovn_subnet: "",
+  pool: "",
 });
 const vmActionBusy = ref("");
 const kubeOvnBusy = ref(false);
@@ -246,6 +247,8 @@ type WorkloadPool = {
 const workloadPools = ref<WorkloadPool[]>([]);
 const poolBusy = ref(false);
 const poolError = ref("");
+const poolGroupBy = ref<"namespace" | "label">("namespace");
+const poolLabel = ref("agent-stack.io/pool");
 
 function poolVms(row: WorkloadPool): string {
   return row.vms.map((item) => item.name).join(", ");
@@ -260,7 +263,10 @@ async function inspectWorkloadPools(): Promise<void> {
   poolBusy.value = true;
   poolError.value = "";
   try {
-    const result = await runKubevirtCommand("target.workload.observe", {});
+    const result = await runKubevirtCommand("target.workload.observe", {
+      group_by: poolGroupBy.value,
+      pool_label: poolGroupBy.value === "label" ? poolLabel.value.trim() : undefined,
+    });
     if (!result) {
       poolError.value = kubevirtError.value;
       return;
@@ -326,6 +332,7 @@ async function createKubevirtVm(): Promise<void> {
     hugepages: vmForm.value.hugepages || undefined,
     sriov_network: vmForm.value.sriov_network || undefined,
     kube_ovn_subnet: vmForm.value.kube_ovn_subnet || undefined,
+    pool: vmForm.value.pool.trim() || vmForm.value.namespace.trim(),
   });
   if (result) {
     ElMessage.success(tf("Virtual machine {0} created.", String(result.name ?? vmForm.value.name)));
@@ -2679,6 +2686,7 @@ onUnmounted(() => {
             </el-select>
             <el-input v-model="vmForm.sriov_network" :placeholder="t('SR-IOV network attachment')" />
             <el-input v-model="vmForm.kube_ovn_subnet" :placeholder="t('Kube-OVN subnet')" />
+            <el-input v-model="vmForm.pool" :placeholder="t('Pool label (defaults to namespace)')" />
             <el-switch v-model="vmForm.cpu_pinning" active-text="CPU Pinning" />
             <el-button
               type="primary"
@@ -2778,6 +2786,17 @@ onUnmounted(() => {
                 :value="agent.id"
               />
             </el-select>
+            <el-select v-model="poolGroupBy" size="small" style="width: 150px">
+              <el-option :label="t('By namespace')" value="namespace" />
+              <el-option :label="t('By label')" value="label" />
+            </el-select>
+            <el-input
+              v-if="poolGroupBy === 'label'"
+              v-model="poolLabel"
+              size="small"
+              style="width: 200px"
+              :placeholder="t('Pool label key')"
+            />
             <el-button type="primary" size="small" :loading="poolBusy" :disabled="!kubevirtAgentId" @click="inspectWorkloadPools">
               {{ t("Inspect pools") }}
             </el-button>

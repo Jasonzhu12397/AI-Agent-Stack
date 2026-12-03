@@ -1738,4 +1738,8 @@ export const zhCN: Record<string, string> = {
   "VNF VMs": "VNF 虚拟机",
   "CNF pods": "CNF Pod",
   "Workloads": "工作负载",
+  "By namespace": "按命名空间",
+  "By label": "按标签",
+  "Pool label key": "池标签键",
+  "Pool label (defaults to namespace)": "池标签（默认取命名空间）",
 };
