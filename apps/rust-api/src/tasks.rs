@@ -481,7 +481,8 @@ pub(crate) async fn task_rows(
          CAST(project_id AS TEXT) AS project_id, created_by_id, task_type, \
          payload{json_cast} AS payload_text, result{json_cast} AS result_text, \
          error{json_cast} AS error_text, status, attempts, max_attempts, \
-         {a}, {h}, {s}, {f}, {c}, {u} \
+         {a} AS available_at, {h} AS heartbeat_at, {s} AS started_at, \
+         {f} AS finished_at, {c} AS created_at, {u} AS updated_at \
          FROM core_task WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
          ORDER BY created_at DESC LIMIT ? OFFSET ?",
         a = crate::tenancy::timestamp_field_expr(postgres, "core_task", "available_at"),
@@ -516,7 +517,8 @@ pub(crate) async fn fetch_task(
          CAST(project_id AS TEXT) AS project_id, created_by_id, task_type, \
          payload{json_cast} AS payload_text, result{json_cast} AS result_text, \
          error{json_cast} AS error_text, status, attempts, max_attempts, \
-         {a}, {h}, {s}, {f}, {c}, {u} \
+         {a} AS available_at, {h} AS heartbeat_at, {s} AS started_at, \
+         {f} AS finished_at, {c} AS created_at, {u} AS updated_at \
          FROM core_task WHERE CAST(id AS TEXT) = ?",
         a = crate::tenancy::timestamp_field_expr(postgres, "core_task", "available_at"),
         h = crate::tenancy::timestamp_field_expr(postgres, "core_task", "heartbeat_at"),
@@ -584,7 +586,8 @@ async fn find_task_by_key(
          CAST(project_id AS TEXT) AS project_id, created_by_id, task_type, \
          payload{json_cast} AS payload_text, result{json_cast} AS result_text, \
          error{json_cast} AS error_text, status, attempts, max_attempts, \
-         {a}, {h}, {s}, {f}, {c}, {u} \
+         {a} AS available_at, {h} AS heartbeat_at, {s} AS started_at, \
+         {f} AS finished_at, {c} AS created_at, {u} AS updated_at \
          FROM core_task WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ?",
         a = crate::tenancy::timestamp_field_expr(postgres, "core_task", "available_at"),
         h = crate::tenancy::timestamp_field_expr(postgres, "core_task", "heartbeat_at"),

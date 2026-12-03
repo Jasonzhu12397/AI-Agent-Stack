@@ -149,6 +149,12 @@ async fn creates_tasks_idempotently_and_lists_them() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 1);
     assert_eq!(body["results"][0]["id"], task_id);
+    assert!(
+        body["results"][0]["created_at"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty()),
+        "task list must expose the stored creation time: {body}"
+    );
 
     let (status, _) = call(
         &state,

@@ -8,6 +8,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- The console overview is now one product dashboard: platform health, project
+  metrics, recent execution, infrastructure agents and entry points share a
+  single full-width surface, with the organization and project selectors in
+  the page header instead of a separate context column.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in
@@ -67,6 +71,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Fixed
 
+- Task list responses now expose `created_at`, `available_at`, `heartbeat_at`,
+  `started_at`, `finished_at` and `updated_at`. The timestamp expressions were
+  selected without column aliases, so the API returned null for every task
+  timestamp even though the rows stored them.
 - The landing overview collapsed its module workspace to a clipped heading:
   the workspace was a flex child of a 100dvh shell that also held the hero and
   platform status. The overview page now grows and scrolls as one column, so

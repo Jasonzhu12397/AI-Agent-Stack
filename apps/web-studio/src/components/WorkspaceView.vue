@@ -211,46 +211,9 @@ onUnmounted(() => {
       'workspace-workbench': activeSection === 'workflows',
     }"
   >
-    <div v-if="activeSection !== 'chat' && activeSection !== 'workflows'" class="workspace-heading">
-      <div>
-        <p class="eyebrow">CONTROL PLANE</p>
-        <h2>
-          {{
-            props.activeSection === "overview"
-              ? "Overview"
-              : props.activeSection === "chat"
-                ? "Control Agent"
-                : props.activeSection === "models"
-                ? "Model Manager"
-                : props.activeSection === "agents"
-                  ? "Agent Studio"
-                  : props.activeSection === "teams"
-                    ? "Agent Teams"
-                    : props.activeSection === "workflows"
-                      ? "Workflow Studio"
-                    : props.activeSection === "marketplace"
-                      ? "Agent Marketplace"
-                    : props.activeSection === "knowledge"
-                      ? "Knowledge Bases"
-                      : props.activeSection === "registry"
-                        ? "Image Registry"
-                      : props.activeSection === "governance"
-                        ? "Governance Center"
-                        : props.activeSection === "audit"
-                          ? "Audit & Activity"
-                          : props.activeSection === "organization"
-                            ? "Organization Members"
-                            : props.activeSection === "docs"
-                              ? "Documentation & Matrix"
-                              : "Integration Hub"
-          }}
-        </h2>
-      </div>
-      <el-tag type="success" effect="plain">SESSION AUTHENTICATED</el-tag>
-    </div>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="true" @close="error = ''" />
-    <div class="workspace-grid" :class="{ 'grid-chat': props.activeSection === 'chat' }">
-      <aside v-if="activeSection !== 'chat'" class="workspace-sidebar">
+    <div class="workspace-grid" :class="{ 'grid-chat': props.activeSection === 'chat', 'grid-overview': props.activeSection === 'overview' }">
+      <aside v-if="activeSection !== 'chat' && activeSection !== 'overview'" class="workspace-sidebar">
         <div class="workspace-section-heading">
           <h3>Organizations</h3>
           <el-button text type="primary" @click="showTenantForm = !showTenantForm">＋ New</el-button>
@@ -283,44 +246,13 @@ onUnmounted(() => {
           <DashboardView
             :tenant-id="selectedTenantId"
             :project-id="selectedProjectId"
+            :tenants="tenants"
+            :projects="projects"
+            @update:tenant-id="selectedTenantId = $event"
+            @update:project-id="selectedProjectId = $event"
           />
-        <div class="task-panel-heading">
-          <div>
-            <p class="eyebrow">PERSISTENT EXECUTION</p>
-            <h3>Task queue</h3>
-          </div>
-          <el-tag type="info" effect="plain">{{ tasks.length }} recent</el-tag>
         </div>
-          <div v-if="selectedProjectId" class="task-create">
-            <el-input v-model="taskMessage" placeholder="Message for demo.echo" @keyup.enter="enqueueEcho" />
-            <el-button type="primary" :loading="submitting" @click="enqueueEcho">Run demo task</el-button>
-          </div>
-          <el-empty v-else description="Select or create a project to view tasks" :image-size="90" />
-          <el-table v-if="selectedProjectId" :data="tasks" size="small" class="task-table">
-            <el-table-column prop="task_type" label="Task" min-width="110" />
-            <el-table-column label="Status" min-width="120">
-              <template #default="scope">
-                <el-tag
-                  :type="scope.row.status === 'succeeded' ? 'success' : scope.row.status === 'failed' ? 'danger' : ['running', 'waiting_approval'].includes(scope.row.status) ? 'warning' : 'info'"
-                  size="small"
-                >{{ scope.row.status }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="attempts" label="Attempts" width="86" />
-            <el-table-column label="Action" width="100">
-              <template #default="scope">
-                <el-button
-                  v-if="['queued', 'running', 'cancel_requested', 'waiting_approval'].includes(scope.row.status)"
-                  text
-                  type="danger"
-                  size="small"
-                  @click="stopTask(scope.row.id)"
-                >Cancel</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <p class="task-note">PostgreSQL-backed tasks support lease-based Worker execution, single-turn LLM Agent runs and the current basic Workflow DAG runner.</p>
-        </div>
+
         <ControlAgentChatView
           v-if="props.activeSection === 'chat'"
           :tenant-id="selectedTenantId"

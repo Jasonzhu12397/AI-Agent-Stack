@@ -6,10 +6,8 @@ import en from "element-plus/es/locale/lang/en";
 import { locale, setLocale, t } from "./i18n";
 import WorkspaceRail from "./components/WorkspaceRail.vue";
 import { requestNewChat } from "./state/workspace";
-import { apiStatus, databaseDialect, databaseStatus, startHealthPolling } from "./state/platformHealth";
-import { databaseName, queueLabel } from "./domain/platformStatus";
+import { startHealthPolling } from "./state/platformHealth";
 import {
-  apiBase,
   getPlatformRoadmap,
   logout,
   type CurrentUser,
@@ -135,12 +133,6 @@ const ROADMAP_FALLBACK: RoadmapItem[] = [
   },
 ];
 
-const statusLabels: Record<string, string> = {
-  verified: "VERIFIED",
-  partial: "PARTIAL",
-  in_progress: "IN PROGRESS",
-};
-
 async function loadRoadmap(): Promise<void> {
   try {
     roadmap.value = (await getPlatformRoadmap()).items;
@@ -149,12 +141,6 @@ async function loadRoadmap(): Promise<void> {
   }
 }
 
-function evidenceText(item: RoadmapItem): string {
-  return Object.entries(item.evidence)
-    .filter(([, value]) => typeof value === "number")
-    .map(([key, value]) => `${key.replace(/_/g, " ")}: ${value}`)
-    .join(" · ");
-}
 let timer: number | undefined;
 
 const isAuthPage = computed(() => route.path === "/login" || route.path === "/register");
@@ -175,15 +161,11 @@ const roadmapSummary = computed(() => {
   return `${verified.join(", ")} verified, ${open.join(", ")} not yet`;
 });
 
-const databaseLabel = computed(() => databaseName(databaseDialect.value));
-const databaseQueueLabel = computed(() => queueLabel(databaseDialect.value));
 
 // The Control Agent spends the whole viewport on the conversation, so the
 // marketing hero stays out of its way.
 const isChat = computed(() => route.path === "/chat");
-// The hero and the platform-status block belong to the landing page; every
-// working section gets the viewport instead of a marketing banner on top.
-const isOverview = computed(() => route.path === "/");
+
 
 // "New conversation" and "New task" are rail actions: the request lands on the
 // shared selection store, and the chat view either creates the thread or flips
@@ -258,7 +240,7 @@ onUnmounted(() => {
       <div class="layout-main" :class="{ 'layout-main-fixed': isChatSection }">
     <main
       class="shell"
-      :class="{ 'shell-wide': isWideSection, 'shell-overview': isOverview }"
+      :class="{ 'shell-wide': isWideSection }"
     >
       <header v-if="!isChatSection" class="topbar">
         <router-link class="brand" to="/">
@@ -283,63 +265,7 @@ onUnmounted(() => {
         :closable="true"
         @close="authError = ''"
       />
-      <section v-if="isOverview" class="hero">
-        <p class="eyebrow">AGENT PLATFORM</p>
-        <h1>Build, orchestrate<br /><span>and govern AI agents.</span></h1>
-        <p class="intro">
-          A modular workspace for model routing, workflow orchestration and
-          policy-governed tool execution.
-        </p>
-        <div class="hero-actions">
-          <a class="el-button el-button--primary el-button--large" :href="`${apiBase}/api/v1/`">
-            Explore API ↗
-          </a>
-          <a
-            class="el-button el-button--default el-button--large"
-            href="https://github.com/Jasonzhu12397/AI-Agent-Stack"
-          >
-            Source repository ↗
-          </a>
-        </div>
-      </section>
       <router-view />
-      <template v-if="isOverview">
-        <section class="overview">
-          <div class="section-heading">
-            <div><p class="eyebrow">SYSTEM OVERVIEW</p><h2>Platform status</h2></div>
-            <el-tag type="success" effect="plain">LIVE CHECK</el-tag>
-          </div>
-          <div class="status-card">
-            <div class="status-row">
-              <span>Platform API</span>
-              <el-tag :type="apiStatus === 'Online' ? 'success' : 'warning'">{{ apiStatus }}</el-tag>
-            </div>
-            <div class="status-row">
-              <span>{{ databaseLabel }}</span>
-              <el-tag :type="databaseStatus === 'Ready' ? 'success' : 'warning'">
-                {{ databaseStatus }}
-              </el-tag>
-            </div>
-            <div class="status-row"><span>Worker</span><el-tag type="info">{{ databaseQueueLabel }}</el-tag></div>
-          </div>
-        </section>
-        <section class="milestones">
-          <p class="eyebrow">DELIVERY ROADMAP</p>
-          <div class="milestone-grid">
-            <article
-              v-for="(item, index) in roadmap.length ? roadmap : ROADMAP_FALLBACK"
-              :key="item.code"
-              class="milestone"
-            >
-              <span class="milestone-code" :class="{ current: index === 0 }">{{ item.code }}</span>
-              <h3>{{ item.title }}</h3>
-              <p>{{ item.detail }}</p>
-              <span class="milestone-state" :class="item.status">{{ statusLabels[item.status] }}</span>
-              <small v-if="evidenceText(item)" class="milestone-evidence">{{ evidenceText(item) }}</small>
-            </article>
-          </div>
-        </section>
-      </template>
       <footer v-if="!isWideSection">
         <span>AI Agent Studio <span class="muted">·</span> {{ roadmapSummary }}</span>
         <span>Policy first. Observable by design.</span>

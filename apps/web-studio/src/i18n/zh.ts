@@ -1767,4 +1767,11 @@ export const zhCN: Record<string, string> = {
   "URL": "URL",
   "Method": "方法",
   "Body template": "请求体模板",
+  "Run a workflow": "运行工作流",
+  "Queued or running tasks": "排队中或运行中的任务",
+  "failed": "失败",
+  "Create, publish and run a single agent.": "创建、发布并运行单个智能体。",
+  "Coordinate specialists with shared or per-member budgets.": "用共享或成员级预算协调多位专家。",
+  "Register REST, OpenAI-compatible or A2A execution endpoints.": "注册 REST、OpenAI 兼容或 A2A 执行端点。",
+  "unassigned cluster": "未分配集群",
 };
