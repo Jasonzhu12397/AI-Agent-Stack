@@ -166,6 +166,7 @@ function scheduleTaskRefresh(): void {
   if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
   refreshTimer = window.setTimeout(() => {
     refreshTimer = undefined;
+    window.dispatchEvent(new CustomEvent("workspace:task-change"));
     void loadTasks();
   }, 200);
 }

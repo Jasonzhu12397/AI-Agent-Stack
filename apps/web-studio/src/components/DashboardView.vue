@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAgentNodes,
   getTasks,
@@ -87,8 +87,22 @@ function formatTime(value: string | null): string {
   return date.toLocaleString();
 }
 
+let poll: number | undefined;
+
+function refreshFromEvent(): void {
+  void refresh();
+}
+
 watch(() => [props.tenantId, props.projectId], () => void refresh());
-onMounted(() => void refresh());
+onMounted(() => {
+  void refresh();
+  window.addEventListener("workspace:task-change", refreshFromEvent);
+  poll = window.setInterval(() => void refresh(), 15_000);
+});
+onUnmounted(() => {
+  window.removeEventListener("workspace:task-change", refreshFromEvent);
+  if (poll !== undefined) window.clearInterval(poll);
+});
 </script>
 
 <template>
