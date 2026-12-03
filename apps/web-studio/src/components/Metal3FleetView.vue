@@ -65,6 +65,7 @@ type FleetTab =
   | "clusters"
   | "kubevirt"
   | "kubeovn"
+  | "pools"
   | "offline"
   | "terminal"
   | "operations";
@@ -76,6 +77,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
   { id: "kubeovn", label: "Kube-OVN" },
+  { id: "pools", label: "Workload pools" },
   { id: "offline", label: "Offline repo" },
   { id: "terminal", label: "Execution Terminal" },
   { id: "operations", label: "Operations Console" },
@@ -233,6 +235,42 @@ const kubeOvnBusy = ref(false);
 const kubeOvnError = ref("");
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<{ name: string; namespace: string; cidr: string; vpc: string }[]>([]);
+type WorkloadPool = {
+  name: string;
+  role: string;
+  vm_count: number;
+  pod_count: number;
+  vms: { name: string; phase: string; node: string }[];
+  pods: { name: string; phase: string; node: string }[];
+};
+const workloadPools = ref<WorkloadPool[]>([]);
+const poolBusy = ref(false);
+const poolError = ref("");
+
+function poolVms(row: WorkloadPool): string {
+  return row.vms.map((item) => item.name).join(", ");
+}
+
+function poolPods(row: WorkloadPool): string {
+  const names = row.pods.slice(0, 6).map((item) => item.name).join(", ");
+  return row.pods.length > 6 ? `${names} …` : names;
+}
+
+async function inspectWorkloadPools(): Promise<void> {
+  poolBusy.value = true;
+  poolError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.workload.observe", {});
+    if (!result) {
+      poolError.value = kubevirtError.value;
+      return;
+    }
+    workloadPools.value = (result.pools as typeof workloadPools.value) ?? [];
+    if (result.error) poolError.value = String(result.error);
+  } finally {
+    poolBusy.value = false;
+  }
+}
 
 async function runKubevirtCommand(
   action: string,
@@ -2718,6 +2756,54 @@ onUnmounted(() => {
         </el-table>
         <p v-if="!kubeOvnBusy && !kubeOvnError && !kubeOvnVpcs.length && !kubeOvnSubnets.length" class="fleet-hint">
           {{ t("Run an inventory to list Kube-OVN VPCs and subnets.") }}
+        </p>
+      </section>
+    </template>
+
+    <template v-else-if="activeTab === 'pools'">
+      <section class="fleet-panel">
+        <div class="fleet-panel-head">
+          <div>
+            <h3>{{ t("Mixed workload pools") }}</h3>
+            <p class="fleet-hint">
+              {{ t("Namespaces are treated as pools: KubeVirt VMs are VNF workloads, pods are CNF workloads, and a namespace with both is mixed.") }}
+            </p>
+          </div>
+          <div class="kubevirt-actions">
+            <el-select v-model="kubevirtAgentId" size="small" :placeholder="t('Target Agent')" style="width: 240px">
+              <el-option
+                v-for="agent in targetAgents"
+                :key="agent.id"
+                :label="`${agent.name} · ${agent.status}`"
+                :value="agent.id"
+              />
+            </el-select>
+            <el-button type="primary" size="small" :loading="poolBusy" :disabled="!kubevirtAgentId" @click="inspectWorkloadPools">
+              {{ t("Inspect pools") }}
+            </el-button>
+          </div>
+        </div>
+        <el-alert v-if="poolError" :title="poolError" type="warning" show-icon :closable="false" />
+        <el-table v-if="workloadPools.length" :data="workloadPools" size="small">
+          <el-table-column prop="name" :label="t('Pool')" min-width="160" />
+          <el-table-column :label="t('Workload role')" width="150">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.role === 'VNF_VM' ? 'success' : row.role === 'CNF_POD' ? 'warning' : 'info'">
+                {{ row.role }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="vm_count" :label="t('VNF VMs')" width="110" />
+          <el-table-column prop="pod_count" :label="t('CNF pods')" width="110" />
+          <el-table-column :label="t('Workloads')" min-width="260">
+            <template #default="{ row }">
+              <span v-if="row.vms.length">{{ t("VM") }}: {{ poolVms(row) }}</span>
+              <span v-if="row.pods.length"><br />{{ t("Pods") }}: {{ poolPods(row) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <p v-else-if="!poolBusy && !poolError" class="fleet-hint">
+          {{ t("Run an inventory to group cluster workloads by pool namespace.") }}
         </p>
       </section>
     </template>

@@ -33,3 +33,18 @@ def test_manifest_rejects_unsafe_names_and_memory():
         except KubeVirtOperationError:
             continue
         raise AssertionError(f"payload should have been rejected: {payload}")
+
+
+def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
+    import apps.target_agent.kubevirt_ops as ops
+
+    def fake_items(kind):
+        if kind == "vm":
+            return ([{"name": "vnf-1", "namespace": "pool1", "phase": "Running", "node": "n1", "memory": "8Gi", "app": ""}], None)
+        return ([{"name": "cnf-1", "namespace": "pool2", "phase": "Running", "node": "n2", "app": "upf"}], None)
+
+    monkeypatch.setattr(ops, "_workload_items", fake_items)
+    result = ops.observe_workload_pools({})
+    assert result["available"] is True
+    roles = {pool["name"]: pool["role"] for pool in result["pools"]}
+    assert roles == {"pool1": "VNF_VM", "pool2": "CNF_POD"}

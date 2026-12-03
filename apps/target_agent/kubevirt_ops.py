@@ -235,3 +235,113 @@ def observe_kube_ovn() -> dict[str, Any]:
         elif kind == "subnet":
             subnets.append(entry)
     return {"available": True, "vpcs": vpcs, "subnets": subnets, "error": None}
+
+
+def _workload_items(kind: str) -> tuple[list[dict[str, Any]], str | None]:
+    arguments = (
+        ["get", "virtualmachineinstances.virtualmachine.kubevirt.io", "-A", "-o", "json"]
+        if kind == "vm"
+        else ["get", "pods", "-A", "-o", "json"]
+    )
+    result = _run(arguments, timeout=45)
+    if not result["available"]:
+        return [], str(result.get("error") or "kubectl failed")
+    try:
+        document = json.loads(result["output"] or "{}")
+    except ValueError:
+        return [], f"{kind} inventory is not valid JSON"
+    items: list[dict[str, Any]] = []
+    for item in document.get("items", []) if isinstance(document, dict) else []:
+        metadata = item.get("metadata") or {}
+        status = item.get("status") or {}
+        labels = metadata.get("labels") or {}
+        if kind == "vm":
+            spec = item.get("spec") or {}
+            memory = (
+                spec.get("domain", {})
+                .get("resources", {})
+                .get("requests", {})
+                .get("memory", "")
+            )
+            items.append(
+                {
+                    "name": metadata.get("name", ""),
+                    "namespace": metadata.get("namespace", ""),
+                    "phase": status.get("phase", ""),
+                    "node": status.get("nodeName", ""),
+                    "memory": memory,
+                    "app": labels.get("app") or labels.get("kubevirt.io/vm") or "",
+                }
+            )
+        else:
+            items.append(
+                {
+                    "name": metadata.get("name", ""),
+                    "namespace": metadata.get("namespace", ""),
+                    "phase": status.get("phase", ""),
+                    "node": spec_node(item),
+                    "app": labels.get("app")
+                    or labels.get("app.kubernetes.io/name")
+                    or "",
+                }
+            )
+    return items, None
+
+
+def spec_node(item: dict[str, Any]) -> str:
+    spec = item.get("spec") or {}
+    return str(spec.get("nodeName") or "")
+
+
+def observe_workload_pools(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Group real KubeVirt VMs and CNF pods by namespace.
+
+    A namespace is treated as a workload pool: VMs in it are VNF workloads,
+    pods are CNF workloads, and a namespace with both is reported as mixed.
+    No pool is synthesized when the cluster has no matching workloads.
+    """
+
+    payload = payload or {}
+    namespace_filter = str(payload.get("namespace") or "").strip()
+    vms, vm_error = _workload_items("vm")
+    pods, pod_error = _workload_items("pod")
+    if vm_error and pod_error:
+        return {
+            "available": False,
+            "error": f"{vm_error}; {pod_error}",
+            "pools": [],
+        }
+    if namespace_filter:
+        vms = [item for item in vms if item["namespace"] == namespace_filter]
+        pods = [item for item in pods if item["namespace"] == namespace_filter]
+    grouped: dict[str, dict[str, Any]] = {}
+    for item in vms:
+        namespace = item["namespace"] or "default"
+        pool = grouped.setdefault(namespace, {"name": namespace, "vms": [], "pods": []})
+        pool["vms"].append(item)
+        pool["role"] = "VNF_VM"
+    for item in pods:
+        namespace = item["namespace"] or "default"
+        pool = grouped.setdefault(namespace, {"name": namespace, "vms": [], "pods": []})
+        pool["pods"].append(item)
+        pool["role"] = "CNF_POD" if not pool["vms"] else "MIXED"
+    pools = []
+    for pool in grouped.values():
+        pools.append(
+            {
+                "name": pool["name"],
+                "role": pool.get("role", "EMPTY"),
+                "vm_count": len(pool["vms"]),
+                "pod_count": len(pool["pods"]),
+                "vms": pool["vms"],
+                "pods": pool["pods"],
+            }
+        )
+    pools.sort(key=lambda item: item["name"])
+    return {
+        "available": True,
+        "pools": pools,
+        "vm_count": len(vms),
+        "pod_count": len(pods),
+        "error": vm_error or pod_error,
+    }

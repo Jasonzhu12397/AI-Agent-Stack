@@ -89,6 +89,7 @@ from .kubevirt_ops import (
     create_vm,
     migrate_vm,
     observe_kube_ovn,
+    observe_workload_pools,
     set_vm_power,
 )
 from .leader_election import (
@@ -141,6 +142,7 @@ CAPABILITIES = [
     "target.kubevirt.stop",
     "target.kubevirt.migrate",
     "target.kubeovn.observe",
+    "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
@@ -1132,6 +1134,7 @@ def execute(
         "target.kubevirt.stop",
         "target.kubevirt.migrate",
         "target.kubeovn.observe",
+        "target.workload.observe",
     ):
         payload = command.get("payload") or {}
         try:
@@ -1147,9 +1150,12 @@ def execute(
             elif action == "target.kubevirt.migrate":
                 output = migrate_vm(payload)
                 error_code = "TARGET_KUBEVIRT_MIGRATE_FAILED"
-            else:
+            elif action == "target.kubeovn.observe":
                 output = observe_kube_ovn()
                 error_code = "TARGET_KUBEOVN_OBSERVE_FAILED"
+            else:
+                output = observe_workload_pools(payload)
+                error_code = "TARGET_WORKLOAD_OBSERVE_FAILED"
         except (KubeVirtOperationError, TypeError, AttributeError) as exc:
             return {
                 "status": "blocked",

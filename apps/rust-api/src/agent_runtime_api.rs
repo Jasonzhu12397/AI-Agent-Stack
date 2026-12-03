@@ -713,6 +713,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.kubevirt.stop",
     "target.kubevirt.migrate",
     "target.kubeovn.observe",
+    "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
