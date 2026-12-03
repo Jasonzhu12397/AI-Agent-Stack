@@ -45,7 +45,6 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/agents", section: "agents" },
   { path: "/teams", section: "teams" },
   { path: "/workflows", section: "workflows" },
-  { path: "/external-ai", section: "external-ai" },
   { path: "/integrations", section: "integrations" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },

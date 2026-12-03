@@ -192,7 +192,7 @@ watch([activeTenantId, activeProjectId], () => void load());
       <div class="card-head">
         <h2>{{ t("Register an agent") }}</h2>
         <span class="hint">
-          {{ t("Only REST and OpenAI-compatible endpoints are executable today; A2A and MCP delegation are not implemented.") }}
+          {{ t("REST, OpenAI-compatible and A2A endpoints are executable today. MCP delegation is not implemented yet.") }}
         </span>
       </div>
       <div class="form-grid">
