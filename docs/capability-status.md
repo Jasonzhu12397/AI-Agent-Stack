@@ -1,0 +1,58 @@
+# Capability status
+
+One status vocabulary for every capability. Evidence is tied to a commit and
+a CI run; a file existing is not proof of behaviour.
+
+| Status | Meaning |
+|---|---|
+| PLANNED | Design only, no code |
+| IN_PROGRESS | Partial code, known gaps |
+| CODE_COMPLETE | Code paths exist, not sufficiently tested |
+| TESTED | Automated tests cover the behaviour |
+| VERIFIED | Exercised against the real integration, production or hardware |
+
+The current baseline is commit `f998c8ec` on `main`, CI run `47057386114`,
+where every required job passed: Compose configuration and mTLS ingress, Rust
+platform API, static analysis, Web unit tests and build, single-listener studio
+image, Metal3 and SR-IOV CRD integration, all three agent images, Compose full
+stack smoke and the required quality gate.
+
+## Platform core
+
+| Capability | Status | Evidence and remaining gap |
+|---|---|---|
+| Rust API replaces Django | VERIFIED | No `manage.py`, Django settings or ASGI/WSGI entry remains; `apps/rust-api` is the only HTTP API and owns its SQL migrations. CI static analysis fails on a retired Python web runtime. Python remains only in the agent processes by design. |
+| SQL migrations (SQLite + PostgreSQL) | TESTED | Startup ledger test pins every migration and proves a second startup is idempotent; Compose smoke runs PostgreSQL. Upgrade rollback on PostgreSQL is still unexercised. |
+| Project create, persist, switch, reload | TESTED | Tenancy integration tests create projects and memberships; execution-target tests persist a thread's environment and reload it. Project templates are PLANNED. |
+| Five execution targets | TESTED | `tests/execution_targets.rs` proves live availability listing, refusal to select an offline environment, persistence across reload and server-side tool gating per boundary. Concurrency and cross-tenant isolation are not proven. |
+| Chat tool boundary | TESTED | Tool definitions are filtered per target and `chat_tools::execute` refuses tools outside the selected boundary. |
+| Model endpoint policy | TESTED | One validator now serves provider creation and chat preflight: HTTPS plus remote allowlist, HTTP plus local allowlist, no embedded credentials, query, fragment or non-443 HTTPS port. |
+| Token budget | TESTED | Reservation, expiry and settlement paths have SQLite and PostgreSQL tests. High-concurrency reservation contention and settlement rollback are still unproven. |
+| Subscription and payment | IN_PROGRESS | Billing API, credentials and reconciliation exist; recurring renewal, downgrade, refund, tax and dunning are not closed. |
+
+## Agent platform
+
+| Capability | Status | Evidence and remaining gap |
+|---|---|---|
+| External AI (REST, OpenAI-compatible) | TESTED | Gateway tests cover connection probing, delegation and untrusted response handling. A2A, MCP delegation, OAuth client credentials, multi-agent routing and failover are PLANNED. |
+| Agent Team | IN_PROGRESS | Team definitions, versions, runs and strategies exist. `parallel` currently builds a DAG fan-out topology; it does not issue concurrent provider calls, and member-level budgets, retry and failover are missing. |
+| Skills | CODE_COMPLETE | Install, upgrade, disable, uninstall, project binding and execution records exist; immutable version compatibility and per-team authorization isolation are not proven. |
+| Plugin registry and executor | CODE_COMPLETE | Registration, installation, credential references, HTTP executor and OAuth refresh/disconnect exist. OpenAPI auto-import, sandboxing, egress isolation, Vault/KMS and uninstall races remain. |
+| MCP | CODE_COMPLETE | Real JSON-RPC `tools/call` and tool inventory with read-only/destructive markers. stdio transport, process isolation and protocol conformance are PLANNED. |
+| Workflow engine | TESTED | DAG validation, start/LLM/condition/end nodes, versioning, approvals, checkpoints and resume are covered. HTTP, Code Sandbox, Wait/Schedule, Webhook, live logs, Saga compensation and workflow-level budget are PLANNED. |
+| Knowledge / RAG | TESTED | Ingestion and retrieval with tenant/project scoping and a retrieval-test endpoint. ACL-filtered deletion and re-index at scale are unproven. |
+
+## Infrastructure delivery
+
+| Capability | Status | Evidence and remaining gap |
+|---|---|---|
+| EPH → Target orchestration | CODE_COMPLETE | Cloud control dispatch, EPH preflight, cluster plan, approval hash and Target bootstrap paths exist with contract tests. No live management cluster has run the full sequence. |
+| Metal3 / CAPI / Ironic | CODE_COMPLETE | Declarative adapters and CI CRD integration against a real kind cluster. Real BMC, Ironic/IPA lifecycle, CAPI pivot and BMH ownership transfer are not verified on hardware. |
+| Target worker, NTP, Multi-CNI, SR-IOV | CODE_COMPLETE | Apply paths and RBAC preflight exist. Data-plane behaviour on physical NICs and NUMA hosts is unverified. |
+| KubeVirt / Kube-OVN / workload pools | CODE_COMPLETE | VM create/start/stop/migrate, Kube-OVN inspection, namespace/label pool discovery and operator-defined pool definitions exist. No KVM + OVN hardware run has validated them. |
+
+## Status rules
+
+- CODE_COMPLETE is never reported as VERIFIED.
+- A simulated or kind-based result is labelled as such.
+- Hardware claims require a real BMC, management cluster and target cluster.

@@ -7,6 +7,8 @@
 > 架构基线：Rust Platform API + Vue 3 Web Studio + Platform Worker + Cloud Control / EPH / Target Agents  
 > 文档性质：产品目标、架构约束、交互规范、接口边界与验收标准。本文明确区分**当前代码基线**、**待完成目标**和**必须通过验证的能力**，不得把设计目标描述为已交付功能。
 
+> 当前能力状态与证据以 [`capability-status.md`](capability-status.md) 为准；本文中的 P0/P1 清单是规划口径，不代表当前代码仍停留在该状态。
+
 ---
 
 ## 1. 产品定位与目标

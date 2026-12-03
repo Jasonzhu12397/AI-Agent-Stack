@@ -1,5 +1,20 @@
 # Verification matrix
 
+> **Current status lives in [`capability-status.md`](capability-status.md).**
+> The tables below are the historical record from the FastAPI/React and early
+> Rust migration period. Several rows say "not implemented" or "route table not
+> yet implemented"; those statements are superseded and must not be quoted as
+> current. New evidence goes into `capability-status.md` with the five-level
+> status vocabulary defined there.
+
+## Current baseline
+
+Commit `f998c8ec` on `main`, CI run `47057386114`: every required job passed
+(Compose and mTLS ingress, Rust platform API, static analysis, Web unit tests
+and build, studio image, Metal3/SR-IOV CRD integration, agent images, Compose
+smoke, required quality gate).
+
+
 Evidence is tied to immutable commits and CI runs. A file existing is not proof of behavior.
 
 ## Current main status snapshot (2026-12-03)
