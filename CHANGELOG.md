@@ -11,7 +11,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 - The console overview is now one product dashboard: platform health, project
   metrics, recent execution, infrastructure agents and entry points share a
   single full-width surface, with the organization and project selectors in
-  the page header instead of a separate context column.
+  the page header instead of a separate context column. It also reports
+  execution quality (success rate, median end-to-end latency, settled and
+  in-flight counts) and draws the latency of the last eight finished runs from
+  the task records, so operators can see throughput and tail latency without
+  a separate metrics store.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in
