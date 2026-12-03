@@ -21,6 +21,28 @@ and permissions; an execution target selects the runtime. External AI must not
 receive infrastructure-control tools by default. Do not treat UI templates as
 created Projects or a configured connector as a working integration.
 
+## Current delivery status (2026-12-03)
+
+The authoritative current gap register and acceptance rules are in
+[Development Plan 2.0](docs/development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update)
+and [Verification Matrix](docs/verification-matrix.md#current-main-status-snapshot-2026-12-03).
+The reviewed `main` HEAD for this documentation update was
+`2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`.
+
+Do not read a planned UI item, template, adapter, mock, dry-run or unit test as
+proof of a complete integration. Project creation and persistence, all five
+Execution Targets, External AI protocol integrations, model endpoint security,
+Agent/Skills/Plugin/Workflow lifecycle, token-budget concurrency, subscription
+billing, real CAPI/Metal3/Ironic handoff and physical SR-IOV/DPDK acceptance
+must be reported using the shared status vocabulary and evidence policy in the
+development plan. The infrastructure lifecycle is not considered physically
+verified until the EPH-to-Target sequence and postflight have run against the
+required real cluster and hardware environment.
+
+The SaaS API remains Rust/Axum-only. Python Agent/tooling code is not a Python
+web API fallback; historical Django/FastAPI migration notes are not the current
+runtime architecture.
+
 ## Platform overview
 
 | SaaS capability | What the platform provides | Current state |
