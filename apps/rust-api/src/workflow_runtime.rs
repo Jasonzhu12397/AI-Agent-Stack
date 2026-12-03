@@ -95,6 +95,18 @@ pub async fn execute(
     // the topological order one member at a time.
     if let Some(batch) = parallel_agent_batch(&graph, &steps) {
         let base = state_map.clone();
+        let (base_input, base_output) = token_usage(&base).map_err(WorkflowError::Failed)?;
+        let remaining = MAX_WORKFLOW_RUN_TOTAL_TOKENS - base_input - base_output;
+        let members = batch.len() as i64;
+        if remaining <= members {
+            return Err(WorkflowError::Failed(
+                "WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".into(),
+            ));
+        }
+        // Hold back all but one share per member, so each member's cap is
+        // remaining / members and the concurrent batch cannot exceed the run
+        // ceiling between them.
+        let reserve = remaining - (remaining / members);
         let mut handles = Vec::new();
         for node_id in &batch {
             let node = graph
@@ -103,6 +115,13 @@ pub async fn execute(
                 .cloned()
                 .ok_or_else(|| WorkflowError::Failed("Workflow node is missing.".into()))?;
             let mut local = base.clone();
+            local.insert(
+                "_token_usage".into(),
+                json!({
+                    "input_tokens": base_input + reserve,
+                    "output_tokens": base_output,
+                }),
+            );
             let pool_ref = pool;
             let state_ref = state;
             let ctx_ref = &ctx;
@@ -132,7 +151,7 @@ pub async fn execute(
             });
         }
         let results = futures_util::future::join_all(handles).await;
-        let base_usage = token_usage(&base).map_err(WorkflowError::Failed)?;
+        let base_usage = (base_input, base_output);
         let mut local_usages = Vec::new();
         for result in results {
             let (node_id, output, local) = result?;
@@ -147,7 +166,8 @@ pub async fn execute(
                 },
             );
         }
-        let (merged_input, merged_output) = merge_parallel_usage(base_usage, &local_usages);
+        let (merged_input, merged_output) =
+            merge_parallel_usage(base_usage, reserve, &local_usages);
         if merged_input + merged_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS {
             return Err(WorkflowError::Failed(
                 "WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".into(),
@@ -302,12 +322,13 @@ fn parallel_agent_batch(graph: &Graph, steps: &HashMap<String, StepRecord>) -> O
 }
 
 /// Fold concurrent member usage into the run total without dropping the
-/// tokens the run had already spent before the batch started.
-fn merge_parallel_usage(base: (i64, i64), locals: &[(i64, i64)]) -> (i64, i64) {
+/// tokens the run had already spent before the batch started, and without
+/// counting the synthetic input reservation each member carried.
+fn merge_parallel_usage(base: (i64, i64), reserve: i64, locals: &[(i64, i64)]) -> (i64, i64) {
     let mut input = base.0;
     let mut output = base.1;
     for (local_input, local_output) in locals {
-        input += (local_input - base.0).max(0);
+        input += (local_input - base.0 - reserve).max(0);
         output += (local_output - base.1).max(0);
     }
     (input, output)
@@ -2016,9 +2037,8 @@ mod parallel_batch_tests {
     #[test]
     fn parallel_usage_keeps_the_preexisting_run_total() {
         let base = (1_000, 200);
-        let locals = [(1_500, 300), (2_000, 500)];
         assert_eq!(
-            merge_parallel_usage(base, &locals),
+            merge_parallel_usage(base, 400, &[(1_900, 300), (2_400, 500)]),
             (1_000 + 500 + 1_000, 200 + 100 + 300)
         );
     }
