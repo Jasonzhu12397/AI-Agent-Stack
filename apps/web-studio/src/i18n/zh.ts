@@ -1592,7 +1592,7 @@ export const zhCN: Record<string, string> = {
 "Register third-party agents as an execution environment. Secrets are sealed and never returned to the browser.": "把第三方 Agent 注册为一种执行环境。密钥加密存储，永不下发到浏览器。",
 "Select a tenant and project before registering an external agent.": "请先选择租户与项目，再注册外部 Agent。",
 "Register an agent": "注册 Agent",
-"Only REST and OpenAI-compatible endpoints are executable today; A2A and MCP delegation are not implemented.": "目前 REST、OpenAI 兼容与 A2A 端点均可执行；MCP 委派尚未实现。",
+"REST, OpenAI-compatible and A2A endpoints are executable today. MCP delegation is not implemented yet.": "目前 REST、OpenAI 兼容与 A2A 端点均可执行；MCP 委派尚未实现。",
 "Base URL": "服务地址",
 "HTTPS only. Loopback, private networks and metadata addresses are rejected.": "仅支持 HTTPS。环回、私有网段与云元数据地址一律拒绝。",
 "Stored encrypted with the platform key; never echoed back by the API.": "使用平台密钥加密存储，接口不会回显。",
