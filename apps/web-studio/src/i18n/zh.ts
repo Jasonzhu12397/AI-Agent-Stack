@@ -1761,6 +1761,8 @@ export const zhCN: Record<string, string> = {
   "Duration (seconds)": "时长（秒）",
   "Token budget (optional)": "Token 预算（可选）",
   "Cancel run": "取消运行",
+  "Run again": "再次运行",
+  "Replayed the run on the version it used.": "已按原版本重新运行。",
   "Cancellation requested. The run stops after the current step.": "已请求取消，当前步骤结束后停止。",
   "URL": "URL",
   "Method": "方法",

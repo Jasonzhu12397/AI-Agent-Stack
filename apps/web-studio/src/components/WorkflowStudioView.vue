@@ -1170,6 +1170,25 @@ function canCancelRun(run: WorkflowRun): boolean {
   return ["queued", "running", "waiting_approval", "cancel_requested"].includes(run.task_status);
 }
 
+async function replayRun(run: WorkflowRun): Promise<void> {
+  if (!selectedWorkflowId.value) return;
+  running.value = true;
+  error.value = "";
+  try {
+    const input =
+      run.input_data && typeof run.input_data === "object" && !Array.isArray(run.input_data)
+        ? (run.input_data as Record<string, unknown>)
+        : {};
+    await createWorkflowRun(selectedWorkflowId.value, input, run.workflow_version_id);
+    notice.value = t("Replayed the run on the version it used.");
+    await loadRuns();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to replay the run.";
+  } finally {
+    running.value = false;
+  }
+}
+
 async function cancelRun(run: WorkflowRun): Promise<void> {
   cancellingRun.value = run.id;
   error.value = "";
@@ -1764,6 +1783,12 @@ onUnmounted(() => {
                   :loading="cancellingRun === run.id"
                   @click="cancelRun(run)"
                 >{{ t("Cancel run") }}</el-button>
+                <el-button
+                  size="small"
+                  plain
+                  :loading="running"
+                  @click="replayRun(run)"
+                >{{ t("Run again") }}</el-button>
               </div>
               <el-alert
                 v-if="run.task_error"

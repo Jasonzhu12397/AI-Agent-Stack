@@ -489,6 +489,17 @@ pub async fn create_run(
         )
             .into_response();
     }
+    let requested_version = payload
+        .get("workflow_version_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    if requested_version.is_some_and(|value| uuid::Uuid::parse_str(value).is_err()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"detail": "workflow_version_id must be a UUID."})),
+        )
+            .into_response();
+    }
     let deadline_seconds = payload
         .get("deadline_seconds")
         .and_then(Value::as_i64)
@@ -522,7 +533,21 @@ pub async fn create_run(
             return unavailable();
         }
     };
-    let version_id = match version_id(&mut transaction, postgres, &workflow).await {
+    // Replaying a run pins the version it used; a new run follows the current
+    // published version.
+    let selected_version = match requested_version {
+        Some(version) => sqlx::query_scalar::<_, String>(
+            "SELECT CAST(id AS TEXT) FROM core_workflowversion \
+             WHERE CAST(id AS TEXT) = ? AND CAST(workflow_id AS TEXT) = ?",
+        )
+        .bind(version)
+        .bind(&workflow.id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string()),
+        None => version_id(&mut transaction, postgres, &workflow).await,
+    };
+    let version_id = match selected_version {
         Ok(Some(id)) => id,
         Ok(None) => {
             let _ = transaction.rollback().await;

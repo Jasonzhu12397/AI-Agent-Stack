@@ -329,3 +329,59 @@ async fn approval_requires_a_pending_step_and_project_admin() {
         .unwrap();
     let _ = task_id;
 }
+
+#[tokio::test]
+async fn a_run_can_replay_a_pinned_version_or_the_current_one() {
+    let (state, path) = state().await;
+    let newer = "55555555-5555-5555-5555-555555555555";
+    let pool = sqlx::AnyPool::connect(&format!("sqlite://{path}"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_workflowversion (id, workflow_id, version, definition_snapshot, created_by_id, published_at) VALUES (?, ?, 2, '{}', 1, datetime('now'))")
+        .bind(newer)
+        .bind(WORKFLOW)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core_workflowdefinition SET current_version = 2 WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(WORKFLOW)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let uri = format!("/api/v1/workflows/{WORKFLOW}/runs/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &uri,
+        Some("replay-pinned"),
+        json!({"input": {"topic": "replay"}, "workflow_version_id": VERSION}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["workflow_version_id"], VERSION);
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        &uri,
+        Some("replay-current"),
+        json!({"input": {"topic": "current"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["workflow_version_id"], newer);
+
+    let (status, _) = call(
+        &state,
+        "POST",
+        &uri,
+        Some("replay-foreign"),
+        json!({"input": {}, "workflow_version_id": "66666666-6666-6666-6666-666666666666"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

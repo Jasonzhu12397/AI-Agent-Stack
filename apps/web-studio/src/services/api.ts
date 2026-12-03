@@ -933,11 +933,15 @@ export function decideWorkflowStep(
 export function createWorkflowRun(
   workflowId: string,
   input: Record<string, unknown>,
+  workflowVersionId?: string,
 ): Promise<WorkflowRun> {
   return request<WorkflowRun>("/api/v1/workflows/" + workflowId + "/runs/", {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
-    body: JSON.stringify({ input }),
+    body: JSON.stringify({
+      input,
+      ...(workflowVersionId ? { workflow_version_id: workflowVersionId } : {}),
+    }),
   });
 }
 
