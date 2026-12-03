@@ -511,6 +511,8 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .hero-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .hero-status { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; color: #0a7150; font: 10px "DM Mono", monospace; letter-spacing: .08em; text-transform: uppercase; background: rgba(10, 127, 88, .10); border: 1px solid rgba(10, 127, 88, .28); border-radius: 999px; }
 .hero-status i { width: 6px; height: 6px; background: #0a9f6c; border-radius: 50%; box-shadow: 0 0 0 4px rgba(10, 159, 108, .12); }
+.hero-status.is-degraded { color: #8a5a00; background: rgba(215, 154, 39, .12); border-color: rgba(215, 154, 39, .35); }
+.hero-status.is-degraded i { background: #d79a27; box-shadow: 0 0 0 4px rgba(215, 154, 39, .14); }
 .hero-meta { color: #496b5c; font: 10px "DM Mono", monospace; letter-spacing: .04em; }
 .hero-context { display: flex; gap: 8px; margin-left: auto; }
 .dashboard-hero .dashboard-context { width: 196px; }

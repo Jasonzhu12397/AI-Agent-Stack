@@ -176,7 +176,12 @@ onUnmounted(() => {
   <section class="dashboard-view">
     <header class="dashboard-hero">
       <div class="hero-badges">
-        <span class="hero-status"><i></i>{{ t("Engine ready") }}</span>
+        <span
+          class="hero-status"
+          :class="{ 'is-degraded': apiStatus !== 'Online' || databaseStatus !== 'Ready' }"
+        >
+          <i></i>{{ apiStatus === "Online" && databaseStatus === "Ready" ? t("Engine ready") : t("Engine degraded") }}
+        </span>
         <span class="hero-meta">{{ databaseLabel }} · {{ workerLabel }}</span>
         <span class="hero-meta">{{ t("Live task state") }}</span>
         <div class="hero-context">

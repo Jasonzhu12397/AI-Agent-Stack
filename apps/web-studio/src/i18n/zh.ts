@@ -80,6 +80,7 @@ export const zhCN: Record<string, string> = {
   "Success rate": "成功率",
   "Settled success rate": "已结算成功率",
   "Engine ready": "运行引擎就绪",
+  "Engine degraded": "运行引擎降级",
   "Live task state": "实时任务状态",
   "Connect the first execution node": "接入第一个执行节点",
   "EPH agents cover one-shot live environments; target agents stay enrolled against a cluster and execute remote work.": "EPH 智能体负责一次性 Live 环境；Target 智能体常驻集群，承接远程执行任务。",
