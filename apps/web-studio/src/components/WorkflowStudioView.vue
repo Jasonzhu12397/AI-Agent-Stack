@@ -1564,6 +1564,16 @@ onUnmounted(() => {
                   <el-option v-for="agent in catalog.agents" :key="agent.id" :label="agent.name + ' · v' + agent.version" :value="agent.id" />
                 </el-select>
               </label>
+              <label v-if="nodeTypeDraft === 'agent'" class="workflow-field">
+                <span>{{ t("Token budget (optional)") }}</span>
+                <el-input-number
+                  :model-value="Number(configValue('token_budget') ?? 0)"
+                  :min="0"
+                  :max="1000000"
+                  size="small"
+                  @update:model-value="(value: unknown) => setConfigValue('token_budget', Number(value) > 0 ? value : undefined)"
+                />
+              </label>
               <template v-if="nodeTypeDraft === 'wait'">
                 <label class="workflow-field">
                   <span>{{ t("Duration (seconds)") }}</span>
