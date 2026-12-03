@@ -404,6 +404,27 @@ const previewGraph = computed(() => {
   }
 });
 
+const workflowTokenBudget = computed<number>(() => {
+  try {
+    const parsed = JSON.parse(definitionText.value) as Record<string, unknown>;
+    return Number(parsed.token_budget ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+});
+
+function setWorkflowTokenBudget(value: unknown): void {
+  try {
+    const parsed = JSON.parse(definitionText.value) as Record<string, unknown>;
+    const limit = Number(value);
+    if (limit > 0) parsed.token_budget = limit;
+    else delete parsed.token_budget;
+    commitDefinition(parsed);
+  } catch {
+    // The definition textarea already shows the parse error.
+  }
+}
+
 type CanvasNode = {
   node: Record<string, unknown>;
   id: string;
@@ -1675,8 +1696,18 @@ onUnmounted(() => {
           <el-input v-model="workflowName" placeholder="Workflow name" />
           <el-input v-model="workflowDescription" placeholder="Description" />
           <el-input v-model="definitionText" type="textarea" :rows="16" resize="vertical" spellcheck="false" />
+          <label class="workflow-field">
+            <span>{{ t("Token budget (optional)") }}</span>
+            <el-input-number
+              :model-value="workflowTokenBudget"
+              :min="0"
+              :max="16000"
+              size="small"
+              @update:model-value="setWorkflowTokenBudget"
+            />
+          </label>
           <p class="workflow-help">
-            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, http, loop and end. HTTP nodes call a public HTTPS URL without credentials, follow no redirects, cap the response size and can substitute the upstream input into the body. Wait nodes pause the run for 1-120 seconds. Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
+            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, http, loop and end. HTTP nodes call a public HTTPS URL without credentials, follow no redirects, cap the response size and can substitute the upstream input into the body. Wait nodes pause the run for 1-120 seconds. A top-level token_budget lowers the run ceiling (1-16000). Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
             Loop nodes repeat an inline llm/tool/knowledge_search/agent body up to max_iterations (2–10) and persist each iteration in the run state; a body output of exactly {"continue": false} stops early. Approval nodes suspend the run in task status waiting_approval until a project administrator approves or rejects them from the execution history. The server validates graph connectivity, cycles, model and connector scope, replay safety and credential fields before publishing.
           </p>
           <div class="workflow-actions">
