@@ -2,7 +2,8 @@
 //!
 //! The registry stores who the external agents are; this module is the only
 //! place that actually calls them. Contract: `POST {base}/tasks` for `rest`
-//! agents, `POST {base}/chat/completions` for `openai_compatible` agents.
+//! agents, `POST {base}/chat/completions` for `openai_compatible` agents and
+//! JSON-RPC `message/send` plus `tasks/get` polling for `a2a` agents.
 //! A reply is untrusted data; it is rendered as text and never becomes an
 //! instruction, a tool call or a permission decision.
 
@@ -176,6 +177,75 @@ fn extract_text(protocol: &str, body: &Value) -> Option<String> {
         }
     }
     None
+}
+
+fn a2a_task_ref(body: &Value) -> Option<&str> {
+    body.pointer("/result/id")
+        .or_else(|| body.pointer("/result/taskId"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+fn a2a_is_pending(body: &Value) -> bool {
+    let state = body.pointer("/result/status/state").and_then(Value::as_str);
+    let pending = matches!(state, Some("submitted" | "working" | "unknown"));
+    pending || (extract_text("a2a", body).is_none() && a2a_task_ref(body).is_some())
+}
+
+/// Ask tasks/get until the remote task reaches a terminal state. The A2A
+/// message/send call may answer with a Task in `submitted` or `working`, and
+/// only a later poll carries the artifacts.
+async fn a2a_poll(
+    client: &reqwest::Client,
+    target: &str,
+    auth_key: Option<&str>,
+    first: &Value,
+) -> Result<Value, String> {
+    let task_ref = a2a_task_ref(first)
+        .ok_or_else(|| "The A2A reply carried no task id.".to_string())?
+        .to_string();
+    let request_id = first
+        .get("id")
+        .cloned()
+        .unwrap_or_else(|| json!(task_ref.clone()));
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut request = client.post(target).json(&json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tasks/get",
+            "params": {"id": task_ref}
+        }));
+        if let Some(key) = auth_key {
+            request = request.bearer_auth(key);
+        }
+        let response = request.send().await.map_err(|cause| cause.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("tasks/get answered HTTP {}", response.status()));
+        }
+        if response.content_length().unwrap_or(0) as usize > MAX_RESPONSE_BYTES {
+            return Err("tasks/get answered an oversized body.".into());
+        }
+        let bytes = response.bytes().await.map_err(|cause| cause.to_string())?;
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err("tasks/get answered an oversized body.".into());
+        }
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        match body.pointer("/result/status/state").and_then(Value::as_str) {
+            Some("completed") => return Ok(body),
+            Some("failed" | "canceled" | "rejected") => {
+                return Err(format!("The A2A task ended {}", a2a_state(&body)));
+            }
+            _ => {}
+        }
+    }
+    Err("The A2A task was still running after 16 seconds.".into())
+}
+
+fn a2a_state(body: &Value) -> &str {
+    body.pointer("/result/status/state")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
 }
 
 /// The first text part an A2A reply carries, whether it is a bare Message, a
@@ -371,16 +441,19 @@ pub async fn delegate(
         }
     };
     let started = std::time::Instant::now();
-    let mut request = client.post(target).json(&request_body);
-    if auth_type == "api_key" {
-        if let Some(key) = state
+    // Kept for the follow-up poll of an asynchronous A2A task.
+    let auth_key = if auth_type == "api_key" {
+        state
             .config
             .platform_secret_key
             .as_deref()
             .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, &sealed))
-        {
-            request = request.bearer_auth(key);
-        }
+    } else {
+        None
+    };
+    let mut request = client.post(target.clone()).json(&request_body);
+    if let Some(key) = auth_key.as_deref() {
+        request = request.bearer_auth(key);
     }
     let response = match request.send().await {
         Ok(response) => response,
@@ -463,6 +536,23 @@ pub async fn delegate(
         error.task_id = Some(task_id);
         return Err(error);
     }
+    let body = if protocol == "a2a" && a2a_is_pending(&body) {
+        match a2a_poll(&client, target.as_str(), auth_key.as_deref(), &body).await {
+            Ok(body) => body,
+            Err(cause) => {
+                fail_task(pool, &task_id, "EXTERNAL_AGENT_POLL_FAILED", &cause).await;
+                let mut error = DelegateError::new(
+                    StatusCode::BAD_GATEWAY,
+                    "EXTERNAL_AGENT_POLL_FAILED",
+                    "The A2A task did not finish.",
+                );
+                error.task_id = Some(task_id);
+                return Err(error);
+            }
+        }
+    } else {
+        body
+    };
     let Some(output) = extract_text(&protocol, &body) else {
         fail_task(pool, &task_id, "EXTERNAL_AGENT_EMPTY_RESPONSE", "").await;
         let mut error = DelegateError::new(
@@ -775,7 +865,7 @@ pub async fn list_tasks(
 
 #[cfg(test)]
 mod tests {
-    use super::extract_text;
+    use super::{a2a_is_pending, a2a_task_ref, extract_text};
     use serde_json::json;
 
     #[test]
@@ -796,5 +886,17 @@ mod tests {
             Some("artifact")
         );
         assert!(extract_text("a2a", &json!({"error": {"code": -32601}})).is_none());
+    }
+
+    #[test]
+    fn pending_a2a_tasks_are_polled_by_id() {
+        let working = json!({"result": {"id": "task-1", "status": {"state": "working"}}});
+        assert!(a2a_is_pending(&working));
+        assert_eq!(a2a_task_ref(&working), Some("task-1"));
+        let completed = json!({"result": {
+            "id": "task-1", "status": {"state": "completed"},
+            "artifacts": [{"parts": [{"text": "done"}]}]
+        }});
+        assert!(!a2a_is_pending(&completed));
     }
 }
