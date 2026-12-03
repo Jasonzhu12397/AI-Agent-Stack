@@ -81,7 +81,7 @@ pub async fn execute(
             json!({"input_tokens": 0, "output_tokens": 0}),
         );
     }
-    let steps = load_steps(pool, &run.id)
+    let mut steps = load_steps(pool, &run.id)
         .await
         .map_err(WorkflowError::Failed)?;
     let mut active_nodes: HashSet<String> = HashSet::new();
@@ -90,6 +90,79 @@ pub async fn execute(
         user_id,
         lease_token,
     };
+    // A parallel team fans several independent members out of start and gathers
+    // them in a coordinator. Execute that batch concurrently instead of walking
+    // the topological order one member at a time.
+    if let Some(batch) = parallel_agent_batch(&graph, &steps) {
+        let base = state_map.clone();
+        let mut handles = Vec::new();
+        for node_id in &batch {
+            let node = graph
+                .nodes
+                .get(node_id)
+                .cloned()
+                .ok_or_else(|| WorkflowError::Failed("Workflow node is missing.".into()))?;
+            let mut local = base.clone();
+            let pool_ref = pool;
+            let state_ref = state;
+            let ctx_ref = &ctx;
+            let graph_ref = &graph;
+            let run_ref = &run;
+            handles.push(async move {
+                renew_lease(pool_ref, state_ref, task_id, worker_id, lease_token)
+                    .await
+                    .map_err(WorkflowError::Failed)?;
+                let step_id = mark_step_running(pool_ref, state_ref, &run_ref.id, &node)
+                    .await
+                    .map_err(WorkflowError::Failed)?;
+                match Box::pin(execute_node(ctx_ref, graph_ref, &node, &mut local, run_ref)).await {
+                    Ok(output) => {
+                        mark_step_succeeded(pool_ref, state_ref, &step_id, &node, &output)
+                            .await
+                            .map_err(WorkflowError::Failed)?;
+                        Ok::<_, WorkflowError>((node.id.clone(), output, local))
+                    }
+                    Err(error) => {
+                        mark_step_failed(pool_ref, state_ref, &step_id, &error)
+                            .await
+                            .map_err(WorkflowError::Failed)?;
+                        Err(WorkflowError::Failed(error))
+                    }
+                }
+            });
+        }
+        let results = futures_util::future::join_all(handles).await;
+        let mut merged_input = 0i64;
+        let mut merged_output = 0i64;
+        for result in results {
+            let (node_id, output, local) = result?;
+            let (local_input, local_output) = token_usage(&local).map_err(WorkflowError::Failed)?;
+            let (base_input, base_output) = token_usage(&base).map_err(WorkflowError::Failed)?;
+            merged_input += local_input.saturating_sub(base_input);
+            merged_output += local_output.saturating_sub(base_output);
+            state_map.insert(node_id.clone(), output.clone());
+            active_nodes.insert(node_id.clone());
+            steps.insert(
+                node_id.clone(),
+                StepRecord {
+                    status: "succeeded".into(),
+                    output,
+                },
+            );
+        }
+        if merged_input + merged_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS {
+            return Err(WorkflowError::Failed(
+                "WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".into(),
+            ));
+        }
+        state_map.insert(
+            "_token_usage".into(),
+            json!({"input_tokens": merged_input, "output_tokens": merged_output}),
+        );
+        save_state(pool, state, &run.id, &state_map)
+            .await
+            .map_err(WorkflowError::Failed)?;
+    }
     for node_id in &graph.order {
         let node = graph
             .nodes
@@ -175,6 +248,59 @@ pub async fn execute(
         )));
     };
     Ok(json!({"output": output, "state": Value::Object(state_map)}))
+}
+
+fn parallel_agent_batch(graph: &Graph, steps: &HashMap<String, StepRecord>) -> Option<Vec<String>> {
+    for node in graph.nodes.values() {
+        let Some(gather) = node.config.get("gather_from").and_then(Value::as_array) else {
+            continue;
+        };
+        let members: Vec<String> = gather
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if members.len() < 2 {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        for member in &members {
+            let Some(member_node) = graph.nodes.get(member) else {
+                continue;
+            };
+            let has_source = ["input_from", "source_node", "arguments_from"]
+                .iter()
+                .any(|key| {
+                    member_node
+                        .config
+                        .get(*key)
+                        .is_some_and(|value| !value.is_null())
+                });
+            if member_node.node_type != "agent"
+                || has_source
+                || steps
+                    .get(member)
+                    .is_some_and(|step| step.status != "failed")
+            {
+                candidates.clear();
+                break;
+            }
+            let independent = graph
+                .edges
+                .iter()
+                .filter(|edge| edge.target == *member)
+                .all(|edge| edge.source == graph.start_id);
+            if !independent {
+                candidates.clear();
+                break;
+            }
+            candidates.push(member.clone());
+        }
+        if candidates.len() == members.len() {
+            return Some(candidates);
+        }
+    }
+    None
 }
 
 async fn load_run(pool: &AnyPool, task_id: &str) -> Result<WorkflowRun, String> {
@@ -1751,5 +1877,66 @@ mod budget_tests {
         assert!(token_usage(negative.as_object().unwrap()).is_err());
         let valid = json!({"_token_usage": {"input_tokens": 10, "output_tokens": 20}});
         assert_eq!(token_usage(valid.as_object().unwrap()).unwrap(), (10, 20));
+    }
+}
+
+#[cfg(test)]
+mod parallel_batch_tests {
+    use super::*;
+
+    fn gather_graph(chain: bool) -> Graph {
+        let second_source = if chain {
+            json!({"input_from": "member_1"})
+        } else {
+            json!({})
+        };
+        crate::workflow_validation::validate(&json!({
+            "nodes": [
+                {"id": "start", "type": "start", "config": {}},
+                {"id": "member_1", "type": "agent", "config": {
+                    "agent_version_id": "00000000-0000-0000-0000-000000000001"
+                }},
+                {"id": "member_2", "type": "agent", "config": {
+                    "agent_version_id": "00000000-0000-0000-0000-000000000002",
+                    "input_from": second_source.get("input_from").cloned().unwrap_or(Value::Null)
+                }},
+                {"id": "coordinator", "type": "agent", "config": {
+                    "agent_version_id": "00000000-0000-0000-0000-000000000003",
+                    "gather_from": ["member_1", "member_2"]
+                }},
+                {"id": "end", "type": "end", "config": {"source_node": "coordinator"}}
+            ],
+            "edges": [
+                {"source": "start", "target": "member_1"},
+                {"source": "start", "target": "member_2"},
+                {"source": "member_1", "target": "coordinator"},
+                {"source": "member_2", "target": "coordinator"},
+                {"source": "coordinator", "target": "end"}
+            ]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn independent_members_form_a_parallel_batch() {
+        let graph = gather_graph(false);
+        let batch = parallel_agent_batch(&graph, &HashMap::new()).unwrap();
+        assert_eq!(batch, vec!["member_1".to_string(), "member_2".to_string()]);
+    }
+
+    #[test]
+    fn chained_or_completed_members_are_not_run_concurrently() {
+        let graph = gather_graph(true);
+        assert!(parallel_agent_batch(&graph, &HashMap::new()).is_none());
+        let graph = gather_graph(false);
+        let mut steps = HashMap::new();
+        steps.insert(
+            "member_1".to_string(),
+            StepRecord {
+                status: "succeeded".into(),
+                output: json!({}),
+            },
+        );
+        assert!(parallel_agent_batch(&graph, &steps).is_none());
     }
 }
