@@ -20,7 +20,7 @@ use sqlx::{AnyPool, Row};
 use crate::proxy::AppState;
 
 const SCOPE: &str = "external-agent";
-const PROTOCOLS: [&str; 2] = ["openai_compatible", "rest"];
+const PROTOCOLS: [&str; 3] = ["openai_compatible", "a2a", "rest"];
 const AUTH_TYPES: [&str; 2] = ["none", "api_key"];
 pub(crate) const MAX_RESPONSE_BYTES: u64 = 65_536;
 
@@ -229,7 +229,7 @@ pub async fn create(
     if !PROTOCOLS.contains(&protocol.as_str()) {
         return invalid(
             "INVALID_PROTOCOL",
-            "Unsupported protocol. A2A and MCP delegation are not implemented yet.",
+            "Unsupported protocol. Choose openai_compatible, a2a or rest.",
             json!({"protocols": PROTOCOLS}),
         );
     }
@@ -417,10 +417,10 @@ pub async fn test_connection(
     let url = format!(
         "{}{}",
         base_url.trim_end_matches('/'),
-        if protocol == "openai_compatible" {
-            "/models"
-        } else {
-            ""
+        match protocol.as_str() {
+            "openai_compatible" => "/models",
+            "a2a" => "/.well-known/agent-card.json",
+            _ => "",
         }
     );
     let target = match validate_target(&url).await {
@@ -511,6 +511,21 @@ pub async fn test_connection(
         ("failed", "EXTERNAL_AGENT_STATUS_UNEXPECTED")
     };
     update_test_result(pool, &agent_id, state_label, code).await;
+    if protocol == "a2a" && status.is_success() {
+        let card_ok = body
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.trim().is_empty());
+        if !card_ok {
+            update_test_result(pool, &agent_id, "failed", "EXTERNAL_AGENT_CARD_INVALID").await;
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "EXTERNAL_AGENT_CARD_INVALID",
+                "The A2A agent card is missing a name.",
+                json!({}),
+            );
+        }
+    }
     let models = body
         .get("data")
         .and_then(Value::as_array)

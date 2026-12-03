@@ -167,12 +167,42 @@ fn extract_text(protocol: &str, body: &Value) -> Option<String> {
             .and_then(Value::as_str)
             .map(str::to_string);
     }
+    if protocol == "a2a" {
+        return a2a_text(body);
+    }
     for pointer in ["/output", "/result", "/content", "/message"] {
         if let Some(text) = body.pointer(pointer).and_then(Value::as_str) {
             return Some(text.to_string());
         }
     }
     None
+}
+
+/// The first text part an A2A reply carries, whether it is a bare Message, a
+/// Task status message or a Task artifact.
+fn a2a_text(body: &Value) -> Option<String> {
+    let paths = [
+        "/result/parts",
+        "/result/status/message/parts",
+        "/result/artifacts/0/parts",
+        "/result/artifacts",
+    ];
+    for path in paths {
+        if let Some(parts) = body.pointer(path).and_then(Value::as_array) {
+            for part in parts {
+                if let Some(text) = part
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                {
+                    return Some(text.to_string());
+                }
+            }
+        }
+    }
+    body.pointer("/result/status/message/parts/0/text")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// One delegation attempt. Grouped so the call site never confuses the thread
@@ -215,10 +245,10 @@ pub async fn delegate(
     let auth_type: String = agent.try_get("auth_type").unwrap_or_default();
     let sealed: String = agent.try_get("sealed_secret").unwrap_or_default();
 
-    let suffix = if protocol == "openai_compatible" {
-        "/chat/completions"
-    } else {
-        "/tasks"
+    let suffix = match protocol.as_str() {
+        "openai_compatible" => "/chat/completions",
+        "a2a" => "",
+        _ => "/tasks",
     };
     let url = format!("{}{}", base_url.trim_end_matches('/'), suffix);
     let target = crate::external_ai_api::validate_target(&url)
@@ -263,20 +293,31 @@ pub async fn delegate(
         .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let callback_path = format!("/api/v1/external-agents/callbacks/{task_id}/{callback_token}/");
-    let request_body = if protocol == "openai_compatible" {
-        json!({
+    let request_body = match protocol.as_str() {
+        "openai_compatible" => json!({
             "messages": [{"role": "user", "content": prompt}],
             "stream": false,
-        })
-    } else {
-        json!({
+        }),
+        "a2a" => json!({
+            "jsonrpc": "2.0",
+            "id": task_id,
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "messageId": task_id,
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": prompt}],
+                }
+            }
+        }),
+        _ => json!({
             "task_id": task_id,
             "project_id": project_id,
             "thread_id": thread_id,
             "prompt": prompt,
             "deadline_at": deadline,
             "callback_url": callback_path,
-        })
+        }),
     };
     let request_text = serde_json::to_string(&request_body).unwrap_or_else(|_| "{}".to_string());
     if let Err(cause) = sqlx::query(
@@ -729,5 +770,31 @@ pub async fn list_tasks(
             cause.to_string(),
         )
         .response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_text;
+    use serde_json::json;
+
+    #[test]
+    fn a2a_messages_tasks_and_artifacts_all_yield_text() {
+        let message =
+            json!({"result": {"kind": "message", "parts": [{"kind": "text", "text": "hello"}]}});
+        assert_eq!(extract_text("a2a", &message).as_deref(), Some("hello"));
+        let task = json!({"result": {
+            "kind": "task",
+            "status": {"state": "completed", "message": {"parts": [{"text": "done"}]}},
+            "artifacts": [{"parts": [{"kind": "text", "text": "artifact"}]}]
+        }});
+        assert_eq!(extract_text("a2a", &task).as_deref(), Some("done"));
+        let artifact_only =
+            json!({"result": {"kind": "task", "artifacts": [{"parts": [{"text": "artifact"}]}]}});
+        assert_eq!(
+            extract_text("a2a", &artifact_only).as_deref(),
+            Some("artifact")
+        );
+        assert!(extract_text("a2a", &json!({"error": {"code": -32601}})).is_none());
     }
 }
