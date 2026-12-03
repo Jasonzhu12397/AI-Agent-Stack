@@ -1760,6 +1760,8 @@ export const zhCN: Record<string, string> = {
   "Wait": "等待",
   "Duration (seconds)": "时长（秒）",
   "Token budget (optional)": "Token 预算（可选）",
+  "Cancel run": "取消运行",
+  "Cancellation requested. The run stops after the current step.": "已请求取消，当前步骤结束后停止。",
   "URL": "URL",
   "Method": "方法",
   "Body template": "请求体模板",

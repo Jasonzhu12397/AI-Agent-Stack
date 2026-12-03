@@ -11,6 +11,7 @@ import {
 } from "../domain/workflowCanvas";
 import {
   createWorkflow,
+  cancelTask,
   createWorkflowRun,
   decideWorkflowStep,
   getWorkflowRuns,
@@ -342,6 +343,7 @@ const error = ref("");
 const notice = ref("");
 const validating = ref(false);
 const decidingNode = ref("");
+const cancellingRun = ref("");
 const selectedNodeId = ref("");
 watch(selectedNodeId, (id) => {
   if (id) inspectorOpen.value = true;
@@ -1164,6 +1166,24 @@ async function loadRuns(): Promise<void> {
   }
 }
 
+function canCancelRun(run: WorkflowRun): boolean {
+  return ["queued", "running", "waiting_approval", "cancel_requested"].includes(run.task_status);
+}
+
+async function cancelRun(run: WorkflowRun): Promise<void> {
+  cancellingRun.value = run.id;
+  error.value = "";
+  try {
+    await cancelTask(run.task_id);
+    notice.value = t("Cancellation requested. The run stops after the current step.");
+    await loadRuns();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to cancel the run.";
+  } finally {
+    cancellingRun.value = "";
+  }
+}
+
 async function createDraft(): Promise<void> {
   if (!props.tenantId || !props.projectId) return;
   saving.value = true;
@@ -1736,6 +1756,14 @@ onUnmounted(() => {
                   {{ run.task_status }}
                 </el-tag>
                 <span>{{ new Date(run.created_at).toLocaleString() }}</span>
+                <el-button
+                  v-if="canCancelRun(run)"
+                  size="small"
+                  type="warning"
+                  plain
+                  :loading="cancellingRun === run.id"
+                  @click="cancelRun(run)"
+                >{{ t("Cancel run") }}</el-button>
               </div>
               <el-alert
                 v-if="run.task_error"

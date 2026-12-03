@@ -29,6 +29,8 @@ struct StepRecord {
 
 struct NodeContext<'a> {
     state: &'a AppState,
+    pool: &'a AnyPool,
+    task_id: &'a str,
     user_id: i64,
     lease_token: &'a str,
 }
@@ -98,6 +100,8 @@ pub async fn execute(
     let mut active_nodes: HashSet<String> = HashSet::new();
     let ctx = NodeContext {
         state,
+        pool,
+        task_id,
         user_id,
         lease_token,
     };
@@ -976,7 +980,14 @@ async fn execute_node(
                 .and_then(Value::as_i64)
                 .filter(|seconds| (1..=120).contains(seconds))
                 .ok_or_else(|| "Wait node duration_seconds must be 1-120.".to_string())?;
-            tokio::time::sleep(std::time::Duration::from_secs(seconds as u64)).await;
+            // Sleep in one-second slices so a cancel request does not have to
+            // wait for the whole pause before the run stops.
+            for _ in 0..seconds {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if task_cancel_requested(ctx.pool, ctx.task_id).await {
+                    return Err("WORKFLOW_CANCELLED".to_string());
+                }
+            }
             Ok(json!({"waited_seconds": seconds}))
         }
         "end" => {
@@ -1530,6 +1541,16 @@ fn workflow_output_budget(
         .min(MAX_WORKFLOW_NODE_OUTPUT_TOKENS)
         .min(MAX_WORKFLOW_RUN_OUTPUT_TOKENS - output_tokens)
         .min(run_limit - input_tokens - output_tokens - estimated_input)
+}
+
+async fn task_cancel_requested(pool: &AnyPool, task_id: &str) -> bool {
+    sqlx::query_as::<_, (String,)>("SELECT status FROM core_task WHERE CAST(id AS TEXT) = ?")
+        .bind(task_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|(status,)| status == "cancel_requested" || status == "cancelled")
 }
 
 fn run_token_limit(state: &Map<String, Value>) -> i64 {
