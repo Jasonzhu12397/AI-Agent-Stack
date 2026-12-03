@@ -103,12 +103,39 @@ pub async fn execute(
                 "WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".into(),
             ));
         }
-        // Hold back all but one share per member, so each member's cap is
-        // remaining / members and the concurrent batch cannot exceed the run
-        // ceiling between them.
-        let reserve = remaining - (remaining / members);
-        let mut handles = Vec::new();
+        // Every member holds back the rest of the run ceiling, so its own cap
+        // is the share assigned below. A member with an explicit token_budget
+        // gets exactly that cap; the remaining budget is split evenly between
+        // the members that did not ask for one.
+        let mut quotas = Vec::with_capacity(batch.len());
+        let mut fixed = 0i64;
+        let mut unspecified = 0i64;
         for node_id in &batch {
+            let quota = graph
+                .nodes
+                .get(node_id)
+                .and_then(|node| node.config.get("token_budget"))
+                .and_then(Value::as_i64);
+            match quota {
+                Some(quota) => fixed += quota,
+                None => unspecified += 1,
+            }
+            quotas.push(quota);
+        }
+        if fixed >= remaining || (unspecified > 0 && (remaining - fixed) / unspecified <= 0) {
+            return Err(WorkflowError::Failed(
+                "WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".into(),
+            ));
+        }
+        let share = if unspecified > 0 {
+            (remaining - fixed) / unspecified
+        } else {
+            0
+        };
+        let caps: Vec<i64> = quotas.iter().map(|quota| quota.unwrap_or(share)).collect();
+        let reserves: Vec<i64> = caps.iter().map(|cap| remaining - cap).collect();
+        let mut handles = Vec::new();
+        for (index, node_id) in batch.iter().enumerate() {
             let node = graph
                 .nodes
                 .get(node_id)
@@ -118,7 +145,7 @@ pub async fn execute(
             local.insert(
                 "_token_usage".into(),
                 json!({
-                    "input_tokens": base_input + reserve,
+                    "input_tokens": base_input + reserves[index],
                     "output_tokens": base_output,
                 }),
             );
@@ -167,7 +194,7 @@ pub async fn execute(
             );
         }
         let (merged_input, merged_output) =
-            merge_parallel_usage(base_usage, reserve, &local_usages);
+            merge_parallel_usage(base_usage, &reserves, &local_usages);
         if merged_input + merged_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS {
             return Err(WorkflowError::Failed(
                 "WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".into(),
@@ -324,10 +351,11 @@ fn parallel_agent_batch(graph: &Graph, steps: &HashMap<String, StepRecord>) -> O
 /// Fold concurrent member usage into the run total without dropping the
 /// tokens the run had already spent before the batch started, and without
 /// counting the synthetic input reservation each member carried.
-fn merge_parallel_usage(base: (i64, i64), reserve: i64, locals: &[(i64, i64)]) -> (i64, i64) {
+fn merge_parallel_usage(base: (i64, i64), reserves: &[i64], locals: &[(i64, i64)]) -> (i64, i64) {
     let mut input = base.0;
     let mut output = base.1;
-    for (local_input, local_output) in locals {
+    for (index, (local_input, local_output)) in locals.iter().enumerate() {
+        let reserve = reserves.get(index).copied().unwrap_or(0);
         input += (local_input - base.0 - reserve).max(0);
         output += (local_output - base.1).max(0);
     }
@@ -2038,8 +2066,17 @@ mod parallel_batch_tests {
     fn parallel_usage_keeps_the_preexisting_run_total() {
         let base = (1_000, 200);
         assert_eq!(
-            merge_parallel_usage(base, 400, &[(1_900, 300), (2_400, 500)]),
+            merge_parallel_usage(base, &[400, 400], &[(1_900, 300), (2_400, 500)]),
             (1_000 + 500 + 1_000, 200 + 100 + 300)
+        );
+    }
+
+    #[test]
+    fn parallel_usage_strips_the_reserve_each_member_actually_held() {
+        let base = (1_000, 200);
+        assert_eq!(
+            merge_parallel_usage(base, &[500, 1_000], &[(1_500, 300), (2_050, 500)]),
+            (1_050, 200 + 100 + 300)
         );
     }
 

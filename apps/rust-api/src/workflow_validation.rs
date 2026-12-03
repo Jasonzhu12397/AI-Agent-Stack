@@ -380,6 +380,16 @@ fn validate_config(
             "Node {node_id} fallbacks are only supported on llm and agent nodes."
         ));
     }
+    if let Some(budget) = config.get("token_budget") {
+        if node_type != "agent" {
+            return Err(format!(
+                "Node {node_id} token_budget is only supported on agent nodes."
+            ));
+        }
+        if !matches!(budget.as_i64(), Some(1..=1_000_000)) {
+            return Err(format!("Node {node_id} token_budget must be 1-1000000."));
+        }
+    }
     if let Some(retry) = config.get("retry") {
         if !["llm", "agent"].contains(&node_type) {
             return Err(format!(
