@@ -132,14 +132,11 @@ pub async fn execute(
             });
         }
         let results = futures_util::future::join_all(handles).await;
-        let mut merged_input = 0i64;
-        let mut merged_output = 0i64;
+        let base_usage = token_usage(&base).map_err(WorkflowError::Failed)?;
+        let mut local_usages = Vec::new();
         for result in results {
             let (node_id, output, local) = result?;
-            let (local_input, local_output) = token_usage(&local).map_err(WorkflowError::Failed)?;
-            let (base_input, base_output) = token_usage(&base).map_err(WorkflowError::Failed)?;
-            merged_input += local_input.saturating_sub(base_input);
-            merged_output += local_output.saturating_sub(base_output);
+            local_usages.push(token_usage(&local).map_err(WorkflowError::Failed)?);
             state_map.insert(node_id.clone(), output.clone());
             active_nodes.insert(node_id.clone());
             steps.insert(
@@ -150,6 +147,7 @@ pub async fn execute(
                 },
             );
         }
+        let (merged_input, merged_output) = merge_parallel_usage(base_usage, &local_usages);
         if merged_input + merged_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS {
             return Err(WorkflowError::Failed(
                 "WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".into(),
@@ -301,6 +299,18 @@ fn parallel_agent_batch(graph: &Graph, steps: &HashMap<String, StepRecord>) -> O
         }
     }
     None
+}
+
+/// Fold concurrent member usage into the run total without dropping the
+/// tokens the run had already spent before the batch started.
+fn merge_parallel_usage(base: (i64, i64), locals: &[(i64, i64)]) -> (i64, i64) {
+    let mut input = base.0;
+    let mut output = base.1;
+    for (local_input, local_output) in locals {
+        input += (local_input - base.0).max(0);
+        output += (local_output - base.1).max(0);
+    }
+    (input, output)
 }
 
 async fn load_run(pool: &AnyPool, task_id: &str) -> Result<WorkflowRun, String> {
@@ -2001,6 +2011,16 @@ mod parallel_batch_tests {
             ]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn parallel_usage_keeps_the_preexisting_run_total() {
+        let base = (1_000, 200);
+        let locals = [(1_500, 300), (2_000, 500)];
+        assert_eq!(
+            merge_parallel_usage(base, &locals),
+            (1_000 + 500 + 1_000, 200 + 100 + 300)
+        );
     }
 
     #[test]
