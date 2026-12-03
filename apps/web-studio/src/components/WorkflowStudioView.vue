@@ -842,6 +842,7 @@ type InsertableNodeType =
   | "agent"
   | "approval"
   | "http"
+  | "wait"
   | "loop";
 
 async function loadCatalog(): Promise<void> {
@@ -886,6 +887,7 @@ function insertableConfigFor(type: InsertableNodeType): Record<string, unknown> 
   if (type === "http") {
     return { url: "", method: "GET", headers: {}, timeout_seconds: 30 };
   }
+  if (type === "wait") return { duration_seconds: 10 };
   if (type === "loop") {
     return {
       max_iterations: 3,
@@ -1429,6 +1431,7 @@ onUnmounted(() => {
                 <el-button size="small" @click="addWorkflowNode('agent')">{{ t("Agent") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('approval')">{{ t("Approval Gate") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('http')">{{ t("HTTP Request") }}</el-button>
+                <el-button size="small" @click="addWorkflowNode('wait')">{{ t("Wait") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('loop')">{{ t("Bounded Loop") }}</el-button>
               </div>
             </el-popover>
@@ -1506,7 +1509,7 @@ onUnmounted(() => {
               <label class="workflow-field">
                 <span>Node type</span>
                 <el-select v-model="nodeTypeDraft" size="small">
-                  <el-option v-for="type in ['start','llm','condition','knowledge_search','tool','agent','approval','http','loop','end']" :key="type" :label="type" :value="type" />
+                  <el-option v-for="type in ['start','llm','condition','knowledge_search','tool','agent','approval','http','wait','loop','end']" :key="type" :label="type" :value="type" />
                 </el-select>
               </label>
               <div v-if="catalogError" class="task-note">{{ catalogError }}</div>
@@ -1561,6 +1564,18 @@ onUnmounted(() => {
                   <el-option v-for="agent in catalog.agents" :key="agent.id" :label="agent.name + ' · v' + agent.version" :value="agent.id" />
                 </el-select>
               </label>
+              <template v-if="nodeTypeDraft === 'wait'">
+                <label class="workflow-field">
+                  <span>{{ t("Duration (seconds)") }}</span>
+                  <el-input-number
+                    :model-value="Number(configValue('duration_seconds') ?? 10)"
+                    :min="1"
+                    :max="120"
+                    size="small"
+                    @update:model-value="(value: unknown) => setConfigValue('duration_seconds', value)"
+                  />
+                </label>
+              </template>
               <template v-if="nodeTypeDraft === 'http'">
                 <label class="workflow-field">
                   <span>URL</span>
@@ -1651,7 +1666,7 @@ onUnmounted(() => {
           <el-input v-model="workflowDescription" placeholder="Description" />
           <el-input v-model="definitionText" type="textarea" :rows="16" resize="vertical" spellcheck="false" />
           <p class="workflow-help">
-            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, http, loop and end. HTTP nodes call a public HTTPS URL without credentials, follow no redirects, cap the response size and can substitute the upstream input into the body. Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
+            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, http, loop and end. HTTP nodes call a public HTTPS URL without credentials, follow no redirects, cap the response size and can substitute the upstream input into the body. Wait nodes pause the run for 1-120 seconds. Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
             Loop nodes repeat an inline llm/tool/knowledge_search/agent body up to max_iterations (2–10) and persist each iteration in the run state; a body output of exactly {"continue": false} stops early. Approval nodes suspend the run in task status waiting_approval until a project administrator approves or rejects them from the execution history. The server validates graph connectivity, cycles, model and connector scope, replay safety and credential fields before publishing.
           </p>
           <div class="workflow-actions">

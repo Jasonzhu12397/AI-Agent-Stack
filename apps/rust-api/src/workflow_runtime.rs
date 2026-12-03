@@ -957,6 +957,16 @@ async fn execute_node(
     match node.node_type.as_str() {
         "start" => Ok(run.input_data.clone()),
         "http" => execute_http_node(node, run_state).await,
+        "wait" => {
+            let seconds = node
+                .config
+                .get("duration_seconds")
+                .and_then(Value::as_i64)
+                .filter(|seconds| (1..=120).contains(seconds))
+                .ok_or_else(|| "Wait node duration_seconds must be 1-120.".to_string())?;
+            tokio::time::sleep(std::time::Duration::from_secs(seconds as u64)).await;
+            Ok(json!({"waited_seconds": seconds}))
+        }
         "end" => {
             if let Some(items) = node.config.get("gather_from").and_then(Value::as_array) {
                 let gathered = items

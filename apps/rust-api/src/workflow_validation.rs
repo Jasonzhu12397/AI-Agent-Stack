@@ -18,7 +18,7 @@ const FORBIDDEN_CREDENTIAL_KEYS: [&str; 12] = [
     "bearer_token",
 ];
 
-const NODE_TYPES: [&str; 10] = [
+const NODE_TYPES: [&str; 11] = [
     "start",
     "llm",
     "condition",
@@ -28,6 +28,7 @@ const NODE_TYPES: [&str; 10] = [
     "approval",
     "loop",
     "http",
+    "wait",
     "end",
 ];
 
@@ -407,6 +408,14 @@ fn validate_config(
             if !(0..=5000).contains(&backoff) {
                 return Err(format!("Node {node_id} retry.backoff_ms must be 0-5000."));
             }
+        }
+    }
+    if node_type == "wait" {
+        let seconds = config.get("duration_seconds").and_then(Value::as_i64);
+        if !matches!(seconds, Some(1..=120)) {
+            return Err(format!(
+                "Node {node_id} wait duration_seconds must be 1-120."
+            ));
         }
     }
     if node_type == "http" {

@@ -1757,6 +1757,8 @@ export const zhCN: Record<string, string> = {
   "Matched workloads": "匹配工作负载",
   "Delete": "删除",
   "HTTP Request": "HTTP 请求",
+  "Wait": "等待",
+  "Duration (seconds)": "时长（秒）",
   "URL": "URL",
   "Method": "方法",
   "Body template": "请求体模板",

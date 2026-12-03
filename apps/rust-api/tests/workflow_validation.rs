@@ -236,3 +236,27 @@ fn token_budget_is_scoped_to_agent_nodes() {
     let err = validate(&wrong_type).unwrap_err();
     assert!(err.contains("token_budget"), "{err}");
 }
+
+#[test]
+fn wait_nodes_require_a_bounded_duration() {
+    let valid = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "pause", "type": "wait", "config": {"duration_seconds": 5}},
+            {"id": "end", "type": "end", "config": {"source_node": "pause"}}
+        ],
+        "edges": [{"source": "start", "target": "pause"}, {"source": "pause", "target": "end"}]
+    });
+    assert!(validate(&valid).is_ok());
+    let too_long = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "pause", "type": "wait", "config": {"duration_seconds": 500}},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "pause"}, {"source": "pause", "target": "end"}]
+    });
+    assert!(validate(&too_long)
+        .unwrap_err()
+        .contains("duration_seconds"));
+}

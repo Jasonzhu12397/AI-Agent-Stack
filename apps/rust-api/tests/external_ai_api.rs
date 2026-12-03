@@ -162,7 +162,20 @@ async fn registers_lists_and_deletes_an_agent() {
 #[tokio::test]
 async fn refuses_protocols_that_are_not_implemented() {
     let state = state().await;
-    for protocol in ["a2a", "mcp"] {
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "a2a-agent",
+            "base_url": "https://93.184.216.34/",
+            "protocol": "a2a"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["created"], true);
+    for protocol in ["mcp"] {
         let (status, body) = call(
             &state,
             "POST",
