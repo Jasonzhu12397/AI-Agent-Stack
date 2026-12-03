@@ -2,6 +2,51 @@
 
 Evidence is tied to immutable commits and CI runs. A file existing is not proof of behavior.
 
+## Current main status snapshot (2026-12-03)
+
+> Reviewed `main` HEAD: `2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`. This snapshot supersedes older dated status statements in this file where they conflict. Historical CI runs below remain historical evidence only and do not establish the current HEAD status.
+
+### Status vocabulary
+
+| Status | Meaning |
+|---|---|
+| `PLANNED` | Design only; no complete implementation evidence |
+| `IN_PROGRESS` | Partial implementation; material behavior remains |
+| `CODE_COMPLETE` | Code path appears complete; required tests or integration evidence are incomplete |
+| `TESTED` | Relevant automated tests passed for the stated scope |
+| `VERIFIED` | Required real integration, production or hardware acceptance evidence exists |
+| `BLOCKED` | A named dependency, credential or environment prevents acceptance |
+
+### Current acceptance matrix
+
+| Capability | Current documentation status | Required evidence before `VERIFIED` |
+|---|---|---|
+| Rust/Axum SaaS API | Current backend architecture | Current-main build/tests, migration checks and deployment smoke; no Python API fallback |
+| Project templates and custom projects | `IN_PROGRESS` / UI parity re-audit | Template selection, create, persistence, switch, refresh recovery, tenant isolation and browser tests |
+| Chat/Composer parity | `IN_PROGRESS` | Running-app screenshots and Playwright coverage for independent Project/Execution Target selectors and all composer actions |
+| External AI and five Execution Targets | `IN_PROGRESS` / live health re-audit | Real target health/identity, server-side capability isolation, provider protocol tests and audit |
+| Model endpoint security | `IN_PROGRESS` | HTTPS/local allowlist, DNS pinning/rebinding, redirect, SSRF, size/time limits and credential-redaction tests |
+| Agent Teams | Scope-dependent `CODE_COMPLETE` / `IN_PROGRESS` | Per-strategy concurrency, cancellation, idempotency, member-level permissions and budgets |
+| Skills lifecycle | `IN_PROGRESS` | Create/validate/version/publish/install/grant/execute/revoke/uninstall tests |
+| Plugins and MCP | `IN_PROGRESS` by transport/provider | Real provider/MCP contract tests, OAuth lifecycle, SSRF, race and audit tests |
+| Workflow editor/runtime | `IN_PROGRESS` | UI/runtime parity, approval resume, bounded loops, parallel joins, restart recovery and failure injection |
+| Token Budget | Code baseline; concurrency/provider accounting pending | Concurrent reservation/settlement, provider usage reconciliation, cancellation and overage tests |
+| Subscription billing | `PLANNED` / incomplete | Sandbox payments, signed webhooks, entitlements, invoices and reconciliation |
+| Knowledge/RAG | Code baseline; production lifecycle pending | Live vector store, ACL isolation, reindex/deletion and object-store tests |
+| Realtime events | Partial; full run/log coverage pending | Reconnect/replay, ordering, backpressure and access-control tests |
+| EPH → Target handoff | Code baseline in individual phases; real end-to-end acceptance pending | Real EPH/Target clusters, Ironic/IPA/BMC, CAPI Pivot, BMH migration, EPH cleanup and Worker join |
+| Multi-CNI / SR-IOV / DPDK | Configuration/adapter baseline; physical dataplane pending | Supported NIC/driver/firmware lab, VF, MTU, routing, packet and throughput tests |
+| Day-2 operations | Incomplete acceptance | Upgrade, scale, repair, rollback and disaster-recovery exercises |
+| Production readiness | Incomplete acceptance | OIDC, secret management, mTLS rotation, backup/restore, HA, SLO and security review |
+
+### Evidence policy
+
+- A green CI run verifies only the jobs and commit named by that run. It does not prove live external provider behavior or physical hardware behavior.
+- A mock, kind test, dry-run, manifest render or adapter unit test is not a physical deployment.
+- Every `TESTED` or `VERIFIED` row must link to a current commit and the exact test/CI/integration/hardware evidence.
+- Keep credential-required and hardware-lab-required items visible as blockers; do not convert them into successful status.
+- Keep historical migration evidence below for context, but do not use it as current-stack evidence.
+
 ## Historical verification: FastAPI + React
 
 [GitHub Actions run 41404656581](https://github.com/Jasonzhu12397/AI-Agent-Stack/actions/runs/41404656581), commit `71d3ae6684902befc8ca851ebe98705571af83c3`, passed the former FastAPI/React stack. This does not verify the current stack.
