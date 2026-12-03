@@ -12,6 +12,7 @@ import Metal3FleetView from "../components/Metal3FleetView.vue";
 import CloudVmsView from "../components/CloudVmsView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
 import PaymentsView from "../components/PaymentsView.vue";
+import BackendConsoleView from "../components/BackendConsoleView.vue";
 import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
@@ -92,6 +93,12 @@ const legacyRoutes: RouteRecordRaw[] = [
     name: "infrastructure",
     component: Metal3FleetView,
     meta: { section: "overview", requiresAuth: true },
+  },
+  {
+    path: "/backend",
+    name: "backend-console",
+    component: BackendConsoleView,
+    meta: { section: "governance", requiresAuth: true },
   },
   {
     path: "/payments",

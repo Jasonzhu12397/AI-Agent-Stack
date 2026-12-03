@@ -3747,3 +3747,27 @@ export async function callMcpTool(
   if (response.error) throw new Error(response.error.message);
   return response.result ?? {};
 }
+
+export type BackendMigration = {
+  version: string;
+  status: string;
+  applied_at: string;
+};
+
+export type BackendOverview = {
+  service: string;
+  version: string;
+  database: string;
+  database_dialect: string;
+  migration_count: number;
+  pending_migrations: number;
+  latest_migration?: BackendMigration | null;
+  migrations: BackendMigration[];
+  websocket: boolean;
+  server_sent_events: boolean;
+  mcp_protocol: string;
+};
+
+export function getBackendOverview(): Promise<BackendOverview> {
+  return request<BackendOverview>("/api/v1/system/overview/");
+}

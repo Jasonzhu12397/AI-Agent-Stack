@@ -13,7 +13,7 @@ use sqlx::Row;
 use crate::proxy::AppState;
 use crate::tenancy::{project_editor, tenant_role};
 
-const PROTOCOL_VERSION: &str = "2025-06-18";
+pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SUPPORTED_TASK_TYPES: [&str; 2] = ["demo.echo", "demo.sleep"];
 

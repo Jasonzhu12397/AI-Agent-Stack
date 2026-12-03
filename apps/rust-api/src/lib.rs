@@ -76,6 +76,7 @@ pub mod sqldialect;
 pub mod sriov_plugin;
 pub mod static_assets;
 pub mod storage_addon;
+pub mod system_api;
 pub mod tasks;
 pub mod tenancy;
 pub mod token_budget;
