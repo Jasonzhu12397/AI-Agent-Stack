@@ -841,6 +841,7 @@ type InsertableNodeType =
   | "condition"
   | "agent"
   | "approval"
+  | "http"
   | "loop";
 
 async function loadCatalog(): Promise<void> {
@@ -882,6 +883,9 @@ function insertableConfigFor(type: InsertableNodeType): Record<string, unknown> 
   if (type === "approval") return { instructions: "Confirm this workflow step before it continues" };
   if (type === "condition") return { input_key: "input", equals: "" };
   if (type === "agent") return { agent_version_id: "", instructions: "" };
+  if (type === "http") {
+    return { url: "", method: "GET", headers: {}, timeout_seconds: 30 };
+  }
   if (type === "loop") {
     return {
       max_iterations: 3,
@@ -1424,6 +1428,7 @@ onUnmounted(() => {
                 <el-button size="small" @click="addWorkflowNode('condition')">{{ t("Condition") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('agent')">{{ t("Agent") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('approval')">{{ t("Approval Gate") }}</el-button>
+                <el-button size="small" @click="addWorkflowNode('http')">{{ t("HTTP Request") }}</el-button>
                 <el-button size="small" @click="addWorkflowNode('loop')">{{ t("Bounded Loop") }}</el-button>
               </div>
             </el-popover>
@@ -1501,7 +1506,7 @@ onUnmounted(() => {
               <label class="workflow-field">
                 <span>Node type</span>
                 <el-select v-model="nodeTypeDraft" size="small">
-                  <el-option v-for="type in ['start','llm','condition','knowledge_search','tool','agent','approval','loop','end']" :key="type" :label="type" :value="type" />
+                  <el-option v-for="type in ['start','llm','condition','knowledge_search','tool','agent','approval','http','loop','end']" :key="type" :label="type" :value="type" />
                 </el-select>
               </label>
               <div v-if="catalogError" class="task-note">{{ catalogError }}</div>
@@ -1556,6 +1561,40 @@ onUnmounted(() => {
                   <el-option v-for="agent in catalog.agents" :key="agent.id" :label="agent.name + ' · v' + agent.version" :value="agent.id" />
                 </el-select>
               </label>
+              <template v-if="nodeTypeDraft === 'http'">
+                <label class="workflow-field">
+                  <span>URL</span>
+                  <el-input
+                    :model-value="String(configValue('url') ?? '')"
+                    size="small"
+                    placeholder="https://api.example.com/v1/items"
+                    spellcheck="false"
+                    @update:model-value="(value: unknown) => setConfigValue('url', value)"
+                  />
+                </label>
+                <label class="workflow-field">
+                  <span>Method</span>
+                  <el-select
+                    :model-value="String(configValue('method') ?? 'GET')"
+                    size="small"
+                    @update:model-value="(value: unknown) => setConfigValue('method', value)"
+                  >
+                    <el-option v-for="method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" :key="method" :label="method" :value="method" />
+                  </el-select>
+                </label>
+                <label class="workflow-field">
+                  <span>Body template</span>
+                  <el-input
+                    :model-value="String(configValue('body_template') ?? '')"
+                    type="textarea"
+                    :rows="4"
+                    resize="vertical"
+                    placeholder="{&quot;q&quot;:&quot;value&quot;}"
+                    spellcheck="false"
+                    @update:model-value="(value: unknown) => setConfigValue('body_template', value)"
+                  />
+                </label>
+              </template>
               <label class="workflow-field">
                 <span>Config (JSON)</span>
                 <el-input v-model="nodeConfigText" type="textarea" :rows="7" resize="vertical" spellcheck="false" />
@@ -1612,7 +1651,7 @@ onUnmounted(() => {
           <el-input v-model="workflowDescription" placeholder="Description" />
           <el-input v-model="definitionText" type="textarea" :rows="16" resize="vertical" spellcheck="false" />
           <p class="workflow-help">
-            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, loop and end. Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
+            Supported execution nodes: start, llm, knowledge_search, tool, condition, agent, approval, http, loop and end. HTTP nodes call a public HTTPS URL without credentials, follow no redirects, cap the response size and can substitute the upstream input into the body. Tool nodes reference an installed project capability by name; configure arguments or arguments_from. High-risk tools are rejected until the human-approval execution gate is implemented. Knowledge search retrieves only from pinned project knowledge bases.
             Loop nodes repeat an inline llm/tool/knowledge_search/agent body up to max_iterations (2–10) and persist each iteration in the run state; a body output of exactly {"continue": false} stops early. Approval nodes suspend the run in task status waiting_approval until a project administrator approves or rejects them from the execution history. The server validates graph connectivity, cycles, model and connector scope, replay safety and credential fields before publishing.
           </p>
           <div class="workflow-actions">

@@ -89,3 +89,64 @@ fn requires_condition_branches_and_end_nodes() {
     });
     assert!(validate(&condition).is_err());
 }
+
+#[test]
+fn http_nodes_accept_public_https_and_reject_unsafe_shapes() {
+    let valid = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "fetch", "type": "http", "config": {
+                "url": "https://api.example.com/v1/items",
+                "method": "POST",
+                "headers": {"X-Request-Id": "abc"},
+                "body_template": "{\"q\":\"{{input}}\"}",
+                "timeout_seconds": 10,
+                "max_response_bytes": 65536
+            }},
+            {"id": "end", "type": "end", "config": {"input_from": "fetch"}}
+        ],
+        "edges": [
+            {"source": "start", "target": "fetch"},
+            {"source": "fetch", "target": "end"}
+        ]
+    });
+    assert!(validate(&valid).is_ok());
+
+    let insecure = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "fetch", "type": "http", "config": {"url": "http://127.0.0.1:8080"}},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "fetch"}, {"source": "fetch", "target": "end"}]
+    });
+    assert!(validate(&insecure).unwrap_err().contains("public HTTPS"));
+
+    let credential_header = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "fetch", "type": "http", "config": {
+                "url": "https://api.example.com/v1",
+                "headers": {"Authorization": "Bearer x"}
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "fetch"}, {"source": "fetch", "target": "end"}]
+    });
+    assert!(validate(&credential_header)
+        .unwrap_err()
+        .contains("credential"));
+
+    let bad_method = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "fetch", "type": "http", "config": {
+                "url": "https://api.example.com/v1",
+                "method": "TRACE"
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "fetch"}, {"source": "fetch", "target": "end"}]
+    });
+    assert!(validate(&bad_method).unwrap_err().contains("method"));
+}

@@ -569,6 +569,113 @@ async fn execute_marketplace_agent(
     }
 }
 
+async fn execute_http_node(
+    node: &Node,
+    run_state: &mut Map<String, Value>,
+) -> Result<Value, String> {
+    let url = node
+        .config
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "HTTP node has no url.".to_string())?;
+    let (url, addresses) = crate::plugin_host_guard::validate_public_endpoint(url, "HTTP node")
+        .await
+        .map_err(|(code, detail)| format!("{code}: {detail}"))?;
+    let method = node
+        .config
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .to_ascii_uppercase();
+    let timeout = node
+        .config
+        .get("timeout_seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(30)
+        .clamp(1, 60);
+    let max_bytes = node
+        .config
+        .get("max_response_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(1_048_576)
+        .clamp(1024, 4_194_304) as usize;
+    let fail_on_error = node
+        .config
+        .get("fail_on_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let client = crate::plugin_host_guard::pinned_client_builder(&url, &addresses)
+        .map_err(|error| format!("HTTP_NODE_CLIENT_FAILED: {error}"))?
+        .timeout(std::time::Duration::from_secs(timeout))
+        .build()
+        .map_err(|error| format!("HTTP_NODE_CLIENT_FAILED: {error}"))?;
+    let method = reqwest::Method::from_bytes(method.as_bytes())
+        .map_err(|_| "HTTP node method is invalid.".to_string())?;
+    let mut request = client.request(method, &url);
+    let mut has_content_type = false;
+    if let Some(headers) = node.config.get("headers").and_then(Value::as_object) {
+        for (name, value) in headers {
+            let value = value
+                .as_str()
+                .ok_or_else(|| "HTTP node header value must be a string.".to_string())?;
+            if name.eq_ignore_ascii_case("content-type") {
+                has_content_type = true;
+            }
+            request = request.header(name, value);
+        }
+    }
+    let body_template = node
+        .config
+        .get("body_template")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !body_template.is_empty() {
+        let input = step_input(node, run_state);
+        let body = body_template.replace("{{input}}", &value_text(&input));
+        if !has_content_type {
+            request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
+        }
+        request = request.body(body);
+    }
+    let started = std::time::Instant::now();
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("HTTP_NODE_REQUEST_FAILED: {error}"))?;
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, max_bytes)
+        .await
+        .map_err(|error| format!("HTTP_NODE_RESPONSE_TOO_LARGE: {error}"))?;
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    let parsed = if content_type.to_ascii_lowercase().contains("json") {
+        serde_json::from_str::<Value>(&text).ok()
+    } else {
+        None
+    };
+    let output = json!({
+        "status": status.as_u16(),
+        "ok": status.is_success(),
+        "content_type": content_type,
+        "body": text,
+        "json": parsed,
+        "duration_ms": started.elapsed().as_millis() as u64,
+        "url": url,
+    });
+    if fail_on_error && !status.is_success() {
+        return Err(format!(
+            "HTTP_NODE_HTTP_ERROR: upstream returned HTTP {}",
+            status.as_u16()
+        ));
+    }
+    Ok(output)
+}
+
 async fn execute_node(
     ctx: &NodeContext<'_>,
     graph: &Graph,
@@ -578,6 +685,7 @@ async fn execute_node(
 ) -> Result<Value, String> {
     match node.node_type.as_str() {
         "start" => Ok(run.input_data.clone()),
+        "http" => execute_http_node(node, run_state).await,
         "end" => {
             if let Some(items) = node.config.get("gather_from").and_then(Value::as_array) {
                 let gathered = items

@@ -1756,4 +1756,8 @@ export const zhCN: Record<string, string> = {
   "Selector value": "选择器值",
   "Matched workloads": "匹配工作负载",
   "Delete": "删除",
+  "HTTP Request": "HTTP 请求",
+  "URL": "URL",
+  "Method": "方法",
+  "Body template": "请求体模板",
 };
