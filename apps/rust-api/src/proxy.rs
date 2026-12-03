@@ -769,6 +769,18 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::plugin_studio_api::discover_published_plugin),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/plugin-oauth/",
+                axum::routing::get(crate::plugin_oauth_api::list_connections),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/plugin-oauth/{installation_id}/refresh/",
+                axum::routing::post(crate::plugin_oauth_api::refresh_connection),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/plugin-oauth/{installation_id}/disconnect/",
+                axum::routing::post(crate::plugin_oauth_api::disconnect_connection),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/agent-plugins/studio/oauth/authorize/",
                 axum::routing::post(crate::plugin_studio_api::oauth_authorize),
             )

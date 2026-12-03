@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import PluginStudioDialog from "./PluginStudioDialog.vue";
 import PlatformAccountsPanel from "./PlatformAccountsPanel.vue";
 import McpToolPanel from "./McpToolPanel.vue";
+import PluginOAuthPanel from "./PluginOAuthPanel.vue";
 import {
   activateAgentPluginVersion,
   completeAgentPluginOAuth,
@@ -849,6 +850,11 @@ function lastInvocation(name: string): string {
         </tbody>
       </table>
     </section>
+    <PluginOAuthPanel
+      :tenant-id="props.tenantId"
+      :project-id="props.projectId"
+      @authorize="studioOpen = true"
+    />
     <McpToolPanel :tenant-id="props.tenantId" :project-id="props.projectId" />
   </section>
 </template>

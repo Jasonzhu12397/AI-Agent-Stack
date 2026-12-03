@@ -3771,3 +3771,49 @@ export type BackendOverview = {
 export function getBackendOverview(): Promise<BackendOverview> {
   return request<BackendOverview>("/api/v1/system/overview/");
 }
+
+export type PluginOAuthConnection = {
+  installation_id: string;
+  plugin_id: string;
+  plugin_key: string;
+  name: string;
+  endpoint_url: string;
+  status: "CONNECTED" | "NEEDS_AUTH" | "EXPIRED" | "UNCONFIGURED";
+  granted_scopes: string[];
+  has_refresh_token: boolean;
+  expires_at: string | null;
+  token_url: string | null;
+  client_id: string | null;
+  callback_path: string;
+  credential_id?: string;
+  redirect_uri?: string | null;
+};
+
+export function getPluginOAuthConnections(
+  tenantId: string,
+  projectId: string,
+): Promise<{ count: number; connections: PluginOAuthConnection[] }> {
+  return request(`/api/v1/tenants/${tenantId}/projects/${projectId}/plugin-oauth/`);
+}
+
+export function refreshPluginOAuth(
+  tenantId: string,
+  projectId: string,
+  installationId: string,
+): Promise<{ status: string; expires_in: number }> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/plugin-oauth/${installationId}/refresh/`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+export function disconnectPluginOAuth(
+  tenantId: string,
+  projectId: string,
+  installationId: string,
+): Promise<{ status: string }> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/plugin-oauth/${installationId}/disconnect/`,
+    { method: "POST", body: "{}" },
+  );
+}
