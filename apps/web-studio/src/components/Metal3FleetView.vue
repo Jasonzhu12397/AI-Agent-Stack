@@ -22,6 +22,9 @@ import {
   getProjectAgentCommands,
   getAgentCommands,
   getOfflineRepoBundle,
+  getWorkloadPoolDefinitions,
+  createWorkloadPoolDefinition,
+  deleteWorkloadPoolDefinition,
   getClusterDeployments,
   checkClusterDeploymentEtcdBackup,
   getClusterDeploymentEtcdBackup,
@@ -48,6 +51,7 @@ import {
   type Project,
   type Tenant,
   type OfflineReproBundle,
+  type WorkloadPoolDefinition,
 } from "../services/api";
 import InfrastructureAgentsView from "./InfrastructureAgentsView.vue";
 import SriovDevicePluginEditor from "./SriovDevicePluginEditor.vue";
@@ -249,6 +253,69 @@ const poolBusy = ref(false);
 const poolError = ref("");
 const poolGroupBy = ref<"namespace" | "label">("namespace");
 const poolLabel = ref("agent-stack.io/pool");
+const poolDefinitions = ref<WorkloadPoolDefinition[]>([]);
+const poolForm = ref({
+  name: "",
+  role: "VNF_VM",
+  selector_type: "namespace",
+  selector_value: "",
+  description: "",
+});
+const poolFormBusy = ref(false);
+const poolFormError = ref("");
+const poolFilter = ref<WorkloadPoolDefinition | null>(null);
+
+async function loadPoolDefinitions(): Promise<void> {
+  try {
+    poolDefinitions.value = (
+      await getWorkloadPoolDefinitions(selectedTenantId.value, selectedProjectId.value)
+    ).results;
+  } catch (cause) {
+    poolFormError.value = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+async function addPoolDefinition(): Promise<void> {
+  if (!poolForm.value.name.trim() || !poolForm.value.selector_value.trim()) return;
+  poolFormBusy.value = true;
+  poolFormError.value = "";
+  try {
+    const created = await createWorkloadPoolDefinition(selectedTenantId.value, selectedProjectId.value, {
+      ...poolForm.value,
+      name: poolForm.value.name.trim(),
+      selector_value: poolForm.value.selector_value.trim(),
+    });
+    await loadPoolDefinitions();
+    poolForm.value.name = "";
+    poolForm.value.selector_value = "";
+    ElMessage.success(tf("Workload pool {0} saved.", created.name));
+  } catch (cause) {
+    poolFormError.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    poolFormBusy.value = false;
+  }
+}
+
+async function removePoolDefinition(item: WorkloadPoolDefinition): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      tf("Delete workload pool {0}?", item.name),
+      t("Confirm delete"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  poolFormBusy.value = true;
+  try {
+    await deleteWorkloadPoolDefinition(selectedTenantId.value, selectedProjectId.value, item.id);
+    await loadPoolDefinitions();
+  } catch (cause) {
+    poolFormError.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    poolFormBusy.value = false;
+  }
+}
 
 function poolVms(row: WorkloadPool): string {
   return row.vms.map((item) => item.name).join(", ");
@@ -257,6 +324,13 @@ function poolVms(row: WorkloadPool): string {
 function poolPods(row: WorkloadPool): string {
   const names = row.pods.slice(0, 6).map((item) => item.name).join(", ");
   return row.pods.length > 6 ? `${names} …` : names;
+}
+
+function configuredPoolCount(pool: WorkloadPoolDefinition): number {
+  return workloadPools.value.filter((item) => {
+    if (pool.selector_type === "namespace") return item.name === pool.selector_value;
+    return item.name === pool.selector_value.split("=").slice(1).join("=");
+  }).reduce((total, item) => total + item.vm_count + item.pod_count, 0);
 }
 
 async function inspectWorkloadPools(): Promise<void> {
@@ -1727,6 +1801,7 @@ function upgradeStepStatus(step: Record<string, unknown>): string {
 }
 
 watch(selectedTenantId, (tenantId) => void loadProjects(tenantId));
+watch(selectedProjectId, () => void loadPoolDefinitions());
 watch(selectedProjectId, () => void refreshData());
 watch(selectedSriovDeploymentId, (deploymentId) => loadSriovConfig(deploymentId));
 
@@ -2801,6 +2876,52 @@ onUnmounted(() => {
               {{ t("Inspect pools") }}
             </el-button>
           </div>
+        </div>
+        <div class="vm-create">
+          <h4>{{ t("Pool definitions") }}</h4>
+          <p class="fleet-hint">
+            {{ t("Pool names are arbitrary. A pool matches either a namespace or a key=value label.") }}
+          </p>
+          <div class="vm-create-grid">
+            <el-input v-model="poolForm.name" :placeholder="t('Pool name')" />
+            <el-select v-model="poolForm.role" style="width: 100%">
+              <el-option label="VNF_VM" value="VNF_VM" />
+              <el-option label="CNF_POD" value="CNF_POD" />
+              <el-option label="MIXED" value="MIXED" />
+            </el-select>
+            <el-select v-model="poolForm.selector_type" style="width: 100%">
+              <el-option :label="t('Namespace selector')" value="namespace" />
+              <el-option :label="t('Label selector')" value="label" />
+            </el-select>
+            <el-input
+              v-model="poolForm.selector_value"
+              :placeholder="poolForm.selector_type === 'label' ? 'key=value' : t('Namespace')"
+            />
+            <el-input v-model="poolForm.description" :placeholder="t('Description')" />
+            <el-button
+              type="primary"
+              :loading="poolFormBusy"
+              :disabled="!poolForm.name.trim() || !poolForm.selector_value.trim()"
+              @click="addPoolDefinition"
+            >{{ t("Save pool") }}</el-button>
+          </div>
+          <el-alert v-if="poolFormError" :title="poolFormError" type="error" show-icon :closable="false" />
+          <el-table v-if="poolDefinitions.length" :data="poolDefinitions" size="small">
+            <el-table-column prop="name" :label="t('Pool')" min-width="140" />
+            <el-table-column prop="role" :label="t('Workload role')" width="130" />
+            <el-table-column prop="selector_type" :label="t('Selector')" width="120" />
+            <el-table-column prop="selector_value" :label="t('Selector value')" min-width="180" />
+            <el-table-column :label="t('Matched workloads')" width="140">
+              <template #default="{ row }">{{ configuredPoolCount(row) }}</template>
+            </el-table-column>
+            <el-table-column :label="t('Actions')" width="100">
+              <template #default="{ row }">
+                <el-button size="small" type="danger" text @click="removePoolDefinition(row)">
+                  {{ t("Delete") }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
         <el-alert v-if="poolError" :title="poolError" type="warning" show-icon :closable="false" />
         <el-table v-if="workloadPools.length" :data="workloadPools" size="small">

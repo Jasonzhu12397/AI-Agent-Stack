@@ -3817,3 +3817,49 @@ export function disconnectPluginOAuth(
     { method: "POST", body: "{}" },
   );
 }
+
+export type WorkloadPoolDefinition = {
+  id: string;
+  name: string;
+  role: "VNF_VM" | "CNF_POD" | "MIXED";
+  selector_type: "namespace" | "label";
+  selector_value: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export function getWorkloadPoolDefinitions(
+  tenantId: string,
+  projectId: string,
+): Promise<{ count: number; results: WorkloadPoolDefinition[] }> {
+  return request(`/api/v1/tenants/${tenantId}/projects/${projectId}/workload-pools/`);
+}
+
+export function createWorkloadPoolDefinition(
+  tenantId: string,
+  projectId: string,
+  payload: {
+    name: string;
+    role: string;
+    selector_type: string;
+    selector_value: string;
+    description?: string;
+  },
+): Promise<WorkloadPoolDefinition> {
+  return request(`/api/v1/tenants/${tenantId}/projects/${projectId}/workload-pools/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkloadPoolDefinition(
+  tenantId: string,
+  projectId: string,
+  poolId: string,
+): Promise<void> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/workload-pools/${poolId}/`,
+    { method: "DELETE" },
+  );
+}

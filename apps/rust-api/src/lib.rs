@@ -89,3 +89,4 @@ pub mod workflow_runtime;
 pub mod workflow_steps;
 pub mod workflow_validation;
 pub mod workflows;
+pub mod workload_pool_api;

@@ -185,6 +185,10 @@ impl AppState {
             version: "0013_scheduled_external_agent",
             sql: include_str!("../migrations/0013_scheduled_external_agent.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0014_workload_pools",
+            sql: include_str!("../migrations/0014_workload_pools.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -967,6 +971,16 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/data-controls/exports/{job_id}/expire/",
                 axum::routing::post(crate::data_export_api::expire),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/workload-pools/",
+                axum::routing::get(crate::workload_pool_api::list_pools)
+                    .post(crate::workload_pool_api::create_pool),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/workload-pools/{pool_id}/",
+                axum::routing::put(crate::workload_pool_api::update_pool)
+                    .delete(crate::workload_pool_api::delete_pool),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/knowledge-search/",
