@@ -174,21 +174,32 @@ onUnmounted(() => {
 
 <template>
   <section class="dashboard-view">
-    <header class="dashboard-head">
-      <div>
-        <p class="eyebrow">{{ t("Control plane") }}</p>
-        <h3>{{ t("Overview") }}</h3>
-        <p>{{ t("Live counts are scoped to the selected project. No demo metrics are substituted for missing backend data.") }}</p>
+    <header class="dashboard-hero">
+      <div class="hero-badges">
+        <span class="hero-status"><i></i>{{ t("Engine ready") }}</span>
+        <span class="hero-meta">{{ databaseLabel }} · {{ workerLabel }}</span>
+        <span class="hero-meta">{{ t("Live task state") }}</span>
+        <div class="hero-context">
+          <el-select class="dashboard-context" :model-value="tenantId" @update:model-value="chooseTenant">
+            <el-option v-for="tenant in tenants" :key="tenant.id" :label="tenant.name" :value="tenant.id" />
+          </el-select>
+          <el-select class="dashboard-context" :model-value="projectId" @update:model-value="chooseProject">
+            <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
+          </el-select>
+        </div>
       </div>
-      <div class="dashboard-actions">
-        <el-select class="dashboard-context" :model-value="tenantId" @update:model-value="chooseTenant">
-          <el-option v-for="tenant in tenants" :key="tenant.id" :label="tenant.name" :value="tenant.id" />
-        </el-select>
-        <el-select class="dashboard-context" :model-value="projectId" @update:model-value="chooseProject">
-          <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
-        </el-select>
-        <router-link class="dashboard-link" to="/workflows">{{ t("Run a workflow") }}</router-link>
-        <el-button type="primary" plain :loading="loading" @click="refresh">{{ t("Refresh data") }}</el-button>
+      <div class="hero-main">
+        <div>
+          <p class="hero-eyebrow">CONTROL PLANE / {{ t("Workbench") }}</p>
+          <h1>{{ t("Workbench") }}</h1>
+          <p class="hero-subtitle">
+            {{ t("Live counts are scoped to the selected project. No demo metrics are substituted for missing backend data.") }}
+          </p>
+        </div>
+        <div class="hero-actions">
+          <router-link class="hero-cta" to="/workflows">{{ t("Run a workflow") }}<span>→</span></router-link>
+          <el-button class="hero-refresh" :loading="loading" @click="refresh">{{ t("Refresh data") }}</el-button>
+        </div>
       </div>
     </header>
 
@@ -247,7 +258,7 @@ onUnmounted(() => {
         >
           <div class="score-ring-core">
             <strong>{{ successRate }}%</strong>
-            <small>{{ t("Success rate") }}</small>
+            <small>{{ t("Settled success rate") }}</small>
           </div>
         </div>
         <div class="score-copy">
@@ -288,7 +299,10 @@ onUnmounted(() => {
         <div v-for="task in latestTasks" :key="task.id" class="dashboard-task">
           <div class="dashboard-task-main">
             <strong>{{ task.task_type }}</strong>
-            <small>{{ task.id.slice(0, 12) }} · {{ formatTime(task.created_at) }}</small>
+            <small>
+              {{ task.id.slice(0, 12) }} · {{ formatTime(task.created_at) }} ·
+              {{ task.finished_at ? formatDuration(new Date(task.finished_at).getTime() - new Date(task.created_at).getTime()) : t("Running") }}
+            </small>
           </div>
           <el-tag :type="statusType(task.status)" size="small">{{ task.status }}</el-tag>
         </div>
@@ -309,7 +323,20 @@ onUnmounted(() => {
           </div>
           <el-tag :type="statusType(node.status)" size="small">{{ node.status }}</el-tag>
         </div>
-        <el-empty v-if="!loading && !nodes.length" :description="t('Enroll an EPH or target agent to begin')" :image-size="72" />
+        <div v-if="!loading && !nodes.length" class="infra-onboarding">
+          <span class="infra-step">01</span>
+          <strong>{{ t("Connect the first execution node") }}</strong>
+          <p>{{ t("EPH agents cover one-shot live environments; target agents stay enrolled against a cluster and execute remote work.") }}</p>
+          <ol>
+            <li>{{ t("Boot the Live-OS image on the target machine.") }}</li>
+            <li>{{ t("Issue an enrollment token from Infrastructure, then start the agent.") }}</li>
+            <li>{{ t("The node appears here with a live heartbeat and capability report.") }}</li>
+          </ol>
+          <div class="infra-actions">
+            <router-link to="/infrastructure">{{ t("Open infrastructure") }}</router-link>
+            <router-link to="/docs">{{ t("Docs and capability matrix") }}</router-link>
+          </div>
+        </div>
       </section>
     </div>
 

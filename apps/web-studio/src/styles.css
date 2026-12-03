@@ -505,6 +505,28 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-context { width: 190px; }
 .dashboard-link { color: #0a7f58; font-size: calc(13px * var(--app-font-scale, 1)); text-decoration: none; }
 .dashboard-link:hover { text-decoration: underline; }
+.dashboard-hero { position: relative; overflow: hidden; padding: 20px 24px 22px; color: #10231b; background: linear-gradient(120deg, #f1fbf6 0%, #def2e7 52%, #eaf7f1 100%); border: 1px solid #bfe2d1; border-radius: 14px; }
+.dashboard-hero::before { position: absolute; inset: 0; content: ""; pointer-events: none; background-image: radial-gradient(rgba(10, 127, 88, .14) 1px, transparent 1px); background-size: 22px 22px; opacity: .5; }
+.dashboard-hero > * { position: relative; }
+.hero-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.hero-status { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; color: #0a7150; font: 10px "DM Mono", monospace; letter-spacing: .08em; text-transform: uppercase; background: rgba(10, 127, 88, .10); border: 1px solid rgba(10, 127, 88, .28); border-radius: 999px; }
+.hero-status i { width: 6px; height: 6px; background: #0a9f6c; border-radius: 50%; box-shadow: 0 0 0 4px rgba(10, 159, 108, .12); }
+.hero-meta { color: #496b5c; font: 10px "DM Mono", monospace; letter-spacing: .04em; }
+.hero-context { display: flex; gap: 8px; margin-left: auto; }
+.dashboard-hero .dashboard-context { width: 196px; }
+.dashboard-hero .el-select__wrapper { background: rgba(255, 255, 255, .82); box-shadow: inset 0 0 0 1px rgba(10, 127, 88, .20); }
+.dashboard-hero .el-select__placeholder, .dashboard-hero .el-select__selected-item { color: #173c2d; }
+.dashboard-hero .el-select__caret { color: #4d7a65; }
+.hero-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; margin-top: 18px; }
+.hero-eyebrow { margin: 0; color: #4d7a65; font: 10px "DM Mono", monospace; letter-spacing: .14em; }
+.dashboard-hero h1 { margin: 5px 0 0; color: #0c2319; font-size: calc(34px * var(--app-font-scale, 1)); font-weight: 600; letter-spacing: -.03em; }
+.hero-subtitle { max-width: 650px; margin: 8px 0 0; color: #46685a; font-size: calc(12px * var(--app-font-scale, 1)); line-height: 1.7; }
+.hero-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.hero-cta { display: inline-flex; align-items: center; gap: 16px; padding: 9px 15px; color: #082018; font-size: calc(12px * var(--app-font-scale, 1)); font-weight: 600; text-decoration: none; background: #43c58d; border-radius: 8px; transition: background .18s ease, transform .18s ease; }
+.hero-cta:hover { background: #5ed09d; transform: translateY(-1px); }
+.hero-cta span { font-family: "DM Mono", monospace; }
+.dashboard-hero .hero-refresh { color: #1b4433; background: rgba(255, 255, 255, .75); border-color: rgba(10, 127, 88, .22); }
+.dashboard-hero .hero-refresh:hover { color: #0b2c20; background: #fff; border-color: rgba(10, 127, 88, .38); }
 .dashboard-health { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 12px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 .dashboard-health article { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
 .dashboard-health article span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -563,9 +585,17 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-task:last-child { border-bottom: 0; }
 .dashboard-task div { display: grid; gap: 4px; min-width: 0; }
 .dashboard-task strong { color: var(--text-strong); font-size: calc(13px * var(--app-font-scale, 1)); overflow-wrap: anywhere; }
+.infra-onboarding { display: grid; gap: 10px; padding: 6px 2px 2px; }
+.infra-step { color: #0a7f58; font: 11px "DM Mono", monospace; letter-spacing: .08em; }
+.infra-onboarding strong { color: var(--text-strong); font-size: calc(15px * var(--app-font-scale, 1)); }
+.infra-onboarding p { max-width: 480px; margin: 0; color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); line-height: 1.7; }
+.infra-onboarding ol { display: grid; gap: 7px; margin: 4px 0 2px; padding-left: 18px; color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); line-height: 1.6; }
+.infra-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.infra-actions a { padding: 6px 10px; color: #0a7f58; font-size: calc(12px * var(--app-font-scale, 1)); text-decoration: none; border: 1px solid #b9dccc; border-radius: 7px; }
+.infra-actions a:hover { background: #ecf7f1; }
 .dashboard-task small { color: var(--text-muted); font: 11px "DM Mono", monospace; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .dashboard-quick { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .dashboard-health, .dashboard-metrics, .dashboard-observability { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-observability { grid-template-columns: 1fr; } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .hero-main { align-items: flex-start; flex-direction: column; } .hero-actions { width: 100%; } .hero-context { width: 100%; margin-left: 0; } .dashboard-hero .dashboard-context { width: 100%; } .dashboard-health, .dashboard-metrics, .dashboard-observability { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-observability { grid-template-columns: 1fr; } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
 
 .cluster-build-form { margin-bottom: 14px; border-color: #e3eaf2; background: linear-gradient(110deg, var(--surface), var(--surface-soft) 55%, var(--page)); }
 .cluster-build-form strong { color: var(--text-strong); font-size: calc(12px * var(--app-font-scale, 1)); }

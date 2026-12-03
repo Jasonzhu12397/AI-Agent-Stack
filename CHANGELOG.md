@@ -10,8 +10,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 - The console overview is now one product dashboard: platform health, project
   metrics, recent execution, infrastructure agents and entry points share a
-  single full-width surface, with the organization and project selectors in
-  the page header instead of a separate context column. It also reports
+  single full-width surface behind a control-plane banner that carries the
+  live engine state, project scope, the primary run action and refresh. The
+  infrastructure panel now explains how to enrol the first EPH or target
+  agent instead of leaving an empty illustration. It also reports
   execution quality (success rate, median end-to-end latency, settled and
   in-flight counts) and draws the latency of the last eight finished runs from
   the task records, so operators can see throughput and tail latency without
