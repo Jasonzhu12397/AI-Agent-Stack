@@ -51,6 +51,61 @@ const onlineNodes = computed(
   () => nodes.value.filter((node) => node.status === "online").length,
 );
 const latestTasks = computed(() => tasks.value.slice(0, 6));
+const finishedTasks = computed(() =>
+  tasks.value.filter((task) => task.finished_at && Number.isFinite(new Date(task.finished_at).getTime())),
+);
+const settledTasks = computed(() =>
+  tasks.value.filter((task) => ["succeeded", "failed", "timed_out", "cancelled"].includes(task.status)),
+);
+const successRate = computed(() => {
+  if (!settledTasks.value.length) return 0;
+  return Math.round((successfulTasks.value / settledTasks.value.length) * 100);
+});
+const medianLatency = computed(() => {
+  const values = finishedTasks.value
+    .map((task) => new Date(task.finished_at as string).getTime() - new Date(task.created_at).getTime())
+    .filter((value) => Number.isFinite(value) && value >= 0)
+    .sort((left, right) => left - right);
+  if (!values.length) return null;
+  return values[Math.floor(values.length / 2)];
+});
+const latencyBars = computed(() => {
+  const recent = finishedTasks.value
+    .slice(0, 8)
+    .map((task) => {
+      const start = new Date(task.created_at).getTime();
+      const end = task.finished_at ? new Date(task.finished_at).getTime() : Number.NaN;
+      const duration = Number.isFinite(end) && Number.isFinite(start) && end >= start ? end - start : 0;
+      return { task, duration };
+    })
+    .reverse();
+  const peak = Math.max(...recent.map((entry) => entry.duration), 1);
+  return recent.map((entry) => ({
+    id: entry.task.id,
+    status: entry.task.status,
+    at: entry.task.created_at,
+    label: entry.duration ? formatDuration(entry.duration) : "—",
+    width: entry.duration ? Math.max(2, Math.round((entry.duration / peak) * 100)) : 0,
+  }));
+});
+function formatDuration(milliseconds: number): string {
+  if (milliseconds < 1000) return `${milliseconds}ms`;
+  if (milliseconds < 60_000) return `${(milliseconds / 1000).toFixed(1)}s`;
+  const minutes = Math.floor(milliseconds / 60_000);
+  return `${minutes}m ${Math.round((milliseconds % 60_000) / 1000)}s`;
+}
+function formatShortTime(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "—";
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+}
+function latencyClass(status: string): string {
+  if (status === "succeeded") return "is-ok";
+  if (status === "failed" || status === "timed_out") return "is-bad";
+  return "is-live";
+}
 const databaseLabel = computed(() => databaseName(databaseDialect.value));
 const workerLabel = computed(() => queueLabel(databaseDialect.value));
 
@@ -96,7 +151,7 @@ function formatTime(value: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return value;
-  return date.toLocaleString();
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${formatShortTime(value)}`;
 }
 
 let poll: number | undefined;
@@ -183,6 +238,46 @@ onUnmounted(() => {
         <small>{{ t("EPH and target cluster agents") }}</small>
       </article>
     </div>
+
+    <section class="dashboard-observability">
+      <article class="observability-score">
+        <div
+          class="score-ring"
+          :style="{ background: `conic-gradient(#31a77c 0 ${successRate}%, var(--hairline) ${successRate}% 100%)` }"
+        >
+          <div class="score-ring-core">
+            <strong>{{ successRate }}%</strong>
+            <small>{{ t("Success rate") }}</small>
+          </div>
+        </div>
+        <div class="score-copy">
+          <span>{{ t("Execution quality") }}</span>
+          <strong>{{ settledTasks.length }} {{ t("settled runs") }}</strong>
+          <small>{{ t("Median end-to-end latency") }} {{ medianLatency === null ? "—" : formatDuration(medianLatency) }}</small>
+          <div class="score-breakdown">
+            <span><b>{{ successfulTasks }}</b>{{ t("succeeded") }}</span>
+            <span><b>{{ failedTasks }}</b>{{ t("failed") }}</span>
+            <span><b>{{ activeTasks }}</b>{{ t("in flight") }}</span>
+          </div>
+        </div>
+      </article>
+      <article class="observability-latency">
+        <div class="dashboard-panel-heading">
+          <h4>{{ t("Recent run latency") }}</h4>
+          <span>END-TO-END · LAST 8</span>
+        </div>
+        <div v-if="latencyBars.length" class="latency-list">
+          <div v-for="bar in latencyBars" :key="bar.id" class="latency-row">
+            <code>{{ formatShortTime(bar.at) }}</code>
+            <div class="latency-track">
+              <div class="latency-bar" :class="latencyClass(bar.status)" :style="{ width: `${bar.width}%` }"></div>
+            </div>
+            <span>{{ bar.label }}</span>
+          </div>
+        </div>
+        <el-empty v-else :description="t('No finished runs yet')" :image-size="56" />
+      </article>
+    </section>
 
     <div class="dashboard-panels">
       <section class="dashboard-panel">

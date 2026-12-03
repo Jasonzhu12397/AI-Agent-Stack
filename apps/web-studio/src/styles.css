@@ -533,6 +533,27 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-metrics span { color: var(--text-muted); font-size: calc(13px * var(--app-font-scale, 1)); }
 .dashboard-metrics strong { color: var(--text-strong); font: 700 32px "DM Mono", monospace; }
 .dashboard-metrics small { color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
+.dashboard-observability { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; }
+.observability-score { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
+.score-ring { display: grid; place-items: center; width: 108px; height: 108px; border-radius: 50%; flex: none; }
+.score-ring-core { display: grid; place-items: center; width: 82px; height: 82px; background: var(--surface); border-radius: 50%; }
+.score-ring strong { color: var(--text-strong); font: 700 24px "DM Mono", monospace; }
+.score-ring small { color: var(--text-muted); font-size: calc(10px * var(--app-font-scale, 1)); }
+.score-copy { display: grid; gap: 8px; min-width: 0; }
+.score-copy span { color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
+.score-copy strong { color: var(--text-strong); font-size: calc(15px * var(--app-font-scale, 1)); }
+.score-copy small { color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); line-height: 1.6; }
+.score-breakdown { display: flex; gap: 14px; margin-top: 6px; color: var(--text-muted); font-size: calc(11px * var(--app-font-scale, 1)); }
+.score-breakdown span { display: grid; gap: 2px; }
+.score-breakdown b { color: var(--text-strong); font: 600 calc(16px * var(--app-font-scale, 1)) "DM Mono", monospace; }
+.observability-latency { min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
+.latency-list { display: grid; gap: 6px; }
+.latency-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) 52px; align-items: center; gap: 10px; font: 11px "DM Mono", monospace; color: var(--text-muted); }
+.latency-track { height: 6px; overflow: hidden; background: var(--hairline); border-radius: 999px; }
+.latency-bar { height: 100%; border-radius: 999px; background: #31a77c; }
+.latency-bar.is-bad { background: #c95a5a; }
+.latency-bar.is-live { background: #d79a27; }
+.latency-row span { text-align: right; }
 .dashboard-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dashboard-panel { min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
 .dashboard-panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--hairline); }
@@ -544,7 +565,7 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-task strong { color: var(--text-strong); font-size: calc(13px * var(--app-font-scale, 1)); overflow-wrap: anywhere; }
 .dashboard-task small { color: var(--text-muted); font: 11px "DM Mono", monospace; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .dashboard-quick { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .dashboard-health, .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .dashboard-health, .dashboard-metrics, .dashboard-observability { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-observability { grid-template-columns: 1fr; } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
 
 .cluster-build-form { margin-bottom: 14px; border-color: #e3eaf2; background: linear-gradient(110deg, var(--surface), var(--surface-soft) 55%, var(--page)); }
 .cluster-build-form strong { color: var(--text-strong); font-size: calc(12px * var(--app-font-scale, 1)); }
