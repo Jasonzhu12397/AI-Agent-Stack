@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAgentNodes,
+  getAuditEvents,
   getTasks,
+  verifyAuditChain,
   type AgentNode,
   type Project,
   type Task,
@@ -32,6 +34,7 @@ function chooseProject(value: string): void {
 }
 const tasks = ref<Task[]>([]);
 const nodes = ref<AgentNode[]>([]);
+const audit = ref<{ count: number; valid: boolean } | null>(null);
 const error = ref("");
 const loading = ref(false);
 
@@ -66,6 +69,15 @@ async function refresh(): Promise<void> {
     ]);
     tasks.value = taskPage.results;
     nodes.value = nodePage.results;
+    try {
+      const [events, proof] = await Promise.all([
+        getAuditEvents(props.tenantId, props.projectId),
+        verifyAuditChain(props.tenantId),
+      ]);
+      audit.value = { count: events.count, valid: proof.valid };
+    } catch {
+      audit.value = null;
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load overview metrics.";
   } finally {
@@ -140,6 +152,13 @@ onUnmounted(() => {
         <span>Worker</span>
         <el-tag type="info" effect="plain">{{ workerLabel }}</el-tag>
       </article>
+      <article>
+        <span>{{ t("Audit chain") }}<em v-if="audit"> · {{ audit.count }}</em></span>
+        <el-tag v-if="audit" :type="audit.valid ? 'success' : 'danger'" effect="plain">
+          {{ audit.valid ? t("Verified") : t("Broken") }}
+        </el-tag>
+        <el-tag v-else type="info" effect="plain">{{ t("Unavailable") }}</el-tag>
+      </article>
     </div>
 
     <div class="dashboard-metrics">
@@ -169,7 +188,7 @@ onUnmounted(() => {
       <section class="dashboard-panel">
         <div class="dashboard-panel-heading">
           <h4>{{ t("Recent execution") }}</h4>
-          <span>POSTGRESQL TASK STATE</span>
+          <span>{{ databaseLabel.toUpperCase() }} TASK STATE</span>
         </div>
         <div v-for="task in latestTasks" :key="task.id" class="dashboard-task">
           <div class="dashboard-task-main">

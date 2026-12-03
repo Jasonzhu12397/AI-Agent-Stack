@@ -505,9 +505,10 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-context { width: 190px; }
 .dashboard-link { color: #0a7f58; font-size: calc(13px * var(--app-font-scale, 1)); text-decoration: none; }
 .dashboard-link:hover { text-decoration: underline; }
-.dashboard-health { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.dashboard-health { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 12px 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 .dashboard-health article { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
 .dashboard-health article span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard-health article em { color: var(--text-muted); font-style: normal; }
 .metric { position: relative; overflow: hidden; }
 .metric::before { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; content: ""; background: var(--hairline); }
 .metric--queue::before { background: #d79a27; }
