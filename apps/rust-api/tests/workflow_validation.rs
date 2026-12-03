@@ -260,3 +260,25 @@ fn wait_nodes_require_a_bounded_duration() {
         .unwrap_err()
         .contains("duration_seconds"));
 }
+
+#[test]
+fn workflow_token_budget_cannot_exceed_the_global_ceiling() {
+    let valid = json!({
+        "token_budget": 2000,
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "end"}]
+    });
+    assert!(validate(&valid).is_ok());
+    let too_large = json!({
+        "token_budget": 20000,
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "end"}]
+    });
+    assert!(validate(&too_large).unwrap_err().contains("token_budget"));
+}

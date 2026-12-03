@@ -60,6 +60,11 @@ pub fn validate(definition: &Value) -> Result<Graph, String> {
     let Some(object) = definition.as_object() else {
         return Err("Workflow definition must be a JSON object.".into());
     };
+    if let Some(budget) = object.get("token_budget") {
+        if !matches!(budget.as_i64(), Some(1..=16_000)) {
+            return Err("Workflow token_budget must be 1-16000.".into());
+        }
+    }
     let nodes_value = object.get("nodes");
     let edges_value = object.get("edges");
     let nodes = nodes_value

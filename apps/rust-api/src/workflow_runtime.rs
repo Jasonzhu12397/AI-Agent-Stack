@@ -75,6 +75,17 @@ pub async fn execute(
     .map_err(WorkflowError::Failed)?;
     let mut state_map = run.state.clone();
     state_map.insert("input".into(), run.input_data.clone());
+    // A workflow may lower the global ceiling for itself; the value is copied
+    // into the state so a resumed run keeps the ceiling it started with.
+    let token_limit = run
+        .definition
+        .get("token_budget")
+        .and_then(Value::as_i64)
+        .filter(|limit| (1..=MAX_WORKFLOW_RUN_TOTAL_TOKENS).contains(limit))
+        .unwrap_or(MAX_WORKFLOW_RUN_TOTAL_TOKENS);
+    state_map
+        .entry("_token_limit")
+        .or_insert_with(|| json!(token_limit));
     if !state_map.get("_token_usage").is_some_and(Value::is_object) {
         state_map.insert(
             "_token_usage".into(),
@@ -96,7 +107,8 @@ pub async fn execute(
     if let Some(batch) = parallel_agent_batch(&graph, &steps) {
         let base = state_map.clone();
         let (base_input, base_output) = token_usage(&base).map_err(WorkflowError::Failed)?;
-        let remaining = MAX_WORKFLOW_RUN_TOTAL_TOKENS - base_input - base_output;
+        let limit = run_token_limit(&base);
+        let remaining = limit - base_input - base_output;
         let members = batch.len() as i64;
         if remaining <= members {
             return Err(WorkflowError::Failed(
@@ -195,7 +207,7 @@ pub async fn execute(
         }
         let (merged_input, merged_output) =
             merge_parallel_usage(base_usage, &reserves, &local_usages);
-        if merged_input + merged_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS {
+        if merged_input + merged_output > run_token_limit(&state_map) {
             return Err(WorkflowError::Failed(
                 "WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".into(),
             ));
@@ -1092,6 +1104,7 @@ async fn execute_node(
                 used_input,
                 used_output,
                 estimated_input,
+                run_token_limit(run_state),
             );
             if allowed_output < 1 {
                 return Err("WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".to_string());
@@ -1121,7 +1134,7 @@ async fn execute_node(
             });
             checkpoint_pending_llm(ctx, run, run_state, &node.id, &output).await?;
             let (total_input, total_output) = token_usage(run_state)?;
-            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+            if total_input + total_output > run_token_limit(run_state)
                 || completion.output_tokens > max_tokens
             {
                 return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
@@ -1378,6 +1391,7 @@ async fn execute_node(
                 used_input,
                 used_output,
                 estimated_input,
+                run_token_limit(run_state),
             );
             if allowed_output < 1 {
                 return Err("WORKFLOW_RUN_TOKEN_BUDGET_EXHAUSTED".to_string());
@@ -1414,7 +1428,7 @@ async fn execute_node(
             });
             checkpoint_pending_llm(ctx, run, run_state, &node.id, &output).await?;
             let (total_input, total_output) = token_usage(run_state)?;
-            if total_input + total_output > MAX_WORKFLOW_RUN_TOTAL_TOKENS
+            if total_input + total_output > run_token_limit(run_state)
                 || completion.output_tokens > max_tokens
             {
                 return Err("WORKFLOW_PROVIDER_USAGE_EXCEEDED_TOKEN_BUDGET".to_string());
@@ -1509,12 +1523,20 @@ fn workflow_output_budget(
     input_tokens: i64,
     output_tokens: i64,
     estimated_input: i64,
+    run_limit: i64,
 ) -> i64 {
     configured
         .min(model_max)
         .min(MAX_WORKFLOW_NODE_OUTPUT_TOKENS)
         .min(MAX_WORKFLOW_RUN_OUTPUT_TOKENS - output_tokens)
-        .min(MAX_WORKFLOW_RUN_TOTAL_TOKENS - input_tokens - output_tokens - estimated_input)
+        .min(run_limit - input_tokens - output_tokens - estimated_input)
+}
+
+fn run_token_limit(state: &Map<String, Value>) -> i64 {
+    state
+        .get("_token_limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(MAX_WORKFLOW_RUN_TOTAL_TOKENS)
 }
 
 fn token_usage(state: &Map<String, Value>) -> Result<(i64, i64), String> {
@@ -1975,11 +1997,28 @@ mod budget_tests {
 
     #[test]
     fn output_budget_applies_all_legacy_caps() {
-        assert_eq!(workflow_output_budget(4096, 4096, 0, 0, 100), 1024);
-        assert_eq!(workflow_output_budget(4096, 4096, 1000, 700, 100), 1024);
-        assert_eq!(workflow_output_budget(4096, 4096, 14800, 700, 100), 400);
-        assert_eq!(workflow_output_budget(4096, 4096, 0, 2048, 0), 0);
-        assert_eq!(workflow_output_budget(4096, 4096, 15800, 0, 100), 100);
+        assert_eq!(workflow_output_budget(4096, 4096, 0, 0, 100, 16_000), 1024);
+        assert_eq!(
+            workflow_output_budget(4096, 4096, 1000, 700, 100, 16_000),
+            1024
+        );
+        assert_eq!(
+            workflow_output_budget(4096, 4096, 14800, 700, 100, 16_000),
+            400
+        );
+        assert_eq!(workflow_output_budget(4096, 4096, 0, 2048, 0, 16_000), 0);
+        assert_eq!(
+            workflow_output_budget(4096, 4096, 15800, 0, 100, 16_000),
+            100
+        );
+        let mut limited = Map::new();
+        limited.insert("_token_limit".to_string(), json!(500));
+        assert_eq!(run_token_limit(&limited), 500);
+        assert_eq!(run_token_limit(&Map::new()), 16_000);
+        assert_eq!(
+            workflow_output_budget(4096, 4096, 300, 0, 100, run_token_limit(&limited)),
+            100
+        );
     }
 
     #[test]
