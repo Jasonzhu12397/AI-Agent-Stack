@@ -336,6 +336,25 @@ fn validate_config(
             }
         }
     }
+    if let Some(retry) = config.get("retry") {
+        if !["llm", "agent"].contains(&node_type) {
+            return Err(format!(
+                "Node {node_id} retry is only supported on llm and agent nodes."
+            ));
+        }
+        let retry = retry
+            .as_object()
+            .ok_or_else(|| format!("Node {node_id} retry must be an object."))?;
+        let attempts = retry.get("max_attempts").and_then(Value::as_i64);
+        if !matches!(attempts, Some(1..=3)) {
+            return Err(format!("Node {node_id} retry.max_attempts must be 1-3."));
+        }
+        if let Some(backoff) = retry.get("backoff_ms").and_then(Value::as_i64) {
+            if !(0..=5000).contains(&backoff) {
+                return Err(format!("Node {node_id} retry.backoff_ms must be 0-5000."));
+            }
+        }
+    }
     if node_type == "http" {
         let url = config
             .get("url")

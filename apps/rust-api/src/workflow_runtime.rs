@@ -208,7 +208,7 @@ pub async fn execute(
         let step_id = mark_step_running(pool, state, &run.id, node)
             .await
             .map_err(WorkflowError::Failed)?;
-        let output = match execute_node(&ctx, &graph, node, &mut state_map, &run).await {
+        let output = match execute_node_with_retry(&ctx, &graph, node, &mut state_map, &run).await {
             Ok(output) => output,
             Err(error) => {
                 mark_step_failed(pool, state, &step_id, &error)
@@ -800,6 +800,39 @@ async fn execute_http_node(
         ));
     }
     Ok(output)
+}
+
+async fn execute_node_with_retry(
+    ctx: &NodeContext<'_>,
+    graph: &Graph,
+    node: &Node,
+    run_state: &mut Map<String, Value>,
+    run: &WorkflowRun,
+) -> Result<Value, String> {
+    let retry = node.config.get("retry").and_then(Value::as_object);
+    let max_attempts = retry
+        .and_then(|value| value.get("max_attempts"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .clamp(1, 3);
+    let backoff_ms = retry
+        .and_then(|value| value.get("backoff_ms"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(5000);
+    let mut attempt = 1;
+    loop {
+        match execute_node(ctx, graph, node, run_state, run).await {
+            Ok(output) => return Ok(output),
+            Err(_) if attempt < max_attempts => {
+                if backoff_ms > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+                }
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 async fn execute_node(

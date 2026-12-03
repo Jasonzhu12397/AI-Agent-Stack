@@ -150,3 +150,31 @@ fn http_nodes_accept_public_https_and_reject_unsafe_shapes() {
     });
     assert!(validate(&bad_method).unwrap_err().contains("method"));
 }
+
+#[test]
+fn retry_is_limited_to_llm_and_agent_nodes() {
+    let valid = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "work", "type": "agent", "config": {
+                "agent_version_id": "00000000-0000-0000-0000-000000000001",
+                "retry": {"max_attempts": 2, "backoff_ms": 500}
+            }},
+            {"id": "end", "type": "end", "config": {"source_node": "work"}}
+        ],
+        "edges": [{"source": "start", "target": "work"}, {"source": "work", "target": "end"}]
+    });
+    assert!(validate(&valid).is_ok());
+    let too_many = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "work", "type": "agent", "config": {
+                "agent_version_id": "00000000-0000-0000-0000-000000000001",
+                "retry": {"max_attempts": 9}
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "work"}, {"source": "work", "target": "end"}]
+    });
+    assert!(validate(&too_many).unwrap_err().contains("max_attempts"));
+}
