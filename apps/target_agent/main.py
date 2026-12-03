@@ -84,6 +84,13 @@ from .ironic_client import (
 from .kubectl_runner import run_kubectl as _kubectl
 from .kubernetes_rollback_exec import RollbackExecutionError, RollbackExecutor
 from .kubernetes_upgrade_exec import UpgradeExecutionError, UpgradeExecutor
+from .kubevirt_ops import (
+    KubeVirtOperationError,
+    create_vm,
+    migrate_vm,
+    observe_kube_ovn,
+    set_vm_power,
+)
 from .leader_election import (
     KubernetesLeaseElector,
     LeaderLeaseGuard,
@@ -129,6 +136,11 @@ CAPABILITIES = [
     "target.capi.pivot",
     "target.metal3.observe",
     "target.kubevirt.observe",
+    "target.kubevirt.create",
+    "target.kubevirt.start",
+    "target.kubevirt.stop",
+    "target.kubevirt.migrate",
+    "target.kubeovn.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
@@ -1113,6 +1125,49 @@ def execute(
                 "items": items,
             },
             "side_effects": False,
+        }
+    if action in (
+        "target.kubevirt.create",
+        "target.kubevirt.start",
+        "target.kubevirt.stop",
+        "target.kubevirt.migrate",
+        "target.kubeovn.observe",
+    ):
+        payload = command.get("payload") or {}
+        try:
+            if action == "target.kubevirt.create":
+                output = create_vm(payload)
+                error_code = "TARGET_KUBEVIRT_CREATE_FAILED"
+            elif action == "target.kubevirt.start":
+                output = set_vm_power(payload, True)
+                error_code = "TARGET_KUBEVIRT_START_FAILED"
+            elif action == "target.kubevirt.stop":
+                output = set_vm_power(payload, False)
+                error_code = "TARGET_KUBEVIRT_STOP_FAILED"
+            elif action == "target.kubevirt.migrate":
+                output = migrate_vm(payload)
+                error_code = "TARGET_KUBEVIRT_MIGRATE_FAILED"
+            else:
+                output = observe_kube_ovn()
+                error_code = "TARGET_KUBEOVN_OBSERVE_FAILED"
+        except (KubeVirtOperationError, TypeError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "TARGET_KUBEVIRT_REQUEST_INVALID",
+                "output": {"available": False, "error": str(exc)},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded" if output["available"] else "failed",
+            "error_code": None if output["available"] else error_code,
+            "output": output,
+            "side_effects": action
+            in (
+                "target.kubevirt.create",
+                "target.kubevirt.start",
+                "target.kubevirt.stop",
+                "target.kubevirt.migrate",
+            ),
         }
     if action == "target.metal3.verify_ownership":
         try:

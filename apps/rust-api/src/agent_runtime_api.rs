@@ -708,6 +708,11 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.capi.pivot",
     "target.metal3.observe",
     "target.kubevirt.observe",
+    "target.kubevirt.create",
+    "target.kubevirt.start",
+    "target.kubevirt.stop",
+    "target.kubevirt.migrate",
+    "target.kubeovn.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
@@ -743,6 +748,10 @@ const APPROVAL_REQUIRED_COMMANDS: &[&str] = &[
     "cluster.worker.repair",
     "target.network.upgrade",
     "target.network.rollback",
+    "target.kubevirt.create",
+    "target.kubevirt.start",
+    "target.kubevirt.stop",
+    "target.kubevirt.migrate",
 ];
 
 pub(crate) fn command_surface(node_type: &str) -> &'static [&'static str] {

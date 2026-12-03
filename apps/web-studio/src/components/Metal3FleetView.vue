@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t, tf } from "../i18n";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   createAgentCommand,
@@ -64,6 +64,7 @@ type FleetTab =
   | "eph"
   | "clusters"
   | "kubevirt"
+  | "kubeovn"
   | "offline"
   | "terminal"
   | "operations";
@@ -74,6 +75,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
+  { id: "kubeovn", label: "Kube-OVN" },
   { id: "offline", label: "Offline repo" },
   { id: "terminal", label: "Execution Terminal" },
   { id: "operations", label: "Operations Console" },
@@ -215,6 +217,149 @@ const kubevirtError = ref("");
 const kubevirtCount = ref(0);
 const kubevirtNamespaces = ref<string[]>([]);
 const kubevirtVms = ref<KubevirtVm[]>([]);
+const vmForm = ref({
+  name: "",
+  namespace: "default",
+  image: "quay.io/kubevirt/cirros-container-disk-demo:latest",
+  cpu_cores: 2,
+  memory: "4Gi",
+  hugepages: "",
+  cpu_pinning: true,
+  sriov_network: "",
+  kube_ovn_subnet: "",
+});
+const vmActionBusy = ref("");
+const kubeOvnBusy = ref(false);
+const kubeOvnError = ref("");
+const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
+const kubeOvnSubnets = ref<{ name: string; namespace: string; cidr: string; vpc: string }[]>([]);
+
+async function runKubevirtCommand(
+  action: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const agent = nodes.value.find(
+    (node) => node.id === kubevirtAgentId.value && node.node_type === "target_cluster",
+  );
+  if (!agent || agent.status !== "online") {
+    kubevirtError.value = t("The Target Agent must be online before KubeVirt can be changed.");
+    return null;
+  }
+  kubevirtBusy.value = true;
+  kubevirtError.value = "";
+  try {
+    const submitted = await createAgentCommand(agent.id, action, payload);
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const page = await getAgentCommands(agent.id);
+      const command = page.results.find((entry) => entry.id === submitted.id);
+      if (!command) continue;
+      if (command.status === "failed") {
+        const error = command.error as Record<string, unknown> | null;
+        kubevirtError.value = String(error?.code ?? error?.detail ?? t("The KubeVirt action failed."));
+        return null;
+      }
+      if (command.status !== "succeeded") continue;
+      const result = command.result as Record<string, unknown> | null;
+      if (!result?.available) {
+        kubevirtError.value = String(result?.error ?? t("The KubeVirt action was rejected."));
+        return null;
+      }
+      return result;
+    }
+    kubevirtError.value = t("The Target Agent did not answer the KubeVirt action in time.");
+    return null;
+  } catch (cause) {
+    kubevirtError.value = cause instanceof Error ? cause.message : String(cause);
+    return null;
+  } finally {
+    kubevirtBusy.value = false;
+  }
+}
+
+async function createKubevirtVm(): Promise<void> {
+  if (!vmForm.value.name.trim()) return;
+  vmActionBusy.value = "create";
+  const result = await runKubevirtCommand("target.kubevirt.create", {
+    ...vmForm.value,
+    name: vmForm.value.name.trim(),
+    namespace: vmForm.value.namespace.trim(),
+    hugepages: vmForm.value.hugepages || undefined,
+    sriov_network: vmForm.value.sriov_network || undefined,
+    kube_ovn_subnet: vmForm.value.kube_ovn_subnet || undefined,
+  });
+  if (result) {
+    ElMessage.success(tf("Virtual machine {0} created.", String(result.name ?? vmForm.value.name)));
+    vmForm.value.name = "";
+    await inspectKubevirt();
+  }
+  vmActionBusy.value = "";
+}
+
+async function kubevirtPower(vm: KubevirtVm, running: boolean): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      running ? tf("Start virtual machine {0}?", vm.name) : tf("Stop virtual machine {0}?", vm.name),
+      t("Confirm KubeVirt action"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  vmActionBusy.value = `${vm.namespace}/${vm.name}`;
+  const result = await runKubevirtCommand(
+    running ? "target.kubevirt.start" : "target.kubevirt.stop",
+    { name: vm.name, namespace: vm.namespace },
+  );
+  if (result) {
+    ElMessage.success(running ? t("Start accepted.") : t("Stop accepted."));
+    await inspectKubevirt();
+  }
+  vmActionBusy.value = "";
+}
+
+async function kubevirtMigrate(vm: KubevirtVm): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      tf("Migrate virtual machine {0} to another node?", vm.name),
+      t("Confirm KubeVirt migration"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  vmActionBusy.value = `${vm.namespace}/${vm.name}`;
+  const result = await runKubevirtCommand("target.kubevirt.migrate", {
+    name: vm.name,
+    namespace: vm.namespace,
+  });
+  if (result) ElMessage.success(t("Live migration requested."));
+  vmActionBusy.value = "";
+}
+
+async function inspectKubeOvn(): Promise<void> {
+  const agent = nodes.value.find(
+    (node) => node.id === kubevirtAgentId.value && node.node_type === "target_cluster",
+  );
+  if (!agent || agent.status !== "online") {
+    kubeOvnError.value = t("The Target Agent must be online before Kube-OVN can be inspected.");
+    return;
+  }
+  kubeOvnBusy.value = true;
+  kubeOvnError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.kubeovn.observe", {});
+    if (!result) {
+      kubeOvnError.value = kubevirtError.value;
+      return;
+    }
+    kubeOvnVpcs.value = (result.vpcs as typeof kubeOvnVpcs.value) ?? [];
+    kubeOvnSubnets.value = (result.subnets as typeof kubeOvnSubnets.value) ?? [];
+  } finally {
+    kubeOvnBusy.value = false;
+  }
+}
 const offlineBundle = ref<OfflineReproBundle | null>(null);
 const offlineBusy = ref(false);
 const offlineError = ref("");
@@ -2482,6 +2627,29 @@ onUnmounted(() => {
             {{ t("Namespace") }}: {{ kubevirtNamespaces.join(", ") }}
           </span>
         </div>
+        <div class="vm-create">
+          <h4>{{ t("Create VNF virtual machine") }}</h4>
+          <div class="vm-create-grid">
+            <el-input v-model="vmForm.name" :placeholder="t('Name')" />
+            <el-input v-model="vmForm.namespace" :placeholder="t('Namespace')" />
+            <el-input v-model="vmForm.image" :placeholder="t('Container disk image')" />
+            <el-input-number v-model="vmForm.cpu_cores" :min="1" :max="64" :controls="false" />
+            <el-input v-model="vmForm.memory" :placeholder="t('Memory (e.g. 4Gi)')" />
+            <el-select v-model="vmForm.hugepages" clearable :placeholder="t('HugePages')">
+              <el-option label="1Gi" value="1Gi" />
+              <el-option label="2Mi" value="2Mi" />
+            </el-select>
+            <el-input v-model="vmForm.sriov_network" :placeholder="t('SR-IOV network attachment')" />
+            <el-input v-model="vmForm.kube_ovn_subnet" :placeholder="t('Kube-OVN subnet')" />
+            <el-switch v-model="vmForm.cpu_pinning" active-text="CPU Pinning" />
+            <el-button
+              type="primary"
+              :loading="vmActionBusy === 'create'"
+              :disabled="!vmForm.name.trim() || !kubevirtAgentId"
+              @click="createKubevirtVm"
+            >{{ t("Create VM") }}</el-button>
+          </div>
+        </div>
         <el-table v-if="kubevirtVms.length" :data="kubevirtVms" empty-text="—">
           <el-table-column prop="name" :label="t('Name')" min-width="180" />
           <el-table-column prop="namespace" :label="t('Namespace')" width="160" />
@@ -2489,9 +2657,67 @@ onUnmounted(() => {
           <el-table-column prop="node" :label="t('Node')" min-width="160" />
           <el-table-column prop="memory" :label="t('Memory')" width="110" />
           <el-table-column prop="created_at" :label="t('Created')" min-width="170" />
+          <el-table-column :label="t('Actions')" width="230" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" text :disabled="Boolean(vmActionBusy)" @click="kubevirtPower(row, true)">
+                {{ t("Start") }}
+              </el-button>
+              <el-button size="small" text :disabled="Boolean(vmActionBusy)" @click="kubevirtPower(row, false)">
+                {{ t("Stop") }}
+              </el-button>
+              <el-button size="small" text :disabled="Boolean(vmActionBusy)" @click="kubevirtMigrate(row)">
+                {{ t("Migrate") }}
+              </el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <p v-else-if="!kubevirtBusy && !kubevirtError && kubevirtCount === 0" class="fleet-hint">
           {{ t("Run an inventory to list KubeVirt virtual machines in this target cluster.") }}
+        </p>
+      </section>
+    </template>
+
+    <template v-else-if="activeTab === 'kubeovn'">
+      <section class="fleet-panel">
+        <div class="fleet-panel-head">
+          <div>
+            <h3>{{ t("Kube-OVN networks") }}</h3>
+            <p class="fleet-hint">
+              {{ t("VPCs and subnets are read from the target cluster; attach a subnet by creating a VM with its name.") }}
+            </p>
+          </div>
+          <div class="kubevirt-actions">
+            <el-select v-model="kubevirtAgentId" size="small" :placeholder="t('Target Agent')" style="width: 240px">
+              <el-option
+                v-for="agent in targetAgents"
+                :key="agent.id"
+                :label="`${agent.name} · ${agent.status}`"
+                :value="agent.id"
+              />
+            </el-select>
+            <el-button type="primary" size="small" :loading="kubeOvnBusy" :disabled="!kubevirtAgentId" @click="inspectKubeOvn">
+              {{ t("Inspect networks") }}
+            </el-button>
+          </div>
+        </div>
+        <el-alert v-if="kubeOvnError" :title="kubeOvnError" type="error" show-icon :closable="false" />
+        <div class="kubevirt-summary">
+          <span><strong>{{ kubeOvnVpcs.length }}</strong> {{ t("VPCs") }}</span>
+          <span><strong>{{ kubeOvnSubnets.length }}</strong> {{ t("Subnets") }}</span>
+        </div>
+        <el-table v-if="kubeOvnVpcs.length" :data="kubeOvnVpcs" size="small">
+          <el-table-column prop="name" :label="t('VPC')" min-width="180" />
+          <el-table-column prop="namespace" :label="t('Namespace')" width="160" />
+          <el-table-column prop="cidr" :label="t('CIDR')" min-width="160" />
+        </el-table>
+        <el-table v-if="kubeOvnSubnets.length" :data="kubeOvnSubnets" size="small">
+          <el-table-column prop="name" :label="t('Subnet')" min-width="180" />
+          <el-table-column prop="vpc" :label="t('VPC')" min-width="160" />
+          <el-table-column prop="cidr" :label="t('CIDR')" min-width="160" />
+          <el-table-column prop="namespace" :label="t('Namespace')" width="140" />
+        </el-table>
+        <p v-if="!kubeOvnBusy && !kubeOvnError && !kubeOvnVpcs.length && !kubeOvnSubnets.length" class="fleet-hint">
+          {{ t("Run an inventory to list Kube-OVN VPCs and subnets.") }}
         </p>
       </section>
     </template>
@@ -2929,6 +3155,8 @@ onUnmounted(() => {
 .offline-summary strong { color: var(--text-strong); }
 .offline-root { font-family: monospace; opacity: 0.75; }
 .offline-categories { margin-bottom: 10px; }
+.vm-create { margin: 14px 0; display: flex; flex-direction: column; gap: 10px; }
+.vm-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; align-items: center; }
 .kubevirt-actions { display: flex; align-items: center; gap: 8px; }
 .kubevirt-summary { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0; font-size: 12px; color: var(--text-muted); }
 .kubevirt-summary strong { color: var(--text-strong); }
