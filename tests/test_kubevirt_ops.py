@@ -40,8 +40,31 @@ def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
 
     def fake_items(kind):
         if kind == "vm":
-            return ([{"name": "vnf-1", "namespace": "pool1", "phase": "Running", "node": "n1", "memory": "8Gi", "app": ""}], None)
-        return ([{"name": "cnf-1", "namespace": "pool2", "phase": "Running", "node": "n2", "app": "upf"}], None)
+            return (
+                [
+                    {
+                        "name": "vnf-1",
+                        "namespace": "pool1",
+                        "phase": "Running",
+                        "node": "n1",
+                        "memory": "8Gi",
+                        "app": "",
+                    }
+                ],
+                None,
+            )
+        return (
+            [
+                {
+                    "name": "cnf-1",
+                    "namespace": "pool2",
+                    "phase": "Running",
+                    "node": "n2",
+                    "app": "upf",
+                }
+            ],
+            None,
+        )
 
     monkeypatch.setattr(ops, "_workload_items", fake_items)
     result = ops.observe_workload_pools({})
