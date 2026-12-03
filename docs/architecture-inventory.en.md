@@ -5,6 +5,10 @@
 > Scope: this inventory is checked only against the current code of repository `Jasonzhu12397/AI-Agent-Stack` on the `main` branch. Design goals, documentation plans, and frontend templates are not counted as completed features.
 > Inventory date: 2026-11-19; reviewed baseline HEAD: `d52e50bdbb8d53f31eb7b5d3f80b42c901dfa5ee`.
 
+> **Important: historical snapshot notice (2026-12-03)**  
+> This inventory was originally based on the 2026-11-19 snapshot (HEAD `d52e50b...`). It contains historical Python/Django/FastAPI paths, endpoints and test descriptions and must not be treated as the current runtime architecture or current feature status. The current SaaS API is Rust/Axum. Use the [Development Plan 2.0 current status register](./development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update), the [Verification Matrix](./verification-matrix.md#current-main-status-snapshot-2026-12-03), and current `main` code as the authority. Older sections are retained as migration history; statuses not re-audited against current code must not be reused as current claims.  
+> Reviewed `main` HEAD for this documentation update: `2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`.
+
 ## 0. State definitions (shared vocabulary for this inventory)
 
 | Label | Meaning | Criteria |
