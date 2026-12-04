@@ -178,6 +178,7 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
         if stages and PHASES.index(phase) < PHASES.index(stages[-1]["phase"]):
             raise NodeFilesError("NODE_FILES_PHASE_ORDER_INVALID")
         repairs = _validate_repairs(entry.get("on_failure"), bundle)
+        rollback = _validate_rollback(entry.get("rollback"), bundle)
         stages.append(
             {
                 "phase": phase,
@@ -186,6 +187,7 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
                 "args": list(arguments),
                 "timeout_seconds": timeout,
                 "repairs": repairs,
+                "rollback": rollback,
             }
         )
     return stages
@@ -226,6 +228,18 @@ def _validate_repairs(value: Any, bundle: Path) -> list[dict[str, Any]]:
             }
         )
     return repairs
+
+
+def _validate_rollback(value: Any, bundle: Path) -> dict[str, Any] | None:
+    """An explicit inverse script for one stage; never inferred."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise NodeFilesError("NODE_FILES_ROLLBACK_INVALID")
+    entry = {"phase": "rollback", "script": value.get("script"), "args": value.get("args", []),
+             "timeout_seconds": value.get("timeout_seconds", 300)}
+    repairs = _validate_repairs([entry], bundle)
+    return repairs[0]
 
 
 def _remember(agent: str, **fields: Any) -> str | None:
@@ -313,6 +327,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     resume = bool(payload.get("resume", True))
     dry_run = bool(payload.get("dry_run", False))
     auto_repair = bool(payload.get("auto_repair", False))
+    rollback_on_failure = bool(payload.get("rollback_on_failure", False))
     if dry_run:
         return {
             "status": "planned",
@@ -325,6 +340,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                     "timeout_seconds": stage["timeout_seconds"],
                     "sha256": _digest(stage["path"]),
                     "repair_scripts": [item["script"] for item in stage["repairs"]],
+                    "rollback_script": stage["rollback"]["script"] if stage["rollback"] else None,
                 }
                 for stage in stages
             ],
@@ -333,6 +349,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     state = _load_state() if resume else {}
     bundle_scope = hashlib.sha256(str(bundle).encode("utf-8")).hexdigest()[:16]
     results: list[dict[str, Any]] = []
+    completed: list[tuple[dict[str, Any], str, str]] = []
     for stage in stages:
         digest = _digest(stage["path"])
         key = f"{agent}:{bundle_scope}:{stage['phase']}:{stage['script']}:{digest}"
@@ -355,6 +372,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 sha256=digest,
                 detail="already succeeded",
             )
+            completed.append((stage, digest, key))
             continue
         outcome = _run(
             stage["path"],
@@ -475,9 +493,56 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 "recovered": repaired,
             }
             if repaired:
+                completed.append((stage, digest, key))
                 continue
+            rollbacks: list[dict[str, Any]] = []
+            rollback_failed = False
+            if rollback_on_failure:
+                candidates: list[tuple[dict[str, Any], str, str]] = []
+                if stage["rollback"]:
+                    candidates.append((stage, digest, key))
+                candidates.extend(reversed(completed))
+                for candidate, candidate_digest, candidate_key in candidates:
+                    hook = candidate["rollback"]
+                    if not hook:
+                        continue
+                    rollback_outcome = _run(
+                        hook["path"],
+                        bundle,
+                        hook["args"],
+                        hook["timeout"],
+                        environment,
+                    )
+                    rollbacks.append(
+                        {
+                            "phase": candidate["phase"],
+                            "script": candidate["script"],
+                            "rollback_script": hook["script"],
+                            **rollback_outcome,
+                            "memory_id": _remember(
+                                agent,
+                                action="node_files.rollback",
+                                outcome=rollback_outcome["status"],
+                                phase=candidate["phase"],
+                                script=candidate["script"],
+                                sha256=candidate_digest,
+                                exit_code=rollback_outcome["exit_code"],
+                                error_code=rollback_outcome["error_code"],
+                                signature=signature,
+                                repair_script=hook["script"],
+                                duration_seconds=rollback_outcome["duration_seconds"],
+                                detail=rollback_outcome["stderr"][-2000:],
+                            ),
+                        }
+                    )
+                    if rollback_outcome["status"] == "succeeded":
+                        state.pop(candidate_key, None)
+                    else:
+                        rollback_failed = True
+                if rollbacks:
+                    _save_state(state)
             _save_state(state)
-            return {
+            response: dict[str, Any] = {
                 "status": "failed",
                 "error_code": result["error_code"],
                 "failed_stage": stage["script"],
@@ -487,6 +552,14 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 "manifest": manifest_used,
                 "side_effects": True,
             }
+            if rollbacks:
+                response["rollbacks"] = rollbacks
+                response["rolled_back"] = not rollback_failed
+                response["status"] = "failed" if rollback_failed else "rolled_back"
+                if rollback_failed:
+                    response["error_code"] = "NODE_FILES_ROLLBACK_FAILED"
+            return response
+        completed.append((stage, digest, key))
         result["memory_id"] = _remember(
             agent,
             action="node_files.execute",

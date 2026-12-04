@@ -807,6 +807,10 @@ no longer exists under that name.
 
 ## Node files bootstrap
 
+`execute` accepts `"auto_repair": true` for manifest `on_failure` hooks and
+`"rollback_on_failure": true` for explicit `rollback` hooks. Rollback only
+runs declared inverse scripts and clears their idempotency keys on success.
+
 `eph.node_files.diagnose` and `target.node_files.diagnose` explain a current or
 previous failure: they compute the stable signature, recall recent failed
 attempts and return repair scripts that actually worked on this host.

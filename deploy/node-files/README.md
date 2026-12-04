@@ -91,3 +91,23 @@ Read-only evidence for the upstream AI planner:
 
 Idempotency keys now include the Agent and the bundle path, so two different
 bundles sharing a state directory cannot skip each other's stages.
+
+
+## Explicit rollback
+
+Stages may declare one `rollback` script shipped in the bundle. Nothing rolls
+back by default. With `"rollback_on_failure": true`, an unrecovered failure
+runs the failed stage's rollback first, then every completed stage's rollback
+in reverse order. Successful rollbacks delete their idempotency keys so the
+host can be retried after the fault is fixed.
+
+```yaml
+stages:
+  - phase: preinit
+    script: preinit.sh
+    rollback: rollback_preinit.sh
+```
+
+Responses report `status: rolled_back` with per-script evidence, or
+`NODE_FILES_ROLLBACK_FAILED` when an inverse script also fails. A rollback is
+never inferred from a filename and never executed outside the bundle.

@@ -11,6 +11,12 @@
 #     on_failure:
 #       - script: repair_network.sh
 #         timeout_seconds: 300
+#
+# A stage may also declare one explicit inverse script:
+#
+#   - phase: preinit
+#     script: preinit.sh
+#     rollback: rollback_preinit.sh
 bundle_dir: /node_files
 stages:
   - phase: preinit
