@@ -722,6 +722,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.handoff.evaluate",
     "target.eph.cleanup",
     "target.worker.provision",
+    "target.node_files.execute",
     "target.network.apply",
     "cluster.scale",
     "cluster.worker.repair",
@@ -733,6 +734,7 @@ const LOCAL_COMMANDS: &[&str] = &["local.system_info", "local.disk_usage"];
 const MUTATING_COMMANDS: &[&str] = &[
     "target.capi.pivot",
     "target.worker.provision",
+    "target.node_files.execute",
     "target.eph.cleanup",
     "cluster.scale",
     "cluster.worker.repair",

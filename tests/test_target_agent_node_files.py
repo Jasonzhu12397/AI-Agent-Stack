@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from apps.target_agent import node_files
+
+
+def _bundle(tmp_path: Path) -> Path:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "preinit.sh").write_text("echo pre >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    (bundle / "post.sh").write_text("echo post >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    return bundle
+
+
+def _payload(bundle: Path, **overrides):
+    value = {
+        "bundle_dir": str(bundle),
+        "stages": [
+            {"phase": "preinit", "script": "preinit.sh", "timeout_seconds": 30},
+            {"phase": "finalize", "script": "post.sh", "timeout_seconds": 30},
+        ],
+    }
+    value.update(overrides)
+    return value
+
+
+def test_runs_stages_in_order_and_skips_a_completed_digest(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    first = node_files.execute(_payload(bundle))
+    assert first["status"] == "succeeded", first
+    assert (bundle / "order").read_text().split() == ["pre", "post"]
+    second = node_files.execute(_payload(bundle))
+    assert second["status"] == "succeeded"
+    assert [item["status"] for item in second["stages"]] == ["skipped", "skipped"]
+    assert (bundle / "order").read_text().split() == ["pre", "post"]
+
+
+def test_a_failed_stage_stops_the_bundle(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "preinit.sh").write_text("exit 7\n", encoding="utf-8")
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute(_payload(bundle))
+    assert result["status"] == "failed"
+    assert result["failed_stage"] == "preinit.sh"
+    assert result["stages"][0]["exit_code"] == 7
+    assert not (bundle / "order").exists()
+
+
+def test_rejects_scripts_outside_the_bundle(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    outside = tmp_path / "outside.sh"
+    outside.write_text("exit 0\n", encoding="utf-8")
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute(
+            {"bundle_dir": str(bundle), "stages": [{"phase": "preinit", "script": "../outside.sh"}]}
+        )
+    assert raised.value.code == "NODE_FILES_SCRIPT_PATH_INVALID"
+
+
+def test_rejects_a_bundle_outside_the_allowlist(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, "/node_files")
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute(_payload(bundle))
+    assert raised.value.code == "NODE_FILES_BUNDLE_OUTSIDE_ALLOWED_ROOT"
+
+
+def test_timeout_kills_the_stage_process_group(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "preinit.sh").write_text("sleep 5\n", encoding="utf-8")
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute(
+        {
+            "bundle_dir": str(bundle),
+            "stages": [{"phase": "preinit", "script": "preinit.sh", "timeout_seconds": 1}],
+        }
+    )
+    assert result["status"] == "failed"
+    assert result["error_code"] == "NODE_FILES_TIMEOUT"
+    assert result["stages"][0]["duration_seconds"] >= 1
+
+
+def test_target_agent_dispatches_the_node_files_action(tmp_path, monkeypatch):
+    from apps.target_agent.main import execute
+
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = execute({"action": "target.node_files.execute", "payload": _payload(bundle)})
+    assert result["status"] == "succeeded", result
+    assert result["side_effects"] is True
+    assert (bundle / "order").read_text().split() == ["pre", "post"]
+
+
+def test_target_agent_blocks_a_path_escape_during_dispatch(tmp_path, monkeypatch):
+    from apps.target_agent.main import execute
+
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = execute(
+        {
+            "action": "target.node_files.execute",
+            "payload": {
+                "bundle_dir": str(bundle),
+                "stages": [{"phase": "preinit", "script": "../escape.sh"}],
+            },
+        }
+    )
+    assert result["status"] == "blocked"
+    assert result["error_code"] == "NODE_FILES_SCRIPT_PATH_INVALID"
+    assert result["side_effects"] is False

@@ -105,6 +105,7 @@ from .network_stack_adapter import (
     apply_network_stack,
     wait_for_network_stack_ready,
 )
+from .node_files import NodeFilesError, execute as execute_node_files
 from .network_upgrade import (
     NetworkUpgradeExecutionError,
     execute_network_revisions,
@@ -1334,6 +1335,17 @@ def execute(
             or storage_evidence.get("side_effects", False)
             or sriov_evidence.get("side_effects", False),
         }
+    if action == "target.node_files.execute":
+        try:
+            outcome = execute_node_files(command.get("payload", {}))
+        except NodeFilesError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
+        return outcome
     if action == "target.worker.provision":
         try:
             _require_worker_provisioning_checkpoint(command)

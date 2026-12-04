@@ -1,0 +1,26 @@
+# The bundle is the OS node-files directory (normally /node_files). Stages are
+# executed in this order by the Target Agent, one shell entrypoint at a time.
+# Copy this file to node_files/manifest.yaml and list only reviewed scripts.
+bundle_dir: /node_files
+stages:
+  - phase: preinit
+    script: preinit.sh
+    timeout_seconds: 900
+  - phase: preinit
+    script: disk_partitioning.sh
+    timeout_seconds: 900
+  - phase: prekubeadm
+    script: prepare_cloud_init.sh
+    timeout_seconds: 600
+  - phase: prekubeadm
+    script: update_kubeadm_config.sh
+    timeout_seconds: 600
+  - phase: postkubeadm
+    script: postkubeadm_k8s_steps.sh
+    timeout_seconds: 1200
+  - phase: postkubeadm
+    script: configure_network.sh
+    timeout_seconds: 900
+  - phase: finalize
+    script: finalize_postkubeadm.sh
+    timeout_seconds: 900

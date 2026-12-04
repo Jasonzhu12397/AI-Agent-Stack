@@ -1,0 +1,35 @@
+# Target node files
+
+This directory holds the reviewed node bootstrap manifest. The scripts live in
+the target OS image under `/node_files`; they are not duplicated here.
+
+The Target Agent executes `target.node_files.execute` with:
+
+~~~json
+{
+  "bundle_dir": "/node_files",
+  "resume": true,
+  "stages": [
+    {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900},
+    {"phase": "prekubeadm", "script": "prepare_cloud_init.sh", "timeout_seconds": 600}
+  ]
+}
+~~~
+
+Rules enforced by `apps/target_agent/node_files.py`:
+
+- the bundle must resolve inside `/node_files` or
+  `/opt/ai-agent-stack/node-files` (override with `NODE_FILES_ALLOWED_ROOTS`);
+- each script is relative to the bundle, ends in `.sh`, cannot contain `..`,
+  and its resolved path must stay inside the bundle;
+- phases are `preinit`, `prekubeadm`, `postkubeadm`, `finalize`, in payload order;
+- each script runs with `/bin/bash -euo pipefail`, a minimal environment and a
+  1-3600 second timeout; the whole process group is killed on timeout;
+- stdout/stderr are capped at 64 KiB per stage;
+- `phase:script:sha256` success markers live in
+  `/var/lib/ai-agent-stack/node-files/state.json`; changed scripts run again,
+  unchanged ones are skipped when `resume` is true;
+- the first failed stage stops the bundle and returns its exit code and logs.
+
+The Agent does not invent missing scripts. A payload that names a script outside
+the bundle or a bundle outside the allowlist is blocked before anything runs.

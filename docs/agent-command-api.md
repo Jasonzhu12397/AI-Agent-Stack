@@ -803,3 +803,32 @@ and the watchdog both ask "which record speaks for this cluster" through
 project, Target Agent, cluster name), newest first. Two answers would mean
 either two hourly snapshots of one etcd, or a watchdog reporting a cluster that
 no longer exists under that name.
+
+
+## Node files bootstrap
+
+`target.node_files.execute` runs the target OS node bootstrap bundle under the
+Target Agent's ordering and idempotency control. It is a mutating command, so an
+expired lease is not automatically redelivered.
+
+Payload:
+
+~~~json
+{
+  "bundle_dir": "/node_files",
+  "resume": true,
+  "stages": [
+    {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900},
+    {"phase": "postkubeadm", "script": "configure_network.sh", "timeout_seconds": 900}
+  ]
+}
+~~~
+
+The bundle must be under `/node_files` or `/opt/ai-agent-stack/node-files` unless
+`NODE_FILES_ALLOWED_ROOTS` overrides the allowlist. Scripts must be relative,
+end in `.sh` and resolve inside the bundle. Stages run with `bash -euo pipefail`
+and a minimal environment; stdout/stderr are capped and the process group is
+killed on timeout. Success is remembered per `phase:script:sha256` in
+`/var/lib/ai-agent-stack/node-files/state.json`, so a restarted Agent resumes
+without repeating completed stages. The first failure stops the bundle and is
+reported with its exit code and logs. See `deploy/node-files/README.md`.
