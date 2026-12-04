@@ -28,8 +28,8 @@ from uuid import UUID
 import yaml
 
 from .local_registry import render_local_registry
-from .ntp_policy import render_chrony_script
 from .metal3_skill import Metal3SkillError
+from .ntp_policy import render_chrony_script
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
 _VERSION_PATTERN = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")

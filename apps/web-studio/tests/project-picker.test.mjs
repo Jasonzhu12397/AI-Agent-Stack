@@ -11,13 +11,11 @@ const workspaceSource = readFileSync(
   "utf8",
 );
 
-test("chat project picker renders selectable projects and all three starter templates", () => {
+test("chat project picker renders server-provided project templates", () => {
   assert.match(chatSource, /v-for="project in visibleProjects"/);
   assert.match(chatSource, /v-model="projectSearch"/);
   assert.match(chatSource, /v-for="template in projectTemplates"/);
-  assert.match(chatSource, /Enterprise Data & AI Connectors/);
-  assert.match(chatSource, /Infrastructure & SRE Ops/);
-  assert.match(chatSource, /BareMetal & Cloud Native Infra/);
+  assert.match(workspaceSource, /projectTemplates\.value = projectPage\.templates/);
   assert.match(chatSource, /Create a custom project/);
 });
 
@@ -28,7 +26,7 @@ test("project picker card styles target the actual picker container", () => {
 });
 
 test("creating a starter project preserves its template slug", () => {
-  assert.match(chatSource, /createWorkspaceProject\(template\.name, template\.slug\)/);
+  assert.match(chatSource, /createWorkspaceProject\(template\.name, template\.id, template\.id\)/);
   assert.match(workspaceSource, /requestedSlug\?: string/);
   assert.match(workspaceSource, /while \(existing\.has\(slug\)\)/);
 });

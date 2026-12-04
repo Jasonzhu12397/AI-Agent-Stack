@@ -19,7 +19,7 @@ Evidence is tied to immutable commits and CI runs. A file existing is not proof 
 
 ## Current main status snapshot (2026-12-03)
 
-> Reviewed `main` HEAD: `2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`. This snapshot supersedes older dated status statements in this file where they conflict. Historical CI runs below remain historical evidence only and do not establish the current HEAD status.
+> Current capability status is maintained in [`capability-status.md`](capability-status.md). Historical CI runs below remain historical evidence only and do not establish the current HEAD status.
 
 ### Status vocabulary
 

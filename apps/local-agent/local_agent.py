@@ -20,8 +20,8 @@ import json
 import os
 import platform
 import shutil
-import subprocess
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -350,7 +350,9 @@ class Runner:
                 delta_total = total - previous_total
                 delta_idle = idle - previous_idle
                 if delta_total > 0:
-                    cpu_pct = round(max(0.0, min(100.0, 100.0 * (delta_total - delta_idle) / delta_total)), 1)
+                    cpu_pct = round(
+                        max(0.0, min(100.0, 100.0 * (delta_total - delta_idle) / delta_total)), 1
+                    )
             self.last_cpu_sample = clock
         memory_pct = _read_memory_percent()
         disk_pct = None

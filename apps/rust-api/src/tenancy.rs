@@ -189,6 +189,25 @@ pub async fn create_tenant(
         .into_response()
 }
 
+pub const PROJECT_TEMPLATES: [(&str, &str, &str); 4] = [
+    ("blank", "Blank project", "An empty project with no preset capabilities."),
+    (
+        "enterprise-data-ai",
+        "Enterprise Data & AI Connectors",
+        "Enterprise APIs, maps, weather, webhooks and governed data connectors.",
+    ),
+    (
+        "infrastructure-sre",
+        "Infrastructure & SRE Ops",
+        "Kubernetes, monitoring, alerting, automation and cloud operations.",
+    ),
+    (
+        "baremetal-cloud-native",
+        "BareMetal & Cloud Native Infra",
+        "Metal3, Ironic, CAPI, bare-metal Kubernetes and GPU clusters.",
+    ),
+];
+
 pub async fn list_projects(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -227,13 +246,13 @@ pub async fn list_projects(
     };
     let sql = if admin {
         format!(
-            "SELECT CAST(p.id AS TEXT), p.name, p.slug, {} FROM core_project p \
+            "SELECT CAST(p.id AS TEXT), p.name, p.slug, COALESCE(p.template, 'blank'), {} FROM core_project p \
              WHERE CAST(p.tenant_id AS TEXT) = ? ORDER BY p.name LIMIT ? OFFSET ?",
             timestamp_expr(postgres, "p")
         )
     } else {
         format!(
-            "SELECT CAST(p.id AS TEXT), p.name, p.slug, {} FROM core_project p \
+            "SELECT CAST(p.id AS TEXT), p.name, p.slug, COALESCE(p.template, 'blank'), {} FROM core_project p \
              JOIN core_projectmembership pm ON pm.project_id = p.id \
              WHERE CAST(p.tenant_id AS TEXT) = ? AND pm.user_id = ? \
              ORDER BY p.name LIMIT ? OFFSET ?",
@@ -241,7 +260,7 @@ pub async fn list_projects(
         )
     };
     let mut rows_query =
-        sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(sql.as_str()))
+        sqlx::query_as::<_, (String, String, String, String, String)>(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&tenant_id);
     if !admin {
         rows_query = rows_query.bind(user.id);
@@ -257,12 +276,13 @@ pub async fn list_projects(
     };
     let results: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, slug, created_at)| {
+        .map(|(id, name, slug, template, created_at)| {
             json!({
                 "id": id,
                 "tenant_id": tenant_id,
                 "name": name,
                 "slug": slug,
+                "template": template,
                 "created_at": normalize_timestamp(&created_at),
             })
         })
@@ -273,8 +293,20 @@ pub async fn list_projects(
         &page,
         count,
     );
-    Json(json!({"count": count, "next": next, "previous": previous, "results": results}))
-        .into_response()
+    let templates: Vec<Value> = PROJECT_TEMPLATES
+        .iter()
+        .map(|(id, name, description)| {
+            json!({"id": id, "name": name, "description": description})
+        })
+        .collect();
+    Json(json!({
+        "count": count,
+        "next": next,
+        "previous": previous,
+        "results": results,
+        "templates": templates,
+    }))
+    .into_response()
 }
 
 pub async fn create_project(
@@ -315,6 +347,17 @@ pub async fn create_project(
         Ok(slug) => slug,
         Err(response) => return response,
     };
+    let template = payload
+        .get("template")
+        .and_then(Value::as_str)
+        .unwrap_or("blank");
+    if !PROJECT_TEMPLATES.iter().any(|(id, _, _)| *id == template) {
+        return error(
+            "INVALID_PROJECT_TEMPLATE",
+            "Unknown project template.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
     let project_id = uuid::Uuid::new_v4().to_string();
     let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
     let mut transaction = match pool.begin().await {
@@ -322,16 +365,17 @@ pub async fn create_project(
         Err(error) => return database_error(error),
     };
     let insert = if postgres {
-        "INSERT INTO core_project (id, tenant_id, name, slug, created_at) \
-         VALUES (?, ?, ?, ?, ?::timestamptz)"
+        "INSERT INTO core_project (id, tenant_id, name, slug, template, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?::timestamptz)"
     } else {
-        "INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO core_project (id, tenant_id, name, slug, template, created_at) VALUES (?, ?, ?, ?, ?, ?)"
     };
     if let Err(error) = sqlx::query(insert)
         .bind(&project_id)
         .bind(&tenant_id)
         .bind(&name)
         .bind(&slug)
+        .bind(template)
         .bind(&created_at)
         .execute(&mut *transaction)
         .await
@@ -360,7 +404,7 @@ pub async fn create_project(
     {
         return database_error(error);
     }
-    let metadata = json!({"slug": slug, "name": name});
+    let metadata = json!({"slug": slug, "name": name, "template": template});
     if let Err(error) = audit_write(
         &mut transaction,
         &state,
@@ -388,6 +432,7 @@ pub async fn create_project(
             "tenant_id": tenant_id,
             "name": name,
             "slug": slug,
+            "template": template,
             "created_at": normalize_timestamp(&created_at),
         })),
     )

@@ -21,13 +21,14 @@ and permissions; an execution target selects the runtime. External AI must not
 receive infrastructure-control tools by default. Do not treat UI templates as
 created Projects or a configured connector as a working integration.
 
-## Current delivery status (2026-12-03)
+## Current delivery status (2026-12-04)
 
 The authoritative current gap register and acceptance rules are in
 [Development Plan 2.0](docs/development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update)
 and [Verification Matrix](docs/verification-matrix.md#current-main-status-snapshot-2026-12-03).
-The reviewed `main` HEAD for this documentation update was
-`2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`.
+The reviewed baseline is the latest `main`; exact capability status and its
+automated-versus-real-environment boundary live in
+[`capability-status.md`](docs/capability-status.md).
 
 Do not read a planned UI item, template, adapter, mock, dry-run or unit test as
 proof of a complete integration. Project creation and persistence, all five

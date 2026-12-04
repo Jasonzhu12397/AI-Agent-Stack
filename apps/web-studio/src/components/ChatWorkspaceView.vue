@@ -35,6 +35,7 @@ import {
   activeTenantId,
   activeThreadId,
   createWorkspaceProject,
+  projectTemplates,
   newChatMode,
   newChatSignal,
   projects,
@@ -108,11 +109,7 @@ const visibleProjects = computed(() => {
   );
 });
 
-const projectTemplates = [
-  { slug: "enterprise-data-ai-connectors", name: "Enterprise Data & AI Connectors", description: "Workspace, maps, weather, and enterprise API integrations." },
-  { slug: "infrastructure-sre-ops", name: "Infrastructure & SRE Ops", description: "Kubernetes fleet orchestration, zero-trust automation, and cloud operations." },
-  { slug: "baremetal-cloud-native-infra", name: "BareMetal & Cloud Native Infra", description: "Metal3, Ironic, bare-metal provisioning, and GPU Kubernetes clusters." },
-];
+
 const goalOpen = ref(false);
 const goalDraft = ref("");
 const knowledgeOpen = ref(false);
@@ -416,9 +413,9 @@ async function submitProject(): Promise<void> {
   }
 }
 
-async function useProjectTemplate(template: (typeof projectTemplates)[number]): Promise<void> {
+async function useProjectTemplate(template: (typeof projectTemplates.value)[number]): Promise<void> {
   if (creatingProject.value) return;
-  const existing = projects.value.find((project) => project.slug === template.slug);
+  const existing = projects.value.find((project) => project.template === template.id);
   if (existing) {
     await pickProject(existing.id);
     return;
@@ -426,7 +423,7 @@ async function useProjectTemplate(template: (typeof projectTemplates)[number]): 
   creatingProject.value = true;
   projectError.value = "";
   try {
-    await createWorkspaceProject(template.name, template.slug);
+    await createWorkspaceProject(template.name, template.id, template.id);
     projectOpen.value = false;
     await loadContext();
     await loadThread("");
@@ -438,8 +435,8 @@ async function useProjectTemplate(template: (typeof projectTemplates)[number]): 
   }
 }
 
-function projectDescription(project: { slug: string; name: string }): string {
-  return projectTemplates.find((item) => item.slug === project.slug)?.description
+function projectDescription(project: { slug: string; name: string; template?: string }): string {
+  return projectTemplates.value.find((item) => item.id === project.template)?.description
     ?? t("Project-specific conversations, knowledge, tools, and execution history.");
 }
 
@@ -951,7 +948,7 @@ onMounted(async () => {
               <div class="chat-project-templates">
                 <button
                   v-for="template in projectTemplates"
-                  :key="template.slug"
+                  :key="template.id"
                   type="button"
                   class="chat-project-template"
                   :disabled="creatingProject"
@@ -959,7 +956,7 @@ onMounted(async () => {
                 >
                   <strong>{{ template.name }}</strong>
                   <small>{{ template.description }}</small>
-                  <span>{{ projects.some((project) => project.slug === template.slug) ? t("Select project") : t("Create and select") }} →</span>
+                  <span>{{ projects.some((project) => project.template === template.id) ? t("Select project") : t("Create and select") }} →</span>
                 </button>
               </div>
               <div class="chat-project-create">

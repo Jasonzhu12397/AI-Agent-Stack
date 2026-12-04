@@ -170,7 +170,7 @@ Project 与执行环境是两个不同维度：
 - 创建失败要显示后端错误，不得仅在前端插入临时项目。
 - 项目归档后不可再创建新任务或安装新资源，但历史记录仍可审计。
 
-**状态声明：** 当前 README/代码基线说明多租户 Tenant/Project 隔离已有基础，但用户截图反馈当前 Chat 只显示 Default project，目标模板展示、模板初始化和完整创建/切换交互仍须按本节完成并通过 UI/API 测试。不能把模板定义存在于代码中等同于三个项目已自动创建。
+**状态声明：** 项目模板已由服务端持久化并下发，Job/Workspace 的创建和切换会写入所选模板；Rust 集成测试覆盖模板创建、列表和租户权限。模板只记录能力预设，不会伪造连接器、凭据或已连通资源。浏览器端 E2E 视觉回归仍待完成。
 
 ### 3.3 执行环境选择器（Execution Target）
 
@@ -507,8 +507,8 @@ EPH single-node Kubernetes ready
 
 | Priority | Workstream | Baseline / gap | Acceptance |
 | --- | --- | --- | --- |
-| P0 | Chat project picker | 当前用户截图仍只看到 Default project；模板展示、创建、持久化和切换需完整验收 | API + DB + UI test；模板项目创建后可重载 |
-| P0 | Execution target selector | 已有 cloud/local 基础；External AI、EPH、Target 完整选择与真实路由需补齐 | 五种模式状态、授权和执行隔离测试 |
+| P0 | Chat project picker | 模板持久化、服务端下发、创建和切换已有 API/DB 测试；浏览器 E2E 与深色视觉回归仍待完成 | 浏览器 E2E；刷新后模板和项目可恢复 |
+| P0 | Execution target selector | 五种模式的状态、持久化和路由已有自动化测试；真实执行环境仍待验收 | 真实 Cloud/EPH/Target/External AI 路由验收 |
 | P0 | Dark UI parity | 用户截图显示实际页面仍为浅色且与目标布局不同 | 固定视口截图对比 + 交互验收 |
 | P0 | Model endpoint error | 当前出现 HTTPS/allowlist 拒绝错误 | 查明实际 Base URL 和配置来源，安全修复并增加 SSRF 回归测试 |
 | P0 | SSRF / DNS pinning | 供应商与连接器请求安全需持续验证 | DNS 固定、私网/metadata 拒绝、重定向和响应大小测试 |

@@ -39,7 +39,9 @@ export type Project = {
   tenant_id: string;
   name: string;
   slug: string;
+  template?: string;
 };
+export type ProjectTemplate = { id: string; name: string; description: string };
 export type ProviderAccount = {
   linked: boolean;
   account_label?: string;
@@ -169,7 +171,7 @@ export type Task = {
   finished_at: string | null;
 };
 
-type Page<T> = { count: number; results: T[] };
+type Page<T> = { count: number; results: T[]; templates?: ProjectTemplate[] };
 type CsrfResponse = { csrf_token: string };
 
 async function csrfToken(): Promise<string> {
@@ -371,10 +373,11 @@ export function createProject(
   tenantId: string,
   name: string,
   slug: string,
+  template = "blank",
 ): Promise<Project> {
   return request<Project>(`/api/v1/tenants/${tenantId}/projects/`, {
     method: "POST",
-    body: JSON.stringify({ name, slug }),
+    body: JSON.stringify({ name, slug, template }),
   });
 }
 
@@ -3491,7 +3494,17 @@ export function getExternalAgents(
 export function createExternalAgent(
   tenantId: string,
   projectId: string,
-  payload: { name: string; base_url: string; protocol: string; auth_type: string; api_key?: string },
+  payload: {
+    name: string;
+    base_url: string;
+    protocol: string;
+    auth_type: string;
+    api_key?: string;
+    oauth_token_url?: string;
+    oauth_client_id?: string;
+    oauth_client_secret?: string;
+    oauth_scope?: string;
+  },
 ): Promise<{ created: boolean; name: string }> {
   return request(externalAgentBase(tenantId, projectId), {
     method: "POST",

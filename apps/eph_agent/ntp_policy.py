@@ -127,7 +127,6 @@ def render_chrony_script(
 
     sources = validate_eph_bootstrap_ntp_sources(approved_sources, approved_sources)
     config = render_chrony_config(sources, allow_networks)
-    selected_conditions = " || ".join(f'$2 == "{source}"' for source in sources)
     listener_check = (
         "    if ! ss -lun | grep -Eq '[:.]123[[:space:]]'; then\n"
         "        echo 'chronyd is not listening on UDP/123' >&2\n"
@@ -160,7 +159,10 @@ systemctl restart "$CHRONY_SERVICE"
 
 for attempt in $(seq 1 30); do
     if chronyc -n sources | awk -v server_list='{",".join(sources)}' '
-        $1 == "^*" {{ split(server_list, required, ","); for (i in required) if ($2 == required[i]) selected = 1 }}
+        $1 == "^*" {{
+            split(server_list, required, ",")
+            for (i in required) if ($2 == required[i]) selected = 1
+        }}
         END {{ exit !selected }}
     ' && chronyc tracking | grep -Eiq '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
 {listener_check}        exit 0

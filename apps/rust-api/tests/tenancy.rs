@@ -30,7 +30,7 @@ async fn state() -> (AppState, String) {
         "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
         "CREATE TABLE core_tenant (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL UNIQUE, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL, UNIQUE (tenant_id, user_id))",
-        "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL, UNIQUE (tenant_id, slug))",
+        "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, template VARCHAR(64), created_at DATETIME NOT NULL, UNIQUE (tenant_id, slug))",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL, UNIQUE (project_id, user_id))",
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(120) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(64) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr TEXT, user_agent VARCHAR(256) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL UNIQUE, created_at DATETIME NOT NULL)",
     ] {
@@ -179,6 +179,38 @@ async fn creates_projects_and_enforces_membership_permissions() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["tenant_id"], TENANT);
+    assert_eq!(body["template"], "blank");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/"),
+        ADMIN_SESSION,
+        json!({"name": "SRE", "slug": "sre", "template": "infrastructure-sre"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["template"], "infrastructure-sre");
+
+    let (status, body) = call(
+        &state,
+        "GET",
+        &format!("/api/v1/tenants/{TENANT}/projects/"),
+        ADMIN_SESSION,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|template| template["id"] == "baremetal-cloud-native"));
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|project| project["template"] == "infrastructure-sre"));
 
     let (status, _) = call(
         &state,

@@ -7,8 +7,10 @@
 //! sealed with the platform key, never returned, and every outbound call
 //! passes an SSRF guard because the URL comes from a tenant, not from us.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -21,7 +23,8 @@ use crate::proxy::AppState;
 
 const SCOPE: &str = "external-agent";
 const PROTOCOLS: [&str; 3] = ["openai_compatible", "a2a", "rest"];
-const AUTH_TYPES: [&str; 2] = ["none", "api_key"];
+const AUTH_TYPES: [&str; 3] = ["none", "api_key", "oauth_client_credentials"];
+const OAUTH_TOKEN_MAX_BYTES: usize = 65_536;
 pub(crate) const MAX_RESPONSE_BYTES: u64 = 65_536;
 
 fn error(status: StatusCode, code: &str, message: &str, details: Value) -> Response {
@@ -97,6 +100,91 @@ pub(crate) async fn validate_target(raw: &str) -> Result<reqwest::Url, &'static 
         return Err("EXTERNAL_AGENT_URL_UNRESOLVED");
     }
     Ok(url)
+}
+
+fn oauth_cache() -> &'static Mutex<HashMap<String, (String, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Resolve a bearer token for a registered external agent. API keys are sealed
+/// directly; OAuth client credentials exchange a short-lived access token and
+/// cache it until shortly before expiry. The token endpoint is held to the same
+/// public-HTTPS SSRF policy as the agent base URL.
+pub(crate) async fn agent_bearer_token(
+    client: &reqwest::Client,
+    auth_type: &str,
+    sealed: &str,
+    platform_secret: Option<&str>,
+) -> Result<Option<String>, &'static str> {
+    if auth_type == "api_key" {
+        return Ok(platform_secret
+            .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, sealed)));
+    }
+    if auth_type != "oauth_client_credentials" {
+        return Ok(None);
+    }
+    let plaintext = platform_secret
+        .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, sealed))
+        .ok_or("EXTERNAL_AGENT_CREDENTIAL_UNAVAILABLE")?;
+    let config: Value = serde_json::from_str(&plaintext).map_err(|_| "EXTERNAL_AGENT_OAUTH_CONFIG_INVALID")?;
+    let token_url = config.get("token_url").and_then(Value::as_str).unwrap_or("");
+    let client_id = config.get("client_id").and_then(Value::as_str).unwrap_or("");
+    let client_secret = config.get("client_secret").and_then(Value::as_str).unwrap_or("");
+    let scope = config.get("scope").and_then(Value::as_str).unwrap_or("");
+    if token_url.is_empty() || client_id.is_empty() || client_secret.is_empty() {
+        return Err("EXTERNAL_AGENT_OAUTH_CONFIG_INVALID");
+    }
+    validate_target(token_url).await?;
+    let cache_key = format!("{token_url}:{client_id}:{scope}:{}", sealed);
+    if let Ok(cache) = oauth_cache().lock() {
+        if let Some((token, expires)) = cache.get(&cache_key) {
+            if *expires > Instant::now() {
+                return Ok(Some(token.clone()));
+            }
+        }
+    }
+    let mut form = vec![
+        ("grant_type", "client_credentials"),
+        ("client_id", client_id),
+        ("client_secret", client_secret),
+    ];
+    if !scope.is_empty() {
+        form.push(("scope", scope));
+    }
+    let response = client
+        .post(token_url)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|cause| if cause.is_timeout() { "EXTERNAL_AGENT_OAUTH_TIMEOUT" } else { "EXTERNAL_AGENT_OAUTH_UNREACHABLE" })?;
+    if !response.status().is_success() {
+        return Err("EXTERNAL_AGENT_OAUTH_REJECTED");
+    }
+    if response.content_length().unwrap_or(0) as usize > OAUTH_TOKEN_MAX_BYTES {
+        return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
+    }
+    let bytes = response.bytes().await.map_err(|_| "EXTERNAL_AGENT_OAUTH_BODY_FAILED")?;
+    if bytes.len() > OAUTH_TOKEN_MAX_BYTES {
+        return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
+    }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID")?;
+    let token = body.get("access_token").and_then(Value::as_str).unwrap_or("");
+    if token.is_empty() {
+        return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID");
+    }
+    let ttl = body
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(300)
+        .clamp(1, 3600);
+    if let Ok(mut cache) = oauth_cache().lock() {
+        cache.insert(
+            cache_key,
+            (token.to_string(), Instant::now() + Duration::from_secs(ttl.saturating_sub(5))),
+        );
+    }
+    Ok(Some(token.to_string()))
 }
 
 async fn require_admin(
@@ -237,7 +325,7 @@ pub async fn create(
     if !AUTH_TYPES.contains(&auth_type.as_str()) {
         return invalid(
             "INVALID_AUTH_TYPE",
-            "Unsupported authentication. OAuth 2.0 client credentials are not implemented yet.",
+            "Unsupported authentication. Choose none, api_key or oauth_client_credentials.",
             json!({"auth_types": AUTH_TYPES}),
         );
     }
@@ -245,6 +333,30 @@ pub async fn create(
         return invalid("INVALID_URL", code, json!({}));
     }
     let api_key = field(&body, "api_key").unwrap_or_default();
+    let oauth_config = if auth_type == "oauth_client_credentials" {
+        let token_url = field(&body, "oauth_token_url").unwrap_or_default();
+        let client_id = field(&body, "oauth_client_id").unwrap_or_default();
+        let client_secret = field(&body, "oauth_client_secret").unwrap_or_default();
+        let scope = field(&body, "oauth_scope").unwrap_or_default();
+        if token_url.is_empty() || client_id.is_empty() || client_secret.is_empty() {
+            return invalid(
+                "MISSING_OAUTH_CREDENTIALS",
+                "oauth_token_url, oauth_client_id and oauth_client_secret are required for OAuth client credentials.",
+                json!({}),
+            );
+        }
+        if let Err(code) = validate_target(&token_url).await {
+            return invalid("INVALID_OAUTH_TOKEN_URL", code, json!({}));
+        }
+        Some(json!({
+            "token_url": token_url,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scope": scope,
+        }))
+    } else {
+        None
+    };
     if auth_type == "api_key" && api_key.is_empty() {
         return invalid(
             "MISSING_API_KEY",
@@ -252,10 +364,15 @@ pub async fn create(
             json!({}),
         );
     }
-    let sealed = if api_key.is_empty() {
+    let secret_value = if let Some(config) = oauth_config {
+        config.to_string()
+    } else {
+        api_key
+    };
+    let sealed = if secret_value.is_empty() {
         String::new()
     } else {
-        match crate::plugin_studio_api::seal_scope(secret_key, SCOPE, &api_key) {
+        match crate::plugin_studio_api::seal_scope(secret_key, SCOPE, &secret_value) {
             Ok(sealed) => sealed,
             Err(response) => return response,
         }
@@ -448,14 +565,17 @@ pub async fn test_connection(
         }
     };
     let mut builder = client.get(target.clone());
-    if auth_type == "api_key" {
-        if let Some(key) = state
-            .config
-            .platform_secret_key
-            .as_deref()
-            .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, &sealed))
-        {
-            builder = builder.bearer_auth(key);
+    match agent_bearer_token(&client, &auth_type, &sealed, state.config.platform_secret_key.as_deref()).await {
+        Ok(Some(key)) => builder = builder.bearer_auth(key),
+        Ok(None) => {}
+        Err(code) => {
+            update_test_result(pool, &agent_id, "unauthorized", code).await;
+            return error(
+                StatusCode::BAD_GATEWAY,
+                code,
+                "The external agent credential could not be resolved.",
+                json!({}),
+            );
         }
     }
     let result = builder.send().await;

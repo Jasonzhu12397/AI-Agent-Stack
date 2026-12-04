@@ -20,8 +20,8 @@ from agent_contracts.sriov_device_plugin import (
 
 from .ntp_policy import (
     NtpPolicyError,
-    render_worker_chrony_pre_kubeadm_command,
     normalize_ironic_ntp_sources,
+    render_worker_chrony_pre_kubeadm_command,
 )
 
 MAX_WORKERS = 2500

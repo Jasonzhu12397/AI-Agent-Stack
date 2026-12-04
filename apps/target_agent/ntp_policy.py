@@ -106,7 +106,10 @@ systemctl restart "$CHRONY_SERVICE"
 
 for attempt in $(seq 1 30); do
     if chronyc -n sources | awk -v server_list='{comma_list}' '
-        $1 == "^*" {{ split(server_list, required, ","); for (i in required) if ($2 == required[i]) selected = 1 }}
+        $1 == "^*" {{
+            split(server_list, required, ",")
+            for (i in required) if ($2 == required[i]) selected = 1
+        }}
         END {{ exit !selected }}
     ' && chronyc tracking | grep -Eiq '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
         exit 0

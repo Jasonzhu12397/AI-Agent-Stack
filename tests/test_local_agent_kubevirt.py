@@ -6,8 +6,6 @@ import importlib.util
 import os
 from pathlib import Path
 
-import pytest
-
 
 def _load_local_agent():
     path = Path(__file__).resolve().parents[1] / "apps" / "local-agent" / "local_agent.py"

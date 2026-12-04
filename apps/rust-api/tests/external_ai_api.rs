@@ -191,3 +191,59 @@ async fn refuses_protocols_that_are_not_implemented() {
         assert_eq!(body["error"]["code"], "INVALID_PROTOCOL");
     }
 }
+
+#[tokio::test]
+async fn accepts_oauth_client_credentials_without_echoing_the_secret() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "oauth-agent",
+            "base_url": "https://example.com",
+            "protocol": "rest",
+            "auth_type": "oauth_client_credentials",
+            "oauth_token_url": "https://example.com/oauth/token",
+            "oauth_client_id": "client-id",
+            "oauth_client_secret": "client-secret",
+            "oauth_scope": "external-agent.invoke",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(&state, "GET", BASE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let agent = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "oauth-agent")
+        .unwrap();
+    assert_eq!(agent["auth_type"], "oauth_client_credentials");
+    assert!(agent.get("sealed_secret").is_none());
+    assert!(agent.get("oauth_client_secret").is_none());
+}
+
+#[tokio::test]
+async fn rejects_private_oauth_token_endpoints() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "oauth-private",
+            "base_url": "https://example.com",
+            "protocol": "rest",
+            "auth_type": "oauth_client_credentials",
+            "oauth_token_url": "https://127.0.0.1/oauth/token",
+            "oauth_client_id": "client-id",
+            "oauth_client_secret": "client-secret",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "INVALID_OAUTH_TOKEN_URL");
+}

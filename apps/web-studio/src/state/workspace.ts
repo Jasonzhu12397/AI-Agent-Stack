@@ -12,6 +12,7 @@ import {
   getTenants,
   type ChatThread,
   type Project,
+  type ProjectTemplate,
   type Tenant,
 } from "../services/api";
 
@@ -37,6 +38,7 @@ function readPersisted(): Persisted {
 const persisted = readPersisted();
 export const tenants = ref<Tenant[]>([]);
 export const projects = ref<Project[]>([]);
+export const projectTemplates = ref<ProjectTemplate[]>([]);
 export const threads = ref<ChatThread[]>([]);
 // A request from the rail ("New conversation") that the chat view consumes;
 // the counter makes repeated clicks distinguishable without event plumbing.
@@ -89,6 +91,7 @@ export async function loadWorkspace(force = false): Promise<void> {
   }
   const projectPage = await getProjects(activeTenantId.value);
   projects.value = projectPage.results ?? [];
+  projectTemplates.value = projectPage.templates ?? [];
   if (!projects.value.some((item) => item.id === activeProjectId.value)) {
     activeProjectId.value = projects.value[0]?.id ?? "";
     activeThreadId.value = "";
@@ -104,6 +107,7 @@ export async function selectTenant(tenantId: string): Promise<void> {
   activeThreadId.value = "";
   const projectPage = await getProjects(tenantId);
   projects.value = projectPage.results ?? [];
+  projectTemplates.value = projectPage.templates ?? [];
   activeProjectId.value = projects.value[0]?.id ?? "";
   persist();
   await refreshThreads();
@@ -129,6 +133,7 @@ function projectSlug(name: string): string {
 export async function createWorkspaceProject(
   name: string,
   requestedSlug?: string,
+  template = "blank",
 ): Promise<Project> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error("Project name is required");
@@ -151,7 +156,7 @@ export async function createWorkspaceProject(
     suffix += 1;
   }
 
-  const project = await createProject(activeTenantId.value, trimmed, slug);
+  const project = await createProject(activeTenantId.value, trimmed, slug, template);
   projects.value = [...projects.value, project];
   activeProjectId.value = project.id;
   activeThreadId.value = "";

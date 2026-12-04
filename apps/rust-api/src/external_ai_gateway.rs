@@ -20,7 +20,6 @@ use sqlx::{AnyPool, Row};
 
 use crate::proxy::AppState;
 
-const SCOPE: &str = "external-agent";
 const DELEGATE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 262_144;
 const TASK_DEADLINE_SECONDS: i64 = 60;
@@ -442,14 +441,25 @@ pub async fn delegate(
     };
     let started = std::time::Instant::now();
     // Kept for the follow-up poll of an asynchronous A2A task.
-    let auth_key = if auth_type == "api_key" {
-        state
-            .config
-            .platform_secret_key
-            .as_deref()
-            .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, &sealed))
-    } else {
-        None
+    let auth_key = match crate::external_ai_api::agent_bearer_token(
+        &client,
+        &auth_type,
+        &sealed,
+        state.config.platform_secret_key.as_deref(),
+    )
+    .await
+    {
+        Ok(token) => token,
+        Err(code) => {
+            fail_task(pool, &task_id, code, "").await;
+            let mut error = DelegateError::new(
+                StatusCode::BAD_GATEWAY,
+                code,
+                "The external agent credential could not be resolved.",
+            );
+            error.task_id = Some(task_id);
+            return Err(error);
+        }
     };
     let mut request = client.post(target.clone()).json(&request_body);
     if let Some(key) = auth_key.as_deref() {

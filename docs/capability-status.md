@@ -11,11 +11,9 @@ a CI run; a file existing is not proof of behaviour.
 | TESTED | Automated tests cover the behaviour |
 | VERIFIED | Exercised against the real integration, production or hardware |
 
-The current baseline is commit `f998c8ec` on `main`, CI run `47057386114`,
-where every required job passed: Compose configuration and mTLS ingress, Rust
-platform API, static analysis, Web unit tests and build, single-listener studio
-image, Metal3 and SR-IOV CRD integration, all three agent images, Compose full
-stack smoke and the required quality gate.
+This snapshot records the code on `main` after the 2026-12-04 completion pass.
+It separates local automated evidence from real-environment verification; a
+passing unit test is never a hardware or live-provider result.
 
 ## Platform core
 
@@ -23,7 +21,7 @@ stack smoke and the required quality gate.
 |---|---|---|
 | Rust API replaces Django | VERIFIED | No `manage.py`, Django settings or ASGI/WSGI entry remains; `apps/rust-api` is the only HTTP API and owns its SQL migrations. CI static analysis fails on a retired Python web runtime. Python remains only in the agent processes by design. |
 | SQL migrations (SQLite + PostgreSQL) | TESTED | Startup ledger test pins every migration and proves a second startup is idempotent; Compose smoke runs PostgreSQL. Upgrade rollback on PostgreSQL is still unexercised. |
-| Project create, persist, switch, reload | TESTED | Tenancy integration tests create projects and memberships; execution-target tests persist a thread's environment and reload it. Project templates are PLANNED. |
+| Project create, persist, switch, reload | TESTED | Tenancy integration tests create projects and memberships, persist the selected template, expose the four server-owned templates and enforce tenant roles. Templates record the intended capability preset; they do not fabricate connectors or connected resources. |
 | Five execution targets | TESTED | `tests/execution_targets.rs` proves live availability listing, refusal to select an offline environment, persistence across reload and server-side tool gating per boundary. Concurrency and cross-tenant isolation are not proven. |
 | Chat tool boundary | TESTED | Tool definitions are filtered per target and `chat_tools::execute` refuses tools outside the selected boundary. |
 | Model endpoint policy | TESTED | One validator now serves provider creation and chat preflight: HTTPS plus remote allowlist, HTTP plus local allowlist, no embedded credentials, query, fragment or non-443 HTTPS port. |
@@ -34,13 +32,23 @@ stack smoke and the required quality gate.
 
 | Capability | Status | Evidence and remaining gap |
 |---|---|---|
-| External AI (REST, OpenAI-compatible, A2A) | TESTED | Gateway tests cover connection probing, delegation and untrusted response handling. A2A agents register by agent card, accept a JSON-RPC message/send and return text from a Message, Task status or artifact; a reply that is still submitted or working is polled with tasks/get for up to 16 seconds. The parser and pending-state rule are unit-tested, but no live A2A server has been exercised. MCP delegation, OAuth client credentials, multi-agent routing and failover are PLANNED. |
+| External AI (REST, OpenAI-compatible, A2A, OAuth 2.0) | CODE_COMPLETE | Gateway tests cover connection probing, delegation and untrusted response handling. A2A agents register by agent card, accept a JSON-RPC message/send and return text from a Message, Task status or artifact; a reply that is still submitted or working is polled with tasks/get. API tests cover OAuth client-credential registration, sealed secrets, private token-endpoint rejection and non-echo of credentials. No live A2A/OAuth provider has been exercised. MCP delegation, multi-agent routing and automatic failover remain PLANNED. |
 | Agent Team | IN_PROGRESS | Team definitions, versions, runs and strategies exist. A coordinator gathering independent members now triggers a real concurrent batch: those members execute in parallel, each writes its own step record, and the aggregate token usage is checked against the run ceiling. Chained members still run in order. Agent and LLM nodes can retry up to three times with a bounded backoff, then fail over to up to three alternate model configs or agent versions. A concurrent member batch reserves the remaining run budget, gives a member with `token_budget` exactly that cap and splits the rest evenly between the others, then strips each member's own reserve when it merges usage, so the batch cannot overspend between them. |
 | Skills | CODE_COMPLETE | Install, upgrade, disable, uninstall, project binding and execution records exist; immutable version compatibility and per-team authorization isolation are not proven. |
 | Plugin registry and executor | CODE_COMPLETE | Registration, installation, credential references, HTTP executor and OAuth refresh/disconnect exist. OpenAPI auto-import, sandboxing, egress isolation, Vault/KMS and uninstall races remain. |
 | MCP | CODE_COMPLETE | Real JSON-RPC `tools/call` and tool inventory with read-only/destructive markers. stdio transport, process isolation and protocol conformance are PLANNED. |
 | Workflow engine | TESTED | DAG validation, start/LLM/condition/end nodes, versioning, approvals, checkpoints and resume are covered. HTTP request nodes are implemented with public-HTTPS DNS pinning, no redirects, header credential rejection and a response byte cap; a live upstream call is not yet exercised in CI. Wait nodes pause a run for 1-120 seconds and wake on a cancel request within one second; the run card can request cancellation, which stops the run after the current step. A run can also be replayed on the exact version it used: the create-run payload accepts workflow_version_id, scoped to the same workflow. A definition may set a lower `token_budget` (1-16000) that becomes the ceiling for that run and is preserved across resume. Code Sandbox, cron-style Schedule, Webhook, live logs and Saga compensation remain PLANNED. |
 | Knowledge / RAG | TESTED | Ingestion and retrieval with tenant/project scoping and a retrieval-test endpoint. ACL-filtered deletion and re-index at scale are unproven. |
+
+## Verification boundary
+
+| Layer | Automated evidence | Not yet verified |
+|---|---|---|
+| Rust API and Vue console | Unit and integration tests, production build | Browser E2E against a deployed console |
+| External AI | Registration and protocol parsing tests | Live third-party A2A/OAuth endpoints, failover |
+| Metal3 / CAPI / Ironic | Contract tests and kind-based CRD integration | Real BMC, Ironic/IPA lifecycle, CAPI pivot, hardware network planes |
+| KubeVirt / Kube-OVN / SR-IOV | API and inventory tests | KVM, OVN and physical VF/DPDK traffic |
+| NTP and node images | Rendering and preflight tests | Physical chronyd convergence and vendor images |
 
 ## Infrastructure delivery
 

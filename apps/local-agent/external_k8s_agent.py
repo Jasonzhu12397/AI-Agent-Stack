@@ -12,7 +12,12 @@ import os
 import sys
 import time
 
-from local_agent import HEARTBEAT_SECONDS, Runner, _collect_kubernetes, _collect_kubevirt
+from local_agent import (
+    HEARTBEAT_SECONDS,
+    Runner,
+    _collect_kubernetes,
+    _collect_kubevirt,
+)
 
 
 class ExternalKubernetesRunner(Runner):
@@ -20,7 +25,11 @@ class ExternalKubernetesRunner(Runner):
         kubernetes = _collect_kubernetes()
         virtual_machines = _collect_kubevirt()
         if not kubernetes and not virtual_machines:
-            print("kubectl returned no nodes or VMs; nothing to report", file=sys.stderr, flush=True)
+            print(
+                "kubectl returned no nodes or VMs; nothing to report",
+                file=sys.stderr,
+                flush=True,
+            )
             return
         self.post(
             "/api/v1/agent-runtime/telemetry/",

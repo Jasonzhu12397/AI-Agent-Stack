@@ -25,6 +25,7 @@ import {
   getTenants,
   subscribeProjectEvents,
   type Project,
+  type ProjectTemplate,
   type Task,
   type Tenant,
 } from "../services/api";
@@ -45,6 +46,8 @@ const tenantName = ref("");
 const tenantSlug = ref("");
 const projectName = ref("");
 const projectSlug = ref("");
+const projectTemplates = ref<ProjectTemplate[]>([]);
+const projectTemplate = ref("blank");
 const taskMessage = ref("Hello from AI Agent Studio");
 const showTenantForm = ref(false);
 const showProjectForm = ref(false);
@@ -77,6 +80,7 @@ async function loadProjects(tenantId: string): Promise<void> {
   try {
     const page = await getProjects(tenantId);
     projects.value = page.results;
+    if (page.templates) projectTemplates.value = page.templates;
     if (projects.value.length > 0) selectedProjectId.value = projects.value[0].id;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load projects.";
@@ -122,11 +126,13 @@ async function submitProject(): Promise<void> {
       selectedTenantId.value,
       projectName.value.trim(),
       projectSlug.value.trim(),
+      projectTemplate.value,
     );
     projects.value = [...projects.value, project];
     selectedProjectId.value = project.id;
     projectName.value = "";
     projectSlug.value = "";
+    projectTemplate.value = "blank";
     showProjectForm.value = false;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to create project.";
@@ -236,6 +242,14 @@ onUnmounted(() => {
           <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
         </el-select>
         <div v-if="showProjectForm" class="inline-form">
+          <el-select v-model="projectTemplate" placeholder="Project template">
+            <el-option
+              v-for="template in projectTemplates"
+              :key="template.id"
+              :label="template.name"
+              :value="template.id"
+            />
+          </el-select>
           <el-input v-model="projectName" placeholder="Project name" />
           <el-input v-model="projectSlug" placeholder="URL slug" />
           <el-button type="primary" :loading="submitting" :disabled="!projectName || !projectSlug" @click="submitProject">Create project</el-button>

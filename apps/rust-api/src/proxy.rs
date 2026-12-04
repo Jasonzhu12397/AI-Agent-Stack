@@ -197,6 +197,10 @@ impl AppState {
             version: "0016_drop_cloud_vm",
             sql: include_str!("../migrations/0016_drop_cloud_vm.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0017_project_template",
+            sql: include_str!("../migrations/0017_project_template.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

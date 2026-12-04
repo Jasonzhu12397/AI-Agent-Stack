@@ -41,14 +41,29 @@ const loading = ref(false);
 const busy = ref<string | null>(null);
 const message = ref("");
 const error = ref("");
-const form = ref({ name: "", base_url: "", protocol: "rest", auth_type: "none", api_key: "" });
+const form = ref({
+  name: "",
+  base_url: "",
+  protocol: "rest",
+  auth_type: "none",
+  api_key: "",
+  oauth_token_url: "",
+  oauth_client_id: "",
+  oauth_client_secret: "",
+  oauth_scope: "",
+});
 const hasScope = computed(() => Boolean(activeTenantId.value && activeProjectId.value));
 const canCreate = computed(
   () =>
     hasScope.value &&
     form.value.name.trim() !== "" &&
     form.value.base_url.trim() !== "" &&
-    (form.value.auth_type === "none" || form.value.api_key.trim() !== ""),
+    (form.value.auth_type === "none" ||
+      (form.value.auth_type === "api_key" && form.value.api_key.trim() !== "") ||
+      (form.value.auth_type === "oauth_client_credentials" &&
+        form.value.oauth_token_url.trim() !== "" &&
+        form.value.oauth_client_id.trim() !== "" &&
+        form.value.oauth_client_secret.trim() !== "")),
 );
 
 function explain(cause: unknown): string {
@@ -111,11 +126,19 @@ async function submit(): Promise<void> {
       protocol: form.value.protocol,
       auth_type: form.value.auth_type,
       api_key: form.value.api_key.trim() || undefined,
+      oauth_token_url: form.value.oauth_token_url.trim() || undefined,
+      oauth_client_id: form.value.oauth_client_id.trim() || undefined,
+      oauth_client_secret: form.value.oauth_client_secret.trim() || undefined,
+      oauth_scope: form.value.oauth_scope.trim() || undefined,
     });
     message.value = tf("External agent {0} registered.", form.value.name.trim());
     form.value.name = "";
     form.value.base_url = "";
     form.value.api_key = "";
+    form.value.oauth_token_url = "";
+    form.value.oauth_client_id = "";
+    form.value.oauth_client_secret = "";
+    form.value.oauth_scope = "";
     await load();
   } catch (cause) {
     error.value = explain(cause);
@@ -221,6 +244,7 @@ watch([activeTenantId, activeProjectId], () => void load());
           <el-select v-model="form.auth_type">
             <el-option :label="t('None')" value="none" />
             <el-option :label="t('API key')" value="api_key" />
+            <el-option :label="t('OAuth 2.0 client credentials')" value="oauth_client_credentials" />
           </el-select>
         </label>
         <label v-if="form.auth_type === 'api_key'" class="wide">
@@ -228,6 +252,25 @@ watch([activeTenantId, activeProjectId], () => void load());
           <el-input v-model="form.api_key" type="password" show-password />
           <small>{{ t("Stored encrypted with the platform key; never echoed back by the API.") }}</small>
         </label>
+        <template v-if="form.auth_type === 'oauth_client_credentials'">
+          <label class="wide">
+            <span>{{ t("OAuth token URL") }}</span>
+            <el-input v-model="form.oauth_token_url" placeholder="https://auth.example.com/oauth/token" />
+            <small>{{ t("Public HTTPS only. The token endpoint is subject to the same SSRF checks as the agent URL.") }}</small>
+          </label>
+          <label>
+            <span>{{ t("OAuth client ID") }}</span>
+            <el-input v-model="form.oauth_client_id" />
+          </label>
+          <label>
+            <span>{{ t("OAuth client secret") }}</span>
+            <el-input v-model="form.oauth_client_secret" type="password" show-password />
+          </label>
+          <label class="wide">
+            <span>{{ t("OAuth scope (optional)") }}</span>
+            <el-input v-model="form.oauth_scope" placeholder="external-agent.invoke" />
+          </label>
+        </template>
       </div>
       <div class="actions">
         <el-button type="primary" :disabled="!canCreate" :loading="busy === 'create'" @click="submit">

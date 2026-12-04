@@ -1893,5 +1893,12 @@ export const zhCN: Record<string, string> = {
   "Control-plane nodes sync to upstream NTP and serve the worker network planes. Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.": "控制面节点同步上游 NTP，并为 worker 网络平面提供时间服务。Worker 只同步 Ironic 内部 NTP 地址，不允许外部回退。",
   "VM CPU": "虚拟机 CPU",
   "VM memory": "虚拟机内存",
-  "Summed from the latest snapshot of each Agent; no cloud provider API is queried.": "按每个 Agent 的最新快照累加，不再查询任何云服务商 API。"
+  "Summed from the latest snapshot of each Agent; no cloud provider API is queried.": "按每个 Agent 的最新快照累加，不再查询任何云服务商 API。",
+  "OAuth 2.0 client credentials": "OAuth 2.0 客户端凭证",
+  "OAuth token URL": "OAuth Token 地址",
+  "OAuth client ID": "OAuth Client ID",
+  "OAuth scope (optional)": "OAuth Scope（可选）",
+  "Public HTTPS only. The token endpoint is subject to the same SSRF checks as the agent URL.": "仅允许公网 HTTPS；Token 地址与 Agent 地址执行相同的 SSRF 校验。",
+  "external-agent.invoke": "external-agent.invoke",
+  "Project template": "项目模板"
 };
