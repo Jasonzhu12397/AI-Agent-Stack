@@ -366,4 +366,9 @@ async fn exposes_one_shared_vault_and_accepts_agent_notes() {
         .unwrap()
         .iter()
         .any(|tool| tool == "platform_create_vault_note"));
+    let recent = body["recent_documents"].as_array().unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0]["kind"], "note");
+    assert_eq!(recent[0]["source"], "agent");
+    assert_eq!(recent[0]["title"], "Architecture note");
 }

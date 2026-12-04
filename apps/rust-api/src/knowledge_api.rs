@@ -476,6 +476,7 @@ pub(crate) async fn vault_overview_payload(
             })
         })
         .collect();
+    let recent_documents = vault_recent_documents(pool, state, &bases, 12).await;
     Ok(json!({
         "name": "Shared project vault",
         "scope": "project",
@@ -488,9 +489,67 @@ pub(crate) async fn vault_overview_payload(
         "agents": agents,
         "capabilities": ["read_notes", "search_notes", "create_note", "create_canvas", "manage_database"],
         "mcp_tools": ["platform_read_shared_vault", "platform_search_shared_vault", "platform_create_vault_note"],
+        "recent_documents": recent_documents,
         "writer_knowledge_base_id": bases.first().map(|base| base.id.clone()),
         "can_edit": can_edit(pool, tenant_id, project_id, user_id).await.unwrap_or(false),
     }))
+}
+
+/// The newest records across every shard, so the console shows what agents
+/// actually share instead of only counts. Content is reduced to a preview.
+async fn vault_recent_documents(
+    pool: &AnyPool,
+    state: &AppState,
+    bases: &[KnowledgeBaseRecord],
+    limit: usize,
+) -> Vec<Value> {
+    if bases.is_empty() {
+        return Vec::new();
+    }
+    let postgres = is_postgres(state);
+    let metadata = json_text(postgres, "doc.metadata");
+    let updated = timestamp(state, "doc", "updated_at");
+    let mut records: Vec<Value> = Vec::new();
+    for base in bases {
+        let sql = format!(
+            "SELECT CAST(doc.id AS TEXT) AS id, doc.title, doc.content, {metadata} AS metadata_text, \
+             doc.status, {updated} AS updated_at FROM core_knowledgedocument doc \
+             WHERE CAST(doc.knowledge_base_id AS TEXT) = ? ORDER BY doc.updated_at DESC LIMIT ?"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(&base.id)
+            .bind(limit as i64)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        for row in rows {
+            let content = row.try_get::<String, _>("content").unwrap_or_default();
+            let meta = parse_json(
+                row.try_get::<Option<String>, _>("metadata_text")
+                    .ok()
+                    .flatten(),
+            )
+            .unwrap_or_else(|| json!({}));
+            let preview: String = content.chars().take(280).collect();
+            records.push(json!({
+                "id": row.try_get::<String, _>("id").unwrap_or_default(),
+                "title": row.try_get::<String, _>("title").unwrap_or_default(),
+                "kind": meta.get("kind").and_then(Value::as_str).unwrap_or("note"),
+                "source": meta.get("source").and_then(Value::as_str).unwrap_or("upload"),
+                "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                "preview": preview,
+                "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
+            }));
+        }
+    }
+    records.sort_by(|left, right| {
+        right["updated_at"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(left["updated_at"].as_str().unwrap_or(""))
+    });
+    records.truncate(limit);
+    records
 }
 
 pub async fn vault_overview(

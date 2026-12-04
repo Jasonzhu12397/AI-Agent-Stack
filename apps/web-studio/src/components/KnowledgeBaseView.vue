@@ -211,6 +211,22 @@ onUnmounted(() => {
       <div class="vault-tools">
         <span v-for="tool in vault.mcp_tools" :key="tool">{{ tool }}</span>
       </div>
+      <div v-if="vault.recent_documents.length" class="vault-recent">
+        <div class="vault-recent-head">
+          <span class="vault-label">{{ t("Recent vault records") }}</span>
+          <span>{{ t("Newest across every shard, written by agents or people.") }}</span>
+        </div>
+        <ul>
+          <li v-for="record in vault.recent_documents" :key="record.id">
+            <span class="vault-kind" :data-kind="record.kind">{{ t(record.kind) }}</span>
+            <div>
+              <strong>{{ record.title }}</strong>
+              <p>{{ record.preview }}</p>
+            </div>
+            <small>{{ t(record.status) }} · {{ record.source }}</small>
+          </li>
+        </ul>
+      </div>
     </section>
     <el-alert v-if="error" :title="error" type="error" :closable="true" @close="error = ''" />
     <el-empty v-if="!projectId" description="Select a project first" :image-size="72" />
@@ -350,6 +366,17 @@ onUnmounted(() => {
 .vault-stats b { color: #d7ff67; font-size: 18px; margin-right: 4px; }
 .vault-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .vault-label { color: #8d99b8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; }
+.vault-recent { border-top: 1px solid rgba(124, 92, 255, 0.22); padding-top: 12px; display: grid; gap: 8px; }
+.vault-recent-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.vault-recent-head span:not(.vault-label) { color: #8d99b8; font-size: 12px; }
+.vault-recent ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.vault-recent li { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid rgba(124, 92, 255, 0.18); border-radius: 10px; background: rgba(18, 16, 39, 0.55); }
+.vault-kind { justify-self: start; border-radius: 6px; padding: 2px 7px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #d7ff67; border: 1px solid rgba(215, 255, 103, 0.35); }
+.vault-kind[data-kind="canvas"] { color: #b9a5ff; border-color: rgba(185, 165, 255, 0.45); }
+.vault-kind[data-kind="database"] { color: #68d6ff; border-color: rgba(104, 214, 255, 0.45); }
+.vault-recent strong { display: block; color: #eee9ff; font-size: 13px; }
+.vault-recent p { margin: 2px 0 0; color: #8d99b8; font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.vault-recent small { color: #8d99b8; font-size: 11px; white-space: nowrap; }
 .vault-agent, .vault-connect {
   border: 1px solid rgba(124, 92, 255, 0.55);
   border-radius: 999px;

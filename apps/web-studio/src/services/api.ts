@@ -2100,6 +2100,16 @@ export type KnowledgeVaultAgent = {
   last_status: string;
 };
 
+export type KnowledgeVaultDocument = {
+  id: string;
+  title: string;
+  kind: "note" | "canvas" | "database";
+  source: string;
+  status: string;
+  preview: string;
+  updated_at: string | null;
+};
+
 export type KnowledgeVault = {
   name: string;
   scope: string;
@@ -2112,6 +2122,7 @@ export type KnowledgeVault = {
   agents: KnowledgeVaultAgent[];
   capabilities: string[];
   mcp_tools: string[];
+  recent_documents: KnowledgeVaultDocument[];
   writer_knowledge_base_id: string | null;
   can_edit: boolean;
 };
