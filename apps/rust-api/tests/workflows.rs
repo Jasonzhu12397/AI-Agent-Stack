@@ -40,6 +40,7 @@ async fn state() -> (AppState, String) {
         "CREATE TABLE core_workflowrun (id TEXT PRIMARY KEY, input_data TEXT NOT NULL, state TEXT NOT NULL, output_data TEXT, created_at DATETIME NOT NULL, finished_at DATETIME NULL, task_id TEXT NOT NULL UNIQUE, workflow_version_id TEXT NOT NULL, deadline_at DATETIME NULL)",
         "CREATE TABLE core_workflowwebhook (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, created_by_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, last_triggered_at DATETIME NULL)",
         "CREATE TABLE core_workflowschedule (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, cron TEXT NOT NULL, input_data TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_by_id INTEGER NOT NULL, next_run_at DATETIME NOT NULL, last_run_at DATETIME NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_workflowrunlog (id TEXT PRIMARY KEY, workflow_run_id TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL, node_id TEXT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -513,6 +514,15 @@ async fn schedules_queue_once_when_due_and_stop_after_delete() {
     assert_eq!(status, StatusCode::OK, "{runs_body}");
     let rows = runs_body.as_array().expect("run list");
     assert_eq!(rows.len(), 1);
+    let run_id = rows[0]["id"].as_str().unwrap().to_string();
+    let logs_uri = format!("/api/v1/workflow-runs/{run_id}/logs/");
+    let (status, logs) = call(&state, "GET", &logs_uri, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{logs}");
+    let entries = logs["logs"].as_array().expect("log list");
+    assert!(!entries.is_empty());
+    assert!(entries.iter().any(|entry| entry["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("queued by schedule"))));
 
     let delete = format!("/api/v1/workflow-schedules/{schedule_id}/");
     let request = Request::builder()

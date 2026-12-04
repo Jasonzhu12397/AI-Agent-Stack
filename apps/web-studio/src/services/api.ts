@@ -820,6 +820,23 @@ export type WorkflowRun = {
   finished_at: string | null;
 };
 
+export type WorkflowRunLog = {
+  id: string;
+  level: "debug" | "info" | "warn" | "error" | string;
+  message: string;
+  node_id: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string | null;
+};
+
+export function getWorkflowRunLogs(
+  runId: string,
+): Promise<{ logs: WorkflowRunLog[]; count: number }> {
+  return request<{ logs: WorkflowRunLog[]; count: number }>(
+    "/api/v1/workflow-runs/" + runId + "/logs/",
+  );
+}
+
 export type WorkflowValidationResult = {
   is_valid: boolean;
   errors: string[];

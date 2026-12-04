@@ -61,6 +61,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0017_project_template",
             "0018_workflow_webhooks",
             "0019_workflow_schedules",
+            "0020_workflow_run_logs",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

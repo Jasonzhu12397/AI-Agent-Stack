@@ -225,6 +225,15 @@ pub async fn enqueue_published_run(
         },
     )
     .await;
+    crate::workflow_logs::append(
+        pool,
+        &run_id,
+        "info",
+        &format!("Run queued by {}.", trigger),
+        None,
+        json!({"status": "queued", "trigger": trigger}),
+    )
+    .await;
     Ok(EnqueueOutcome {
         run_id,
         created: true,

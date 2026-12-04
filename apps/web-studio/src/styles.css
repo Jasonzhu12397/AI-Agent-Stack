@@ -371,6 +371,12 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .workflow-webhook-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px; }
 .workflow-webhook-row div { display: grid; gap: 3px; min-width: 0; }
 .workflow-webhook-row strong { font-size: calc(12px * var(--app-font-scale, 1)); }
+.workflow-log-stream { display: grid; gap: 2px; max-height: 220px; overflow: auto; padding: 8px 10px; background: var(--surface-sunken, #f6f7f9); border: 1px solid var(--hairline); border-radius: 8px; font: calc(11px * var(--app-font-scale, 1))/1.6 "DM Mono", monospace; }
+.workflow-log-entry { display: flex; gap: 8px; margin: 0; color: var(--text-muted); }
+.workflow-log-entry span { flex: none; opacity: 0.7; }
+.workflow-log-entry code { color: var(--text-strong); }
+.workflow-log-entry.level-warn { color: #a16207; }
+.workflow-log-entry.level-error { color: var(--danger-text, #b42318); }
 .workflow-schedules { display: grid; gap: 9px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--hairline); }
 .workflow-schedule-create { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
 .workflow-schedule-create .el-textarea { grid-column: 1 / -1; }

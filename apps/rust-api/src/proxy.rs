@@ -209,6 +209,10 @@ impl AppState {
             version: "0019_workflow_schedules",
             sql: include_str!("../migrations/0019_workflow_schedules.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0020_workflow_run_logs",
+            sql: include_str!("../migrations/0020_workflow_run_logs.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -681,6 +685,10 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/workflow-runs/{run_id}/",
                 get(crate::workflow_steps::get_run),
+            )
+            .route(
+                "/api/v1/workflow-runs/{run_id}/logs/",
+                get(crate::workflow_logs::list_logs),
             )
             .route(
                 "/api/v1/workflow-runs/{run_id}/steps/{node_id}/approve/",

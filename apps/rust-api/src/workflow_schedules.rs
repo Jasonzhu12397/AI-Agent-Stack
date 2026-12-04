@@ -186,9 +186,9 @@ pub async fn list_schedules(
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .unwrap_or_else(|| json!({})),
             "enabled": row.try_get::<i64, _>("enabled_int").unwrap_or(0) != 0,
-            "next_run_at": row.try_get::<Option<String>, _>("next_text").unwrap_or(None),
-            "last_run_at": row.try_get::<Option<String>, _>("last_text").unwrap_or(None),
-            "created_at": row.try_get::<Option<String>, _>("created_text").unwrap_or(None),
+            "next_run_at": api_time(row.try_get::<Option<String>, _>("next_text").unwrap_or(None)),
+            "last_run_at": api_time(row.try_get::<Option<String>, _>("last_text").unwrap_or(None)),
+            "created_at": api_time(row.try_get::<Option<String>, _>("created_text").unwrap_or(None)),
         }))
         .collect::<Vec<Value>>()))
     .into_response()

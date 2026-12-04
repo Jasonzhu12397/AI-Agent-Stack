@@ -87,6 +87,7 @@ pub mod token_guard;
 pub mod tool_arguments;
 pub mod worker;
 pub mod workflow_enqueue;
+pub mod workflow_logs;
 pub mod workflow_reads;
 pub mod workflow_runtime;
 pub mod workflow_schedules;

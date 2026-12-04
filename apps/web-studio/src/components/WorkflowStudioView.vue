@@ -18,6 +18,7 @@ import {
   decideWorkflowStep,
   deleteWorkflowSchedule,
   getWorkflowRuns,
+  getWorkflowRunLogs,
   getWorkflowSchedules,
   getWorkflowWebhooks,
   getWorkflowCatalog,
@@ -29,6 +30,7 @@ import {
   type WorkflowCatalog,
   type WorkflowDraft,
   type WorkflowRun,
+  type WorkflowRunLog,
   type WorkflowSchedule,
   type WorkflowWebhook,
 } from "../services/api";
@@ -349,6 +351,9 @@ const createdWebhookPath = ref("");
 const creatingWebhook = ref(false);
 const revokingWebhook = ref("");
 const schedules = ref<WorkflowSchedule[]>([]);
+const runLogs = ref<Record<string, WorkflowRunLog[]>>({});
+const expandedRunLogs = ref<Record<string, boolean>>({});
+let logTimer: number | undefined;
 const scheduleCron = ref("*/15 * * * *");
 const scheduleInputText = ref("{}");
 const creatingSchedule = ref(false);
@@ -1235,6 +1240,34 @@ async function copyHookPath(): Promise<void> {
   }
 }
 
+async function loadLogsFor(runId: string): Promise<void> {
+  try {
+    const payload = await getWorkflowRunLogs(runId);
+    runLogs.value = { ...runLogs.value, [runId]: payload.logs };
+  } catch {
+    // A transient log fetch must not replace the run list with an error banner.
+  }
+}
+
+async function pollActiveLogs(): Promise<void> {
+  const active = runs.value.filter((run) => canCancelRun(run)).slice(0, 8);
+  await Promise.all(
+    active
+      .filter((run) => expandedRunLogs.value[run.id])
+      .map((run) => loadLogsFor(run.id)),
+  );
+}
+
+async function toggleRunLogs(run: WorkflowRun): Promise<void> {
+  expandedRunLogs.value = {
+    ...expandedRunLogs.value,
+    [run.id]: !expandedRunLogs.value[run.id],
+  };
+  if (expandedRunLogs.value[run.id] && !runLogs.value[run.id]) {
+    await loadLogsFor(run.id);
+  }
+}
+
 async function loadSchedules(): Promise<void> {
   if (!selectedWorkflowId.value) return;
   try {
@@ -1489,9 +1522,11 @@ onMounted(() => {
   window.addEventListener("pointerup", onCanvasPointerUp);
   window.addEventListener("studio:run-workflow", onShortcutRunWorkflow);
   refreshTimer = window.setInterval(() => void loadRuns(), 5000);
+  logTimer = window.setInterval(() => void pollActiveLogs(), 2000);
 });
 onUnmounted(() => {
   if (refreshTimer !== undefined) window.clearInterval(refreshTimer);
+  if (logTimer !== undefined) window.clearInterval(logTimer);
   window.removeEventListener("pointermove", onCanvasPointerMove);
   window.removeEventListener("pointerup", onCanvasPointerUp);
   window.removeEventListener("studio:run-workflow", onShortcutRunWorkflow);
@@ -2010,6 +2045,11 @@ onUnmounted(() => {
                 <el-button
                   size="small"
                   plain
+                  @click="toggleRunLogs(run)"
+                >{{ expandedRunLogs[run.id] ? t("Hide logs") : t("Logs") }}</el-button>
+                <el-button
+                  size="small"
+                  plain
                   :loading="running"
                   @click="replayRun(run)"
                 >{{ t("Run again") }}</el-button>
@@ -2040,6 +2080,18 @@ onUnmounted(() => {
                     >Reject</el-button>
                   </template>
                 </span>
+              </div>
+              <div v-if="expandedRunLogs[run.id]" class="workflow-log-stream">
+                <p v-if="!runLogs[run.id]?.length" class="workflow-help">{{ t("No logs yet.") }}</p>
+                <p
+                  v-for="entry in runLogs[run.id]"
+                  :key="entry.id"
+                  :class="['workflow-log-entry', 'level-' + entry.level]"
+                >
+                  <span>{{ entry.created_at ? new Date(entry.created_at).toLocaleTimeString() : "" }}</span>
+                  <template v-if="entry.node_id"><code>{{ entry.node_id }}</code></template>
+                  {{ entry.message }}
+                </p>
               </div>
             </article>
           </div>

@@ -179,13 +179,20 @@ pub async fn execute(
                     .map_err(WorkflowError::Failed)?;
                 match Box::pin(execute_node(ctx_ref, graph_ref, &node, &mut local, run_ref)).await {
                     Ok(output) => {
-                        mark_step_succeeded(pool_ref, state_ref, &step_id, &node, &output)
-                            .await
-                            .map_err(WorkflowError::Failed)?;
+                        mark_step_succeeded(
+                            pool_ref,
+                            state_ref,
+                            &run_ref.id,
+                            &step_id,
+                            &node,
+                            &output,
+                        )
+                        .await
+                        .map_err(WorkflowError::Failed)?;
                         Ok::<_, WorkflowError>((node.id.clone(), output, local))
                     }
                     Err(error) => {
-                        mark_step_failed(pool_ref, state_ref, &step_id, &error)
+                        mark_step_failed(pool_ref, state_ref, &run_ref.id, &step_id, &error)
                             .await
                             .map_err(WorkflowError::Failed)?;
                         Err(WorkflowError::Failed(error))
@@ -272,7 +279,7 @@ pub async fn execute(
         let output = match execute_node_with_retry(&ctx, &graph, node, &mut state_map, &run).await {
             Ok(output) => output,
             Err(error) => {
-                mark_step_failed(pool, state, &step_id, &error)
+                mark_step_failed(pool, state, &run.id, &step_id, &error)
                     .await
                     .map_err(WorkflowError::Failed)?;
                 return Err(WorkflowError::Failed(error));
@@ -281,7 +288,7 @@ pub async fn execute(
         renew_lease(pool, state, task_id, worker_id, lease_token)
             .await
             .map_err(WorkflowError::Failed)?;
-        mark_step_succeeded(pool, state, &step_id, node, &output)
+        mark_step_succeeded(pool, state, &run.id, &step_id, node, &output)
             .await
             .map_err(WorkflowError::Failed)?;
         state_map.insert(node_id.clone(), output);
@@ -1687,6 +1694,15 @@ async fn mark_step_running(
             .execute(pool)
             .await
             .map_err(|error| error.to_string())?;
+        crate::workflow_logs::append(
+            pool,
+            run_id,
+            "info",
+            &format!("Node {} started.", node.id),
+            Some(&node.id),
+            json!({"attempt": "retry", "node_type": node.node_type}),
+        )
+        .await;
         return Ok(id);
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -1706,6 +1722,15 @@ async fn mark_step_running(
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        run_id,
+        "info",
+        &format!("Node {} started.", node.id),
+        Some(&node.id),
+        json!({"attempt": 1, "node_type": node.node_type}),
+    )
+    .await;
     Ok(id)
 }
 
@@ -1749,12 +1774,22 @@ async fn mark_step_skipped(
             .await
             .map_err(|error| error.to_string())?;
     }
+    crate::workflow_logs::append(
+        pool,
+        run_id,
+        "debug",
+        &format!("Node {} skipped.", node.id),
+        Some(&node.id),
+        json!({"reason": "inactive_branch"}),
+    )
+    .await;
     Ok(())
 }
 
 async fn mark_step_succeeded(
     pool: &AnyPool,
     state: &AppState,
+    run_id: &str,
     step_id: &str,
     node: &Node,
     output: &Value,
@@ -1774,12 +1809,22 @@ async fn mark_step_succeeded(
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        run_id,
+        "info",
+        &format!("Node {} succeeded.", node.id),
+        Some(&node.id),
+        json!({"node_type": node.node_type}),
+    )
+    .await;
     Ok(())
 }
 
 async fn mark_step_failed(
     pool: &AnyPool,
     state: &AppState,
+    run_id: &str,
     step_id: &str,
     error: &str,
 ) -> Result<(), String> {
@@ -1798,6 +1843,15 @@ async fn mark_step_failed(
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        run_id,
+        "error",
+        &format!("Node failed: {}", error),
+        None,
+        json!({"code": "WORKFLOW_NODE_FAILED"}),
+    )
+    .await;
     Ok(())
 }
 
@@ -1843,6 +1897,15 @@ async fn suspend_for_approval(
     }
     run_state.insert("_pending_approval".into(), json!(node.id));
     save_state(pool, state, &run.id, run_state).await?;
+    crate::workflow_logs::append(
+        pool,
+        &run.id,
+        "warn",
+        &format!("Node {} is waiting for approval.", node.id),
+        Some(&node.id),
+        json!({"node_type": "approval"}),
+    )
+    .await;
     let task_sql = if postgres {
         "UPDATE core_task SET status='waiting_approval', lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL, updated_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
     } else {
@@ -1950,7 +2013,17 @@ pub async fn finalize_run(
         .execute(pool)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        &run_id,
+        "info",
+        "Run completed.",
+        None,
+        json!({"status": "succeeded"}),
+    )
+    .await;
+    Ok(())
 }
 
 pub async fn fail_run(
@@ -1984,7 +2057,17 @@ pub async fn fail_run(
         .execute(pool)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        &run_id,
+        "error",
+        &format!("Run failed: {}", error),
+        None,
+        json!({"status": "failed"}),
+    )
+    .await;
+    Ok(())
 }
 
 pub async fn finish_team_run(

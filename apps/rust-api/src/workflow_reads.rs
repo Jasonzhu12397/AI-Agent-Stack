@@ -705,6 +705,17 @@ pub async fn create_run(
         Ok(None) => return not_found(),
         Err(error) => return database_error_message(error),
     };
+    if created {
+        crate::workflow_logs::append(
+            pool,
+            &run_id,
+            "info",
+            "Run queued by console.",
+            None,
+            json!({"status": "queued", "trigger": "console"}),
+        )
+        .await;
+    }
     let status = if created {
         StatusCode::ACCEPTED
     } else {
