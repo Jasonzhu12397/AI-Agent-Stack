@@ -101,7 +101,12 @@ fn http_nodes_accept_public_https_and_reject_unsafe_shapes() {
                 "headers": {"X-Request-Id": "abc"},
                 "body_template": "{\"q\":\"{{input}}\"}",
                 "timeout_seconds": 10,
-                "max_response_bytes": 65536
+                "max_response_bytes": 65536,
+                "compensation": {
+                    "url": "https://api.example.com/v1/items/rollback",
+                    "method": "POST",
+                    "body_template": "{\"id\":\"{{input}}\"}"
+                }
             }},
             {"id": "end", "type": "end", "config": {"input_from": "fetch"}}
         ],
@@ -111,6 +116,21 @@ fn http_nodes_accept_public_https_and_reject_unsafe_shapes() {
         ]
     });
     assert!(validate(&valid).is_ok());
+
+    let unsafe_compensation = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "fetch", "type": "http", "config": {
+                "url": "https://api.example.com/v1/items",
+                "compensation": {"url": "http://127.0.0.1:9000/rollback"}
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "fetch"}, {"source": "fetch", "target": "end"}]
+    });
+    assert!(validate(&unsafe_compensation)
+        .unwrap_err()
+        .contains("public HTTPS"));
 
     let insecure = json!({
         "nodes": [

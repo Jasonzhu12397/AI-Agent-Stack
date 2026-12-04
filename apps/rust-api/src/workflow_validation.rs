@@ -56,6 +56,91 @@ pub struct Graph {
     pub start_id: String,
 }
 
+fn validate_http_config(node_id: &str, config: &Map<String, Value>) -> Result<(), String> {
+    let url = config
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("HTTP node {node_id} requires url."))?;
+    let parsed =
+        url::Url::parse(url).map_err(|_| format!("HTTP node {node_id} url is malformed."))?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(format!(
+            "HTTP node {node_id} url must be public HTTPS without credentials or a fragment."
+        ));
+    }
+    let method = config
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .to_ascii_uppercase();
+    if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method.as_str()) {
+        return Err(format!("HTTP node {node_id} method is not allowed."));
+    }
+    if let Some(body) = config.get("body_template") {
+        let text = body
+            .as_str()
+            .ok_or_else(|| format!("HTTP node {node_id} body_template must be a string."))?;
+        if text.len() > 12000 {
+            return Err(format!("HTTP node {node_id} body_template is too long."));
+        }
+    }
+    if let Some(headers) = config.get("headers") {
+        let headers = headers
+            .as_object()
+            .ok_or_else(|| format!("HTTP node {node_id} headers must be an object."))?;
+        if headers.len() > 16 {
+            return Err(format!("HTTP node {node_id} supports at most 16 headers."));
+        }
+        for (name, value) in headers {
+            let lower = name.to_ascii_lowercase();
+            if lower == "host" || lower == "content-length" || lower == "connection" {
+                return Err(format!("HTTP node {node_id} header {name} is not allowed."));
+            }
+            if ["authorization", "cookie", "token", "secret", "key"]
+                .iter()
+                .any(|part| lower.contains(part))
+            {
+                return Err(format!(
+                    "HTTP node {node_id} header {name} looks like a credential; store secrets in the credential store, not the workflow definition."
+                ));
+            }
+            if !name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '-')
+            {
+                return Err(format!("HTTP node {node_id} header name is invalid."));
+            }
+            if !value.is_string() {
+                return Err(format!(
+                    "HTTP node {node_id} header values must be strings."
+                ));
+            }
+        }
+    }
+    let timeout = config.get("timeout_seconds").and_then(Value::as_i64);
+    if let Some(timeout) = timeout {
+        if !(1..=60).contains(&timeout) {
+            return Err(format!("HTTP node {node_id} timeout_seconds must be 1-60."));
+        }
+    }
+    let max_bytes = config.get("max_response_bytes").and_then(Value::as_i64);
+    if let Some(max_bytes) = max_bytes {
+        if !(1024..=4_194_304).contains(&max_bytes) {
+            return Err(format!(
+                "HTTP node {node_id} max_response_bytes must be 1024-4194304."
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub fn validate(definition: &Value) -> Result<Graph, String> {
     let Some(object) = definition.as_object() else {
         return Err("Workflow definition must be a JSON object.".into());
@@ -424,85 +509,17 @@ fn validate_config(
         }
     }
     if node_type == "http" {
-        let url = config
-            .get("url")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| format!("HTTP node {node_id} requires url."))?;
-        let parsed =
-            url::Url::parse(url).map_err(|_| format!("HTTP node {node_id} url is malformed."))?;
-        if parsed.scheme() != "https"
-            || parsed.host_str().is_none()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.fragment().is_some()
-        {
+        validate_http_config(node_id, config)?;
+    }
+    if let Some(compensation) = config.get("compensation") {
+        let compensation = compensation
+            .as_object()
+            .ok_or_else(|| format!("Node {node_id} compensation must be an HTTP action object."))?;
+        validate_http_config(&format!("{node_id}:compensation"), compensation)?;
+        if compensation.contains_key("compensation") {
             return Err(format!(
-                "HTTP node {node_id} url must be public HTTPS without credentials or a fragment."
+                "Node {node_id} compensation cannot contain another compensation."
             ));
-        }
-        let method = config
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("GET")
-            .to_ascii_uppercase();
-        if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method.as_str()) {
-            return Err(format!("HTTP node {node_id} method is not allowed."));
-        }
-        if let Some(body) = config.get("body_template") {
-            let text = body
-                .as_str()
-                .ok_or_else(|| format!("HTTP node {node_id} body_template must be a string."))?;
-            if text.len() > 12000 {
-                return Err(format!("HTTP node {node_id} body_template is too long."));
-            }
-        }
-        if let Some(headers) = config.get("headers") {
-            let headers = headers
-                .as_object()
-                .ok_or_else(|| format!("HTTP node {node_id} headers must be an object."))?;
-            if headers.len() > 16 {
-                return Err(format!("HTTP node {node_id} supports at most 16 headers."));
-            }
-            for (name, value) in headers {
-                let lower = name.to_ascii_lowercase();
-                if lower == "host" || lower == "content-length" || lower == "connection" {
-                    return Err(format!("HTTP node {node_id} header {name} is not allowed."));
-                }
-                if ["authorization", "cookie", "token", "secret", "key"]
-                    .iter()
-                    .any(|part| lower.contains(part))
-                {
-                    return Err(format!(
-                        "HTTP node {node_id} header {name} looks like a credential; store secrets in the credential store, not the workflow definition."
-                    ));
-                }
-                if !name
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
-                {
-                    return Err(format!("HTTP node {node_id} header name is invalid."));
-                }
-                if !value.is_string() {
-                    return Err(format!(
-                        "HTTP node {node_id} header values must be strings."
-                    ));
-                }
-            }
-        }
-        let timeout = config.get("timeout_seconds").and_then(Value::as_i64);
-        if let Some(timeout) = timeout {
-            if !(1..=60).contains(&timeout) {
-                return Err(format!("HTTP node {node_id} timeout_seconds must be 1-60."));
-            }
-        }
-        let max_bytes = config.get("max_response_bytes").and_then(Value::as_i64);
-        if let Some(max_bytes) = max_bytes {
-            if !(1024..=4_194_304).contains(&max_bytes) {
-                return Err(format!(
-                    "HTTP node {node_id} max_response_bytes must be 1024-4194304."
-                ));
-            }
         }
     }
     if node_type == "knowledge_search" {

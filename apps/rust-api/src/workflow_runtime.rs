@@ -2026,6 +2026,116 @@ pub async fn finalize_run(
     Ok(())
 }
 
+/// Execute declared compensation actions in reverse execution order.
+///
+/// Compensation only runs once per workflow run. A successful node's output is
+/// presented as the action's `input`, so an HTTP rollback can reference the
+/// resource it created without embedding credentials or secrets in the graph.
+async fn compensate_run(pool: &AnyPool, run_id: &str, task_id: &str) -> Result<usize, String> {
+    let already: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_workflowrunlog          WHERE CAST(workflow_run_id AS TEXT) = ? AND message LIKE 'Compensation started%'",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    if already > 0 {
+        return Ok(0);
+    }
+    let snapshot: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(v.definition_snapshot AS TEXT) FROM core_workflowrun r          JOIN core_workflowversion v ON v.id = r.workflow_version_id          WHERE CAST(r.id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(snapshot) = snapshot else {
+        return Ok(0);
+    };
+    let definition: Value = serde_json::from_str(&snapshot)
+        .map_err(|error| format!("Invalid definition snapshot: {error}"))?;
+    let graph = match crate::workflow_validation::validate(&definition) {
+        Ok(graph) => graph,
+        Err(error) => {
+            crate::workflow_logs::append(
+                pool,
+                run_id,
+                "error",
+                &format!("Compensation skipped: {error}"),
+                None,
+                json!({"status": "compensation_skipped"}),
+            )
+            .await;
+            return Ok(0);
+        }
+    };
+    let steps = sqlx::query(
+        "SELECT node_id, CAST(output_data AS TEXT) AS output_text          FROM core_workflowsteprun WHERE CAST(workflow_run_id AS TEXT) = ?          AND status = 'succeeded' ORDER BY created_at DESC LIMIT 5",
+    )
+    .bind(run_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    crate::workflow_logs::append(
+        pool,
+        run_id,
+        "warn",
+        &format!("Compensation started for task {task_id}."),
+        None,
+        json!({"status": "compensating"}),
+    )
+    .await;
+    let mut ran = 0_usize;
+    for step in steps {
+        let node_id: String = step.try_get("node_id").unwrap_or_default();
+        let Some(node) = graph.nodes.get(&node_id) else {
+            continue;
+        };
+        let Some(config) = node.config.get("compensation").and_then(Value::as_object) else {
+            continue;
+        };
+        let compensation = Node {
+            id: format!("{node_id}:compensation"),
+            node_type: "http".into(),
+            config: config.clone(),
+        };
+        let output: Value = step
+            .try_get::<Option<String>, _>("output_text")
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        let mut compensation_state = Map::new();
+        compensation_state.insert("input".into(), output);
+        match execute_http_node(&compensation, &mut compensation_state).await {
+            Ok(result) => {
+                ran += 1;
+                crate::workflow_logs::append(
+                    pool,
+                    run_id,
+                    "info",
+                    &format!("Compensated node {node_id}."),
+                    Some(&node_id),
+                    json!({"status": "compensated", "result": result}),
+                )
+                .await;
+            }
+            Err(cause) => {
+                crate::workflow_logs::append(
+                    pool,
+                    run_id,
+                    "error",
+                    &format!("Compensation for {node_id} failed: {cause}"),
+                    Some(&node_id),
+                    json!({"status": "compensation_failed"}),
+                )
+                .await;
+            }
+        }
+    }
+    Ok(ran)
+}
+
 pub async fn fail_run(
     pool: &AnyPool,
     state: &AppState,
@@ -2044,6 +2154,7 @@ pub async fn fail_run(
     let Some(run_id) = run_id else {
         return Ok(());
     };
+    let _ = compensate_run(pool, &run_id, task_id).await;
     let payload = json!({"error": {"code": "WORKFLOW_RUN_FAILED", "message": error}}).to_string();
     let sql = if postgres {
         "UPDATE core_workflowrun SET output_data=?, finished_at=?::timestamptz WHERE CAST(id AS TEXT)=?"
