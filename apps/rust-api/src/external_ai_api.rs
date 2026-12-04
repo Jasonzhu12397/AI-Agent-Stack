@@ -127,10 +127,20 @@ pub(crate) async fn agent_bearer_token(
     let plaintext = platform_secret
         .and_then(|secret| crate::plugin_studio_api::open_scope(secret, SCOPE, sealed))
         .ok_or("EXTERNAL_AGENT_CREDENTIAL_UNAVAILABLE")?;
-    let config: Value = serde_json::from_str(&plaintext).map_err(|_| "EXTERNAL_AGENT_OAUTH_CONFIG_INVALID")?;
-    let token_url = config.get("token_url").and_then(Value::as_str).unwrap_or("");
-    let client_id = config.get("client_id").and_then(Value::as_str).unwrap_or("");
-    let client_secret = config.get("client_secret").and_then(Value::as_str).unwrap_or("");
+    let config: Value =
+        serde_json::from_str(&plaintext).map_err(|_| "EXTERNAL_AGENT_OAUTH_CONFIG_INVALID")?;
+    let token_url = config
+        .get("token_url")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let client_id = config
+        .get("client_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let client_secret = config
+        .get("client_secret")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let scope = config.get("scope").and_then(Value::as_str).unwrap_or("");
     if token_url.is_empty() || client_id.is_empty() || client_secret.is_empty() {
         return Err("EXTERNAL_AGENT_OAUTH_CONFIG_INVALID");
@@ -157,19 +167,32 @@ pub(crate) async fn agent_bearer_token(
         .form(&form)
         .send()
         .await
-        .map_err(|cause| if cause.is_timeout() { "EXTERNAL_AGENT_OAUTH_TIMEOUT" } else { "EXTERNAL_AGENT_OAUTH_UNREACHABLE" })?;
+        .map_err(|cause| {
+            if cause.is_timeout() {
+                "EXTERNAL_AGENT_OAUTH_TIMEOUT"
+            } else {
+                "EXTERNAL_AGENT_OAUTH_UNREACHABLE"
+            }
+        })?;
     if !response.status().is_success() {
         return Err("EXTERNAL_AGENT_OAUTH_REJECTED");
     }
     if response.content_length().unwrap_or(0) as usize > OAUTH_TOKEN_MAX_BYTES {
         return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
     }
-    let bytes = response.bytes().await.map_err(|_| "EXTERNAL_AGENT_OAUTH_BODY_FAILED")?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "EXTERNAL_AGENT_OAUTH_BODY_FAILED")?;
     if bytes.len() > OAUTH_TOKEN_MAX_BYTES {
         return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID")?;
-    let token = body.get("access_token").and_then(Value::as_str).unwrap_or("");
+    let body: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID")?;
+    let token = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if token.is_empty() {
         return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID");
     }
@@ -181,7 +204,10 @@ pub(crate) async fn agent_bearer_token(
     if let Ok(mut cache) = oauth_cache().lock() {
         cache.insert(
             cache_key,
-            (token.to_string(), Instant::now() + Duration::from_secs(ttl.saturating_sub(5))),
+            (
+                token.to_string(),
+                Instant::now() + Duration::from_secs(ttl.saturating_sub(5)),
+            ),
         );
     }
     Ok(Some(token.to_string()))
@@ -565,7 +591,14 @@ pub async fn test_connection(
         }
     };
     let mut builder = client.get(target.clone());
-    match agent_bearer_token(&client, &auth_type, &sealed, state.config.platform_secret_key.as_deref()).await {
+    match agent_bearer_token(
+        &client,
+        &auth_type,
+        &sealed,
+        state.config.platform_secret_key.as_deref(),
+    )
+    .await
+    {
         Ok(Some(key)) => builder = builder.bearer_auth(key),
         Ok(None) => {}
         Err(code) => {

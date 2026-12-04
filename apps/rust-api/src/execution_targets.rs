@@ -37,6 +37,9 @@ pub fn allowed_tools(key: &str) -> &'static [&'static str] {
             "stack_list_registry_images",
             "stack_plan_deployment",
             "stack_create_command",
+            "stack_read_shared_vault",
+            "stack_search_shared_vault",
+            "stack_create_vault_note",
         ],
         "eph" => &[
             "stack_list_nodes",
@@ -44,6 +47,9 @@ pub fn allowed_tools(key: &str) -> &'static [&'static str] {
             "stack_get_deployment",
             "stack_list_commands",
             "stack_plan_deployment",
+            "stack_read_shared_vault",
+            "stack_search_shared_vault",
+            "stack_create_vault_note",
         ],
         "target" => &[
             "stack_list_nodes",
@@ -52,8 +58,17 @@ pub fn allowed_tools(key: &str) -> &'static [&'static str] {
             "stack_list_commands",
             "stack_list_registry_images",
             "stack_create_command",
+            "stack_read_shared_vault",
+            "stack_search_shared_vault",
+            "stack_create_vault_note",
         ],
-        "local" => &["local_system_info", "local_disk_usage"],
+        "local" => &[
+            "local_system_info",
+            "local_disk_usage",
+            "stack_read_shared_vault",
+            "stack_search_shared_vault",
+            "stack_create_vault_note",
+        ],
         _ => &[],
     }
 }

@@ -201,17 +201,20 @@ async fn a_selected_boundary_survives_a_reload() {
 #[tokio::test]
 async fn tools_are_refused_outside_the_selected_boundary() {
     assert!(chat_tools::definitions_for("external_ai").is_empty());
-    assert!(chat_tools::definitions_for("local")
-        .iter()
-        .all(|item| item["function"]["name"]
-            .as_str()
-            .unwrap()
-            .starts_with("local_")));
+    assert!(chat_tools::definitions_for("local").iter().all(|item| {
+        let name = item["function"]["name"].as_str().unwrap();
+        name.starts_with("local_")
+            || matches!(
+                name,
+                "stack_read_shared_vault" | "stack_search_shared_vault" | "stack_create_vault_note"
+            )
+    }));
 
     let state = state().await;
     let pool = state.identity_pool.as_ref().unwrap();
     let refused = chat_tools::execute(
         &chat_tools::ToolScope {
+            state: None,
             pool,
             postgres: false,
             tenant_id: TENANT,

@@ -190,7 +190,11 @@ pub async fn create_tenant(
 }
 
 pub const PROJECT_TEMPLATES: [(&str, &str, &str); 4] = [
-    ("blank", "Blank project", "An empty project with no preset capabilities."),
+    (
+        "blank",
+        "Blank project",
+        "An empty project with no preset capabilities.",
+    ),
     (
         "enterprise-data-ai",
         "Enterprise Data & AI Connectors",
@@ -259,9 +263,10 @@ pub async fn list_projects(
             timestamp_expr(postgres, "p")
         )
     };
-    let mut rows_query =
-        sqlx::query_as::<_, (String, String, String, String, String)>(sqlx::AssertSqlSafe(sql.as_str()))
-            .bind(&tenant_id);
+    let mut rows_query = sqlx::query_as::<_, (String, String, String, String, String)>(
+        sqlx::AssertSqlSafe(sql.as_str()),
+    )
+    .bind(&tenant_id);
     if !admin {
         rows_query = rows_query.bind(user.id);
     }
@@ -295,9 +300,7 @@ pub async fn list_projects(
     );
     let templates: Vec<Value> = PROJECT_TEMPLATES
         .iter()
-        .map(|(id, name, description)| {
-            json!({"id": id, "name": name, "description": description})
-        })
+        .map(|(id, name, description)| json!({"id": id, "name": name, "description": description}))
         .collect();
     Json(json!({
         "count": count,

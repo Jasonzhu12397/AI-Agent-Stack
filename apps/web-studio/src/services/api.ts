@@ -2092,6 +2092,39 @@ export type KnowledgeBase = {
   updated_at: string;
 };
 
+export type KnowledgeVaultAgent = {
+  id: string;
+  name: string;
+  protocol: string;
+  enabled: boolean;
+  last_status: string;
+};
+
+export type KnowledgeVault = {
+  name: string;
+  scope: string;
+  tenant_id: string;
+  project_id: string;
+  shared: boolean;
+  knowledge_base_count: number;
+  document_count: number;
+  knowledge_bases: KnowledgeBase[];
+  agents: KnowledgeVaultAgent[];
+  capabilities: string[];
+  mcp_tools: string[];
+  writer_knowledge_base_id: string | null;
+  can_edit: boolean;
+};
+
+export function getKnowledgeVault(
+  tenantId: string,
+  projectId: string,
+): Promise<KnowledgeVault> {
+  return request<KnowledgeVault>(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/knowledge-vault/`,
+  );
+}
+
 export type KnowledgeDocument = {
   id: string;
   knowledge_base_id: string;

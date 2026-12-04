@@ -34,6 +34,7 @@ async fn pool() -> sqlx::AnyPool {
 
 fn scope<'a>(pool: &'a sqlx::AnyPool) -> chat_tools::ToolScope<'a> {
     chat_tools::ToolScope {
+        state: None,
         pool,
         postgres: false,
         tenant_id: TENANT,

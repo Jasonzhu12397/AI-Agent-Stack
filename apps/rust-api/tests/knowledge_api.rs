@@ -320,3 +320,50 @@ async fn deletes_documents_and_retries_failed_ingestion() {
     let (status, _) = call(&state, "POST", &retry_uri, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn exposes_one_shared_vault_and_accepts_agent_notes() {
+    let state = state().await;
+    let collections = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/");
+    let (status, base) = call(
+        &state,
+        "POST",
+        &collections,
+        Some(json!({
+            "name": "Vault",
+            "slug": "vault",
+            "description": "Shared by every agent",
+            "embedding_model_id": EMBEDDING
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{base}");
+
+    let vault = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-vault/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &vault,
+        Some(json!({
+            "title": "Architecture note",
+            "content": "All agents read this same vault.",
+            "kind": "note"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["metadata"]["kind"], "note");
+    assert_eq!(body["metadata"]["vault"], "shared");
+
+    let (status, body) = call(&state, "GET", &vault, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["shared"], true);
+    assert_eq!(body["knowledge_base_count"], 1);
+    assert_eq!(body["document_count"], 1);
+    assert_eq!(body["writer_knowledge_base_id"], base["id"]);
+    assert!(body["mcp_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool == "platform_create_vault_note"));
+}

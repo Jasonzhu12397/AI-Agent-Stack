@@ -6,6 +6,7 @@ import {
   deleteKnowledgeDocument,
   getKnowledgeBases,
   getKnowledgeDocuments,
+  getKnowledgeVault,
   searchKnowledge,
   getModelConfigs,
   getModelProviders,
@@ -13,12 +14,15 @@ import {
   type KnowledgeBase,
   type KnowledgeDocument,
   type KnowledgeSearchHit,
+  type KnowledgeVault,
   type ModelConfig,
 } from "../services/api";
+import { t } from "../i18n";
 import { getKnowledgeDocumentError, getKnowledgeDocumentStatus } from "../domain/knowledgeDocument";
 
 const props = defineProps<{ tenantId: string; projectId: string }>();
 const bases = ref<KnowledgeBase[]>([]);
+const vault = ref<KnowledgeVault | null>(null);
 const docs = ref<KnowledgeDocument[]>([]);
 const models = ref<ModelConfig[]>([]);
 const baseId = ref("");
@@ -71,11 +75,13 @@ async function loadDocs(): Promise<void> {
 async function load(): Promise<void> {
   if (!props.tenantId || !props.projectId) return;
   try {
-    const [basePage, providers] = await Promise.all([
+    const [basePage, providers, vaultPage] = await Promise.all([
       getKnowledgeBases(props.tenantId, props.projectId),
       getModelProviders(props.tenantId),
+      getKnowledgeVault(props.tenantId, props.projectId),
     ]);
     bases.value = basePage.results;
+    vault.value = vaultPage;
     baseId.value = bases.value[0]?.id ?? "";
     const pages = await Promise.all(
       providers.map((provider) => getModelConfigs(props.tenantId, provider.id)),
@@ -179,6 +185,33 @@ onUnmounted(() => {
       <div><p class="eyebrow">RAG KNOWLEDGE</p><h3>Knowledge bases</h3></div>
       <el-tag type="info" effect="plain">{{ bases.length }} bases</el-tag>
     </div>
+    <section v-if="vault" class="vault-hero">
+      <div class="vault-copy">
+        <p class="eyebrow">SHARED PROJECT VAULT</p>
+        <h3>{{ t("One vault, every agent") }}</h3>
+        <p>{{ t("Agents read the same notes, canvases and database records; writes go through one audited document contract.") }}</p>
+      </div>
+      <div class="vault-stats">
+        <span><b>{{ vault.document_count }}</b> {{ t("records") }}</span>
+        <span><b>{{ vault.knowledge_base_count }}</b> {{ t("shards") }}</span>
+        <span><b>{{ vault.agents.length }}</b> {{ t("agents") }}</span>
+      </div>
+      <div class="vault-agents">
+        <span class="vault-label">{{ t("Agent connectors") }}</span>
+        <router-link
+          v-for="agent in vault.agents"
+          :key="agent.id"
+          to="/external-ai"
+          class="vault-agent"
+          :class="{ 'is-offline': !agent.enabled || agent.last_status !== 'online' }"
+        >{{ agent.name }} · {{ agent.last_status || t("unverified") }}</router-link>
+        <span v-if="!vault.agents.length" class="vault-empty">{{ t("No external agent is connected yet") }}</span>
+        <router-link to="/external-ai" class="vault-connect">{{ t("Connect an agent") }} ↗</router-link>
+      </div>
+      <div class="vault-tools">
+        <span v-for="tool in vault.mcp_tools" :key="tool">{{ tool }}</span>
+      </div>
+    </section>
     <el-alert v-if="error" :title="error" type="error" :closable="true" @close="error = ''" />
     <el-empty v-if="!projectId" description="Select a project first" :image-size="72" />
     <template v-else>
@@ -296,3 +329,45 @@ onUnmounted(() => {
     </template>
   </section>
 </template>
+
+<style scoped>
+.vault-hero {
+  border: 1px solid rgba(124, 92, 255, 0.28);
+  border-radius: 14px;
+  padding: 18px;
+  margin: 14px 0;
+  background:
+    radial-gradient(circle at 88% 10%, rgba(138, 92, 246, 0.18), transparent 42%),
+    linear-gradient(135deg, rgba(22, 25, 45, 0.96), rgba(12, 16, 30, 0.96));
+  color: #eef1ff;
+  display: grid;
+  gap: 12px;
+}
+.vault-copy { display: grid; gap: 6px; }
+.vault-copy h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+.vault-copy p:not(.eyebrow) { margin: 0; max-width: 720px; color: #aab4d4; font-size: 13px; }
+.vault-stats { display: flex; gap: 18px; color: #c9d0ea; font-size: 12px; }
+.vault-stats b { color: #d7ff67; font-size: 18px; margin-right: 4px; }
+.vault-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vault-label { color: #8d99b8; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; }
+.vault-agent, .vault-connect {
+  border: 1px solid rgba(124, 92, 255, 0.55);
+  border-radius: 999px;
+  padding: 5px 10px;
+  color: #eee9ff;
+  text-decoration: none;
+  font-size: 12px;
+}
+.vault-agent.is-offline { opacity: 0.58; }
+.vault-connect { color: #7f8cff; }
+.vault-empty { color: #8d99b8; font-size: 12px; }
+.vault-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.vault-tools span {
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  color: #9fb0ff;
+  border: 1px solid rgba(124, 92, 255, 0.25);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+</style>

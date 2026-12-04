@@ -53,7 +53,7 @@ runtime architecture.
 | Multi-step orchestration | Workflow nodes: `start`, `llm`, `agent`, `condition`, `knowledge_search`, `tool`, `approval`, `loop`, `end` | Parallel any/all joins, single-approver approval resume and bounded checkpointed loops implemented |
 | Model access | OpenAI-compatible model gateway, chat and embeddings | Code baseline; multi-provider routing/fallback pending |
 | Tools and integrations | HTTP, OpenAPI and MCP streamable-HTTP tools, review and permission grants | Code baseline; OAuth and stdio MCP pending |
-| Knowledge and RAG | Knowledge bases, Qdrant collections versioned per embedding model and dimension | Code baseline; real Qdrant chain pending validation |
+| Knowledge and RAG | One shared project vault across every agent; knowledge bases are storage shards; Qdrant collections versioned per embedding model and dimension | Shared vault API, MCP tools and external-agent grounding implemented; real Qdrant chain pending validation. See [docs/shared-knowledge-vault.zh-CN.md](docs/shared-knowledge-vault.zh-CN.md) |
 | Asynchronous execution | PostgreSQL-backed Worker claims, leases, heartbeats, retries and cancellation | Code baseline |
 | SaaS tenancy | Tenants, projects, `admin/editor/viewer` roles and server-side isolation | Code baseline |
 | Usage governance | Per-tenant token budget reservation, settlement and overspend protection | Pending validation under real concurrency |

@@ -1468,6 +1468,7 @@ pub async fn create_message(
             }
             let started = std::time::Instant::now();
             let scope = crate::chat_tools::ToolScope {
+                state: Some(&state),
                 pool,
                 postgres: crate::tenancy::is_postgres(&state),
                 tenant_id: &thread.tenant_id,
@@ -1666,6 +1667,7 @@ async fn external_ai_turn(
             prompt: content,
             idempotency_key: &idempotency,
             agent_id: thread.external_agent_id.as_deref(),
+            user_id: user.id,
         },
     )
     .await;
@@ -3163,6 +3165,7 @@ pub(crate) async fn scheduled_run(
                                     break;
                                 }
                                 let scope = crate::chat_tools::ToolScope {
+                                    state: Some(state),
                                     pool,
                                     postgres: is_postgres(state),
                                     tenant_id,

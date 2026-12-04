@@ -1351,6 +1351,7 @@ async fn treats_fresh_heartbeats_as_online_on_postgres() {
     }
 
     let scope = chat_tools::ToolScope {
+        state: None,
         pool: &pool,
         postgres: true,
         tenant_id: TENANT,

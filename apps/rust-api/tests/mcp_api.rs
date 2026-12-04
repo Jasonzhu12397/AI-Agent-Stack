@@ -89,7 +89,7 @@ async fn initializes_and_lists_tools() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
 }
 
 #[tokio::test]
@@ -136,5 +136,5 @@ async fn read_only_project_viewers_cannot_use_the_mcp_endpoint() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = rpc_as(&state, "session-1", payload).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
 }
