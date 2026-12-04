@@ -147,6 +147,31 @@ fn invalid_embedding(message: &str) -> String {
 }
 
 impl RuntimeModel {
+    /// Re-validate the endpoint at call time and pin public DNS answers.
+    /// `chat_api` does this for the interactive path; workflow and agent
+    /// runners reach providers through this module, so they need the same
+    /// SSRF and DNS-rebinding boundary. Local model servers are trusted only
+    /// when both the HTTP scheme and LOCAL_MODEL_ALLOWED_HOSTS agree.
+    async fn request_target(&self, state: &AppState) -> Result<(String, reqwest::Client), String> {
+        if !crate::chat_api::model_endpoint_is_allowed(&self.base_url) {
+            return Err(
+                "MODEL_ENDPOINT_INVALID: the provider host is not allowlisted.".to_string(),
+            );
+        }
+        let base = self.base_url.trim_end_matches('/').to_string();
+        if self.base_url.starts_with("http://") {
+            return Ok((base, state.client.clone()));
+        }
+        let (validated, addresses) =
+            crate::plugin_host_guard::validate_public_endpoint(&self.base_url, "model base_url")
+                .await
+                .map_err(|(code, message)| format!("MODEL_ENDPOINT_INVALID: {code}: {message}"))?;
+        let client = crate::plugin_host_guard::pinned_client_builder(&validated, &addresses)
+            .and_then(|builder| builder.build().map_err(|error| error.to_string()))
+            .map_err(|error| format!("MODEL_ENDPOINT_INVALID: {error}"))?;
+        Ok((validated, client))
+    }
+
     pub async fn complete(
         &self,
         state: &AppState,
@@ -165,7 +190,8 @@ impl RuntimeModel {
         if !self.capabilities.iter().any(|value| value == "chat") {
             return Err("The selected model does not declare the chat capability.".into());
         }
-        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        let (base, client) = self.request_target(state).await?;
+        let url = format!("{base}/chat/completions");
         let mut body = json!({
             "model": self.model_name,
             "messages": messages,
@@ -177,8 +203,7 @@ impl RuntimeModel {
                 body["tool_choice"] = json!("auto");
             }
         }
-        let mut request = state
-            .client
+        let mut request = client
             .post(&url)
             .header("Accept", "application/json")
             .timeout(Duration::from_secs(timeout_seconds.clamp(1, 120) as u64))
@@ -191,15 +216,17 @@ impl RuntimeModel {
             .send()
             .await
             .map_err(|_| "The model provider could not be reached.".to_string())?;
-        if !response.status().is_success() {
+        let status = response.status();
+        if !status.is_success() {
             return Err(format!(
                 "The model provider refused the request (HTTP {}).",
-                response.status().as_u16()
+                status.as_u16()
             ));
         }
-        let document: Value = response
-            .json()
+        let raw = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
             .await
+            .map_err(|_| "The model provider response exceeded the 16 MiB limit.".to_string())?;
+        let document: Value = serde_json::from_slice(&raw)
             .map_err(|_| "The model provider returned unreadable JSON.".to_string())?;
         let message = document
             .pointer("/choices/0/message")
@@ -302,12 +329,9 @@ impl RuntimeModel {
         if inputs.is_empty() || inputs.len() > 128 {
             return Err("Embedding requests require 1 to 128 inputs.".into());
         }
-        if !crate::chat_api::model_endpoint_is_allowed(&self.base_url) {
-            return Err("MODEL_ENDPOINT_SCHEME_INVALID: embedding endpoints must use HTTPS or an allowlisted local HTTP host.".into());
-        }
-        let url = format!("{}/embeddings", self.base_url.trim_end_matches('/'));
-        let mut request = state
-            .client
+        let (base, client) = self.request_target(state).await?;
+        let url = format!("{base}/embeddings");
+        let mut request = client
             .post(&url)
             .header("Accept", "application/json")
             .timeout(Duration::from_secs(45))
@@ -346,9 +370,12 @@ impl RuntimeModel {
                 code => format!("MODEL_PROVIDER_HTTP_ERROR: HTTP {code}.{detail}"),
             });
         }
-        let document: Value = response
-            .json()
+        let raw = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
             .await
+            .map_err(|_| {
+                invalid_embedding("The embedding provider response exceeded the 16 MiB limit.")
+            })?;
+        let document: Value = serde_json::from_slice(&raw)
             .map_err(|_| invalid_embedding("The embedding provider returned unreadable JSON."))?;
         let data = document
             .get("data")

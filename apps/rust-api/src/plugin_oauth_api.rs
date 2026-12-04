@@ -308,6 +308,21 @@ async fn read_contract(
     Ok((contract, sealed))
 }
 
+/// A stored access token with more than a minute left is reused instead of
+/// rotated. Concurrent callers that queued behind the lock land here after the
+/// winner has written the new token, so they do not burn a second refresh.
+fn access_token_is_fresh(contract: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    contract
+        .get("access_token")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+        && contract
+            .get("access_token_expires_at")
+            .and_then(Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .is_some_and(|expires_at| expires_at > now + chrono::Duration::seconds(60))
+}
+
 /// `POST /api/v1/tenants/{t}/projects/{p}/plugin-oauth/{installation_id}/refresh/`
 pub async fn refresh_connection(
     State(state): State<AppState>,
@@ -323,10 +338,45 @@ pub async fn refresh_connection(
             Ok(value) => value,
             Err(response) => return response,
         };
-    let (contract, _sealed) = match read_contract(&state, &tenant_id, &credential_id).await {
+    // Rotation makes concurrent refreshes destructive: the second call would
+    // present the token the first call just replaced. Serialise per credential
+    // across replicas before reading or exchanging anything.
+    let scope = format!("plugin-oauth-refresh:{tenant_id}:{credential_id}");
+    let lock = match crate::oauth_refresh_lock::acquire(
+        &pool,
+        crate::tenancy::is_postgres(&state),
+        &scope,
+    )
+    .await
+    {
+        Ok(lock) => lock,
+        Err(error) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"detail": error, "code": "OAUTH_REFRESH_BUSY"})),
+            )
+                .into_response()
+        }
+    };
+    let result = refresh_credential(&state, &pool, &tenant_id, &credential_id).await;
+    lock.release().await;
+    result
+}
+
+async fn refresh_credential(
+    state: &AppState,
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    credential_id: &str,
+) -> Response {
+    let (contract, _sealed) = match read_contract(state, &tenant_id, &credential_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };
+
+    if access_token_is_fresh(&contract, chrono::Utc::now()) {
+        return Json(json!({"status": "CONNECTED", "reused": true})).into_response();
+    }
     let token_url = contract
         .get("token_url")
         .and_then(Value::as_str)
@@ -454,9 +504,9 @@ pub async fn refresh_connection(
                WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?";
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
         .bind(&sealed)
-        .bind(&credential_id)
-        .bind(&tenant_id)
-        .execute(&pool)
+        .bind(credential_id)
+        .bind(tenant_id)
+        .execute(pool)
         .await
     {
         return (
@@ -514,4 +564,30 @@ pub async fn disconnect_connection(
             .into_response();
     }
     Json(json!({"status": "UNCONFIGURED"})).into_response()
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::access_token_is_fresh;
+    use serde_json::json;
+
+    #[test]
+    fn only_tokens_with_a_minute_left_are_reused() {
+        let now = chrono::Utc::now();
+        let contract = json!({
+            "access_token": "live",
+            "access_token_expires_at": (now + chrono::Duration::seconds(120)).to_rfc3339(),
+        });
+        assert!(access_token_is_fresh(&contract, now));
+        let expiring = json!({
+            "access_token": "live",
+            "access_token_expires_at": (now + chrono::Duration::seconds(30)).to_rfc3339(),
+        });
+        assert!(!access_token_is_fresh(&expiring, now));
+        assert!(!access_token_is_fresh(
+            &json!({"access_token": "live"}),
+            now
+        ));
+        assert!(!access_token_is_fresh(&json!({"access_token": ""}), now));
+    }
 }
