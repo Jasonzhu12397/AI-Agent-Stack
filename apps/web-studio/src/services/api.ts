@@ -968,6 +968,9 @@ export type FleetMachine = AgentNode & {
   lifecycle_targets: string[];
   bmc_configured: boolean;
   bmc_host: string | null;
+  bmc_credential_ref: string;
+  bmc_trust_bundle_ref: string;
+  bmc_tls_verify: boolean;
   bmh_name: string;
   inventory_revision: number;
   identity: {

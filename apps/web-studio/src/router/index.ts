@@ -9,6 +9,7 @@ import WorkspaceView from "../components/WorkspaceView.vue";
 import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
+import KubernetesClustersView from "../components/KubernetesClustersView.vue";
 import CloudVmsView from "../components/CloudVmsView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
 import PaymentsView from "../components/PaymentsView.vue";
@@ -91,6 +92,18 @@ const legacyRoutes: RouteRecordRaw[] = [
     path: "/infrastructure",
     name: "infrastructure",
     component: Metal3FleetView,
+    meta: { section: "overview", requiresAuth: true },
+  },
+  {
+    path: "/bmc",
+    name: "bmc-management",
+    component: Metal3FleetView,
+    meta: { section: "overview", requiresAuth: true },
+  },
+  {
+    path: "/kubernetes",
+    name: "kubernetes-clusters",
+    component: KubernetesClustersView,
     meta: { section: "overview", requiresAuth: true },
   },
   {

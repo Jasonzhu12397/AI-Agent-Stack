@@ -2,6 +2,7 @@
 import { t, tf } from "../i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import {
   createAgentCommand,
   getAgentNodes,
@@ -65,6 +66,7 @@ import {
 type FleetTab =
   | "dashboard"
   | "fleet"
+  | "bmc"
   | "eph"
   | "clusters"
   | "kubevirt"
@@ -77,6 +79,7 @@ type FleetTab =
 const tabs: { id: FleetTab; label: string }[] = [
   { id: "dashboard", label: "Overview" },
   { id: "fleet", label: "Fleet Inventory" },
+  { id: "bmc", label: "BMC Management" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
@@ -87,7 +90,14 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "operations", label: "Operations Console" },
 ];
 
-const activeTab = ref<FleetTab>("dashboard");
+const route = useRoute();
+const activeTab = ref<FleetTab>(route.path === "/bmc" ? "bmc" : "dashboard");
+watch(
+  () => route.path,
+  (path) => {
+    activeTab.value = path === "/bmc" ? "bmc" : "dashboard";
+  },
+);
 const tenants = ref<Tenant[]>([]);
 const projects = ref<Project[]>([]);
 const nodes = ref<AgentNode[]>([]);
@@ -103,6 +113,14 @@ const pxeBootMessage = ref("");
 const pxeBootResults = ref<PxeBootResult | null>(null);
 const powerBusy = ref("");
 const powerStates = ref<Record<string, string>>({});
+const bmcMachines = computed(() => inventory.value.filter((machine) => Boolean(machine.machine_id)));
+const bmcConfigured = computed(() => bmcMachines.value.filter((machine) => machine.bmc_configured).length);
+const bmcTlsDisabled = computed(
+  () => bmcMachines.value.filter((machine) => machine.bmc_configured && !machine.bmc_tls_verify).length,
+);
+const bmcWithoutTrust = computed(
+  () => bmcMachines.value.filter((machine) => machine.bmc_configured && !machine.bmc_trust_bundle_ref).length,
+);
 const bmhDialogVisible = ref(false);
 const bmhDocumentText = ref("");
 const bmhIngestBusy = ref(false);
@@ -634,9 +652,9 @@ const lifecycleMessage = ref("");
 
 function openBmcDialog(machine: FleetMachine): void {
   bmcDialogMachine.value = machine;
-  bmcEndpoint.value = "";
-  bmcCredentialRef.value = "";
-  bmcTrustBundleRef.value = "";
+  bmcEndpoint.value = machine.bmc_host ?? "";
+  bmcCredentialRef.value = machine.bmc_credential_ref ?? "";
+  bmcTrustBundleRef.value = machine.bmc_trust_bundle_ref ?? "";
   bmcMessage.value = "";
   bmcDialogVisible.value = true;
 }
@@ -2208,108 +2226,101 @@ onUnmounted(() => {
             </template>
           </div>
         </el-dialog>
+      </section>
+    </template>
 
-        <el-dialog v-model="bmcDialogVisible" title="BMC Registration" width="560px">
-          <p class="task-note">
-            Redfish endpoint and the credential reference the platform resolves at dispatch time.
-            The credential itself is never stored here or echoed back.
-          </p>
-          <label>BMC endpoint
-            <el-input v-model="bmcEndpoint" placeholder="https://10.0.0.11" />
-          </label>
-          <label>Credential reference
-            <el-input v-model="bmcCredentialRef" placeholder="vault/bmc/master-0" />
-          </label>
-          <label>Trust bundle reference (optional)
-            <el-input v-model="bmcTrustBundleRef" placeholder="vault/ca/lab" />
-          </label>
-          <p class="task-note">Machine: {{ bmcDialogMachine?.name }} · {{ bmcDialogMachine?.machine_id }}</p>
-        <p v-if="bmcMessage" class="task-note">{{ bmcMessage }}</p>
-          <template #footer>
-            <el-button @click="bmcDialogVisible = false">Cancel</el-button>
-            <el-button type="primary" :loading="bmcBusy" @click="saveBmcConfig">Save BMC configuration</el-button>
-          </template>
-        </el-dialog>
-
-        <el-dialog v-model="firmwareDialogVisible" title="BMC Firmware Management" width="880px">
-          <div v-if="firmwareMachine" class="firmware-panel">
-            <div class="fleet-panel-heading">
-              <h3>{{ firmwareMachine.name }} · Redfish UpdateService</h3>
-              <el-button size="small" :loading="firmwareLoading" @click="loadFirmwareState">Reload</el-button>
-            </div>
-            <el-alert
-              v-if="firmwareError"
-              :title="firmwareError"
-              type="error"
-              show-icon
-              :closable="false"
-            />
-            <el-alert
-              v-if="firmwareMessage"
-              :title="firmwareMessage"
-              type="success"
-              show-icon
-              :closable="false"
-            />
-            <el-alert
-              title="Firmware updates are enabled for HPE, Dell, Inspur, H3C and Lenovo BMCs only."
-              type="info"
-              show-icon
-              :closable="false"
-            />
-            <el-alert
-              v-if="firmwareState && !firmwareState.bmc_configured"
-              title="Configure the BMC endpoint and credential reference before managing firmware."
-              type="warning"
-              show-icon
-              :closable="false"
-            />
-            <div v-if="firmwareState" class="firmware-summary">
-              <span>Service enabled: <strong>{{ firmwareState.service_enabled ? "Yes" : "No" }}</strong></span>
-              <span>State: <strong>{{ firmwareState.service_state || "Unknown" }}</strong></span>
-              <span>Components: <strong>{{ firmwareState.firmware?.length ?? 0 }}</strong></span>
-            </div>
-            <el-table v-if="firmwareState?.firmware?.length" :data="firmwareState.firmware" size="small" class="task-table">
-              <el-table-column prop="name" label="Component" min-width="180" />
-              <el-table-column prop="version" label="Version" min-width="140" />
-              <el-table-column prop="status" label="Health" min-width="100" />
-              <el-table-column label="Updateable" min-width="110">
-                <template #default="scope">{{ scope.row.updateable ? "Yes" : "No" }}</template>
-              </el-table-column>
-            </el-table>
-
-            <div class="firmware-upgrade-form">
-              <h4>SimpleUpdate</h4>
-              <el-input v-model="firmwareImageUrl" size="small" placeholder="https://images.example.com/firmware.bin" />
-              <el-input v-model="firmwareComponent" size="small" placeholder="Component filter (optional, e.g. BMC)" />
-              <el-select v-model="firmwareApplyTime" size="small">
-                <el-option label="Immediate" value="Immediate" />
-                <el-option label="On reset" value="OnReset" />
-                <el-option label="At maintenance window" value="AtMaintenanceWindowStart" />
-              </el-select>
-              <el-button type="danger" size="small" :loading="firmwareBusy" @click="applyFirmwareUpgrade">Submit firmware upgrade</el-button>
-            </div>
-
-            <h4>Recent firmware jobs</h4>
-            <el-table v-if="firmwareJobs.length" :data="firmwareJobs" size="small" class="task-table">
-              <el-table-column prop="status" label="Status" min-width="110">
-                <template #default="scope"><el-tag :type="firmwareStatusType(scope.row.status)" size="small">{{ scope.row.status }}</el-tag></template>
-              </el-table-column>
-              <el-table-column prop="task_state" label="Task state" min-width="120" />
-              <el-table-column prop="image_url" label="Image" min-width="220" show-overflow-tooltip />
-              <el-table-column prop="apply_time" label="Apply time" min-width="140" />
-              <el-table-column label="Updated" min-width="160">
-                <template #default="scope">{{ formatTime(scope.row.updated_at) }}</template>
-              </el-table-column>
-              <el-table-column label="Actions" min-width="100">
-                <template #default="scope">
-                  <el-button size="small" text @click="refreshFirmwareJob(scope.row)">Refresh</el-button>
+    <template v-else-if="activeTab === 'bmc'">
+      <section class="fleet-panel">
+        <div class="fleet-panel-heading">
+          <h3>BMC Management</h3>
+          <span>{{ bmcMachines.length }} MACHINES · {{ bmcConfigured }} CONFIGURED</span>
+        </div>
+        <p class="fleet-footnote">
+          Redfish endpoints are stored as HTTPS origins with vault references, never raw passwords.
+          Power and firmware actions are dispatched to the BMC through the bound Agent; nothing is
+          simulated when no Agent or credential is available.
+        </p>
+        <div class="bmc-summary">
+          <article><span>Bare-metal machines</span><strong>{{ bmcMachines.length }}</strong><small>with a persisted hardware record</small></article>
+          <article><span>BMC configured</span><strong>{{ bmcConfigured }}</strong><small>endpoint and credential reference present</small></article>
+          <article><span>Needs configuration</span><strong>{{ bmcMachines.length - bmcConfigured }}</strong><small>missing endpoint or vault reference</small></article>
+          <article><span>TLS verify disabled</span><strong>{{ bmcTlsDisabled }}</strong><small>insecure BMC transport</small></article>
+          <article><span>System trust only</span><strong>{{ bmcWithoutTrust }}</strong><small>no custom CA bundle reference</small></article>
+        </div>
+        <div class="fleet-inventory-controls">
+          <el-button size="small" type="primary" plain @click="activeTab = 'fleet'">Open fleet inventory</el-button>
+          <el-button size="small" plain @click="bmhDialogVisible = true">Ingest BMH inspection</el-button>
+          <el-button size="small" plain :loading="refreshing" @click="refreshData">Refresh BMC inventory</el-button>
+        </div>
+        <el-table v-if="bmcMachines.length" :data="bmcMachines" size="small" class="task-table">
+          <el-table-column prop="name" label="Machine / Agent" min-width="170" />
+          <el-table-column label="Role" min-width="130">
+            <template #default="scope">{{ scope.row.node_type === "eph_node" ? "EPH Bootstrap" : "Target Cluster" }}</template>
+          </el-table-column>
+          <el-table-column label="BMC endpoint" min-width="210">
+            <template #default="scope">
+              <code v-if="scope.row.bmc_host" class="bmc-endpoint">{{ scope.row.bmc_host }}</code>
+              <span v-else class="readiness-blocked">not configured</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="Credential reference" min-width="190">
+            <template #default="scope">{{ scope.row.bmc_credential_ref || "—" }}</template>
+          </el-table-column>
+          <el-table-column label="Trust / TLS" min-width="170">
+            <template #default="scope">
+              <div class="bmc-trust">
+                <el-tag :type="scope.row.bmc_tls_verify ? 'success' : 'danger'" size="small">
+                  {{ scope.row.bmc_tls_verify ? "TLS verify" : "TLS skipped" }}
+                </el-tag>
+                <small>{{ scope.row.bmc_trust_bundle_ref || "system trust" }}</small>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="Identity" min-width="120">
+            <template #default="scope">
+              <el-tag :type="identityStatusType(scope.row.identity.identity_status)" size="small">
+                {{ identityStatusLabel(scope.row.identity.identity_status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="Power state" min-width="120">
+            <template #default="scope">
+              <span v-if="scope.row.machine_id && powerStates[scope.row.machine_id]">{{ powerStates[scope.row.machine_id] }}</span>
+              <span v-else class="muted">not read</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="Actions" min-width="260" fixed="right">
+            <template #default="scope">
+              <el-button size="small" plain :disabled="!scope.row.machine_id" @click="openBmcDialog(scope.row)">
+                {{ scope.row.bmc_configured ? "Edit BMC" : "Register BMC" }}
+              </el-button>
+              <el-button size="small" plain :disabled="!scope.row.machine_id" @click="loadPowerState(scope.row)">Read state</el-button>
+              <el-dropdown
+                v-if="scope.row.machine_id && scope.row.bmc_configured"
+                trigger="click"
+                @command="(action: string) => runPowerAction(scope.row, action)"
+              >
+                <el-button size="small" plain :loading="powerBusy.startsWith(scope.row.machine_id)">
+                  {{ t("Power") }}
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="on">{{ t("Power on") }}</el-dropdown-item>
+                    <el-dropdown-item command="shutdown">{{ t("Graceful shutdown") }}</el-dropdown-item>
+                    <el-dropdown-item command="off">{{ t("Force off") }}</el-dropdown-item>
+                    <el-dropdown-item command="reset">{{ t("Force restart") }}</el-dropdown-item>
+                    <el-dropdown-item command="cycle">{{ t("Power cycle") }}</el-dropdown-item>
+                  </el-dropdown-menu>
                 </template>
-              </el-table-column>
-            </el-table>
-            <p v-else class="fleet-footnote">No firmware upgrades have been submitted for this machine.</p>
-          </div>
-        </el-dialog>
+              </el-dropdown>
+              <el-button size="small" plain :disabled="!scope.row.machine_id || !scope.row.bmc_configured" @click="openFirmwarePanel(scope.row)">Firmware</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-else description="No bare-metal machine has a persisted hardware record yet">
+          <el-button size="small" type="primary" @click="bmhDialogVisible = true">Ingest BMH inspection</el-button>
+          <el-button size="small" @click="activeTab = 'fleet'">Run discovery from fleet</el-button>
+        </el-empty>
       </section>
     </template>
 
@@ -3329,6 +3340,107 @@ onUnmounted(() => {
         <el-button size="small" type="primary" :loading="networkUpgradeBusy" @click="submitNetworkUpgrade(false)">Upgrade</el-button>
       </template>
     </el-dialog>
+        <el-dialog v-model="bmcDialogVisible" title="BMC Registration" width="560px">
+          <p class="task-note">
+            Redfish endpoint and the credential reference the platform resolves at dispatch time.
+            The credential itself is never stored here or echoed back.
+          </p>
+          <label>BMC endpoint
+            <el-input v-model="bmcEndpoint" placeholder="https://10.0.0.11" />
+          </label>
+          <label>Credential reference
+            <el-input v-model="bmcCredentialRef" placeholder="vault/bmc/master-0" />
+          </label>
+          <label>Trust bundle reference (optional)
+            <el-input v-model="bmcTrustBundleRef" placeholder="vault/ca/lab" />
+          </label>
+          <p class="task-note">Machine: {{ bmcDialogMachine?.name }} · {{ bmcDialogMachine?.machine_id }}</p>
+        <p v-if="bmcMessage" class="task-note">{{ bmcMessage }}</p>
+          <template #footer>
+            <el-button @click="bmcDialogVisible = false">Cancel</el-button>
+            <el-button type="primary" :loading="bmcBusy" @click="saveBmcConfig">Save BMC configuration</el-button>
+          </template>
+        </el-dialog>
+
+        <el-dialog v-model="firmwareDialogVisible" title="BMC Firmware Management" width="880px">
+          <div v-if="firmwareMachine" class="firmware-panel">
+            <div class="fleet-panel-heading">
+              <h3>{{ firmwareMachine.name }} · Redfish UpdateService</h3>
+              <el-button size="small" :loading="firmwareLoading" @click="loadFirmwareState">Reload</el-button>
+            </div>
+            <el-alert
+              v-if="firmwareError"
+              :title="firmwareError"
+              type="error"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-if="firmwareMessage"
+              :title="firmwareMessage"
+              type="success"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              title="Firmware updates are enabled for HPE, Dell, Inspur, H3C and Lenovo BMCs only."
+              type="info"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-if="firmwareState && !firmwareState.bmc_configured"
+              title="Configure the BMC endpoint and credential reference before managing firmware."
+              type="warning"
+              show-icon
+              :closable="false"
+            />
+            <div v-if="firmwareState" class="firmware-summary">
+              <span>Service enabled: <strong>{{ firmwareState.service_enabled ? "Yes" : "No" }}</strong></span>
+              <span>State: <strong>{{ firmwareState.service_state || "Unknown" }}</strong></span>
+              <span>Components: <strong>{{ firmwareState.firmware?.length ?? 0 }}</strong></span>
+            </div>
+            <el-table v-if="firmwareState?.firmware?.length" :data="firmwareState.firmware" size="small" class="task-table">
+              <el-table-column prop="name" label="Component" min-width="180" />
+              <el-table-column prop="version" label="Version" min-width="140" />
+              <el-table-column prop="status" label="Health" min-width="100" />
+              <el-table-column label="Updateable" min-width="110">
+                <template #default="scope">{{ scope.row.updateable ? "Yes" : "No" }}</template>
+              </el-table-column>
+            </el-table>
+
+            <div class="firmware-upgrade-form">
+              <h4>SimpleUpdate</h4>
+              <el-input v-model="firmwareImageUrl" size="small" placeholder="https://images.example.com/firmware.bin" />
+              <el-input v-model="firmwareComponent" size="small" placeholder="Component filter (optional, e.g. BMC)" />
+              <el-select v-model="firmwareApplyTime" size="small">
+                <el-option label="Immediate" value="Immediate" />
+                <el-option label="On reset" value="OnReset" />
+                <el-option label="At maintenance window" value="AtMaintenanceWindowStart" />
+              </el-select>
+              <el-button type="danger" size="small" :loading="firmwareBusy" @click="applyFirmwareUpgrade">Submit firmware upgrade</el-button>
+            </div>
+
+            <h4>Recent firmware jobs</h4>
+            <el-table v-if="firmwareJobs.length" :data="firmwareJobs" size="small" class="task-table">
+              <el-table-column prop="status" label="Status" min-width="110">
+                <template #default="scope"><el-tag :type="firmwareStatusType(scope.row.status)" size="small">{{ scope.row.status }}</el-tag></template>
+              </el-table-column>
+              <el-table-column prop="task_state" label="Task state" min-width="120" />
+              <el-table-column prop="image_url" label="Image" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="apply_time" label="Apply time" min-width="140" />
+              <el-table-column label="Updated" min-width="160">
+                <template #default="scope">{{ formatTime(scope.row.updated_at) }}</template>
+              </el-table-column>
+              <el-table-column label="Actions" min-width="100">
+                <template #default="scope">
+                  <el-button size="small" text @click="refreshFirmwareJob(scope.row)">Refresh</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <p v-else class="fleet-footnote">No firmware upgrades have been submitted for this machine.</p>
+          </div>
+        </el-dialog>
   </section>
 </template>
 
@@ -3353,6 +3465,14 @@ onUnmounted(() => {
 .fleet-metrics article small { color: var(--text-muted); font-size: 10px; }
 .fleet-two-column { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .fleet-panel { padding: 16px; min-width: 0; }
+.bmc-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 12px 0 16px; }
+.bmc-summary article { display: grid; gap: 4px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
+.bmc-summary article span { color: var(--text-muted); font-size: 10px; }
+.bmc-summary article strong { color: var(--text-strong); font: 700 22px "DM Mono", monospace; }
+.bmc-summary article small { color: var(--text-muted); font-size: 9px; line-height: 1.4; }
+.bmc-endpoint { color: #0a7f58; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
+.bmc-trust { display: grid; gap: 3px; }
+.bmc-trust small { color: var(--text-muted); font-size: 9px; }
 .fleet-inventory-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .fleet-inventory-controls .el-input { width: min(320px, 100%); }
 .fleet-inventory-controls .el-select { width: 160px; }

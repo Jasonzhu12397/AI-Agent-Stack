@@ -62,16 +62,26 @@ const failedTasks = computed(
 const onlineNodes = computed(
   () => nodes.value.filter((node) => node.status === "online").length,
 );
+const bareMetalHosts = computed(() => hosts.value.filter((host) => Boolean(host.machine_id)));
 const onlineHosts = computed(
-  () => hosts.value.filter((host) => (host.observed_status || host.status) === "online").length,
+  () => bareMetalHosts.value.filter((host) => (host.observed_status || host.status) === "online").length,
 );
-const bmcReadyHosts = computed(() => hosts.value.filter((host) => host.bmc_configured).length);
+const bmcReadyHosts = computed(() => bareMetalHosts.value.filter((host) => host.bmc_configured).length);
+const telemetryNodeCount = computed(() => new Set(telemetry.value.map((snapshot) => snapshot.node_id)).size);
 const runningVms = computed(
   () => virtualMachines.value.filter((vm) => ["active", "running", "started"].includes(vm.status.toLowerCase())).length,
 );
 const readyClusters = computed(
   () => clusters.value.filter((cluster) => ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase())).length,
 );
+const externalClusters = computed(() =>
+  nodes.value.filter((node) => node.node_type === "target_cluster" && node.labels?.source === "external"),
+);
+const readyExternalClusters = computed(
+  () => externalClusters.value.filter((node) => node.status === "online").length,
+);
+const k8sClusterTotal = computed(() => clusters.value.length + externalClusters.value.length);
+const k8sClusterReady = computed(() => readyClusters.value + readyExternalClusters.value);
 const latestTelemetry = computed(() => telemetry.value[0] ?? null);
 const hostCpu = computed(() => latestTelemetry.value?.host.cpu_pct ?? null);
 const hostMemory = computed(() => latestTelemetry.value?.host.memory_pct ?? null);
@@ -379,18 +389,18 @@ onUnmounted(() => {
         <div class="resource-title">
           <span>{{ t("HOST / BARE METAL") }}</span>
           <strong>{{ t("Bare-metal hosts") }}</strong>
-          <b>{{ hosts.length }}</b>
+          <b>{{ bareMetalHosts.length }}</b>
         </div>
         <div class="resource-facts">
           <span><em>{{ onlineHosts }}</em>{{ t("online") }}</span>
           <span><em>{{ bmcReadyHosts }}</em>{{ t("BMC configured") }}</span>
-          <span><em>{{ hosts.length - onlineHosts }}</em>{{ t("offline") }}</span>
+          <span><em>{{ bareMetalHosts.length - onlineHosts }}</em>{{ t("offline") }}</span>
           <span v-if="hostCpu !== null">CPU <em>{{ hostCpu }}%</em> {{ t("memory") }} <em>{{ hostMemory }}%</em></span>
           <span v-if="hostNetwork !== null">{{ t("network") }} <em>{{ hostNetwork }}%</em></span>
           <span v-else-if="hostThroughput !== null">{{ t("network") }} <em>{{ hostThroughput }}</em></span>
           <span v-else>{{ t("No host telemetry reported") }}</span>
         </div>
-        <div class="resource-meter"><i :style="{ width: `${ratio(onlineHosts, hosts.length)}%` }"></i></div>
+        <div class="resource-meter"><i :style="{ width: `${ratio(onlineHosts, bareMetalHosts.length)}%` }"></i></div>
         <div v-if="hostSeries.length > 1" class="resource-trend">
           <svg viewBox="0 0 220 48" preserveAspectRatio="none">
             <path v-if="hasSeries(hostSeries, 'cpu')" :d="trendPath(hostSeries, 'cpu')" class="trend-cpu" />
@@ -400,7 +410,7 @@ onUnmounted(() => {
           <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><span v-if="hasSeries(hostSeries, 'network')" class="is-network">{{ t("network") }}</span><b>{{ hostSeries.length }} {{ t("samples") }}</b></div>
         </div>
         <small>
-          {{ onlineHosts }}/{{ hosts.length }} {{ t("hosts reporting heartbeat") }}
+          {{ telemetryNodeCount }} {{ t("telemetry nodes reporting") }}
           <template v-if="hostNetwork === null && hostThroughput !== null"> · {{ t("Link speed unknown; throughput only") }}</template>
         </small>
       </article>
@@ -430,11 +440,11 @@ onUnmounted(() => {
         <div class="resource-title">
           <span>{{ t("KUBERNETES / DEPLOYMENT") }}</span>
           <strong>{{ t("K8s clusters") }}</strong>
-          <b>{{ clusters.length }}</b>
+          <b>{{ k8sClusterTotal }}</b>
         </div>
         <div class="resource-facts">
-          <span><em>{{ readyClusters }}</em>{{ t("ready") }}</span>
-          <span><em>{{ clusters.length - readyClusters }}</em>{{ t("provisioning or failed") }}</span>
+          <span><em>{{ k8sClusterReady }}</em>{{ t("ready") }}</span>
+          <span><em>{{ k8sClusterTotal - k8sClusterReady }}</em>{{ t("not ready") }}</span>
           <span v-if="k8sCpu !== null">CPU <em>{{ k8sCpu }}%</em> {{ t("memory") }} <em>{{ k8sMemory }}%</em></span>
           <span v-else>{{ t("No K8s telemetry reported") }}</span>
         </div>
@@ -446,7 +456,7 @@ onUnmounted(() => {
           </svg>
           <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><b>{{ k8sSeries.length }} {{ t("samples") }}</b></div>
         </div>
-        <small>{{ t("K8s node telemetry from agents; not a kubelet probe") }}</small>
+        <small>{{ t("Managed and external clusters; derived from deployments, Agent nodes and telemetry") }}</small>
       </article>
     </section>
 

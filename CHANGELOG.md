@@ -27,6 +27,18 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   registration. Host cards now draw CPU, memory and network trends from the
   last 50 agent samples, and when a virtual NIC does not expose a link speed
   the card reports measured throughput instead of inventing a percentage.
+- The Metal3 surface gains a BMC Management tab and a dedicated `/bmc` entry:
+  endpoint, credential and trust references, TLS policy, identity and power
+  state are visible per persisted machine, with register/edit, power and
+  firmware actions reusing the audited MCP dispatcher. Empty projects get an
+  explicit BMH-inspection ingestion path instead of a fabricated BMC row.
+- Kubernetes gets a first-class inventory at `/kubernetes`. Managed
+  ClusterDeployments and external clusters enrolled as `target_cluster` Agents
+  share one view, with node readiness, CPU and memory trends. External
+  onboarding issues a one-time enrollment token and a read-only collector
+  command; the collector never stores a kubeconfig and cannot execute writes.
+  The workbench K8s KPI now counts external clusters, while bare-metal host
+  counts only persisted machine records rather than agent nodes.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in

@@ -2647,7 +2647,8 @@ pub async fn fleet_machines(
          CAST(machine.id AS TEXT) AS machine_id, machine.system_uuid, machine.identity_status, \
          machine.identity_fingerprint, machine.identity_conflicts, machine.inventory_source, \
          machine.inventory_revision, machine.lifecycle_state, machine.bmc_endpoint, \
-         machine.bmc_credential_ref, machine.bmh_name, {machine_json} AS hardware_inventory \
+         machine.bmc_credential_ref, machine.bmc_trust_bundle_ref, CAST(machine.bmc_tls_verify AS INTEGER) AS bmc_tls_verify, \
+         machine.bmc_identity_evidence, machine.bmh_name, {machine_json} AS hardware_inventory \
          FROM core_agentnode node LEFT JOIN core_agentmachine machine \
          ON CAST(machine.agent_node_id AS TEXT) = CAST(node.id AS TEXT) \
          WHERE {where_clause} ORDER BY node.name, CAST(node.id AS TEXT) LIMIT ? OFFSET ?"
@@ -2697,6 +2698,17 @@ pub async fn fleet_machines(
         let machine_id = row.try_get::<Option<String>, _>("machine_id").ok().flatten();
         let bmc_endpoint = row.try_get::<Option<String>, _>("bmc_endpoint").ok().flatten().unwrap_or_default();
         let bmc_ref = row.try_get::<Option<String>, _>("bmc_credential_ref").ok().flatten().unwrap_or_default();
+        let bmc_trust_ref = row
+            .try_get::<Option<String>, _>("bmc_trust_bundle_ref")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let bmc_tls_verify = row
+            .try_get::<Option<i64>, _>("bmc_tls_verify")
+            .ok()
+            .flatten()
+            .map(|value| value != 0)
+            .unwrap_or(true);
         json!({
             "id": row.try_get::<String, _>("id").unwrap_or_default(),
             "tenant_id": row.try_get::<String, _>("tenant_id").unwrap_or_default(),
@@ -2728,6 +2740,9 @@ pub async fn fleet_machines(
             "lifecycle_targets": lifecycle.map(|value| lifecycle_targets(&value)).unwrap_or_default(),
             "bmc_configured": !bmc_endpoint.is_empty() && !bmc_ref.is_empty(),
             "bmc_host": bmc_endpoint,
+            "bmc_credential_ref": bmc_ref,
+            "bmc_trust_bundle_ref": bmc_trust_ref,
+            "bmc_tls_verify": bmc_tls_verify,
             "bmh_name": row.try_get::<Option<String>, _>("bmh_name").ok().flatten().unwrap_or_default(),
             "inventory_revision": row.try_get::<i64, _>("inventory_revision").unwrap_or(0),
         })
