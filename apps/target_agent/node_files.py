@@ -7,4 +7,5 @@ from packages.node_files_runner import (  # noqa: F401
     STATE_ENV,
     NodeFilesError,
     execute,
+    inspect_bundle,
 )

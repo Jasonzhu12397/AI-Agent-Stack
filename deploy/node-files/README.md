@@ -21,6 +21,19 @@ Both Agents execute the same shared runner. EPH uses
 }
 ~~~
 
+Before running anything, inspect the real bundle from a host that has it:
+
+```bash
+python3 tools/node_files.py inspect --bundle /node_files
+python3 tools/node_files.py dry-run --bundle /node_files --manifest manifest.yaml
+```
+
+`inspect` performs no writes and no execution. It lists every `.sh` file with
+its SHA-256, size, executable bit, a filename-based phase hint and a
+`sensitive_name` flag (keys, `id_rsa*`, `authorized_keys`, KMS material). The
+Agent exposes the same evidence as read-only `eph.node_files.inspect` and
+`target.node_files.inspect`.
+
 Rules enforced by `packages/node_files_runner.py` (both Agents share it):
 
 - the bundle must resolve inside `/node_files` or

@@ -113,6 +113,7 @@ from .network_upgrade import (
 )
 from .node_files import NodeFilesError
 from .node_files import execute as execute_node_files
+from .node_files import inspect_bundle as inspect_node_files
 from .ntp_attestation import NtpAttestationError, verify_control_plane_ntp_bootstrap
 from .ntp_policy import (
     NtpPolicyError,
@@ -1336,6 +1337,16 @@ def execute(
             or storage_evidence.get("side_effects", False)
             or sriov_evidence.get("side_effects", False),
         }
+    if action == "target.node_files.inspect":
+        try:
+            return inspect_node_files(command.get("payload", {}))
+        except NodeFilesError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
     if action == "target.node_files.execute":
         try:
             outcome = execute_node_files(command.get("payload", {}))

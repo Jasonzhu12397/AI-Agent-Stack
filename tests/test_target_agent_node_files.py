@@ -207,3 +207,36 @@ def test_manifest_scripts_receive_only_explicit_environment(tmp_path, monkeypatc
     )
     assert result["status"] == "succeeded", result
     assert (bundle / "name").read_text().strip() == "cp-01"
+
+
+def test_inspect_lists_scripts_without_executing(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "id_rsa").write_text("secret", encoding="utf-8")
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.inspect_bundle({"bundle_dir": str(bundle)})
+    assert result["status"] == "succeeded"
+    assert result["error_code"] is None
+    assert result["script_count"] == 2
+    assert {item["script"] for item in result["scripts"]} == {"preinit.sh", "post.sh"}
+    assert result["side_effects"] is False
+    assert not (bundle / "order").exists()
+
+
+def test_inspect_flags_sensitive_script_names(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "id_rsa.sh").write_text("exit 0\n", encoding="utf-8")
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = node_files.inspect_bundle({"bundle_dir": str(bundle)})
+    assert result["scripts"][0]["sensitive_name"] is True
+
+
+def test_eph_agent_exposes_the_read_only_inspector(tmp_path, monkeypatch):
+    from apps.eph_agent.main import execute
+
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = execute({"action": "eph.node_files.inspect", "payload": {"bundle_dir": str(bundle)}})
+    assert result["script_count"] == 2
+    assert result["side_effects"] is False

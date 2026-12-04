@@ -307,3 +307,72 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
         "manifest": manifest_used,
         "side_effects": True,
     }
+
+
+def _phase_hint(name: str) -> str | None:
+    lowered = name.lower()
+    if "preinit" in lowered or lowered.startswith(("disk_", "prepare_partition")):
+        return "preinit"
+    if "prekubeadm" in lowered:
+        return "prekubeadm"
+    if "postkubeadm" in lowered:
+        return "postkubeadm"
+    if "finalize" in lowered:
+        return "finalize"
+    return None
+
+
+def _sensitive(name: str) -> bool:
+    lowered = name.lower()
+    return (
+        lowered.endswith((".key", ".pem", ".p12", ".pfx"))
+        or lowered in ("id_rsa", "id_ed25519", "authorized_keys")
+        or lowered.startswith(("id_rsa", "id_ed25519"))
+        or "kms" in lowered
+    )
+
+
+def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
+    """List scripts without executing them. Read-only evidence for operators."""
+    bundle, _ = _validate_bundle(payload.get("bundle_dir"))
+    scripts: list[dict[str, Any]] = []
+    for path in sorted(bundle.rglob("*.sh")):
+        resolved = path.resolve()
+        if not _inside(resolved, bundle) or not resolved.is_file():
+            continue
+        relative = resolved.relative_to(bundle).as_posix()
+        scripts.append(
+            {
+                "script": relative,
+                "sha256": _digest(resolved),
+                "size_bytes": resolved.stat().st_size,
+                "executable": os.access(resolved, os.X_OK),
+                "suggested_phase": _phase_hint(relative.rsplit("/", 1)[-1]),
+                "sensitive_name": _sensitive(relative.rsplit("/", 1)[-1]),
+            }
+        )
+        if len(scripts) >= 500:
+            break
+    manifest_name = None
+    for candidate in MANIFEST_NAMES:
+        if (bundle / candidate).is_file():
+            manifest_name = candidate
+            break
+    stages = None
+    error = None
+    try:
+        stages = _load_manifest(bundle, payload.get("manifest"))
+        _validate_stages(stages, bundle)
+    except NodeFilesError as exc:
+        if exc.code != "NODE_FILES_STAGES_REQUIRED":
+            error = exc.code
+    return {
+        "status": "succeeded" if error is None else "failed",
+        "error_code": error,
+        "bundle_dir": str(bundle),
+        "manifest": manifest_name,
+        "scripts": scripts,
+        "script_count": len(scripts),
+        "declared_stages": len(stages) if isinstance(stages, list) else 0,
+        "side_effects": False,
+    }

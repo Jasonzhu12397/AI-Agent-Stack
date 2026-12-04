@@ -807,7 +807,10 @@ no longer exists under that name.
 
 ## Node files bootstrap
 
-`eph.node_files.execute` and `target.node_files.execute` run the live-OS and
+`eph.node_files.inspect` and `target.node_files.inspect` are read-only: they
+list scripts, hashes, executable bits, phase hints and sensitive-name flags
+without executing anything. `eph.node_files.execute` and
+`target.node_files.execute` run the live-OS and
 installed-node bootstrap bundles through the same shared runner. EPH owns the
 live-OS preinit stages; Target owns the installed node pre/post-kubeadm stages.
 Both commands are mutating, so an expired lease is not automatically redelivered. It is a mutating command, so an
