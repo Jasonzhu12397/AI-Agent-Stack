@@ -28,6 +28,7 @@ from uuid import UUID
 import yaml
 
 from .local_registry import render_local_registry
+from .ntp_policy import render_chrony_script
 from .metal3_skill import Metal3SkillError
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
@@ -212,6 +213,8 @@ def _normalize_spec(spec: Any) -> dict[str, Any]:
     )
     port = _valid_port(spec.get("control_plane_port"), 6443)
     ntp_servers = _valid_ntp_servers(spec.get("ntp_servers"))
+    if not ntp_servers:
+        raise Metal3SkillError("EPH_BOOTSTRAP_NTP_SERVERS_REQUIRED")
     agent = _validate_agent_block(spec.get("agent"))
     return {
         "node_name": node_name,
@@ -266,6 +269,7 @@ def render_cloud_init_seed(spec: Any) -> dict[str, Any]:
     kubeadm_documents = render_kubeadm_init(normalized)
     packages: list[str] = []
     runcmd = [
+        "command -v chronyd && bash /usr/local/bin/ai-agent-chrony.sh",
         "command -v containerd && command -v kubeadm && command -v kubelet && "
         "command -v kubectl && systemctl enable kubelet",
         "kubeadm init --config /etc/kubernetes/kubeadm-init.yaml --upload-certs "
@@ -330,12 +334,16 @@ def render_cloud_init_seed(spec: Any) -> dict[str, Any]:
                 "owner": "root:root",
                 "permissions": "0644",
             },
+            {
+                "path": "/usr/local/bin/ai-agent-chrony.sh",
+                "content": render_chrony_script(normalized["ntp_servers"]),
+                "owner": "root:root",
+                "permissions": "0755",
+            },
             *registry_files,
         ],
         "runcmd": runcmd,
     }
-    if normalized["ntp_servers"]:
-        user_data["ntp"] = {"servers": normalized["ntp_servers"]}
     return {
         "meta-data": {
             "instance-id": normalized["node_name"],
@@ -365,6 +373,11 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
     env: list[dict[str, str]] = [
         {"name": "AGENT_CONTROL_URL", "value": agent["control_url"]},
         {"name": "AGENT_ROLE", "value": "eph"},
+        {"name": "AGENT_RUNTIME", "value": "pod"},
+        {
+            "name": "AGENT_POD_NAME",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}},
+        },
         {"name": "AGENT_ID", "value": agent["agent_id"]},
         {"name": "AGENT_INSTALLATION_ID", "value": agent["installation_id"]},
         {"name": "AGENT_INSTANCE_ID", "value": instance_id},
@@ -384,7 +397,11 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
         "metadata": {
             "name": "eph-agent",
             "namespace": namespace,
-            "labels": {"app.kubernetes.io/name": "eph-agent", "agent-role": "eph"},
+            "labels": {
+                "app.kubernetes.io/name": "eph-agent",
+                "agent-role": "eph",
+                "ai-agent-stack.io/agent-runtime": "pod",
+            },
         },
         "spec": {
             "replicas": 1,
@@ -394,6 +411,7 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
                     "labels": {
                         "app.kubernetes.io/name": "eph-agent",
                         "agent-role": "eph",
+                        "ai-agent-stack.io/agent-runtime": "pod",
                     }
                 },
                 "spec": {

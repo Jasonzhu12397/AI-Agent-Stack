@@ -1878,5 +1878,17 @@ export const zhCN: Record<string, string> = {
   "K3s": "K3s",
   "RKE2": "RKE2",
   "OpenShift": "OpenShift",
-  "telemetry nodes reporting": "个遥测节点上报"
+  "telemetry nodes reporting": "个遥测节点上报",
+  "Node time synchronization": "节点时间同步",
+  "Control-plane nodes sync to upstream NTP and serve the worker network planes.": "控制面节点同步上游 NTP，并为 worker 网络平面提供时间服务。",
+  "Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.": "Worker 只同步 Ironic 内部 NTP 地址，不允许外部回退。",
+  "Control-plane upstream NTP (comma separated)": "控制面上游 NTP（逗号分隔）",
+  "Worker Ironic NTP addresses (comma separated)": "Worker Ironic NTP 地址（逗号分隔）",
+  "Worker network planes from the saved profile:": "来自已保存配置的 worker 网络平面：",
+  "Control-plane upstream NTP and worker Ironic NTP are required.": "控制面上游 NTP 与 Worker Ironic NTP 都必须填写。",
+  "Save at least one control, data or storage network CIDR before planning.": "规划前请至少保存一个 control、data 或 storage 网络 CIDR。",
+  "10.10.0.1, ntp.example.com": "10.10.0.1, ntp.example.com",
+  "10.20.0.10, 10.30.0.10, 10.40.0.10, 10.50.0.10": "10.20.0.10, 10.30.0.10, 10.40.0.10, 10.50.0.10",
+  "none saved": "未保存",
+  "Control-plane nodes sync to upstream NTP and serve the worker network planes. Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.": "控制面节点同步上游 NTP，并为 worker 网络平面提供时间服务。Worker 只同步 Ironic 内部 NTP 地址，不允许外部回退。"
 };

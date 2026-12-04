@@ -98,6 +98,12 @@ through the `target-agent-credentials` Secret:
 
 - `approved-external-ntp-sources`: comma-separated approved upstream NTP IPs or DNS names.
 - `worker-network-cidrs`: comma-separated CIDRs permitted to query the Control Plane NTP service.
+  For a full bare-metal deployment this covers the Kubernetes init network, the
+  data/external network, and both the Rook-Ceph storage init and storage external
+  networks.
+- `ironic-internal-ntp-ip`: one Ironic internal NTP address, or a comma-separated list of
+  the Ironic addresses reachable from the worker network planes. Every Worker synchronizes
+  only with this set; external NTP fallback remains blocked.
 
 The Target Agent validates every Control Plane bootstrap configuration against these trusted
 values. A command payload cannot approve its own NTP source or broaden the served Worker networks.

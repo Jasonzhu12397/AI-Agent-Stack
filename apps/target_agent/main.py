@@ -118,8 +118,8 @@ from .ntp_policy import (
     render_control_plane_chrony_pre_kubeadm_command,
     render_worker_chrony_config,
     render_worker_chrony_pre_kubeadm_command,
+    normalize_ironic_ntp_sources,
     validate_control_plane_ntp_profile,
-    validate_ironic_internal_ntp_ip,
     validate_worker_ntp_sources,
 )
 from .postflight import verify_target_postflight
@@ -216,15 +216,26 @@ def _run_read_only(
     }
 
 
-def _require_configured_ironic_internal_ntp_ip(requested: Any) -> str:
-    configured = os.environ.get("IRONIC_INTERNAL_NTP_IP", "")
+def _configured_ironic_ntp_ips() -> tuple[str, ...]:
+    configured = (
+        os.environ.get("IRONIC_INTERNAL_NTP_IPS")
+        or os.environ.get("IRONIC_INTERNAL_NTP_IP", "")
+    )
     if not configured:
         raise NtpPolicyError("IRONIC_INTERNAL_NTP_IP_CONFIGURATION_REQUIRED")
-    expected = validate_ironic_internal_ntp_ip(configured)
-    supplied = validate_ironic_internal_ntp_ip(str(requested or ""))
+    return normalize_ironic_ntp_sources(configured)
+
+
+def _require_configured_ironic_ntp_ips(requested: Any) -> tuple[str, ...]:
+    expected = _configured_ironic_ntp_ips()
+    supplied = normalize_ironic_ntp_sources(requested or "")
     if supplied != expected:
         raise NtpPolicyError("IRONIC_INTERNAL_NTP_IP_CONFIGURATION_MISMATCH")
     return expected
+
+
+def _require_configured_ironic_internal_ntp_ip(requested: Any) -> str:
+    return _require_configured_ironic_ntp_ips(requested)[0]
 
 
 def _observe_target_metal3_ownership(
@@ -732,9 +743,7 @@ def _observe_worker_readiness(payload: dict[str, Any]) -> dict[str, Any]:
         or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", deployment_name)
     ):
         raise WorkerAttestationError("WORKER_ATTESTATION_NAMESPACE_OR_DEPLOYMENT_INVALID")
-    ntp_ip = os.environ.get("IRONIC_INTERNAL_NTP_IP", "")
-    if not ntp_ip:
-        raise WorkerAttestationError("IRONIC_INTERNAL_NTP_IP_CONFIGURATION_REQUIRED")
+    ntp_ips = _configured_ironic_ntp_ips()
     queries = (
         ("deployment", [
             "get", "machinedeployment.cluster.x-k8s.io", deployment_name,
@@ -771,8 +780,9 @@ def _observe_worker_readiness(payload: dict[str, Any]) -> dict[str, Any]:
         documents["machines"],
         documents["kubeadmconfigs"],
         documents["nodes"],
-        ntp_ip,
+        ntp_ips,
     )
+    result["ironic_internal_ntp_ips"] = list(ntp_ips)
 
 
 def _revoke_source_operator_secret(
@@ -905,10 +915,11 @@ def _execute_worker_provisioning(
         raise HandoffError("WORKER_PROVISIONING_TARGET_IRONIC_INVENTORY_REQUIRED")
     if ownership.get("target_metal3_reconciliation_healthy") is not True:
         raise HandoffError("WORKER_PROVISIONING_TARGET_METAL3_RECONCILIATION_REQUIRED")
-    ntp_ip = _require_configured_ironic_internal_ntp_ip(
-        payload.get("ironic_internal_ntp_ip")
+    ntp_ips = _require_configured_ironic_ntp_ips(
+        payload.get("ironic_internal_ntp_ips")
+        or payload.get("ironic_internal_ntp_ip")
     )
-    ntp_probe = probe_ironic_internal_ntp_endpoint(ntp_ip)
+    ntp_probe = probe_ironic_internal_ntp_endpoint(ntp_ips[0])
     agent_readiness = _observe_target_agent_readiness()
     if agent_readiness.get("target_agent_leader_elected") is not True:
         raise HandoffError("WORKER_PROVISIONING_TARGET_AGENT_LEADER_REQUIRED")
@@ -920,7 +931,8 @@ def _execute_worker_provisioning(
     )
     return {
         **provisioning,
-        "ironic_internal_ntp_ip": ntp_ip,
+        "ironic_internal_ntp_ip": ntp_ips[0],
+        "ironic_internal_ntp_ips": list(ntp_ips),
         "ironic_internal_ntp_service_reachable": True,
         "ironic_internal_ntp_probe": ntp_probe,
         "target_agent_leader_elected": agent_readiness["target_agent_leader_elected"],
@@ -1429,8 +1441,9 @@ def execute(
                 )
                 if not isinstance(previous_evidence.get("worker_network_contract"), dict):
                     raise HandoffError("HANDOFF_WORKER_NETWORK_CONTRACT_CHECKPOINT_MISSING")
-                configured_ntp_ip = _require_configured_ironic_internal_ntp_ip(
-                    previous_evidence.get("ironic_internal_ntp_ip")
+                configured_ntp_ips = _require_configured_ironic_ntp_ips(
+                    previous_evidence.get("ironic_internal_ntp_ips")
+                    or previous_evidence.get("ironic_internal_ntp_ip")
                 )
                 readiness_payload = {
                     **payload,
@@ -1438,13 +1451,14 @@ def execute(
                     "machine_deployment_name": previous_evidence.get("machine_deployment"),
                 }
                 observed_workers = _observe_worker_readiness(readiness_payload)
-                if observed_workers.get("ironic_internal_ntp_ip") != configured_ntp_ip:
+                if tuple(observed_workers.get("ironic_internal_ntp_ips", [])) != configured_ntp_ips:
                     raise HandoffError("HANDOFF_WORKER_NTP_SOURCE_MISMATCH")
                 evidence = {
                     **evidence,
                     **previous_evidence,
                     **observed_workers,
-                    "ironic_internal_ntp_ip": configured_ntp_ip,
+                    "ironic_internal_ntp_ip": configured_ntp_ips[0],
+                    "ironic_internal_ntp_ips": list(configured_ntp_ips),
                 }
             if next_phase == HandoffPhase.EPH_CLEANUP_VERIFIED.value:
                 if current_phase != HandoffPhase.BMH_REGISTRY_MIGRATED.value:
@@ -1481,8 +1495,9 @@ def execute(
                     machine_deployment_name=machine_deployment_name,
                     deployment_id=previous_evidence.get("deployment_id"),
                     desired_worker_count=previous_evidence.get("desired_worker_count"),
-                    ironic_internal_ntp_ip=_require_configured_ironic_internal_ntp_ip(
-                        previous_evidence.get("ironic_internal_ntp_ip")
+                    ironic_internal_ntp_ip=_require_configured_ironic_ntp_ips(
+                        previous_evidence.get("ironic_internal_ntp_ips")
+                        or previous_evidence.get("ironic_internal_ntp_ip")
                     ),
                     worker_ntp_bootstrap_sources=previous_evidence.get(
                         "worker_ntp_bootstrap_sources"
@@ -1635,11 +1650,12 @@ def execute(
             }
     if action == "target.worker.ntp.validate":
         try:
-            ntp_ip = _require_configured_ironic_internal_ntp_ip(
-                command.get("payload", {}).get("ironic_internal_ip")
+            ntp_ips = _require_configured_ironic_ntp_ips(
+                command.get("payload", {}).get("ironic_internal_ips")
+                or command.get("payload", {}).get("ironic_internal_ip")
             )
             sources = validate_worker_ntp_sources(
-                ntp_ip,
+                ntp_ips,
                 command.get("payload", {}).get("ntp_sources", []),
             )
             return {
@@ -1647,9 +1663,9 @@ def execute(
                 "error_code": None,
                 "output": {
                     "validated_ntp_sources": list(sources),
-                    "chrony_config": render_worker_chrony_config(sources[0]),
+                    "chrony_config": render_worker_chrony_config(sources),
                     "pre_kubeadm_command": render_worker_chrony_pre_kubeadm_command(
-                        sources[0]
+                        sources
                     ),
                     "external_ntp_fallback_allowed": False,
                 },

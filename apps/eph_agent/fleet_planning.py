@@ -266,6 +266,7 @@ def plan_fleet_request(payload: dict[str, Any]) -> dict[str, Any]:
         worker_data_template = payload.get("worker_data_template")
         ip_pool_manifests = payload.get("ip_pool_manifests")
         sriov_policies = payload.get("sriov_node_policy_manifests")
+        ntp_profile = payload.get("ntp")
         evidence["cluster_spec"] = cluster_spec(
             plan,
             control_plane_endpoint=control_plane_endpoint,
@@ -280,6 +281,7 @@ def plan_fleet_request(payload: dict[str, Any]) -> dict[str, Any]:
             worker_node_labels=(
                 worker_labels if isinstance(worker_labels, dict) else None
             ),
+            ntp=(ntp_profile if isinstance(ntp_profile, dict) else None),
             registry_endpoint=(
                 payload.get("registry_endpoint")
                 if isinstance(payload.get("registry_endpoint"), str)
@@ -532,6 +534,7 @@ def cluster_spec(
     worker_data_template: dict[str, Any] | None = None,
     worker_node_labels: dict[str, list[str]] | None = None,
     registry_endpoint: str | None = None,
+    ntp: dict[str, Any] | None = None,
     ip_pool_manifests: list[dict[str, Any]] | None = None,
     sriov_node_policy_manifests: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -558,6 +561,7 @@ def cluster_spec(
         "worker_pools": pools,
         "control_plane_data_template": data_template,
         **({"registry_endpoint": registry_endpoint} if registry_endpoint else {}),
+        **({"ntp": ntp} if ntp else {}),
         **({"ip_pool_manifests": ip_pool_manifests} if ip_pool_manifests else {}),
         **(
             {"sriov_node_policy_manifests": sriov_node_policy_manifests}

@@ -71,6 +71,8 @@ const buildKubernetesVersion = ref("");
 const buildControlPlaneReplicas = ref(3);
 const buildWorkerReplicas = ref(3);
 const buildNetworkProfile = ref("");
+const buildNtpUpstream = ref("");
+const buildNtpIronic = ref("");
 const infraNetworkProfile = ref<InfraNetworkProfile>({ networks: [] });
 const infraNetworkStatus = ref("");
 const fleetMachines = ref<FleetMachine[]>([]);
@@ -512,6 +514,18 @@ const ephAddressNetworks = computed(() =>
   ),
 );
 
+const workerNtpNetworks = computed(() => {
+  const cidrs = infraNetworkProfile.value.networks
+    .filter(
+      (network) =>
+        network.enabled !== false &&
+        !!network.cidr &&
+        ["control", "data", "storage-internal", "storage-external"].includes(network.role),
+    )
+    .map((network) => network.cidr as string);
+  return [...new Set(cidrs)];
+});
+
 const ephNetworkTemplatePreview = computed(() => {
   const networks = ephAddressNetworks.value;
   if (!networks.length) return "";
@@ -727,6 +741,25 @@ async function generateClusterPlan(): Promise<void> {
     if (Object.keys(addresses).length) {
       clusterSpec.eph_network_addresses = addresses;
     }
+    const upstream = buildNtpUpstream.value
+      .split(",")
+      .map((source) => source.trim())
+      .filter(Boolean);
+    const ironic = buildNtpIronic.value
+      .split(",")
+      .map((source) => source.trim())
+      .filter(Boolean);
+    if (!upstream.length || !ironic.length) {
+      throw new Error("Control-plane upstream NTP and worker Ironic NTP are required.");
+    }
+    if (!workerNtpNetworks.value.length) {
+      throw new Error("Save at least one control, data or storage network CIDR before planning.");
+    }
+    clusterSpec.ntp = {
+      control_plane_upstream_sources: upstream,
+      worker_ironic_sources: ironic,
+      worker_networks: workerNtpNetworks.value,
+    };
     if (buildNetworkProfile.value.trim()) {
       const networkProfile: unknown = JSON.parse(buildNetworkProfile.value);
       if (networkProfile === null || Array.isArray(networkProfile) || typeof networkProfile !== "object") {
@@ -1279,6 +1312,21 @@ onUnmounted(() => {
                 <pre v-if="ironicPreview" class="ironic-template">{{ JSON.stringify({ ironic: ironicPreview.configuration }, null, 2) }}</pre>
               </div>
             </template>
+            <el-divider content-position="left">Node time synchronization</el-divider>
+            <p>
+              Control-plane nodes sync to upstream NTP and serve the worker network planes.
+              Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.
+            </p>
+            <label>Control-plane upstream NTP (comma separated)
+              <el-input v-model="buildNtpUpstream" placeholder="10.10.0.1, ntp.example.com" />
+            </label>
+            <label>Worker Ironic NTP addresses (comma separated)
+              <el-input v-model="buildNtpIronic" placeholder="10.20.0.10, 10.30.0.10, 10.40.0.10, 10.50.0.10" />
+            </label>
+            <small>
+              Worker network planes from the saved profile:
+              {{ workerNtpNetworks.join(", ") || "none saved" }}
+            </small>
             <label>Network profile override (optional JSON)
               <el-input
                 v-model="buildNetworkProfile"

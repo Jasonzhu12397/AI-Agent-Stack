@@ -26,78 +26,87 @@ def validate_ironic_internal_ntp_ip(value: str) -> str:
     return str(address)
 
 
-def validate_worker_ntp_sources(
-    ironic_internal_ip: str,
-    configured_sources: Iterable[str],
-) -> tuple[str, ...]:
-    expected = validate_ironic_internal_ntp_ip(ironic_internal_ip)
-    sources = tuple(configured_sources)
-    if len(sources) != 1:
-        raise NtpPolicyError("WORKER_MUST_HAVE_EXACTLY_ONE_NTP_SOURCE")
+def normalize_ironic_ntp_sources(value: str | Iterable[str]) -> tuple[str, ...]:
+    if isinstance(value, str):
+        candidates = [item.strip() for item in value.split(",") if item.strip()]
+    else:
+        candidates = list(value)
+    if not candidates:
+        raise NtpPolicyError("IRONIC_INTERNAL_NTP_IPS_REQUIRED")
     try:
-        normalized = tuple(validate_ironic_internal_ntp_ip(source) for source in sources)
+        normalized = tuple(
+            validate_ironic_internal_ntp_ip(str(source)) for source in candidates
+        )
     except NtpPolicyError as exc:
-        raise NtpPolicyError("WORKER_NTP_SOURCE_INVALID") from exc
-    if normalized != (expected,):
-        raise NtpPolicyError("WORKER_NTP_SOURCE_MUST_BE_IRONIC_INTERNAL_IP")
+        raise NtpPolicyError("IRONIC_INTERNAL_NTP_IP_INVALID") from exc
+    if len(normalized) != len(set(normalized)):
+        raise NtpPolicyError("IRONIC_INTERNAL_NTP_IP_DUPLICATE")
     return normalized
 
 
-def render_worker_chrony_config(ironic_internal_ip: str) -> str:
-    endpoint = validate_ironic_internal_ntp_ip(ironic_internal_ip)
-    return "\n".join((
-        f"server {endpoint} iburst prefer",
+def validate_worker_ntp_sources(
+    ironic_internal_ips: str | Iterable[str],
+    configured_sources: Iterable[str],
+) -> tuple[str, ...]:
+    expected = normalize_ironic_ntp_sources(ironic_internal_ips)
+    try:
+        normalized = normalize_ironic_ntp_sources(configured_sources)
+    except NtpPolicyError as exc:
+        raise NtpPolicyError("WORKER_NTP_SOURCE_INVALID") from exc
+    if normalized != expected:
+        raise NtpPolicyError("WORKER_NTP_SOURCE_MUST_BE_IRONIC_INTERNAL_IPS")
+    return normalized
+
+
+def render_worker_chrony_config(
+    ironic_internal_ips: str | Iterable[str],
+) -> str:
+    endpoints = normalize_ironic_ntp_sources(ironic_internal_ips)
+    lines = [
+        f"server {endpoint} iburst" + (" prefer" if len(endpoints) == 1 else "")
+        for endpoint in endpoints
+    ]
+    lines.extend((
         "makestep 1.0 3",
         "rtcsync",
         "driftfile /var/lib/chrony/drift",
         "logdir /var/log/chrony",
         "",
     ))
+    return "\n".join(lines)
 
 
-def render_worker_chrony_pre_kubeadm_command(ironic_internal_ip: str) -> str:
-    endpoint = validate_ironic_internal_ntp_ip(ironic_internal_ip)
+def render_worker_chrony_pre_kubeadm_command(
+    ironic_internal_ips: str | Iterable[str],
+) -> str:
+    endpoints = normalize_ironic_ntp_sources(ironic_internal_ips)
+    comma_list = ",".join(endpoints)
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
-NTP_SERVER='{endpoint}'
-if command -v apt-get >/dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y chrony
+if ! command -v chronyd >/dev/null 2>&1; then
+    echo 'chronyd is not present in the node image' >&2
+    exit 1
+fi
+if [ -f /etc/chrony/chrony.conf ]; then
     CHRONY_CONF=/etc/chrony/chrony.conf
     CHRONY_SERVICE=chrony
-elif command -v zypper >/dev/null 2>&1; then
-    zypper --non-interactive install chrony
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
-elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y chrony
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
-elif command -v yum >/dev/null 2>&1; then
-    yum install -y chrony
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
 else
-    echo 'Unsupported package manager for chrony' >&2
-    exit 1
+    CHRONY_CONF=/etc/chrony.conf
+    CHRONY_SERVICE=chronyd
 fi
 
 install -d -m 0755 "$(dirname "$CHRONY_CONF")"
-cat > "$CHRONY_CONF" <<EOF
-server {endpoint} iburst prefer
-makestep 1.0 3
-rtcsync
-driftfile /var/lib/chrony/drift
-EOF
+cat > "$CHRONY_CONF" <<'CHRONY_EOF'
+{render_worker_chrony_config(endpoints).rstrip()}
+CHRONY_EOF
 
 systemctl enable "$CHRONY_SERVICE"
 systemctl restart "$CHRONY_SERVICE"
 
 for attempt in $(seq 1 30); do
-    if chronyc -n sources | awk -v server="$NTP_SERVER" '
-        $1 == "^*" && $2 == server {{ selected = 1 }}
+    if chronyc -n sources | awk -v server_list='{comma_list}' '
+        $1 == "^*" {{ split(server_list, required, ","); for (i in required) if ($2 == required[i]) selected = 1 }}
         END {{ exit !selected }}
     ' && chronyc tracking | grep -Eiq '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
         exit 0
@@ -105,7 +114,7 @@ for attempt in $(seq 1 30); do
     sleep 2
 done
 
-echo "Chrony did not synchronize with the required Ironic internal NTP endpoint" >&2
+echo 'Chrony did not synchronize with the required Ironic internal NTP endpoint' >&2
 exit 1
 """
 
@@ -190,27 +199,20 @@ def render_control_plane_chrony_pre_kubeadm_command(
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
-if command -v apt-get >/dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y chrony iproute2
+if ! command -v chronyd >/dev/null 2>&1; then
+    echo 'chronyd is not present in the node image' >&2
+    exit 1
+fi
+if ! command -v ss >/dev/null 2>&1; then
+    echo 'ss is not present in the node image' >&2
+    exit 1
+fi
+if [ -f /etc/chrony/chrony.conf ]; then
     CHRONY_CONF=/etc/chrony/chrony.conf
     CHRONY_SERVICE=chrony
-elif command -v zypper >/dev/null 2>&1; then
-    zypper --non-interactive install chrony iproute2
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
-elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y chrony iproute
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
-elif command -v yum >/dev/null 2>&1; then
-    yum install -y chrony iproute
-    CHRONY_CONF=/etc/chrony.conf
-    CHRONY_SERVICE=chronyd
 else
-    echo 'Unsupported package manager for chrony' >&2
-    exit 1
+    CHRONY_CONF=/etc/chrony.conf
+    CHRONY_SERVICE=chronyd
 fi
 
 install -d -m 0755 "$(dirname "$CHRONY_CONF")"
@@ -221,8 +223,8 @@ systemctl enable "$CHRONY_SERVICE"
 systemctl restart "$CHRONY_SERVICE"
 
 for attempt in $(seq 1 30); do
-    if chronyc -n sources | awk '$1 == "^*" {{ selected = 1 }} END {{ exit !selected }}' \\
-        && chronyc tracking | grep -Eiq '^Leap status[[:space:]]*:[[:space:]]*Normal' \\
+    if chronyc -n sources | awk '$1 == "^*" {{ selected = 1 }} END {{ exit !selected }}' \
+        && chronyc tracking | grep -Eiq '^Leap status[[:space:]]*:[[:space:]]*Normal' \
         && ss -lun | grep -Eq '[:.]123[[:space:]]'; then
         exit 0
     fi
@@ -232,7 +234,6 @@ done
 echo 'Target Control Plane chronyd is not synchronized or not listening on UDP/123' >&2
 exit 1
 """
-
 
 
 def probe_ironic_internal_ntp_endpoint(

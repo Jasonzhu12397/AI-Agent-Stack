@@ -11,6 +11,12 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 
 from .local_registry import target_registry_config
 from .metal3_skill import Metal3SkillError
+from .ntp_policy import (
+    EPHNtpPolicyError,
+    render_chrony_config,
+    render_chrony_script,
+    validate_eph_bootstrap_ntp_sources,
+)
 
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 _NAME_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
@@ -233,6 +239,40 @@ def render_capi_metal3_manifests(cluster_spec: Any) -> list[dict[str, Any]]:
         f"{cluster['name']}-controlplane-template",
         cluster.get("control_plane_data_template"),
     )
+    ntp = cluster.get("ntp")
+    if not isinstance(ntp, dict):
+        raise Metal3SkillError("CAPI_NTP_PROFILE_REQUIRED")
+    control_plane_sources = ntp.get("control_plane_upstream_sources")
+    worker_sources = ntp.get("worker_ironic_sources")
+    worker_networks = ntp.get("worker_networks")
+    if not isinstance(control_plane_sources, list) or not isinstance(worker_sources, list):
+        raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID")
+    if not isinstance(worker_networks, list):
+        raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID")
+    try:
+        approved_control = validate_eph_bootstrap_ntp_sources(
+            control_plane_sources, control_plane_sources
+        )
+        approved_workers = validate_eph_bootstrap_ntp_sources(
+            worker_sources, worker_sources
+        )
+        cluster["chrony"] = {
+            "control_plane_config": render_chrony_config(
+                approved_control, worker_networks
+            ),
+            "worker_config": render_chrony_config(approved_workers),
+            "control_plane_script": render_chrony_script(
+                approved_control, worker_networks, require_listener=True
+            ),
+            "worker_script": render_chrony_script(approved_workers),
+            "control_plane_sources": list(approved_control),
+            "worker_sources": list(approved_workers),
+            "worker_networks": sorted(
+                str(ipaddress.ip_network(value, strict=False)) for value in worker_networks
+            ),
+        }
+    except (EPHNtpPolicyError, TypeError, ValueError) as exc:
+        raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID") from exc
     try:
         rendered = (
             _environment().get_template("capi/cluster-template.yaml.j2").render(cluster=cluster)

@@ -64,6 +64,9 @@ def _run(
         if key in os.environ
     }
     environment["KUBECONFIG"] = kubeconfig
+    # The pivot runs against pre-applied, vendored provider manifests. Never
+    # let clusterctl perform a version lookup during an air-gapped deployment.
+    environment["CLUSTERCTL_DISABLE_VERSIONCHECK"] = "true"
     try:
         process = subprocess.Popen(
             command,

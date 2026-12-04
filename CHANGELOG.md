@@ -8,6 +8,20 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Bare-metal nodes now follow one explicit time and offline contract. EPH and
+  target agents are labelled and configured as Pod runtime workloads. The EPH
+  Live OS synchronizes only approved external NTP, control-plane nodes serve
+  worker networks from four network planes (Kubernetes init, data/external,
+  Rook-Ceph storage init and storage external), and workers accept a list of
+  Ironic internal NTP addresses instead of exactly one. Chrony scripts rely on
+  binaries baked into the node image and fail closed when `chronyd` is missing.
+  CAPI templates check `kubeadm`, `kubelet`, `containerd`, `kubectl` and
+  `chronyd` before kubeadm and embed the rendered chrony configuration. The
+  target-agent image now bundles `clusterctl`, and pivot runs with
+  `CLUSTERCTL_DISABLE_VERSIONCHECK=true` so an air-gapped deployment never
+  contacts GitHub. KubeVirt VM inventory and virt-launcher usage are reported
+  by both local and external K8s agents, and the workbench aggregates the
+  latest snapshot per node instead of showing only one node's VM count.
 - The console overview is now one product dashboard: platform health, project
   metrics, recent execution, infrastructure agents and entry points share a
   single full-width surface behind a control-plane banner that carries the

@@ -6,6 +6,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from .ntp_policy import NtpPolicyError, normalize_ironic_ntp_sources
+
 
 class PostflightError(ValueError):
     pass
@@ -149,7 +151,7 @@ def verify_target_postflight(
     machine_deployment_name: str,
     deployment_id: str,
     desired_worker_count: int,
-    ironic_internal_ntp_ip: str,
+    ironic_internal_ntp_ip: str | tuple[str, ...] | list[str],
     worker_ntp_bootstrap_sources: dict[str, list[str]],
     worker_network_contract: dict[str, Any],
     ownership_evidence: dict[str, Any],
@@ -180,6 +182,10 @@ def verify_target_postflight(
         or ownership_evidence.get("target_ironic_inventory_verified") is not True
     ):
         raise PostflightError("POSTFLIGHT_METAL3_IRONIC_OWNERSHIP_NOT_HEALTHY")
+    try:
+        expected_ntp_sources = normalize_ironic_ntp_sources(ironic_internal_ntp_ip)
+    except (NtpPolicyError, TypeError, ValueError) as exc:
+        raise PostflightError("POSTFLIGHT_WORKER_NTP_SOURCE_INVALID") from exc
     if (
         not isinstance(worker_ntp_bootstrap_sources, dict)
         or len(worker_ntp_bootstrap_sources) != desired_worker_count
@@ -189,7 +195,7 @@ def verify_target_postflight(
         if (
             not isinstance(worker_name, str)
             or not worker_name
-            or sources != [ironic_internal_ntp_ip]
+            or tuple(sources) != expected_ntp_sources
         ):
             raise PostflightError(f"POSTFLIGHT_WORKER_NTP_SOURCE_MISMATCH:{worker_name}")
 

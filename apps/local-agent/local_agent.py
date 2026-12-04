@@ -155,6 +155,115 @@ def _collect_kubernetes() -> list[dict]:
     return result[:100]
 
 
+def _kubevirt_vm_cores(vm: dict) -> float:
+    domain = (
+        vm.get("spec", {}).get("template", {}).get("spec", {}).get("domain", {})
+        if isinstance(vm.get("spec"), dict)
+        else {}
+    )
+    cpu = domain.get("cpu") if isinstance(domain, dict) else {}
+    if not isinstance(cpu, dict):
+        cpu = {}
+    sockets = cpu.get("sockets", 1)
+    cores = cpu.get("cores", 1)
+    threads = cpu.get("threads", 1)
+    values = []
+    for value in (sockets, cores, threads):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            values.append(1)
+        else:
+            values.append(value)
+    return float(values[0] * values[1] * values[2])
+
+
+def _kubevirt_vm_memory(vm: dict) -> float | None:
+    domain = (
+        vm.get("spec", {}).get("template", {}).get("spec", {}).get("domain", {})
+        if isinstance(vm.get("spec"), dict)
+        else {}
+    )
+    if not isinstance(domain, dict):
+        return None
+    resources = domain.get("resources", {})
+    requests = resources.get("requests", {}) if isinstance(resources, dict) else {}
+    memory = requests.get("memory") if isinstance(requests, dict) else None
+    if not memory:
+        guest = domain.get("memory", {})
+        memory = guest.get("guest") if isinstance(guest, dict) else None
+    return _parse_quantity(memory or "")
+
+
+def _kubevirt_pod_usage() -> dict[tuple[str, str], dict[str, float]]:
+    """Return virt-launcher pod usage keyed by (namespace, VMI name)."""
+    documents = _run_json(
+        ["kubectl", "top", "pods", "-A", "--selector", "kubevirt.io=virt-launcher", "-o", "json"],
+        timeout=15,
+    )
+    if not documents:
+        return {}
+    usage: dict[tuple[str, str], dict[str, float]] = {}
+    for item in documents.get("items") or []:
+        metadata = item.get("metadata", {}) or {}
+        namespace = metadata.get("namespace", "")
+        labels = metadata.get("labels", {}) or {}
+        name = labels.get("kubevirt.io/domain") or metadata.get("name", "")
+        if not name.startswith("virt-launcher-"):
+            domain = name
+        else:
+            domain = name[len("virt-launcher-"):]
+            # Pod names are virt-launcher-<vmi>-<suffix>; VMI names may contain
+            # dashes, so match against the VM inventory instead of guessing.
+            domain = domain.rsplit("-", 1)[0]
+        if not namespace or not domain:
+            continue
+        cpu = 0.0
+        memory = 0.0
+        for container in item.get("containers") or []:
+            container_usage = container.get("usage", {}) or {}
+            cpu += _parse_quantity(container_usage.get("cpu", "")) or 0.0
+            memory += _parse_quantity(container_usage.get("memory", "")) or 0.0
+        usage[(namespace, domain)] = {"cpu": cpu, "memory": memory}
+    return usage
+
+
+def _collect_kubevirt() -> list[dict]:
+    """Read KubeVirt VM inventory and virt-launcher usage when metrics exist."""
+    if shutil.which("kubectl") is None:
+        return []
+    documents = _run_json(
+        ["kubectl", "get", "virtualmachines.kubevirt.io", "-A", "-o", "json"],
+        timeout=15,
+    )
+    if not documents:
+        return []
+    pod_usage = _kubevirt_pod_usage()
+    result: list[dict] = []
+    for item in documents.get("items") or []:
+        metadata = item.get("metadata", {}) or {}
+        name = metadata.get("name", "")
+        namespace = metadata.get("namespace", "")
+        if not name or not namespace:
+            continue
+        printable = str((item.get("status", {}) or {}).get("printableStatus", "")).lower()
+        running = printable in {"running", "migrating", "starting"}
+        entry = {
+            "name": f"{namespace}/{name}",
+            "status": "running" if running else "stopped",
+        }
+        usage = pod_usage.get((namespace, name))
+        cores = _kubevirt_vm_cores(item)
+        memory = _kubevirt_vm_memory(item)
+        if usage and running:
+            if cores > 0:
+                entry["cpu_pct"] = round(max(0.0, min(100.0, 100.0 * usage["cpu"] / cores)), 1)
+            if memory and memory > 0:
+                entry["memory_pct"] = round(
+                    max(0.0, min(100.0, 100.0 * usage["memory"] / memory)), 1
+                )
+        result.append(entry)
+    return result[:100]
+
+
 def _read_network_counters() -> dict[str, tuple[int, int]]:
     """Return received and transmitted bytes per physical interface."""
     counters: dict[str, tuple[int, int]] = {}
@@ -293,9 +402,15 @@ class Runner:
     def report_telemetry(self) -> None:
         host = self._host_telemetry()
         kubernetes = _collect_kubernetes()
-        if not host and not kubernetes:
+        virtual_machines = _collect_kubevirt()
+        if not host and not kubernetes and not virtual_machines:
             return
-        payload = {"node_id": self.node_id, "host": host, "kubernetes": kubernetes}
+        payload = {
+            "node_id": self.node_id,
+            "host": host,
+            "kubernetes": kubernetes,
+            "virtual_machines": virtual_machines,
+        }
         self.post("/api/v1/agent-runtime/telemetry/", payload)
 
     def heartbeat(self, capabilities: list[str]) -> None:

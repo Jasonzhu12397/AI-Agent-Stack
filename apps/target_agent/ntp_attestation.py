@@ -107,13 +107,8 @@ def verify_control_plane_ntp_bootstrap(
             raise NtpAttestationError(f"TARGET_NTP_WORKER_NETWORK_PROFILE_MISMATCH:{machine_name}")
         if re.search(r"(?m)^\s*pool\s+", script):
             raise NtpAttestationError(f"TARGET_NTP_EXTERNAL_FALLBACK_FOUND:{machine_name}")
-        chrony_install_pattern = re.compile(
-            r"(?m)^\s*(?:"
-            r"apt-get\s+install\s+-y|"
-            r"dnf\s+install\s+-y|"
-            r"yum\s+install\s+-y|"
-            r"zypper\s+(?:--non-interactive\s+)?install"
-            r")\s+[^\n]*\bchrony\b"
+        chrony_presence_pattern = re.compile(
+            r"(?m)^\s*if\s+!\s+command\s+-v\s+chronyd"
         )
         service_assignment_pattern = re.compile(
             r"""(?m)^\s*CHRONY_SERVICE=["']?(chrony|chronyd)["']?\s*$"""
@@ -134,7 +129,7 @@ def verify_control_plane_ntp_bootstrap(
             "ss -lun",
         )
         if (
-            not chrony_install_pattern.search(script)
+            not chrony_presence_pattern.search(script)
             or not service_variable_valid
             or not service_enable_pattern.search(script)
             or not service_restart_pattern.search(script)

@@ -21,7 +21,7 @@ from agent_contracts.sriov_device_plugin import (
 from .ntp_policy import (
     NtpPolicyError,
     render_worker_chrony_pre_kubeadm_command,
-    validate_ironic_internal_ntp_ip,
+    normalize_ironic_ntp_sources,
 )
 
 MAX_WORKERS = 2500
@@ -744,7 +744,7 @@ def _verify_ip_pools(
 
 def _ensure_worker_ntp(
     kubeadm_template: dict[str, Any],
-    ironic_internal_ntp_ip: str,
+    ironic_internal_ntp_ips: tuple[str, ...],
 ) -> None:
     spec = kubeadm_template.get("spec", {}).get("template", {}).get("spec")
     if not isinstance(spec, dict):
@@ -764,18 +764,18 @@ def _ensure_worker_ntp(
             "chronyc tracking",
             "Leap status",
             "systemctl restart",
-            "$2 == server",
+            "$2 == required[i]",
             "selected = 1",
         )
         if (
-            sources != [ironic_internal_ntp_ip]
+            tuple(sources) != ironic_internal_ntp_ips
             or re.search(r"(?m)^\s*pool\s+", script)
             or not all(marker in script for marker in required)
         ):
             raise WorkerProvisioningError("WORKER_PROVISIONING_WORKER_NTP_SCRIPT_INVALID")
         return
     try:
-        commands.append(render_worker_chrony_pre_kubeadm_command(ironic_internal_ntp_ip))
+        commands.append(render_worker_chrony_pre_kubeadm_command(ironic_internal_ntp_ips))
     except NtpPolicyError as exc:
         raise WorkerProvisioningError("WORKER_PROVISIONING_WORKER_NTP_IP_INVALID") from exc
 
@@ -844,7 +844,7 @@ def _prepare_manifests(
     cluster_name: str,
     deployment_id: str,
     target_cluster_uid: str,
-    ironic_internal_ntp_ip: str,
+    ironic_internal_ntp_ips: tuple[str, ...],
     network_contract: dict[str, Any],
 ) -> list[dict[str, Any]]:
     ordered = []
@@ -896,7 +896,7 @@ def _prepare_manifests(
         raise WorkerProvisioningError("WORKER_PROVISIONING_MACHINE_SELECTOR_TEMPLATE_MISMATCH")
     if template_labels.get(CLUSTER_NAME_LABEL) != cluster_name:
         raise WorkerProvisioningError("WORKER_PROVISIONING_MACHINE_TEMPLATE_CLUSTER_LABEL_REQUIRED")
-    _ensure_worker_ntp(by_kind["KubeadmConfigTemplate"], ironic_internal_ntp_ip)
+    _ensure_worker_ntp(by_kind["KubeadmConfigTemplate"], ironic_internal_ntp_ips)
     _network_contract(network_contract, by_kind["Metal3DataTemplate"])
     return ordered
 
@@ -1098,8 +1098,9 @@ def execute_worker_provisioning(
         "SRIOV_DEVICE_PLUGIN_NAMESPACE",
     )
     try:
-        ironic_ntp_ip = validate_ironic_internal_ntp_ip(
-            environment.get("IRONIC_INTERNAL_NTP_IP", "")
+        ironic_ntp_ips = normalize_ironic_ntp_sources(
+            environment.get("IRONIC_INTERNAL_NTP_IPS")
+            or environment.get("IRONIC_INTERNAL_NTP_IP", "")
         )
     except (NtpPolicyError, TypeError, ValueError) as exc:
         raise WorkerProvisioningError(
@@ -1137,7 +1138,7 @@ def execute_worker_provisioning(
         cluster_name,
         deployment_id,
         target_uid,
-        ironic_ntp_ip,
+        ironic_ntp_ips,
         worker_network_contract,
     )
     sriov_configmaps = _prepare_sriov_device_plugin_configmaps(
@@ -1420,7 +1421,7 @@ def execute_worker_provisioning(
             }
             for item in ordered
         ],
-        "ironic_internal_ntp_ip": ironic_ntp_ip,
+        "ironic_internal_ntp_ips": list(ironic_ntp_ips),
         "worker_network_contract_validated": True,
         "verified_network_attachments": network_attachment_evidence,
         "required_sriov_resources": sorted(required_sriov_resources),

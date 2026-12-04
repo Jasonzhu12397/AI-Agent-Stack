@@ -68,6 +68,7 @@ BMH_FILE = "bmh.yaml"
 CAPI_FILE = "capi.yaml"
 NETWORK_SPEC_FILE = "network-spec.yaml"
 NETWORK_PROFILE_FILE = "network-profile.yaml"
+NTP_PROFILE_FILE = "ntp-profile.yaml"
 NETWORK_FILE = "network.json"
 TARGET_KUBECONFIG_FILE = "target.kubeconfig"
 READY_STATES = {"available", "ready", "provisioned"}
@@ -233,6 +234,17 @@ def command_plan(args: argparse.Namespace) -> int:
             template_content = data_template.profile_data_template(profile)
         else:
             template_content = data_template.default_data_template(network_spec)
+        ntp_profile = None
+        if args.ntp_profile:
+            ntp_profile = yaml.safe_load(args.ntp_profile.read_text(encoding="utf-8"))
+            (out_dir / NTP_PROFILE_FILE).write_text(
+                yaml.safe_dump(ntp_profile, sort_keys=False), encoding="utf-8"
+            )
+        else:
+            sys.stderr.write(
+                "WARNING: --ntp-profile is required for CAPI rendering; skipping capi.yaml\n"
+            )
+            return 0
         spec = fleet_planning.cluster_spec(
             plan,
             control_plane_endpoint=args.control_plane_endpoint,
@@ -241,6 +253,7 @@ def command_plan(args: argparse.Namespace) -> int:
             data_template=template_content,
             worker_node_labels=_parse_pool_labels(args.worker_node_labels),
             registry_endpoint=(network_spec or {}).get("registry_endpoint"),
+            ntp=ntp_profile,
         )
         capi_documents = capi_renderer.render_capi_metal3_manifests(spec)
         (out_dir / CAPI_FILE).write_text(
@@ -772,6 +785,11 @@ def build_parser() -> argparse.ArgumentParser:
         "host networkData; recorded so verify can check the same host links",
     )
     plan.add_argument("--worker-node-labels", help="JSON object of pool -> label list")
+    plan.add_argument(
+        "--ntp-profile",
+        type=Path,
+        help="YAML with control_plane_upstream_sources, worker_ironic_sources and worker_networks",
+    )
     plan.add_argument("--database-url", help="SQLite or PostgreSQL platform DATABASE_URL")
     plan.add_argument(
         "--write-back",

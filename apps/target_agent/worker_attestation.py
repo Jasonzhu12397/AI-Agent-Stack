@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .ntp_policy import NtpPolicyError, validate_ironic_internal_ntp_ip
+from .ntp_policy import NtpPolicyError, normalize_ironic_ntp_sources
 
 
 class WorkerAttestationError(ValueError):
@@ -34,10 +34,10 @@ def verify_worker_readiness(
     machines_document: dict[str, Any],
     kubeadmconfigs_document: dict[str, Any],
     nodes_document: dict[str, Any],
-    ironic_internal_ntp_ip: str,
+    ironic_internal_ntp_ips: str | tuple[str, ...],
 ) -> dict[str, Any]:
     try:
-        ntp_ip = validate_ironic_internal_ntp_ip(ironic_internal_ntp_ip)
+        ntp_ips = normalize_ironic_ntp_sources(ironic_internal_ntp_ips)
     except (NtpPolicyError, TypeError, ValueError) as exc:
         raise WorkerAttestationError("WORKER_ATTESTATION_INTERNAL_NTP_IP_INVALID") from exc
 
@@ -112,14 +112,14 @@ def verify_worker_readiness(
             raise WorkerAttestationError("WORKER_ATTESTATION_NTP_BOOTSTRAP_COMMAND_MISSING")
         script = "\n".join(commands)
         sources = re.findall(r"(?m)^\s*server\s+(\S+)", script)
-        if sources != [ntp_ip] or re.search(r"(?m)^\s*pool\s+", script):
+        if tuple(sources) != ntp_ips or re.search(r"(?m)^\s*pool\s+", script):
             raise WorkerAttestationError("WORKER_ATTESTATION_NTP_SOURCE_MISMATCH")
         required_markers = (
             "chronyc -n sources",
             "chronyc tracking",
             "Leap status",
             "systemctl restart",
-            "$2 == server",
+            "$2 == required[i]",
             "selected = 1",
         )
         if not all(marker in script for marker in required_markers):
@@ -130,7 +130,7 @@ def verify_worker_readiness(
             "machine_uid": machine_metadata.get("uid"),
             "node": node_name,
             "kubeadmconfig": config_name,
-            "ironic_internal_ntp_ip": ntp_ip,
+            "ironic_internal_ntp_ips": list(ntp_ips),
             "ntp_bootstrap_sync_gate_verified": True,
         })
 
@@ -146,7 +146,7 @@ def verify_worker_readiness(
         "ready_worker_count": len(matched),
         "verified_workers": matched,
         "worker_ntp_bootstrap_sources": {
-            item["node"]: [ntp_ip] for item in matched
+            item["node"]: item["ironic_internal_ntp_ips"] for item in matched
         },
         "workers_ready": True,
         "side_effects": False,

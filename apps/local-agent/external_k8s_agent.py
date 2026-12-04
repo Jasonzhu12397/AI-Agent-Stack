@@ -12,20 +12,22 @@ import os
 import sys
 import time
 
-from local_agent import HEARTBEAT_SECONDS, Runner, _collect_kubernetes
+from local_agent import HEARTBEAT_SECONDS, Runner, _collect_kubernetes, _collect_kubevirt
 
 
 class ExternalKubernetesRunner(Runner):
     def report_telemetry(self) -> None:
         kubernetes = _collect_kubernetes()
-        if not kubernetes:
-            print("kubectl returned no nodes; nothing to report", file=sys.stderr, flush=True)
+        virtual_machines = _collect_kubevirt()
+        if not kubernetes and not virtual_machines:
+            print("kubectl returned no nodes or VMs; nothing to report", file=sys.stderr, flush=True)
             return
         self.post(
             "/api/v1/agent-runtime/telemetry/",
             {
                 "node_id": self.node_id,
                 "kubernetes": kubernetes,
+                "virtual_machines": virtual_machines,
             },
         )
 
@@ -36,6 +38,10 @@ class ExternalKubernetesRunner(Runner):
                 self.heartbeat(capabilities)
             except (OSError, ValueError) as exc:
                 print(f"heartbeat failed: {exc}", file=sys.stderr, flush=True)
+            try:
+                self.report_telemetry()
+            except (OSError, ValueError) as exc:
+                print(f"telemetry failed: {exc}", file=sys.stderr, flush=True)
             time.sleep(HEARTBEAT_SECONDS)
 
 

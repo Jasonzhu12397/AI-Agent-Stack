@@ -99,8 +99,8 @@ spec:
         kind: Metal3MachineTemplate
         name: {{ cluster.name }}-control-plane
   kubeadmConfigSpec:
-{% if cluster.registry is defined %}
     files:
+{% if cluster.registry is defined %}
       - path: /etc/containerd/config.toml
         owner: root:root
         permissions: "0644"
@@ -110,6 +110,10 @@ spec:
         permissions: "0644"
         content: {{ cluster.registry.hosts_toml | tojson }}
 {% endif %}
+      - path: /usr/local/bin/ai-agent-chrony.sh
+        owner: root:root
+        permissions: "0755"
+        content: {{ cluster.chrony.control_plane_script | tojson }}
     initConfiguration:
       skipPhases:
         - addon/kube-proxy
@@ -136,7 +140,8 @@ spec:
           - name: cloud-provider
             value: ""
     preKubeadmCommands:
-      - "command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+      - "command -v chronyd && command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+      - "bash /usr/local/bin/ai-agent-chrony.sh"
 {% if cluster.registry is defined %}
       - "systemctl restart containerd"
 {% endif %}
@@ -187,8 +192,8 @@ metadata:
 spec:
   template:
     spec:
-{% if cluster.registry is defined %}
       files:
+{% if cluster.registry is defined %}
         - path: /etc/containerd/config.toml
           owner: root:root
           permissions: "0644"
@@ -198,6 +203,10 @@ spec:
           permissions: "0644"
           content: {{ cluster.registry.hosts_toml | tojson }}
 {% endif %}
+        - path: /usr/local/bin/ai-agent-chrony.sh
+          owner: root:root
+          permissions: "0755"
+          content: {{ cluster.chrony.worker_script | tojson }}
       joinConfiguration:
         nodeRegistration:
 {% if (pool.node_labels is defined and pool.node_labels) or (pool.reserved_cpus is defined and pool.reserved_cpus) %}
@@ -216,7 +225,8 @@ spec:
 {% endif %}
 {% endif %}
       preKubeadmCommands:
-        - "command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+        - "command -v chronyd && command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+        - "bash /usr/local/bin/ai-agent-chrony.sh"
 {% if cluster.registry is defined %}
         - "systemctl restart containerd"
 {% endif %}

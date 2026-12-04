@@ -65,8 +65,19 @@ const onlineHosts = computed(
 );
 const bmcReadyHosts = computed(() => bareMetalHosts.value.filter((host) => host.bmc_configured).length);
 const telemetryNodeCount = computed(() => new Set(telemetry.value.map((snapshot) => snapshot.node_id)).size);
-const vmTotal = computed(() => latestTelemetry.value?.virtual_machines.total ?? 0);
-const vmRunning = computed(() => latestTelemetry.value?.virtual_machines.running ?? 0);
+const latestByNode = computed(() => {
+  const seen = new Map<string, TelemetrySnapshot>();
+  for (const snapshot of telemetry.value) {
+    if (snapshot.node_id && !seen.has(snapshot.node_id)) seen.set(snapshot.node_id, snapshot);
+  }
+  return [...seen.values()];
+});
+const vmTotal = computed(() =>
+  latestByNode.value.reduce((sum, snapshot) => sum + (snapshot.virtual_machines.total ?? 0), 0),
+);
+const vmRunning = computed(() =>
+  latestByNode.value.reduce((sum, snapshot) => sum + (snapshot.virtual_machines.running ?? 0), 0),
+);
 const readyClusters = computed(
   () => clusters.value.filter((cluster) => ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase())).length,
 );
@@ -150,10 +161,12 @@ function utilization(items: Array<Record<string, unknown>> | undefined, key: str
   if (!values.length) return null;
   return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10;
 }
-const vmCpu = computed(() => utilization(latestTelemetry.value?.virtual_machines.items, "cpu_pct"));
-const vmMemory = computed(() => utilization(latestTelemetry.value?.virtual_machines.items, "memory_pct"));
-const k8sCpu = computed(() => utilization(latestTelemetry.value?.kubernetes.items, "cpu_pct"));
-const k8sMemory = computed(() => utilization(latestTelemetry.value?.kubernetes.items, "memory_pct"));
+const combinedVmItems = computed(() => latestByNode.value.flatMap((snapshot) => snapshot.virtual_machines.items ?? []));
+const combinedK8sItems = computed(() => latestByNode.value.flatMap((snapshot) => snapshot.kubernetes.items ?? []));
+const vmCpu = computed(() => utilization(combinedVmItems.value, "cpu_pct"));
+const vmMemory = computed(() => utilization(combinedVmItems.value, "memory_pct"));
+const k8sCpu = computed(() => utilization(combinedK8sItems.value, "cpu_pct"));
+const k8sMemory = computed(() => utilization(combinedK8sItems.value, "memory_pct"));
 
 function ratio(part: number, whole: number): number {
   return whole ? Math.round((part / whole) * 100) : 0;
