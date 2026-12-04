@@ -219,11 +219,14 @@ const loading = ref(false);
 const submitting = ref(false);
 let refreshTimer: number | undefined;
 
+const internalNodes = computed(() =>
+  nodes.value.filter((node) => node.labels?.source !== "external"),
+);
 const availableTargetNodes = computed(() =>
-  nodes.value.filter((node) => node.node_type === "target_cluster" && node.status === "online"),
+  internalNodes.value.filter((node) => node.node_type === "target_cluster" && node.status === "online"),
 );
 const selectedNode = computed(
-  () => nodes.value.find((node) => node.id === selectedNodeId.value) ?? null,
+  () => internalNodes.value.find((node) => node.id === selectedNodeId.value) ?? null,
 );
 const availableCommands = computed(() => {
   if (selectedNode.value?.node_type === "target_cluster") {
@@ -348,8 +351,9 @@ async function loadNodes(): Promise<void> {
   try {
     const response = await getAgentNodes(selectedTenantId.value, selectedProjectId.value);
     nodes.value = response.results;
-    if (!nodes.value.some((node) => node.id === selectedNodeId.value)) {
-      selectedNodeId.value = nodes.value[0]?.id ?? "";
+    const internal = nodes.value.filter((node) => node.labels?.source !== "external");
+    if (!internal.some((node) => node.id === selectedNodeId.value)) {
+      selectedNodeId.value = internal[0]?.id ?? "";
     }
     await loadDeployments();
   } catch (cause) {
@@ -1066,7 +1070,7 @@ onUnmounted(() => {
 
         <div class="infra-node-list">
           <button
-            v-for="node in nodes"
+            v-for="node in internalNodes"
             :key="node.id"
             class="infra-node"
             :class="{ selected: selectedNodeId === node.id }"

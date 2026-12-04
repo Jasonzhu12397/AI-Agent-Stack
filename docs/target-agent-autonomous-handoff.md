@@ -103,7 +103,11 @@ through the `target-agent-credentials` Secret:
   networks.
 - `ironic-internal-ntp-ip`: one Ironic internal NTP address, or a comma-separated list of
   the Ironic addresses reachable from the worker network planes. Every Worker synchronizes
-  only with this set; external NTP fallback remains blocked.
+  only with this set; external NTP fallback remains blocked. For a four-plane bare-metal
+  deployment this must contain exactly four addresses, one per entry in `worker-network-cidrs`.
+  The Agent validates that each address belongs to exactly one Worker CIDR and rejects
+  duplicates or overlapping networks, so a shifted list cannot silently move storage NTP
+  onto the data plane.
 
 The Target Agent validates every Control Plane bootstrap configuration against these trusted
 values. A command payload cannot approve its own NTP source or broaden the served Worker networks.

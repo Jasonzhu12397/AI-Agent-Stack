@@ -140,7 +140,7 @@ spec:
           - name: cloud-provider
             value: ""
     preKubeadmCommands:
-      - "command -v chronyd && command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+      - {{ cluster.node_binary_preflight | tojson }}
       - "bash /usr/local/bin/ai-agent-chrony.sh"
 {% if cluster.registry is defined %}
       - "systemctl restart containerd"
@@ -225,7 +225,7 @@ spec:
 {% endif %}
 {% endif %}
       preKubeadmCommands:
-        - "command -v chronyd && command -v containerd && command -v kubeadm && command -v kubelet && command -v kubectl && systemctl enable kubelet"
+        - {{ cluster.node_binary_preflight | tojson }}
         - "bash /usr/local/bin/ai-agent-chrony.sh"
 {% if cluster.registry is defined %}
         - "systemctl restart containerd"

@@ -373,6 +373,7 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
     env: list[dict[str, str]] = [
         {"name": "AGENT_CONTROL_URL", "value": agent["control_url"]},
         {"name": "AGENT_ROLE", "value": "eph"},
+        {"name": "CLUSTERCTL_DISABLE_VERSIONCHECK", "value": "true"},
         {"name": "AGENT_RUNTIME", "value": "pod"},
         {
             "name": "AGENT_POD_NAME",

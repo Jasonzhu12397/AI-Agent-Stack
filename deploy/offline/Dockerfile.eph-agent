@@ -1,5 +1,6 @@
 FROM python:3.12-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PYTHONPATH=/workspace HOME=/tmp
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PYTHONPATH=/workspace HOME=/tmp \
+    CLUSTERCTL_DISABLE_VERSIONCHECK=true
 WORKDIR /workspace
 COPY deploy/offline/assets/wheels /opt/offline-wheels
 COPY deploy/offline/addons/control-stack /opt/addons/control-stack

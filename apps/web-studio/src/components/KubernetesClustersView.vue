@@ -42,10 +42,33 @@ const readyDeployments = computed(
       ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase()),
     ).length,
 );
-const latest = computed(() => telemetry.value[0] ?? null);
-const k8sItems = computed(() => latest.value?.kubernetes.items ?? []);
-const readyNodes = computed(() => latest.value?.kubernetes.ready ?? 0);
-const totalNodes = computed(() => latest.value?.kubernetes.total ?? 0);
+const latestByNode = computed(() => {
+  const seen = new Map<string, TelemetrySnapshot>();
+  for (const snapshot of telemetry.value) {
+    if (snapshot.node_id && !seen.has(snapshot.node_id)) seen.set(snapshot.node_id, snapshot);
+  }
+  return [...seen.values()];
+});
+const externalNodeIds = computed(() => new Set(externalClusters.value.map((node) => node.id)));
+const externalSnapshots = computed(() =>
+  latestByNode.value.filter((snapshot) => externalNodeIds.value.has(snapshot.node_id)),
+);
+const k8sItems = computed(() => externalSnapshots.value.flatMap((snapshot) => snapshot.kubernetes.items ?? []));
+const readyNodes = computed(() =>
+  externalSnapshots.value.reduce((sum, snapshot) => sum + (snapshot.kubernetes.ready ?? 0), 0),
+);
+const totalNodes = computed(() =>
+  externalSnapshots.value.reduce((sum, snapshot) => sum + (snapshot.kubernetes.total ?? 0), 0),
+);
+const vmTotal = computed(() =>
+  externalSnapshots.value.reduce((sum, snapshot) => sum + (snapshot.virtual_machines.total ?? 0), 0),
+);
+const vmRunning = computed(() =>
+  externalSnapshots.value.reduce((sum, snapshot) => sum + (snapshot.virtual_machines.running ?? 0), 0),
+);
+const vmItems = computed(() =>
+  externalSnapshots.value.flatMap((snapshot) => snapshot.virtual_machines.items ?? []),
+);
 const clusterTotal = computed(() => deployments.value.length + externalClusters.value.length);
 const clusterReady = computed(() => readyDeployments.value + onlineExternal.value);
 function average(items: Array<Record<string, unknown>>, key: string): number | null {
@@ -57,17 +80,34 @@ function average(items: Array<Record<string, unknown>>, key: string): number | n
 }
 const avgCpu = computed(() => average(k8sItems.value, "cpu_pct"));
 const avgMemory = computed(() => average(k8sItems.value, "memory_pct"));
+const avgVmCpu = computed(() => average(vmItems.value, "cpu_pct"));
+const avgVmMemory = computed(() => average(vmItems.value, "memory_pct"));
 function nodeSnapshot(nodeId: string): TelemetrySnapshot | null {
-  return telemetry.value.find((snapshot) => snapshot.node_id === nodeId) ?? null;
+  return latestByNode.value.find((snapshot) => snapshot.node_id === nodeId) ?? null;
 }
-function nodeStats(node: AgentNode): { total: number; ready: number; cpu: number | null; memory: number | null } {
+function nodeStats(node: AgentNode): {
+  total: number;
+  ready: number;
+  cpu: number | null;
+  memory: number | null;
+  vmTotal: number;
+  vmRunning: number;
+  vmCpu: number | null;
+  vmMemory: number | null;
+} {
   const snapshot = nodeSnapshot(node.id);
-  if (!snapshot) return { total: 0, ready: 0, cpu: null, memory: null };
+  if (!snapshot) {
+    return { total: 0, ready: 0, cpu: null, memory: null, vmTotal: 0, vmRunning: 0, vmCpu: null, vmMemory: null };
+  }
   return {
     total: snapshot.kubernetes.total,
     ready: snapshot.kubernetes.ready,
     cpu: average(snapshot.kubernetes.items, "cpu_pct"),
     memory: average(snapshot.kubernetes.items, "memory_pct"),
+    vmTotal: snapshot.virtual_machines.total ?? 0,
+    vmRunning: snapshot.virtual_machines.running ?? 0,
+    vmCpu: average(snapshot.virtual_machines.items ?? [], "cpu_pct"),
+    vmMemory: average(snapshot.virtual_machines.items ?? [], "memory_pct"),
   };
 }
 function seriesFor(nodeId: string): Array<{ cpu: number | null; memory: number | null }> {
@@ -225,6 +265,7 @@ onUnmounted(() => {
       <article><span>{{ t("Nodes ready") }}</span><strong>{{ readyNodes }}<em>/{{ totalNodes }}</em></strong><small>{{ t("latest K8s telemetry") }}</small></article>
       <article><span>CPU</span><strong>{{ avgCpu === null ? "—" : avgCpu + "%" }}</strong><small>{{ t("average across reported nodes") }}</small></article>
       <article><span>{{ t("Memory") }}</span><strong>{{ avgMemory === null ? "—" : avgMemory + "%" }}</strong><small>{{ t("average across reported nodes") }}</small></article>
+      <article><span>{{ t("Virtual machines") }}</span><strong>{{ vmRunning }}<em>/{{ vmTotal }}</em></strong><small>{{ t("running") }} · {{ t("VM CPU") }} {{ avgVmCpu === null ? "—" : avgVmCpu + "%" }} · {{ t("memory") }} {{ avgVmMemory === null ? "—" : avgVmMemory + "%" }}</small></article>
     </div>
 
     <section class="k8s-panel">
@@ -247,6 +288,9 @@ onUnmounted(() => {
             <span><b>{{ nodeStats(cluster).ready }}</b>/{{ nodeStats(cluster).total }} {{ t("nodes ready") }}</span>
             <span>CPU <b>{{ nodeStats(cluster).cpu === null ? "—" : nodeStats(cluster).cpu + "%" }}</b></span>
             <span>{{ t("Memory") }} <b>{{ nodeStats(cluster).memory === null ? "—" : nodeStats(cluster).memory + "%" }}</b></span>
+            <span>{{ t("Virtual machines") }} <b>{{ nodeStats(cluster).vmRunning }}/{{ nodeStats(cluster).vmTotal }}</b></span>
+            <span>{{ t("VM CPU") }} <b>{{ nodeStats(cluster).vmCpu === null ? "—" : nodeStats(cluster).vmCpu + "%" }}</b></span>
+            <span>{{ t("VM memory") }} <b>{{ nodeStats(cluster).vmMemory === null ? "—" : nodeStats(cluster).vmMemory + "%" }}</b></span>
           </div>
           <div v-if="seriesFor(cluster.id).length > 1" class="k8s-spark">
             <svg viewBox="0 0 220 44" preserveAspectRatio="none">
@@ -322,7 +366,7 @@ onUnmounted(() => {
 .k8s-hero h1 { margin: 6px 0; font-size: 28px; color: var(--text-strong); }
 .k8s-hero p { margin: 0; max-width: 760px; color: var(--text-muted); line-height: 1.65; }
 .k8s-actions { display: flex; gap: 8px; flex: none; }
-.k8s-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.k8s-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .k8s-summary article { display: grid; gap: 4px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
 .k8s-summary article span { color: var(--text-muted); font-size: 10px; }
 .k8s-summary strong { color: var(--text-strong); font: 700 24px "DM Mono", monospace; }

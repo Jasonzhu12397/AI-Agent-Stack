@@ -1890,5 +1890,8 @@ export const zhCN: Record<string, string> = {
   "10.10.0.1, ntp.example.com": "10.10.0.1, ntp.example.com",
   "10.20.0.10, 10.30.0.10, 10.40.0.10, 10.50.0.10": "10.20.0.10, 10.30.0.10, 10.40.0.10, 10.50.0.10",
   "none saved": "未保存",
-  "Control-plane nodes sync to upstream NTP and serve the worker network planes. Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.": "控制面节点同步上游 NTP，并为 worker 网络平面提供时间服务。Worker 只同步 Ironic 内部 NTP 地址，不允许外部回退。"
+  "Control-plane nodes sync to upstream NTP and serve the worker network planes. Workers sync only to Ironic internal NTP addresses; no external fallback is allowed.": "控制面节点同步上游 NTP，并为 worker 网络平面提供时间服务。Worker 只同步 Ironic 内部 NTP 地址，不允许外部回退。",
+  "VM CPU": "虚拟机 CPU",
+  "VM memory": "虚拟机内存",
+  "Summed from the latest snapshot of each Agent; no cloud provider API is queried.": "按每个 Agent 的最新快照累加，不再查询任何云服务商 API。"
 };

@@ -248,6 +248,8 @@ spec:
               value: production
             - name: AGENT_ROLE
               value: eph
+            - name: CLUSTERCTL_DISABLE_VERSIONCHECK
+              value: "true"
             - name: AGENT_RUNTIME
               value: pod
             - name: AGENT_POD_NAME
@@ -348,6 +350,8 @@ spec:
               value: production
             - name: AGENT_ROLE
               value: eph
+            - name: CLUSTERCTL_DISABLE_VERSIONCHECK
+              value: "true"
             - name: AGENT_CONTROL_URL
               valueFrom:
                 secretKeyRef:

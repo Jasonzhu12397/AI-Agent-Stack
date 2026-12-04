@@ -9,6 +9,12 @@ from urllib.parse import urlsplit
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 
+from packages.agent_contracts.ntp_topology import (
+    NtpTopologyError,
+    plan_worker_ntp_planes,
+    validate_worker_ntp_lists,
+)
+
 from .local_registry import target_registry_config
 from .metal3_skill import Metal3SkillError
 from .ntp_policy import (
@@ -17,6 +23,22 @@ from .ntp_policy import (
     render_chrony_script,
     validate_eph_bootstrap_ntp_sources,
 )
+
+NODE_IMAGE_REQUIRED_BINARIES = (
+    "chronyd",
+    "containerd",
+    "kubeadm",
+    "kubelet",
+    "kubectl",
+)
+
+
+def render_node_binary_preflight() -> str:
+    """Fail before kubeadm when the live image is missing a required binary."""
+
+    checks = " && ".join(f"command -v {name}" for name in NODE_IMAGE_REQUIRED_BINARIES)
+    return f"{checks} && systemctl enable kubelet"
+
 
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 _NAME_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
@@ -239,16 +261,31 @@ def render_capi_metal3_manifests(cluster_spec: Any) -> list[dict[str, Any]]:
         f"{cluster['name']}-controlplane-template",
         cluster.get("control_plane_data_template"),
     )
+    cluster["node_binary_preflight"] = render_node_binary_preflight()
     ntp = cluster.get("ntp")
     if not isinstance(ntp, dict):
         raise Metal3SkillError("CAPI_NTP_PROFILE_REQUIRED")
     control_plane_sources = ntp.get("control_plane_upstream_sources")
+    worker_planes = ntp.get("worker_ntp_planes")
     worker_sources = ntp.get("worker_ironic_sources")
     worker_networks = ntp.get("worker_networks")
-    if not isinstance(control_plane_sources, list) or not isinstance(worker_sources, list):
+    if not isinstance(control_plane_sources, list):
         raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID")
-    if not isinstance(worker_networks, list):
-        raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID")
+    try:
+        if worker_planes is not None:
+            if worker_sources is not None or worker_networks is not None:
+                raise Metal3SkillError("CAPI_NTP_PROFILE_AMBIGUOUS")
+            topology = plan_worker_ntp_planes(worker_planes)
+            worker_sources = topology["sources"]
+            worker_networks = topology["networks"]
+        elif isinstance(worker_sources, list) and isinstance(worker_networks, list):
+            topology = validate_worker_ntp_lists(worker_sources, worker_networks)
+            worker_sources = topology["sources"]
+            worker_networks = topology["networks"]
+        else:
+            raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID")
+    except NtpTopologyError as exc:
+        raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID") from exc
     try:
         approved_control = validate_eph_bootstrap_ntp_sources(
             control_plane_sources, control_plane_sources
@@ -257,6 +294,7 @@ def render_capi_metal3_manifests(cluster_spec: Any) -> list[dict[str, Any]]:
             worker_sources, worker_sources
         )
         cluster["chrony"] = {
+            "worker_planes": topology["planes"],
             "control_plane_config": render_chrony_config(
                 approved_control, worker_networks
             ),
@@ -271,7 +309,7 @@ def render_capi_metal3_manifests(cluster_spec: Any) -> list[dict[str, Any]]:
                 str(ipaddress.ip_network(value, strict=False)) for value in worker_networks
             ),
         }
-    except (EPHNtpPolicyError, TypeError, ValueError) as exc:
+    except (EPHNtpPolicyError, NtpTopologyError, TypeError, ValueError) as exc:
         raise Metal3SkillError("CAPI_NTP_PROFILE_INVALID") from exc
     try:
         rendered = (

@@ -51,6 +51,7 @@ from packages.agent_contracts.kubernetes_upgrade import (
 from packages.agent_contracts.kubernetes_upgrade import (
     validate_request as validate_kubernetes_upgrade,
 )
+from packages.agent_contracts.ntp_topology import NtpTopologyError, validate_worker_ntp_lists
 from packages.agent_contracts.orchestration import TARGET_CHECKPOINT_PHASES
 from packages.agent_contracts.outcomes import is_retryable_outcome
 from packages.agent_contracts.readonly_commands import (
@@ -113,12 +114,12 @@ from .network_upgrade import (
 from .ntp_attestation import NtpAttestationError, verify_control_plane_ntp_bootstrap
 from .ntp_policy import (
     NtpPolicyError,
+    normalize_ironic_ntp_sources,
     probe_ironic_internal_ntp_endpoint,
     render_control_plane_chrony_config,
     render_control_plane_chrony_pre_kubeadm_command,
     render_worker_chrony_config,
     render_worker_chrony_pre_kubeadm_command,
-    normalize_ironic_ntp_sources,
     validate_control_plane_ntp_profile,
     validate_worker_ntp_sources,
 )
@@ -649,6 +650,10 @@ def _ntp_policy_from_environment() -> tuple[list[str], list[str]]:
     ]
     if not approved_sources or not worker_networks:
         raise NtpAttestationError("TARGET_NTP_TRUSTED_POLICY_CONFIGURATION_REQUIRED")
+    try:
+        validate_worker_ntp_lists(_configured_ironic_ntp_ips(), worker_networks)
+    except (NtpPolicyError, NtpTopologyError) as exc:
+        raise NtpAttestationError("TARGET_NTP_TRUSTED_POLICY_INVALID") from exc
     return approved_sources, worker_networks
 
 

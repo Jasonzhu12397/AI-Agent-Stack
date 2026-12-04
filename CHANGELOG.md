@@ -16,7 +16,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   Ironic internal NTP addresses instead of exactly one. Chrony scripts rely on
   binaries baked into the node image and fail closed when `chronyd` is missing.
   CAPI templates check `kubeadm`, `kubelet`, `containerd`, `kubectl` and
-  `chronyd` before kubeadm and embed the rendered chrony configuration. The
+  `chronyd` before kubeadm and embed the rendered chrony configuration. One
+  shared topology validator now rejects missing, duplicate, overlapping or
+  mis-paired worker planes for both CAPI rendering and Target Agent NTP
+  attestation. The
   target-agent image now bundles `clusterctl`, and pivot runs with
   `CLUSTERCTL_DISABLE_VERSIONCHECK=true` so an air-gapped deployment never
   contacts GitHub. KubeVirt VM inventory and virt-launcher usage are reported

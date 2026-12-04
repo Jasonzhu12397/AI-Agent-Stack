@@ -64,7 +64,6 @@ const onlineHosts = computed(
   () => bareMetalHosts.value.filter((host) => (host.observed_status || host.status) === "online").length,
 );
 const bmcReadyHosts = computed(() => bareMetalHosts.value.filter((host) => host.bmc_configured).length);
-const telemetryNodeCount = computed(() => new Set(telemetry.value.map((snapshot) => snapshot.node_id)).size);
 const latestByNode = computed(() => {
   const seen = new Map<string, TelemetrySnapshot>();
   for (const snapshot of telemetry.value) {
@@ -72,6 +71,7 @@ const latestByNode = computed(() => {
   }
   return [...seen.values()];
 });
+const telemetryNodeCount = computed(() => latestByNode.value.length);
 const vmTotal = computed(() =>
   latestByNode.value.reduce((sum, snapshot) => sum + (snapshot.virtual_machines.total ?? 0), 0),
 );
@@ -441,7 +441,7 @@ onUnmounted(() => {
           </svg>
           <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><b>{{ vmSeries.length }} {{ t("samples") }}</b></div>
         </div>
-        <small>{{ t("Derived from Agent VM telemetry; no cloud provider API is queried.") }}</small>
+        <small>{{ t("Summed from the latest snapshot of each Agent; no cloud provider API is queried.") }}</small>
       </article>
       <article class="resource-card">
         <div class="resource-title">
