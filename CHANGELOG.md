@@ -24,7 +24,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   to the control plane, and the overview cards show the latest measured
   percentages instead of static counts. Local agent enrolment also writes an
   empty client-certificate fingerprint so SQLite no longer rejects node
-  registration.
+  registration. Host cards now draw CPU, memory and network trends from the
+  last 50 agent samples, and when a virtual NIC does not expose a link speed
+  the card reports measured throughput instead of inventing a percentage.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in

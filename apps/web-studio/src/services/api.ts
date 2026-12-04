@@ -1855,7 +1855,14 @@ export type TelemetrySnapshot = {
   id: string;
   node_id: string;
   captured_at: string;
-  host: { cpu_pct: number | null; memory_pct: number | null; disk_pct: number | null };
+  host: {
+    cpu_pct: number | null;
+    memory_pct: number | null;
+    disk_pct: number | null;
+    network_pct: number | null;
+    network_rx_bps: number | null;
+    network_tx_bps: number | null;
+  };
   virtual_machines: { total: number; running: number; items: Array<Record<string, unknown>> };
   kubernetes: { total: number; ready: number; items: Array<Record<string, unknown>> };
 };

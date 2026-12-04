@@ -75,6 +75,68 @@ const readyClusters = computed(
 const latestTelemetry = computed(() => telemetry.value[0] ?? null);
 const hostCpu = computed(() => latestTelemetry.value?.host.cpu_pct ?? null);
 const hostMemory = computed(() => latestTelemetry.value?.host.memory_pct ?? null);
+const hostNetwork = computed(() => latestTelemetry.value?.host.network_pct ?? null);
+const hostNetworkRx = computed(() => latestTelemetry.value?.host.network_rx_bps ?? null);
+const hostNetworkTx = computed(() => latestTelemetry.value?.host.network_tx_bps ?? null);
+const hostThroughput = computed(() => {
+  if (hostNetworkRx.value === null && hostNetworkTx.value === null) return null;
+  return `↓${formatRate(hostNetworkRx.value)} ↑${formatRate(hostNetworkTx.value)}`;
+});
+function formatRate(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value < 1024) return `${Math.round(value)} B/s`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB/s`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+type TrendPoint = { cpu: number | null; memory: number | null; network: number | null };
+const orderedTelemetry = computed(() => telemetry.value.slice().reverse());
+function averageOf(items: Array<Record<string, unknown>> | undefined, key: string): number | null {
+  const values = (items ?? [])
+    .map((item) => item[key])
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (!values.length) return null;
+  return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10;
+}
+const hostSeries = computed<TrendPoint[]>(() =>
+  orderedTelemetry.value.map((snapshot) => ({
+    cpu: snapshot.host.cpu_pct,
+    memory: snapshot.host.memory_pct,
+    network: snapshot.host.network_pct,
+  })),
+);
+const vmSeries = computed<TrendPoint[]>(() =>
+  orderedTelemetry.value.map((snapshot) => ({
+    cpu: averageOf(snapshot.virtual_machines.items, "cpu_pct"),
+    memory: averageOf(snapshot.virtual_machines.items, "memory_pct"),
+    network: null,
+  })),
+);
+const k8sSeries = computed<TrendPoint[]>(() =>
+  orderedTelemetry.value.map((snapshot) => ({
+    cpu: averageOf(snapshot.kubernetes.items, "cpu_pct"),
+    memory: averageOf(snapshot.kubernetes.items, "memory_pct"),
+    network: null,
+  })),
+);
+function hasSeries(series: TrendPoint[], key: keyof TrendPoint): boolean {
+  return series.some((point) => point[key] !== null);
+}
+function trendPath(series: TrendPoint[], key: keyof TrendPoint, width = 220, height = 48): string {
+  const points: string[] = [];
+  let drawing = false;
+  series.forEach((point, index) => {
+    const value = point[key];
+    if (value === null || !Number.isFinite(value)) {
+      drawing = false;
+      return;
+    }
+    const x = series.length > 1 ? (index / (series.length - 1)) * width : width / 2;
+    const y = height - (Math.max(0, Math.min(100, value)) / 100) * height;
+    points.push(`${drawing ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`);
+    drawing = true;
+  });
+  return points.join(" ");
+}
 function utilization(items: Array<Record<string, unknown>> | undefined, key: string): number | null {
   const values = (items ?? [])
     .map((item) => item[key])
@@ -324,10 +386,23 @@ onUnmounted(() => {
           <span><em>{{ bmcReadyHosts }}</em>{{ t("BMC configured") }}</span>
           <span><em>{{ hosts.length - onlineHosts }}</em>{{ t("offline") }}</span>
           <span v-if="hostCpu !== null">CPU <em>{{ hostCpu }}%</em> {{ t("memory") }} <em>{{ hostMemory }}%</em></span>
+          <span v-if="hostNetwork !== null">{{ t("network") }} <em>{{ hostNetwork }}%</em></span>
+          <span v-else-if="hostThroughput !== null">{{ t("network") }} <em>{{ hostThroughput }}</em></span>
           <span v-else>{{ t("No host telemetry reported") }}</span>
         </div>
         <div class="resource-meter"><i :style="{ width: `${ratio(onlineHosts, hosts.length)}%` }"></i></div>
-        <small>{{ onlineHosts }}/{{ hosts.length }} {{ t("hosts reporting heartbeat") }}</small>
+        <div v-if="hostSeries.length > 1" class="resource-trend">
+          <svg viewBox="0 0 220 48" preserveAspectRatio="none">
+            <path v-if="hasSeries(hostSeries, 'cpu')" :d="trendPath(hostSeries, 'cpu')" class="trend-cpu" />
+            <path v-if="hasSeries(hostSeries, 'memory')" :d="trendPath(hostSeries, 'memory')" class="trend-memory" />
+            <path v-if="hasSeries(hostSeries, 'network')" :d="trendPath(hostSeries, 'network')" class="trend-network" />
+          </svg>
+          <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><span v-if="hasSeries(hostSeries, 'network')" class="is-network">{{ t("network") }}</span><b>{{ hostSeries.length }} {{ t("samples") }}</b></div>
+        </div>
+        <small>
+          {{ onlineHosts }}/{{ hosts.length }} {{ t("hosts reporting heartbeat") }}
+          <template v-if="hostNetwork === null && hostThroughput !== null"> · {{ t("Link speed unknown; throughput only") }}</template>
+        </small>
       </article>
       <article class="resource-card">
         <div class="resource-title">
@@ -342,6 +417,13 @@ onUnmounted(() => {
           <span v-else>{{ t("No VM telemetry reported") }}</span>
         </div>
         <div class="resource-meter is-violet"><i :style="{ width: `${ratio(runningVms, virtualMachines.length)}%` }"></i></div>
+        <div v-if="vmSeries.length > 1 && (hasSeries(vmSeries, 'cpu') || hasSeries(vmSeries, 'memory'))" class="resource-trend">
+          <svg viewBox="0 0 220 48" preserveAspectRatio="none">
+            <path v-if="hasSeries(vmSeries, 'cpu')" :d="trendPath(vmSeries, 'cpu')" class="trend-cpu" />
+            <path v-if="hasSeries(vmSeries, 'memory')" :d="trendPath(vmSeries, 'memory')" class="trend-memory" />
+          </svg>
+          <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><b>{{ vmSeries.length }} {{ t("samples") }}</b></div>
+        </div>
         <small>{{ t("Provider inventory, refreshed from the cloud VM API") }}</small>
       </article>
       <article class="resource-card">
@@ -357,7 +439,14 @@ onUnmounted(() => {
           <span v-else>{{ t("No K8s telemetry reported") }}</span>
         </div>
         <div class="resource-meter is-blue"><i :style="{ width: `${ratio(readyClusters, clusters.length)}%` }"></i></div>
-        <small>{{ t("ClusterDeployment records, not a live kubelet probe") }}</small>
+        <div v-if="k8sSeries.length > 1 && (hasSeries(k8sSeries, 'cpu') || hasSeries(k8sSeries, 'memory'))" class="resource-trend">
+          <svg viewBox="0 0 220 48" preserveAspectRatio="none">
+            <path v-if="hasSeries(k8sSeries, 'cpu')" :d="trendPath(k8sSeries, 'cpu')" class="trend-cpu" />
+            <path v-if="hasSeries(k8sSeries, 'memory')" :d="trendPath(k8sSeries, 'memory')" class="trend-memory" />
+          </svg>
+          <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><b>{{ k8sSeries.length }} {{ t("samples") }}</b></div>
+        </div>
+        <small>{{ t("K8s node telemetry from agents; not a kubelet probe") }}</small>
       </article>
     </section>
 

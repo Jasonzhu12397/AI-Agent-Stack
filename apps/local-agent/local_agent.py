@@ -155,6 +155,38 @@ def _collect_kubernetes() -> list[dict]:
     return result[:100]
 
 
+def _read_network_counters() -> dict[str, tuple[int, int]]:
+    """Return received and transmitted bytes per physical interface."""
+    counters: dict[str, tuple[int, int]] = {}
+    try:
+        with open("/proc/net/dev", encoding="utf-8") as handle:
+            lines = handle.readlines()[2:]
+    except OSError:
+        return counters
+    for line in lines:
+        name, _, rest = line.partition(":")
+        name = name.strip()
+        if not name or name == "lo":
+            continue
+        fields = rest.split()
+        if len(fields) < 9:
+            continue
+        try:
+            counters[name] = (int(fields[0]), int(fields[8]))
+        except ValueError:
+            continue
+    return counters
+
+
+def _interface_speed_mbps(name: str) -> float | None:
+    try:
+        with open(f"/sys/class/net/{name}/speed", encoding="utf-8") as handle:
+            value = float(handle.read().strip())
+    except (OSError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _read_memory_percent() -> float | None:
     try:
         with open("/proc/meminfo", encoding="utf-8") as handle:
@@ -182,6 +214,7 @@ class Runner:
         self.token = token
         self.last_heartbeat = 0.0
         self.last_cpu_sample: tuple[int, int] | None = None
+        self.last_network_sample: tuple[float, dict[str, tuple[int, int]]] | None = None
 
     def post(self, path: str, body: dict, lease: str | None = None) -> dict:
         request = urllib.request.Request(
@@ -218,6 +251,31 @@ class Runner:
                 disk_pct = round(100.0 * usage.used / usage.total, 1)
         except OSError:
             pass
+        network_pct = None
+        network_rx_bps = 0.0
+        network_tx_bps = 0.0
+        had_network_sample = self.last_network_sample is not None
+        counters = _read_network_counters()
+        now = time.monotonic()
+        if counters and self.last_network_sample is not None:
+            previous_at, previous = self.last_network_sample
+            elapsed = now - previous_at
+            if elapsed > 0:
+                for name, (rx, tx) in counters.items():
+                    if name not in previous:
+                        continue
+                    previous_rx, previous_tx = previous[name]
+                    rx_bps = max(0, rx - previous_rx) / elapsed
+                    tx_bps = max(0, tx - previous_tx) / elapsed
+                    network_rx_bps += rx_bps
+                    network_tx_bps += tx_bps
+                    speed = _interface_speed_mbps(name)
+                    if not speed:
+                        continue
+                    util = 100.0 * (rx_bps + tx_bps) * 8 / (speed * 1_000_000)
+                    network_pct = max(network_pct or 0.0, min(100.0, util))
+        if counters:
+            self.last_network_sample = (now, counters)
         host = {}
         if cpu_pct is not None:
             host["cpu_pct"] = cpu_pct
@@ -225,6 +283,11 @@ class Runner:
             host["memory_pct"] = memory_pct
         if disk_pct is not None:
             host["disk_pct"] = disk_pct
+        if network_pct is not None:
+            host["network_pct"] = round(network_pct, 1)
+        if counters and had_network_sample:
+            host["network_rx_bps"] = round(network_rx_bps, 1)
+            host["network_tx_bps"] = round(network_tx_bps, 1)
         return host
 
     def report_telemetry(self) -> None:

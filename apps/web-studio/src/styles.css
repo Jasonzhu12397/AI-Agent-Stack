@@ -574,6 +574,18 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .resource-meter.is-violet i { background: #8b72c8; }
 .resource-meter.is-blue i { background: #4f86c9; }
 .resource-card small { color: var(--text-muted); font-size: calc(10px * var(--app-font-scale, 1)); line-height: 1.5; }
+.resource-trend { display: grid; gap: 4px; padding: 8px 9px 6px; background: #fbfcfb; border: 1px solid var(--hairline); border-radius: 7px; }
+.resource-trend svg { display: block; width: 100%; height: 44px; }
+.resource-trend path { fill: none; stroke-width: 1.6; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.resource-trend .trend-cpu { stroke: #31a77c; }
+.resource-trend .trend-memory { stroke: #8b72c8; }
+.resource-trend .trend-network { stroke: #c98a3a; }
+.trend-legend { display: flex; gap: 10px; align-items: center; color: var(--text-muted); font-size: calc(9px * var(--app-font-scale, 1)); }
+.trend-legend span::before { content: ""; display: inline-block; width: 7px; height: 2px; margin-right: 4px; vertical-align: middle; background: currentColor; }
+.trend-legend .is-cpu { color: #1f7a5a; }
+.trend-legend .is-memory { color: #6a51a3; }
+.trend-legend .is-network { color: #8a5a1a; }
+.trend-legend b { margin-left: auto; color: var(--text-muted); font-weight: 500; }
 .dashboard-observability { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; }
 .observability-score { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
 .score-ring { display: grid; place-items: center; width: 108px; height: 108px; border-radius: 50%; flex: none; }

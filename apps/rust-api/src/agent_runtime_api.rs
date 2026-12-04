@@ -3098,6 +3098,20 @@ fn telemetry_percent(value: Option<&Value>, field: &str) -> Result<Option<f64>, 
     Ok(Some(number))
 }
 
+fn telemetry_rate(value: Option<&Value>, field: &str) -> Result<Option<f64>, Response> {
+    let Some(value) = value else { return Ok(None) };
+    let number = value
+        .as_f64()
+        .filter(|number| number.is_finite() && *number >= 0.0)
+        .ok_or_else(|| {
+            error(
+                StatusCode::BAD_REQUEST,
+                &format!("{field} must be a non-negative number."),
+            )
+        })?;
+    Ok(Some(number))
+}
+
 fn telemetry_items(payload: &Value, field: &str, allowed: &[&str]) -> Result<Vec<Value>, Response> {
     let Some(raw) = payload.get(field) else {
         return Ok(Vec::new());
@@ -3199,6 +3213,27 @@ pub async fn submit_telemetry(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let network = match telemetry_percent(
+        host.and_then(|host| host.get("network_pct")),
+        "host.network_pct",
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let network_rx = match telemetry_rate(
+        host.and_then(|host| host.get("network_rx_bps")),
+        "host.network_rx_bps",
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let network_tx = match telemetry_rate(
+        host.and_then(|host| host.get("network_tx_bps")),
+        "host.network_tx_bps",
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let virtual_machines =
         match telemetry_items(&payload, "virtual_machines", &["cpu_pct", "memory_pct"]) {
             Ok(items) => items,
@@ -3226,7 +3261,18 @@ pub async fn submit_telemetry(
                 })
         })
         .count() as i64;
-    let detail = json!({"virtual_machines": virtual_machines, "kubernetes": kubernetes});
+    let detail = json!({
+        "host": {
+            "cpu_pct": cpu,
+            "memory_pct": memory,
+            "disk_pct": disk,
+            "network_pct": network,
+            "network_rx_bps": network_rx,
+            "network_tx_bps": network_tx,
+        },
+        "virtual_machines": virtual_machines,
+        "kubernetes": kubernetes,
+    });
     let id = uuid::Uuid::new_v4().simple().to_string();
     let captured_at = timestamp();
     let inserted = sqlx::query(
@@ -3277,6 +3323,18 @@ fn telemetry_snapshot(row: &sqlx::any::AnyRow) -> Value {
             "cpu_pct": row.try_get::<Option<f64>, _>("host_cpu_pct").ok().flatten(),
             "memory_pct": row.try_get::<Option<f64>, _>("host_memory_pct").ok().flatten(),
             "disk_pct": row.try_get::<Option<f64>, _>("host_disk_pct").ok().flatten(),
+            "network_pct": detail
+                .get("host")
+                .and_then(|host| host.get("network_pct"))
+                .and_then(Value::as_f64),
+            "network_rx_bps": detail
+                .get("host")
+                .and_then(|host| host.get("network_rx_bps"))
+                .and_then(Value::as_f64),
+            "network_tx_bps": detail
+                .get("host")
+                .and_then(|host| host.get("network_tx_bps"))
+                .and_then(Value::as_f64),
         },
         "virtual_machines": {
             "total": row.try_get::<Option<i64>, _>("vm_total").ok().flatten().unwrap_or(0),
