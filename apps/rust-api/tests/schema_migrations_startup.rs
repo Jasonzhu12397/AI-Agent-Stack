@@ -26,6 +26,15 @@ async fn startup_records_every_migration_and_is_idempotent() {
     .await
     .unwrap();
     assert_eq!(tables, 4);
+    // Remote provider VMs are out of scope: bare metal through Metal3/Ironic
+    // and KubeVirt workloads in the target cluster are the only compute paths.
+    let cloud_vm: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'core_cloudvminstance'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(cloud_vm, 0);
     let ledger: Vec<(String, String)> =
         sqlx::query_as("SELECT version, status FROM rust_schema_migrations ORDER BY version")
             .fetch_all(pool)

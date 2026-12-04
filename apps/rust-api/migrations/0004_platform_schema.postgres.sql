@@ -1106,15 +1106,6 @@ CREATE INDEX "core_agentplugindefinition_tenant_id_e1663a50_pg6" ON "core_agentp
 CREATE TABLE "core_agentplugincredential" ("id" TEXT NOT NULL PRIMARY KEY, "name" varchar(120) NOT NULL, "sealed_value" text NOT NULL, "created_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"));
 CREATE INDEX "core_agentplugincredential_created_by_id_bdddeda8_pg1" ON "core_agentplugincredential" ("created_by_id");
 CREATE INDEX "core_agentplugincredential_tenant_id_7a69ce8d_pg1" ON "core_agentplugincredential" ("tenant_id");
--- 0069_cloud_vm_instances
---
--- Create model CloudVmInstance
---
-CREATE TABLE "core_cloudvminstance" ("id" TEXT NOT NULL PRIMARY KEY, "provider_key" varchar(64) NOT NULL, "server_id" varchar(128) NOT NULL, "name" varchar(128) NOT NULL, "flavor_ref" varchar(128) NOT NULL, "image_ref" varchar(128) NOT NULL, "network_ids" text NOT NULL, "status" varchar(32) NOT NULL, "ip_address" TEXT NULL, "provider_metadata" text NOT NULL, "created_at" TIMESTAMP NOT NULL, "updated_at" TIMESTAMP NOT NULL, "created_by_id" integer NOT NULL REFERENCES "platform_users" ("id"), "project_id" TEXT NOT NULL REFERENCES "core_project" ("id"), "tenant_id" TEXT NOT NULL REFERENCES "core_tenant" ("id"), CONSTRAINT "uniq_cloud_vm_server_pg1" UNIQUE ("tenant_id", "project_id", "provider_key", "server_id"));
-CREATE INDEX "core_cloudvminstance_created_by_id_885c6339_pg1" ON "core_cloudvminstance" ("created_by_id");
-CREATE INDEX "core_cloudvminstance_project_id_e26f485a_pg1" ON "core_cloudvminstance" ("project_id");
-CREATE INDEX "core_cloudvminstance_tenant_id_c3879d71_pg1" ON "core_cloudvminstance" ("tenant_id");
-CREATE INDEX "cloud_vm_scope_idx_pg1" ON "core_cloudvminstance" ("tenant_id", "project_id", "provider_key");
 -- 0070_modelconfig_fallback_model
 --
 -- Add field fallback_model to modelconfig

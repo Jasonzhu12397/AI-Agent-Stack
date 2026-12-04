@@ -58,7 +58,7 @@ runtime architecture.
 | SaaS tenancy | Tenants, projects, `admin/editor/viewer` roles and server-side isolation | Code baseline |
 | Usage governance | Per-tenant token budget reservation, settlement and overspend protection | Pending validation under real concurrency |
 | Audit | Tenant and global chained-hash audit records with verification APIs | Code baseline |
-| Infrastructure delivery | Cloud Control, EPH and Target Agents for CAPI/Metal3/Ironic bare metal | Pending real hardware validation |
+| Infrastructure delivery | Cloud Control, EPH and Target Agents for CAPI/Metal3/Ironic bare metal, plus KubeVirt VM workloads inside the target cluster; provider-backed remote VMs are out of scope | Pending real hardware validation |
 | Image supply chain | Central Container Image Registry: digest-only registration, scan and signature gates, staged promotion, digest-pinned pull plans for EPH and Target | Code baseline; registry is a mandatory capability, see [docs/container-image-registry.md](docs/container-image-registry.md) |
 | BMC firmware lifecycle | Redfish `UpdateService` inventory, administrator-only `SimpleUpdate`, idempotent jobs, task-monitor polling and audit | Code baseline; physical BMC validation pending |
 | Control workspace | Installation-scoped projects with versioned skills, referenced plugins, tasks, DAG workflows and leased work claimed by Agents | Code baseline; control plane stores manifests, Agents execute |
