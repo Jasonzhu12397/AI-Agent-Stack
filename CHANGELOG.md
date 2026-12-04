@@ -39,6 +39,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   command; the collector never stores a kubeconfig and cannot execute writes.
   The workbench K8s KPI now counts external clusters, while bare-metal host
   counts only persisted machine records rather than agent nodes.
+- Remove the retired OpenStack Nova cloud VM integration end to end: the Rust
+  provider client and `/cloud-vms/` routes, the web console page and rail
+  entry, the API client types, the provider configuration surface and the
+  `core_cloudvminstance` table. The workbench VM card now derives its counts
+  and trends exclusively from Agent telemetry, and KubeVirt VM operations stay
+  in the Metal3/Kubernetes surfaces.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in

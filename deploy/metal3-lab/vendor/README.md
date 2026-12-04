@@ -24,7 +24,7 @@ upstream archive, writes provenance, then deletes every path in its
 | `ansible.cfg`, `config_example.sh` | Ansible and host-bootstrap defaults |
 | `vm-setup/inventory.ini`, `install-package-playbook.yml`, `requirements.yml`, `roles/packages_installation`, `roles/firewall` | the only Ansible that still runs (host packages and firewall) |
 | `ubuntu_bridge_network_configuration.sh` | `ip`/`brctl` bridge setup used by `02` |
-| `openstackclient.sh`, `clouds.yaml.j2` | ironic CLI wrapper rendered by `03` |
+| `clouds.yaml.j2` | Ironic API endpoint and CA configuration rendered by `03` |
 | `VENDOR.json` | provenance: upstream repo, commit, import source, file counts, pruned paths |
 | `MANIFEST.sha256` | per-file digest list used for integrity checks |
 

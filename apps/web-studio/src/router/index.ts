@@ -10,7 +10,6 @@ import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
 import KubernetesClustersView from "../components/KubernetesClustersView.vue";
-import CloudVmsView from "../components/CloudVmsView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
 import PaymentsView from "../components/PaymentsView.vue";
 import BackendConsoleView from "../components/BackendConsoleView.vue";
@@ -123,12 +122,6 @@ const legacyRoutes: RouteRecordRaw[] = [
     name: "external-ai",
     component: ExternalAiView,
     meta: { section: "external-ai", requiresAuth: true },
-  },
-  {
-    path: "/cloud-vms",
-    name: "cloud-vms",
-    component: CloudVmsView,
-    meta: { section: "overview", requiresAuth: true },
   },
   // The sidebar names one surface "Plugins · Skills · Partners", so people
   // bookmark any of those words, and the previous build answered those URLs

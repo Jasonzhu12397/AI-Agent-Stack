@@ -193,6 +193,10 @@ impl AppState {
             version: "0015_agent_telemetry",
             sql: include_str!("../migrations/0015_agent_telemetry.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0016_drop_cloud_vm",
+            sql: include_str!("../migrations/0016_drop_cloud_vm.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -440,24 +444,6 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/archive-items/{item_type}/{item_id}/",
                 axum::routing::delete(crate::archive_api::purge_archive_item),
-            )
-            .route(
-                "/api/v1/tenants/{tenant_id}/projects/{project_id}/cloud-vms/providers/",
-                axum::routing::get(crate::cloud_vm_api::list_providers),
-            )
-            .route(
-                "/api/v1/cloud-vms/{vm_id}/",
-                axum::routing::get(crate::cloud_vm_api::get_instance)
-                    .delete(crate::cloud_vm_api::delete_instance),
-            )
-            .route(
-                "/api/v1/cloud-vms/{vm_id}/actions/",
-                axum::routing::post(crate::cloud_vm_api::power_action),
-            )
-            .route(
-                "/api/v1/tenants/{tenant_id}/projects/{project_id}/cloud-vms/",
-                axum::routing::get(crate::cloud_vm_api::list_instances)
-                    .post(crate::cloud_vm_api::create_instance),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/marketplace-agents/",

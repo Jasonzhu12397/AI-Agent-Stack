@@ -4,13 +4,11 @@ import {
   getAgentNodes,
   getAuditEvents,
   getClusterDeployments,
-  getCloudVms,
   getFleetMachines,
   getTasks,
   getTelemetry,
   verifyAuditChain,
   type AgentNode,
-  type CloudVm,
   type ClusterDeployment,
   type FleetMachine,
   type Project,
@@ -44,7 +42,6 @@ const tasks = ref<Task[]>([]);
 const nodes = ref<AgentNode[]>([]);
 const audit = ref<{ count: number; valid: boolean } | null>(null);
 const hosts = ref<FleetMachine[]>([]);
-const virtualMachines = ref<CloudVm[]>([]);
 const clusters = ref<ClusterDeployment[]>([]);
 const telemetry = ref<TelemetrySnapshot[]>([]);
 const error = ref("");
@@ -68,9 +65,8 @@ const onlineHosts = computed(
 );
 const bmcReadyHosts = computed(() => bareMetalHosts.value.filter((host) => host.bmc_configured).length);
 const telemetryNodeCount = computed(() => new Set(telemetry.value.map((snapshot) => snapshot.node_id)).size);
-const runningVms = computed(
-  () => virtualMachines.value.filter((vm) => ["active", "running", "started"].includes(vm.status.toLowerCase())).length,
-);
+const vmTotal = computed(() => latestTelemetry.value?.virtual_machines.total ?? 0);
+const vmRunning = computed(() => latestTelemetry.value?.virtual_machines.running ?? 0);
 const readyClusters = computed(
   () => clusters.value.filter((cluster) => ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase())).length,
 );
@@ -238,14 +234,12 @@ async function refresh(): Promise<void> {
     nodes.value = nodePage.results;
     const resources = await Promise.allSettled([
       getFleetMachines(props.tenantId, props.projectId, { limit: 100 }),
-      getCloudVms(props.tenantId, props.projectId),
       getClusterDeployments(props.tenantId, props.projectId),
       getTelemetry(props.tenantId, props.projectId),
     ]);
     if (resources[0].status === "fulfilled") hosts.value = resources[0].value.results;
-    if (resources[1].status === "fulfilled") virtualMachines.value = resources[1].value.results;
-    if (resources[2].status === "fulfilled") clusters.value = resources[2].value.results;
-    if (resources[3].status === "fulfilled") telemetry.value = resources[3].value.results;
+    if (resources[1].status === "fulfilled") clusters.value = resources[1].value.results;
+    if (resources[2].status === "fulfilled") telemetry.value = resources[2].value.results;
     try {
       const [events, proof] = await Promise.all([
         getAuditEvents(props.tenantId, props.projectId),
@@ -416,17 +410,17 @@ onUnmounted(() => {
       </article>
       <article class="resource-card">
         <div class="resource-title">
-          <span>{{ t("CLOUD / VIRTUAL MACHINE") }}</span>
-          <strong>{{ t("Cloud VMs") }}</strong>
-          <b>{{ virtualMachines.length }}</b>
+          <span>{{ t("VIRTUAL MACHINE / TELEMETRY") }}</span>
+          <strong>{{ t("Virtual machines") }}</strong>
+          <b>{{ vmTotal }}</b>
         </div>
         <div class="resource-facts">
-          <span><em>{{ runningVms }}</em>{{ t("running") }}</span>
-          <span><em>{{ virtualMachines.length - runningVms }}</em>{{ t("stopped or pending") }}</span>
+          <span><em>{{ vmRunning }}</em>{{ t("running") }}</span>
+          <span><em>{{ vmTotal - vmRunning }}</em>{{ t("stopped or pending") }}</span>
           <span v-if="vmCpu !== null">CPU <em>{{ vmCpu }}%</em> {{ t("memory") }} <em>{{ vmMemory }}%</em></span>
           <span v-else>{{ t("No VM telemetry reported") }}</span>
         </div>
-        <div class="resource-meter is-violet"><i :style="{ width: `${ratio(runningVms, virtualMachines.length)}%` }"></i></div>
+        <div class="resource-meter is-violet"><i :style="{ width: `${ratio(vmRunning, vmTotal)}%` }"></i></div>
         <div v-if="vmSeries.length > 1 && (hasSeries(vmSeries, 'cpu') || hasSeries(vmSeries, 'memory'))" class="resource-trend">
           <svg viewBox="0 0 220 48" preserveAspectRatio="none">
             <path v-if="hasSeries(vmSeries, 'cpu')" :d="trendPath(vmSeries, 'cpu')" class="trend-cpu" />
@@ -434,7 +428,7 @@ onUnmounted(() => {
           </svg>
           <div class="trend-legend"><span class="is-cpu">CPU</span><span class="is-memory">{{ t("memory") }}</span><b>{{ vmSeries.length }} {{ t("samples") }}</b></div>
         </div>
-        <small>{{ t("Provider inventory, refreshed from the cloud VM API") }}</small>
+        <small>{{ t("Derived from Agent VM telemetry; no cloud provider API is queried.") }}</small>
       </article>
       <article class="resource-card">
         <div class="resource-title">
