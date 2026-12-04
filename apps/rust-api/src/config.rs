@@ -64,6 +64,13 @@ impl Config {
         if production && platform_secret_key.is_none() {
             return Err("PLATFORM_SECRET_KEY is required in production".into());
         }
+        if !database_url_acceptable(production, &database_url) {
+            return Err(
+                "DATABASE_URL must be postgres:// or postgresql:// when APP_ENV=production; \
+                 SQLite is a local preview and test fixture only"
+                    .into(),
+            );
+        }
 
         let trusted_proxy_cidrs = env::var("TRUSTED_PROXY_CIDRS")
             .unwrap_or_default()
@@ -99,6 +106,12 @@ impl Config {
     }
 }
 
+/// Production data lives in PostgreSQL. SQLite stays available for the local
+/// preview bundle and the Rust test harness, never for a deployed API.
+fn database_url_acceptable(production: bool, url: &str) -> bool {
+    !production || url.starts_with("postgres://") || url.starts_with("postgresql://")
+}
+
 fn parse_bool(name: &str, default: bool) -> Result<bool, String> {
     let raw = env::var(name).unwrap_or_else(|_| default.to_string());
     match raw.to_ascii_lowercase().as_str() {
@@ -114,6 +127,18 @@ mod tests {
     fn rejects_invalid_external_scheme() {
         assert!(!matches!("ftp", "http" | "https"));
     }
+}
+
+#[test]
+fn production_rejects_sqlite_database_urls() {
+    assert!(!database_url_acceptable(true, "sqlite:///data/app.db"));
+    assert!(!database_url_acceptable(true, "mysql://db/app"));
+    assert!(database_url_acceptable(true, "postgres://u:p@db:5432/app"));
+    assert!(database_url_acceptable(
+        true,
+        "postgresql://u:p@db:5432/app"
+    ));
+    assert!(database_url_acceptable(false, "sqlite:///data/app.db"));
 }
 
 #[test]

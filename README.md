@@ -242,8 +242,10 @@ cargo run
   pool cannot answer, otherwise `{"status":"ready","database":"ok",
   "database_dialect":"postgresql"|"sqlite"}`
 
-The API requires PostgreSQL and the environment variables documented by
-`apps/rust-api/src/config.rs`. Start Vue Studio separately using its
+The API requires PostgreSQL in production: `APP_ENV=production` refuses any
+`DATABASE_URL` that is not `postgres://` or `postgresql://`. SQLite exists only
+for the local preview bundle and the Rust test harness. The remaining
+environment variables are documented by `apps/rust-api/src/config.rs`. Start Vue Studio separately using its
 development instructions. Provision the initial administrator through the
 Rust-native identity/bootstrap workflow; there is no legacy Python admin or management command.
 
