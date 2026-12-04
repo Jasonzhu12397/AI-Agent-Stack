@@ -13,9 +13,12 @@ import {
   createWorkflow,
   cancelTask,
   createWorkflowRun,
+  createWorkflowSchedule,
   createWorkflowWebhook,
   decideWorkflowStep,
+  deleteWorkflowSchedule,
   getWorkflowRuns,
+  getWorkflowSchedules,
   getWorkflowWebhooks,
   getWorkflowCatalog,
   getWorkflows,
@@ -26,6 +29,7 @@ import {
   type WorkflowCatalog,
   type WorkflowDraft,
   type WorkflowRun,
+  type WorkflowSchedule,
   type WorkflowWebhook,
 } from "../services/api";
 
@@ -344,6 +348,11 @@ const webhookLabel = ref("");
 const createdWebhookPath = ref("");
 const creatingWebhook = ref(false);
 const revokingWebhook = ref("");
+const schedules = ref<WorkflowSchedule[]>([]);
+const scheduleCron = ref("*/15 * * * *");
+const scheduleInputText = ref("{}");
+const creatingSchedule = ref(false);
+const deletingSchedule = ref("");
 const loading = ref(false);
 const saving = ref(false);
 const publishing = ref(false);
@@ -1139,6 +1148,7 @@ function selectWorkflow(workflowId: string): void {
   if (workflowId) {
     void loadRuns();
     void loadWebhooks();
+    void loadSchedules();
   }
 }
 
@@ -1222,6 +1232,68 @@ async function copyHookPath(): Promise<void> {
     ElMessage.success(t("Webhook URL copied."));
   } catch {
     ElMessage.info(url);
+  }
+}
+
+async function loadSchedules(): Promise<void> {
+  if (!selectedWorkflowId.value) return;
+  try {
+    schedules.value = await getWorkflowSchedules(
+      props.tenantId,
+      props.projectId,
+      selectedWorkflowId.value,
+    );
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to load workflow schedules.";
+  }
+}
+
+async function createSchedule(): Promise<void> {
+  if (!selectedWorkflowId.value || creatingSchedule.value) return;
+  let input: Record<string, unknown> = {};
+  const raw = scheduleInputText.value.trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        ElMessage.error(t("Schedule input must be a JSON object."));
+        return;
+      }
+      input = parsed as Record<string, unknown>;
+    } catch {
+      ElMessage.error(t("Schedule input is not valid JSON."));
+      return;
+    }
+  }
+  creatingSchedule.value = true;
+  try {
+    await createWorkflowSchedule(
+      props.tenantId,
+      props.projectId,
+      selectedWorkflowId.value,
+      scheduleCron.value.trim(),
+      input,
+    );
+    await loadSchedules();
+    ElMessage.success(t("Schedule created."));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to create the schedule.";
+  } finally {
+    creatingSchedule.value = false;
+  }
+}
+
+async function deleteSchedule(schedule: WorkflowSchedule): Promise<void> {
+  if (deletingSchedule.value) return;
+  deletingSchedule.value = schedule.id;
+  try {
+    await deleteWorkflowSchedule(schedule.id);
+    await loadSchedules();
+    ElMessage.success(t("Schedule disabled."));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to disable the schedule.";
+  } finally {
+    deletingSchedule.value = "";
   }
 }
 
@@ -1873,6 +1945,45 @@ onUnmounted(() => {
                 :disabled="!hook.enabled"
                 @click="revokeHook(hook)"
               >{{ t("Revoke") }}</el-button>
+            </article>
+          </div>
+          <div class="workflow-schedules">
+            <div class="workflow-run-heading">
+              <h4>{{ t("Cron schedules") }}</h4>
+              <el-button text @click="loadSchedules">{{ t("Refresh") }}</el-button>
+            </div>
+            <div class="workflow-schedule-create">
+              <el-input v-model="scheduleCron" :placeholder="t('Cron expression (UTC, five fields)')" size="small" />
+              <el-input
+                v-model="scheduleInputText"
+                type="textarea"
+                :rows="2"
+                resize="vertical"
+                spellcheck="false"
+                :placeholder="t('Input JSON object')"
+              />
+              <el-button
+                size="small"
+                :loading="creatingSchedule"
+                :disabled="!selectedWorkflow?.current_version"
+                @click="createSchedule"
+              >{{ t("Add schedule") }}</el-button>
+            </div>
+            <p class="workflow-help">{{ t("Schedules run in UTC and are claimed once per occurrence.") }}</p>
+            <p v-if="schedules.length === 0" class="workflow-help">{{ t("No cron schedules yet.") }}</p>
+            <article v-for="schedule in schedules" :key="schedule.id" class="workflow-schedule-row">
+              <div>
+                <strong><code>{{ schedule.cron }}</code></strong>
+                <span>{{ schedule.enabled ? t("Enabled") : t("Disabled") }} · {{ t("Next") }} {{ schedule.next_run_at ? new Date(schedule.next_run_at).toLocaleString() : "—" }} · {{ t("Last") }} {{ schedule.last_run_at ? new Date(schedule.last_run_at).toLocaleString() : t("Never fired") }}</span>
+              </div>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :loading="deletingSchedule === schedule.id"
+                :disabled="!schedule.enabled"
+                @click="deleteSchedule(schedule)"
+              >{{ t("Disable") }}</el-button>
             </article>
           </div>
           <div class="workflow-run-list">

@@ -84,6 +84,13 @@ pub fn spawn(state: AppState) {
                         tracing::error!(%error, "scheduled dispatch failed");
                     }
                 }
+                match crate::workflow_schedules::dispatch_due(&state, 5).await {
+                    Ok(queued) if queued > 0 => {
+                        tracing::info!(queued, "queued scheduled workflow runs")
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::error!(%error, "workflow schedule dispatch failed"),
+                }
             }
             match run_once(&state, &worker_id).await {
                 Ok(true) => {}

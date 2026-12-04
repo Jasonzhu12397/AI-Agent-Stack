@@ -951,6 +951,45 @@ export function revokeWorkflowWebhook(webhookId: string): Promise<WorkflowWebhoo
   });
 }
 
+export type WorkflowSchedule = {
+  id: string;
+  cron: string;
+  input: Record<string, unknown>;
+  enabled: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string | null;
+};
+
+export function getWorkflowSchedules(
+  tenantId: string,
+  projectId: string,
+  workflowId: string,
+): Promise<WorkflowSchedule[]> {
+  return request<WorkflowSchedule[]>(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/workflows/" + workflowId + "/schedules/",
+  );
+}
+
+export function createWorkflowSchedule(
+  tenantId: string,
+  projectId: string,
+  workflowId: string,
+  cron: string,
+  input: Record<string, unknown>,
+): Promise<WorkflowSchedule> {
+  return request<WorkflowSchedule>(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/workflows/" + workflowId + "/schedules/",
+    { method: "POST", body: JSON.stringify({ cron, input }) },
+  );
+}
+
+export function deleteWorkflowSchedule(scheduleId: string): Promise<{ id: string; enabled: boolean }> {
+  return request<{ id: string; enabled: boolean }>("/api/v1/workflow-schedules/" + scheduleId + "/", {
+    method: "DELETE",
+  });
+}
+
 export function decideWorkflowStep(
   runId: string,
   nodeId: string,

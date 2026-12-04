@@ -392,64 +392,19 @@ pub async fn trigger_webhook(
             "The user who created this webhook no longer edits this project.",
         );
     }
-    let workflow = match sqlx::query(
-        "SELECT CAST(current_version AS INTEGER) AS current_version, \
-         CAST(is_archived AS INTEGER) AS archived_int FROM core_workflowdefinition \
-         WHERE CAST(id AS TEXT) = ? LIMIT 1",
-    )
-    .bind(&workflow_id)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                "WORKFLOW_NOT_FOUND",
-                "Workflow not found.",
-            )
-        }
-        Err(cause) => {
-            return error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "UNAVAILABLE",
-                cause.to_string(),
-            )
-        }
+    let supplied_key = header(&headers, "idempotency-key").trim();
+    let idempotency_key = if supplied_key.is_empty() {
+        format!("webhook:{webhook_id}:{}", uuid::Uuid::new_v4().simple())
+    } else {
+        format!("webhook:{webhook_id}:{supplied_key}")
     };
-    let current_version: i64 = workflow.try_get("current_version").unwrap_or(0);
-    if current_version <= 0 || workflow.try_get::<i64, _>("archived_int").unwrap_or(0) != 0 {
+    if idempotency_key.chars().count() > 128 {
         return error(
-            StatusCode::CONFLICT,
-            "WORKFLOW_NOT_PUBLISHED",
-            "Workflow must be published and not archived.",
+            StatusCode::BAD_REQUEST,
+            "IDEMPOTENCY_KEY_INVALID",
+            "Idempotency-Key must be at most 80 characters.",
         );
     }
-    let version_id = match sqlx::query_scalar::<_, String>(
-        "SELECT CAST(id AS TEXT) AS id FROM core_workflowversion \
-         WHERE CAST(workflow_id AS TEXT) = ? AND version = ? LIMIT 1",
-    )
-    .bind(&workflow_id)
-    .bind(current_version)
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(Some(id)) => id,
-        Ok(None) => {
-            return error(
-                StatusCode::CONFLICT,
-                "WORKFLOW_NOT_PUBLISHED",
-                "The current workflow version is missing.",
-            )
-        }
-        Err(cause) => {
-            return error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "UNAVAILABLE",
-                cause.to_string(),
-            )
-        }
-    };
     let input_data: Value = if body.is_empty() {
         json!({})
     } else {
@@ -464,121 +419,29 @@ pub async fn trigger_webhook(
             }
         }
     };
-    let supplied_key = header(&headers, "idempotency-key").trim();
-    let idempotency_key = if supplied_key.is_empty() {
-        format!("webhook:{webhook_id}:{}", uuid::Uuid::new_v4().simple())
-    } else {
-        format!("webhook:{webhook_id}:{supplied_key}")
-    };
-    if idempotency_key.chars().count() > 128 {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "IDEMPOTENCY_KEY_INVALID",
-            "Idempotency-Key must be at most 80 characters.",
-        );
-    }
-    let postgres = crate::tenancy::is_postgres(&state);
-    if let Ok(Some(existing_task)) = sqlx::query_scalar::<_, String>(
-        "SELECT CAST(id AS TEXT) AS id FROM core_task \
-         WHERE CAST(tenant_id AS TEXT) = ? AND idempotency_key = ? LIMIT 1",
+    // One trigger path owns the task/run contract, so webhook runs cannot drift
+    // from console or scheduled runs.
+    let outcome = match crate::workflow_enqueue::enqueue_published_run(
+        &state,
+        pool,
+        &workflow_id,
+        &tenant_id,
+        &project_id,
+        created_by_id,
+        input_data,
+        86400,
+        &idempotency_key,
+        "webhook",
+        header(&headers, "x-request-id"),
+        header(&headers, "user-agent"),
     )
-    .bind(&tenant_id)
-    .bind(&idempotency_key)
-    .fetch_optional(pool)
     .await
     {
-        if let Ok(Some(run_id)) = sqlx::query_scalar::<_, String>(
-            "SELECT CAST(id AS TEXT) AS id FROM core_workflowrun \
-             WHERE CAST(task_id AS TEXT) = ? LIMIT 1",
-        )
-        .bind(&existing_task)
-        .fetch_optional(pool)
-        .await
-        {
-            return (
-                StatusCode::OK,
-                Json(json!({"run_id": run_id, "webhook_id": webhook_id, "reused": true})),
-            )
-                .into_response();
-        }
-    }
+        Ok(outcome) => outcome,
+        Err(cause) => return error(cause.status, cause.code, cause.message),
+    };
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    let deadline_text = (Utc::now() + chrono::Duration::seconds(86400))
-        .to_rfc3339_opts(SecondsFormat::Micros, false);
-    let task_id = uuid::Uuid::new_v4().to_string();
-    let run_id = uuid::Uuid::new_v4().to_string();
-    let task_payload = json!({
-        "workflow_version_id": version_id,
-        "input_data": input_data,
-        "deadline_seconds": 86400,
-        "trigger": "webhook",
-        "webhook_id": webhook_id,
-    });
-    let mut transaction = match pool.begin().await {
-        Ok(transaction) => transaction,
-        Err(cause) => {
-            return error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "UNAVAILABLE",
-                cause.to_string(),
-            )
-        }
-    };
-    let task_insert = if postgres {
-        "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
-         status, idempotency_key, attempts, max_attempts, available_at, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'workflow.run', ?, 'queued', ?, 0, 3, \
-         ?::timestamptz, ?::timestamptz, ?::timestamptz)"
-    } else {
-        "INSERT INTO core_task (id, tenant_id, project_id, created_by_id, task_type, payload, \
-         status, idempotency_key, attempts, max_attempts, available_at, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'workflow.run', ?, 'queued', ?, 0, 3, ?, ?, ?)"
-    };
-    if let Err(cause) = sqlx::query(task_insert)
-        .bind(&task_id)
-        .bind(&tenant_id)
-        .bind(&project_id)
-        .bind(created_by_id)
-        .bind(task_payload.to_string())
-        .bind(&idempotency_key)
-        .bind(&now)
-        .bind(&now)
-        .bind(&now)
-        .execute(&mut *transaction)
-        .await
-    {
-        let _ = transaction.rollback().await;
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "UNAVAILABLE",
-            cause.to_string(),
-        );
-    }
-    let run_insert = if postgres {
-        "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \
-         deadline_at, created_at) VALUES (?, ?, ?, ?, ?, ?::timestamptz, ?::timestamptz)"
-    } else {
-        "INSERT INTO core_workflowrun (id, task_id, workflow_version_id, input_data, state, \
-         deadline_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    };
-    if let Err(cause) = sqlx::query(run_insert)
-        .bind(&run_id)
-        .bind(&task_id)
-        .bind(&version_id)
-        .bind(input_data.to_string())
-        .bind(json!({"input": input_data}).to_string())
-        .bind(&deadline_text)
-        .bind(&now)
-        .execute(&mut *transaction)
-        .await
-    {
-        let _ = transaction.rollback().await;
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "UNAVAILABLE",
-            cause.to_string(),
-        );
-    }
+    let postgres = crate::tenancy::is_postgres(&state);
     let touched = if postgres {
         "UPDATE core_workflowwebhook SET last_triggered_at = ?::timestamptz, updated_at = ?::timestamptz \
          WHERE CAST(id AS TEXT) = ?"
@@ -590,17 +453,9 @@ pub async fn trigger_webhook(
         .bind(&now)
         .bind(&now)
         .bind(&webhook_id)
-        .execute(&mut *transaction)
+        .execute(pool)
         .await
     {
-        let _ = transaction.rollback().await;
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "UNAVAILABLE",
-            cause.to_string(),
-        );
-    }
-    if let Err(cause) = transaction.commit().await {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "UNAVAILABLE",
@@ -615,7 +470,7 @@ pub async fn trigger_webhook(
             project_id: Some(&project_id),
             event_type: "workflow.run.created",
             resource_type: "workflow_run",
-            resource_id: &run_id,
+            resource_id: &outcome.run_id,
             outcome: "success",
             actor_id: Some(created_by_id),
             request_id: header(&headers, "x-request-id"),
@@ -623,17 +478,26 @@ pub async fn trigger_webhook(
             user_agent: header(&headers, "user-agent"),
             metadata: json!({
                 "workflow_id": workflow_id,
-                "task_id": task_id,
-                "workflow_version_id": version_id,
                 "trigger": "webhook",
                 "webhook_id": webhook_id,
+                "reused": !outcome.created,
             }),
         },
     )
     .await;
+    let status = if outcome.created {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
     (
-        StatusCode::ACCEPTED,
-        Json(json!({"run_id": run_id, "webhook_id": webhook_id, "status": "queued"})),
+        status,
+        Json(json!({
+            "run_id": outcome.run_id,
+            "webhook_id": webhook_id,
+            "status": "queued",
+            "reused": !outcome.created,
+        })),
     )
         .into_response()
 }

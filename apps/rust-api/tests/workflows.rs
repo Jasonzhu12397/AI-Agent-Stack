@@ -35,9 +35,11 @@ async fn state() -> (AppState, String) {
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(120) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(64) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr TEXT, user_agent VARCHAR(256) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_workflowdefinition (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, description TEXT NOT NULL, draft_definition TEXT NOT NULL, current_version INTEGER NOT NULL, is_archived BOOLEAN NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, UNIQUE (project_id, slug))",
         "CREATE TABLE core_workflowversion (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, version INTEGER NOT NULL, definition_snapshot TEXT NOT NULL, created_by_id INTEGER NOT NULL, published_at DATETIME NOT NULL, UNIQUE (workflow_id, version))",
+        "CREATE TABLE core_workflowsteprun (id TEXT PRIMARY KEY, workflow_run_id TEXT NOT NULL, node_id TEXT NOT NULL, node_type TEXT NOT NULL, status TEXT NOT NULL, input_data TEXT, output_data TEXT, error TEXT, attempt INTEGER NOT NULL DEFAULT 0, started_at DATETIME NULL, finished_at DATETIME NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_task (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, task_type TEXT NOT NULL, payload TEXT NOT NULL, result TEXT, error TEXT, status TEXT NOT NULL, idempotency_key TEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, available_at DATETIME NOT NULL, lease_owner TEXT, lease_token TEXT, lease_expires_at DATETIME, heartbeat_at DATETIME, cancel_requested_at DATETIME, started_at DATETIME, finished_at DATETIME, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, UNIQUE (tenant_id, idempotency_key))",
         "CREATE TABLE core_workflowrun (id TEXT PRIMARY KEY, input_data TEXT NOT NULL, state TEXT NOT NULL, output_data TEXT, created_at DATETIME NOT NULL, finished_at DATETIME NULL, task_id TEXT NOT NULL UNIQUE, workflow_version_id TEXT NOT NULL, deadline_at DATETIME NULL)",
         "CREATE TABLE core_workflowwebhook (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, created_by_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, last_triggered_at DATETIME NULL)",
+        "CREATE TABLE core_workflowschedule (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, cron TEXT NOT NULL, input_data TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_by_id INTEGER NOT NULL, next_run_at DATETIME NOT NULL, last_run_at DATETIME NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -443,4 +445,85 @@ async fn webhooks_create_published_runs_and_rotate_on_revoke() {
 
     let (status, _) = public_call(&state, &path, json!({"commit": "abc"}), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn schedules_queue_once_when_due_and_stop_after_delete() {
+    let (state, _path) = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/");
+    let definition = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "end", "type": "end", "config": {"source_node": "start"}}
+        ],
+        "edges": [{"source": "start", "target": "end"}]
+    });
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        OWNER_SESSION,
+        json!({"name": "Timed", "slug": "timed", "draft_definition": definition}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let workflow_id = body["id"].as_str().unwrap().to_string();
+    let publish_uri = format!("/api/v1/workflows/{workflow_id}/publish/");
+    let (status, _) = call(&state, "POST", &publish_uri, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let schedules_uri =
+        format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/{workflow_id}/schedules/");
+    let (status, schedule) = call(
+        &state,
+        "POST",
+        &schedules_uri,
+        OWNER_SESSION,
+        json!({"cron": "*/5 * * * *", "input": {"tick": 1}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{schedule}");
+    let schedule_id = schedule["id"].as_str().unwrap().to_string();
+    assert_eq!(schedule["timezone"], "UTC");
+    assert_eq!(schedule["enabled"], true);
+
+    let (status, list) = call(&state, "GET", &schedules_uri, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // Move the occurrence into the past so the dispatcher can claim it.
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_workflowschedule SET next_run_at = ? WHERE id = ?")
+        .bind("2020-01-01 00:00:00")
+        .bind(&schedule_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let queued = ai_agent_stack_api::workflow_schedules::dispatch_due(&state, 5)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+    let again = ai_agent_stack_api::workflow_schedules::dispatch_due(&state, 5)
+        .await
+        .unwrap();
+    assert_eq!(again, 0);
+
+    let runs = format!("/api/v1/workflows/{workflow_id}/runs/");
+    let (status, runs_body) = call(&state, "GET", &runs, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{runs_body}");
+    let rows = runs_body.as_array().expect("run list");
+    assert_eq!(rows.len(), 1);
+
+    let delete = format!("/api/v1/workflow-schedules/{schedule_id}/");
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(&delete)
+        .header("x-session-token", OWNER_SESSION)
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (status, list) = call(&state, "GET", &schedules_uri, OWNER_SESSION, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap()[0]["enabled"], false);
 }
