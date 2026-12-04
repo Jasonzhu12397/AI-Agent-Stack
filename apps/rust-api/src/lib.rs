@@ -89,5 +89,6 @@ pub mod workflow_reads;
 pub mod workflow_runtime;
 pub mod workflow_steps;
 pub mod workflow_validation;
+pub mod workflow_webhooks;
 pub mod workflows;
 pub mod workload_pool_api;

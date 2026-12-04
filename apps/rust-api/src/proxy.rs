@@ -201,6 +201,10 @@ impl AppState {
             version: "0017_project_template",
             sql: include_str!("../migrations/0017_project_template.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0018_workflow_webhooks",
+            sql: include_str!("../migrations/0018_workflow_webhooks.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -647,6 +651,19 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/workflows/{workflow_id}/runs/",
                 get(crate::workflow_reads::list_runs).post(crate::workflow_reads::create_run),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/workflows/{workflow_id}/webhooks/",
+                get(crate::workflow_webhooks::list_webhooks)
+                    .post(crate::workflow_webhooks::create_webhook),
+            )
+            .route(
+                "/api/v1/workflow-webhooks/{webhook_id}/",
+                axum::routing::delete(crate::workflow_webhooks::revoke_webhook),
+            )
+            .route(
+                "/api/v1/workflow-hooks/{token}/",
+                post(crate::workflow_webhooks::trigger_webhook),
             )
             .route(
                 "/api/v1/workflow-runs/{run_id}/",

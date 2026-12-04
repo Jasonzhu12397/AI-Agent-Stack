@@ -59,6 +59,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0015_agent_telemetry",
             "0016_drop_cloud_vm",
             "0017_project_template",
+            "0018_workflow_webhooks",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

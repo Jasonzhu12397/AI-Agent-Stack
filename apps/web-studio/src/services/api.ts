@@ -910,6 +910,47 @@ export function getWorkflowRuns(workflowId: string): Promise<WorkflowRun[]> {
   return request<WorkflowRun[]>("/api/v1/workflows/" + workflowId + "/runs/");
 }
 
+export type WorkflowWebhook = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  created_at: string | null;
+  last_triggered_at: string | null;
+};
+
+export type WorkflowWebhookCreated = WorkflowWebhook & {
+  path: string;
+  token: string;
+};
+
+export function getWorkflowWebhooks(
+  tenantId: string,
+  projectId: string,
+  workflowId: string,
+): Promise<WorkflowWebhook[]> {
+  return request<WorkflowWebhook[]>(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/workflows/" + workflowId + "/webhooks/",
+  );
+}
+
+export function createWorkflowWebhook(
+  tenantId: string,
+  projectId: string,
+  workflowId: string,
+  label: string,
+): Promise<WorkflowWebhookCreated> {
+  return request<WorkflowWebhookCreated>(
+    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/workflows/" + workflowId + "/webhooks/",
+    { method: "POST", body: JSON.stringify({ label }) },
+  );
+}
+
+export function revokeWorkflowWebhook(webhookId: string): Promise<WorkflowWebhook> {
+  return request<WorkflowWebhook>("/api/v1/workflow-webhooks/" + webhookId + "/", {
+    method: "DELETE",
+  });
+}
+
 export function decideWorkflowStep(
   runId: string,
   nodeId: string,

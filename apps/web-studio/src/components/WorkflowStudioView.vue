@@ -13,16 +13,20 @@ import {
   createWorkflow,
   cancelTask,
   createWorkflowRun,
+  createWorkflowWebhook,
   decideWorkflowStep,
   getWorkflowRuns,
+  getWorkflowWebhooks,
   getWorkflowCatalog,
   getWorkflows,
   publishWorkflow,
+  revokeWorkflowWebhook,
   validateWorkflow,
   updateWorkflow,
   type WorkflowCatalog,
   type WorkflowDraft,
   type WorkflowRun,
+  type WorkflowWebhook,
 } from "../services/api";
 
 const props = defineProps<{ tenantId: string; projectId: string }>();
@@ -335,6 +339,11 @@ const workflowDescription = ref("");
 const definitionText = ref("");
 const runInputText = ref('{"message":"Hello from Workflow Studio"}');
 const runs = ref<WorkflowRun[]>([]);
+const webhooks = ref<WorkflowWebhook[]>([]);
+const webhookLabel = ref("");
+const createdWebhookPath = ref("");
+const creatingWebhook = ref(false);
+const revokingWebhook = ref("");
 const loading = ref(false);
 const saving = ref(false);
 const publishing = ref(false);
@@ -1124,8 +1133,13 @@ function selectWorkflow(workflowId: string): void {
   }
   restoreViewport();
   runs.value = [];
+  webhooks.value = [];
+  createdWebhookPath.value = "";
   validationResult.value = null;
-  if (workflowId) void loadRuns();
+  if (workflowId) {
+    void loadRuns();
+    void loadWebhooks();
+  }
 }
 
 async function loadWorkflows(): Promise<void> {
@@ -1163,6 +1177,65 @@ async function loadRuns(): Promise<void> {
     runs.value = await getWorkflowRuns(selectedWorkflowId.value);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load workflow runs.";
+  }
+}
+
+async function loadWebhooks(): Promise<void> {
+  if (!selectedWorkflowId.value) return;
+  try {
+    webhooks.value = await getWorkflowWebhooks(
+      props.tenantId,
+      props.projectId,
+      selectedWorkflowId.value,
+    );
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to load workflow webhooks.";
+  }
+}
+
+async function createHook(): Promise<void> {
+  if (!selectedWorkflowId.value || creatingWebhook.value) return;
+  creatingWebhook.value = true;
+  try {
+    const hook = await createWorkflowWebhook(
+      props.tenantId,
+      props.projectId,
+      selectedWorkflowId.value,
+      webhookLabel.value.trim(),
+    );
+    createdWebhookPath.value = hook.path;
+    webhookLabel.value = "";
+    await loadWebhooks();
+    ElMessage.success(t("Webhook created. Copy the URL now; the token is shown once."));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to create the webhook.";
+  } finally {
+    creatingWebhook.value = false;
+  }
+}
+
+async function copyHookPath(): Promise<void> {
+  if (!createdWebhookPath.value) return;
+  const url = new URL(createdWebhookPath.value, window.location.origin).toString();
+  try {
+    await navigator.clipboard.writeText(url);
+    ElMessage.success(t("Webhook URL copied."));
+  } catch {
+    ElMessage.info(url);
+  }
+}
+
+async function revokeHook(hook: WorkflowWebhook): Promise<void> {
+  if (revokingWebhook.value) return;
+  revokingWebhook.value = hook.id;
+  try {
+    await revokeWorkflowWebhook(hook.id);
+    await loadWebhooks();
+    ElMessage.success(t("Webhook revoked."));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to revoke the webhook.";
+  } finally {
+    revokingWebhook.value = "";
   }
 }
 
@@ -1762,6 +1835,46 @@ onUnmounted(() => {
           <el-button type="success" :loading="running" :disabled="!selectedWorkflow.current_version" @click="runWorkflow">
             Run workflow
           </el-button>
+          <div class="workflow-webhooks">
+            <div class="workflow-run-heading">
+              <h4>{{ t("Inbound webhooks") }}</h4>
+              <el-button text @click="loadWebhooks">{{ t("Refresh") }}</el-button>
+            </div>
+            <div class="workflow-webhook-create">
+              <el-input v-model="webhookLabel" :placeholder="t('Hook label (optional)')" size="small" />
+              <el-button
+                size="small"
+                :loading="creatingWebhook"
+                :disabled="!selectedWorkflow?.current_version"
+                @click="createHook"
+              >{{ t("Create webhook") }}</el-button>
+            </div>
+            <el-alert
+              v-if="createdWebhookPath"
+              type="success"
+              :closable="true"
+              show-icon
+              @close="createdWebhookPath = ''"
+            >
+              <template #title>{{ t("Copy this URL now; it is shown once.") }}</template>
+              <code class="workflow-webhook-url" @click="copyHookPath">{{ createdWebhookPath }}</code>
+            </el-alert>
+            <p v-if="webhooks.length === 0" class="workflow-help">{{ t("No inbound webhooks yet.") }}</p>
+            <article v-for="hook in webhooks" :key="hook.id" class="workflow-webhook-row">
+              <div>
+                <strong>{{ hook.label || t("Unnamed hook") }}</strong>
+                <span>{{ hook.enabled ? t("Enabled") : t("Disabled") }} · {{ hook.last_triggered_at ? t("Last fired") + " " + new Date(hook.last_triggered_at).toLocaleString() : t("Never fired") }}</span>
+              </div>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :loading="revokingWebhook === hook.id"
+                :disabled="!hook.enabled"
+                @click="revokeHook(hook)"
+              >{{ t("Revoke") }}</el-button>
+            </article>
+          </div>
           <div class="workflow-run-list">
             <div class="workflow-run-heading">
               <h4>Execution history</h4>

@@ -365,6 +365,13 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .workflow-help { margin: 0; color: var(--text-muted); font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.65; }
 .workflow-actions { justify-content: flex-start; flex-wrap: wrap; }
 .workflow-run-list { display: grid; gap: 10px; margin-top: 12px; }
+.workflow-webhooks { display: grid; gap: 9px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--hairline); }
+.workflow-webhook-create { display: flex; align-items: center; gap: 8px; }
+.workflow-webhook-url { display: block; margin-top: 6px; color: var(--text-strong); font: calc(11px * var(--app-font-scale, 1))/1.5 "DM Mono", monospace; overflow-wrap: anywhere; cursor: copy; }
+.workflow-webhook-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px; }
+.workflow-webhook-row div { display: grid; gap: 3px; min-width: 0; }
+.workflow-webhook-row strong { font-size: calc(12px * var(--app-font-scale, 1)); }
+.workflow-webhook-row span { color: var(--text-muted); font-size: calc(10px * var(--app-font-scale, 1)); }
 .workflow-run-card { min-width: 0; padding: 12px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 9px; }
 .workflow-run-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; color: var(--text-muted); font-size: calc(10px * var(--app-font-scale, 1)); }
 .workflow-run-output { overflow: auto; max-height: 180px; padding: 10px; color: var(--text-strong); background: var(--surface); border-radius: 7px; font: calc(11px * var(--app-font-scale, 1))/1.6 "DM Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
