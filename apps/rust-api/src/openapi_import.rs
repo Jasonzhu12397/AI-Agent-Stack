@@ -1,0 +1,390 @@
+//! Import an OpenAPI 3 document into the connector plugin manifest shape.
+//!
+//! Only JSON documents are accepted. The fetch is pinned to the public address
+//! resolved during validation, redirects are refused and the body is capped,
+//! so a tenant cannot use the importer as an SSRF primitive. Generated
+//! operations never copy credential headers from the spec.
+
+use std::collections::BTreeMap;
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Map, Value};
+
+use crate::proxy::AppState;
+
+const MAX_SPEC_BYTES: usize = 2 * 1024 * 1024;
+const MAX_OPERATIONS: usize = 100;
+const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+
+fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(json!({"detail": message.into(), "code": code})),
+    )
+        .into_response()
+}
+
+fn safe_name(raw: &str, method: &str, path: &str) -> String {
+    let candidate = if raw.trim().is_empty() {
+        format!("{method}.{path}")
+    } else {
+        raw.trim().to_string()
+    };
+    let mut name: String = candidate
+        .chars()
+        .map(|character| {
+            let lower = character.to_ascii_lowercase();
+            if lower.is_ascii_alphanumeric() || matches!(lower, '.' | '_' | ':' | '-') {
+                lower
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    while name.contains("..") {
+        name = name.replace("..", ".");
+    }
+    name = name.trim_matches('.').to_string();
+    if !name
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphanumeric())
+    {
+        name = format!("op.{name}");
+    }
+    name.chars().take(64).collect()
+}
+
+fn merge_parameters(path_item: &Value, operation: &Value) -> Vec<Value> {
+    let mut merged = Vec::new();
+    if let Some(items) = path_item.get("parameters").and_then(Value::as_array) {
+        merged.extend(items.iter().cloned());
+    }
+    if let Some(items) = operation.get("parameters").and_then(Value::as_array) {
+        merged.extend(items.iter().cloned());
+    }
+    merged
+}
+
+fn schema_object(schema: Option<&Value>) -> Value {
+    schema
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({"type": "object"}))
+}
+
+/// Build the plugin payload from an OpenAPI document.
+pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result<Value, String> {
+    let Some(paths) = spec.get("paths").and_then(Value::as_object) else {
+        return Err("OpenAPI document has no paths object.".into());
+    };
+    let base_url = overrides
+        .get("base_url")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            spec.get("servers")
+                .and_then(Value::as_array)
+                .and_then(|servers| servers.first())
+                .and_then(|server| server.get("url"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            let parsed = url::Url::parse(source_url).ok()?;
+            let origin = parsed.origin().ascii_serialization();
+            Some(origin)
+        })
+        .ok_or_else(|| "OpenAPI document has no servers[0].url.".to_string())?;
+    if !base_url.starts_with("https://") {
+        return Err("The imported base URL must be HTTPS.".into());
+    }
+    let title = spec
+        .get("info")
+        .and_then(|info| info.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or("Imported connector");
+    let description = spec
+        .get("info")
+        .and_then(|info| info.get("description"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut operations = Map::new();
+    let mut definitions = Vec::new();
+    let mut names = BTreeMap::new();
+    for (path, path_item) in paths {
+        if !path.starts_with('/') || path.starts_with("//") || path.len() > 500 {
+            continue;
+        }
+        let Some(item) = path_item.as_object() else {
+            continue;
+        };
+        for method in METHODS {
+            let Some(operation) = item.get(method).and_then(Value::as_object) else {
+                continue;
+            };
+            if operations.len() >= MAX_OPERATIONS {
+                return Err(format!(
+                    "OpenAPI document exceeds {MAX_OPERATIONS} operations."
+                ));
+            }
+            let operation_id = operation
+                .get("operationId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let name = safe_name(operation_id, method, path);
+            let occurrence = names.get(&name).copied().unwrap_or(0);
+            names.insert(name.clone(), occurrence + 1);
+            let capability = if occurrence == 0 {
+                name.clone()
+            } else {
+                format!("{}.{}", name, occurrence + 1)
+            };
+            let mut input_properties = Map::new();
+            let mut required = Vec::new();
+            let mut path_params = Map::new();
+            let mut query_params = Map::new();
+            for parameter in merge_parameters(path_item, &Value::Object(operation.clone())) {
+                let Some(parameter) = parameter.as_object() else {
+                    continue;
+                };
+                if parameter.get("in").and_then(Value::as_str) == Some("header") {
+                    continue;
+                }
+                let Some(parameter_name) =
+                    parameter.get("name").and_then(Value::as_str).map(str::trim)
+                else {
+                    continue;
+                };
+                if parameter_name.is_empty() || parameter_name.len() > 100 {
+                    continue;
+                }
+                let schema = schema_object(parameter.get("schema"));
+                input_properties.insert(parameter_name.to_string(), schema);
+                if parameter
+                    .get("required")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    required.push(Value::String(parameter_name.to_string()));
+                }
+                if parameter.get("in").and_then(Value::as_str) == Some("path") {
+                    path_params.insert(
+                        parameter_name.to_string(),
+                        Value::String(parameter_name.to_string()),
+                    );
+                } else if parameter.get("in").and_then(Value::as_str) == Some("query") {
+                    query_params.insert(
+                        parameter_name.to_string(),
+                        Value::String(parameter_name.to_string()),
+                    );
+                }
+            }
+            let mut body_param = None;
+            if let Some(body) = operation
+                .get("requestBody")
+                .and_then(|value| value.get("content"))
+                .and_then(|value| value.get("application/json"))
+                .and_then(|value| value.get("schema"))
+                .filter(|value| value.is_object())
+            {
+                input_properties.insert("body".into(), body.clone());
+                if operation
+                    .get("requestBody")
+                    .and_then(|value| value.get("required"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    required.push(Value::String("body".into()));
+                }
+                body_param = Some("body");
+            }
+            let risk = match method {
+                "get" => "low",
+                "delete" => "high",
+                _ => "medium",
+            };
+            let summary = operation
+                .get("summary")
+                .and_then(Value::as_str)
+                .or_else(|| operation.get("description").and_then(Value::as_str))
+                .unwrap_or(capability.as_str());
+            let mut operation = Map::new();
+            operation.insert("method".into(), json!(method.to_ascii_uppercase()));
+            operation.insert("path".into(), json!(path));
+            if !path_params.is_empty() {
+                operation.insert("path_params".into(), Value::Object(path_params));
+            }
+            if !query_params.is_empty() {
+                operation.insert("query_params".into(), Value::Object(query_params));
+            }
+            if let Some(body_param) = body_param {
+                operation.insert("body_param".into(), json!(body_param));
+            }
+            operations.insert(capability.clone(), Value::Object(operation));
+            let input_schema = json!({
+                "type": "object",
+                "properties": input_properties,
+                "required": required,
+                "additionalProperties": false,
+            });
+            definitions.push(json!({
+                "name": capability,
+                "description": summary.chars().take(500).collect::<String>(),
+                "risk_level": risk,
+                "input_schema": input_schema,
+            }));
+        }
+    }
+    if operations.is_empty() {
+        return Err("OpenAPI document has no supported operations.".into());
+    }
+    let plugin_key = overrides
+        .get("plugin_key")
+        .and_then(Value::as_str)
+        .unwrap_or("openapi-import");
+    let name = overrides
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(title);
+    let manifest = json!({
+        "generated_from": "openapi",
+        "http": {"base_url": base_url.trim_end_matches('/'), "operations": operations},
+        "capabilities": definitions,
+    });
+    Ok(json!({
+        "plugin_key": plugin_key,
+        "name": name,
+        "description": description.chars().take(4000).collect::<String>(),
+        "version": overrides.get("version").and_then(Value::as_str).unwrap_or("1.0.0"),
+        "protocol": "http_json",
+        "endpoint_url": base_url.trim_end_matches('/'),
+        "capabilities": definitions.iter().filter_map(|definition| definition.get("name").and_then(Value::as_str)).collect::<Vec<_>>(),
+        "manifest": manifest,
+        "operation_count": definitions.len(),
+    }))
+}
+
+async fn fetch_spec(url: &str) -> Result<Value, Response> {
+    let (url, addresses) = crate::plugin_host_guard::validate_public_endpoint(url, "url")
+        .await
+        .map_err(|(code, message)| error(StatusCode::BAD_REQUEST, code, message))?;
+    let client = crate::plugin_host_guard::pinned_client_builder(&url, &addresses)
+        .map_err(|message| error(StatusCode::BAD_GATEWAY, "OPENAPI_FETCH_FAILED", message))?
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|cause| {
+            error(
+                StatusCode::BAD_GATEWAY,
+                "OPENAPI_FETCH_FAILED",
+                cause.to_string(),
+            )
+        })?;
+    let response = client.get(&url).send().await.map_err(|cause| {
+        error(
+            StatusCode::BAD_GATEWAY,
+            "OPENAPI_FETCH_FAILED",
+            cause.to_string(),
+        )
+    })?;
+    if !response.status().is_success() {
+        return Err(error(
+            StatusCode::BAD_GATEWAY,
+            "OPENAPI_FETCH_FAILED",
+            format!("OpenAPI document returned HTTP {}.", response.status()),
+        ));
+    }
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, MAX_SPEC_BYTES)
+        .await
+        .map_err(|cause| error(StatusCode::BAD_GATEWAY, "OPENAPI_TOO_LARGE", cause))?;
+    serde_json::from_slice(&bytes).map_err(|cause| {
+        error(
+            StatusCode::BAD_REQUEST,
+            "OPENAPI_INVALID",
+            format!("Only JSON OpenAPI 3 documents are supported: {cause}"),
+        )
+    })
+}
+
+/// `POST /api/v1/tenants/{tenant_id}/plugins/openapi-import/`
+pub async fn import_openapi(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let Some(url) = payload.get("url").and_then(Value::as_str).map(str::trim) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "OPENAPI_URL_REQUIRED",
+            "url is required.",
+        );
+    };
+    let spec = match fetch_spec(url).await {
+        Ok(spec) => spec,
+        Err(response) => return response,
+    };
+    let plugin = match build_plugin(&spec, url, &payload) {
+        Ok(plugin) => plugin,
+        Err(message) => return error(StatusCode::BAD_REQUEST, "OPENAPI_INVALID", message),
+    };
+    let payload = {
+        let mut object = plugin.as_object().cloned().unwrap_or_default();
+        object.remove("operation_count");
+        Value::Object(object)
+    };
+    crate::plugin_api::create_plugin(State(state), headers, Path(tenant_id), Json(payload)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_operations_paths_queries_and_bodies() {
+        let spec = json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Orders", "description": "Order API"},
+            "servers": [{"url": "https://api.example.com/v1"}],
+            "paths": {
+                "/orders/{order_id}": {
+                    "parameters": [{"name": "order_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+                    "get": {"operationId": "getOrder", "summary": "Read one order", "parameters": [{"name": "expand", "in": "query", "schema": {"type": "string"}}]},
+                    "delete": {"operationId": "deleteOrder"}
+                },
+                "/orders": {
+                    "post": {"operationId": "createOrder", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"item": {"type": "string"}}}}}}}
+                }
+            }
+        });
+        let plugin =
+            build_plugin(&spec, "https://api.example.com/openapi.json", &json!({})).unwrap();
+        assert_eq!(plugin["operation_count"], 3);
+        assert_eq!(
+            plugin["manifest"]["http"]["base_url"],
+            "https://api.example.com/v1"
+        );
+        let operations = &plugin["manifest"]["http"]["operations"];
+        assert_eq!(operations["getorder"]["path"], "/orders/{order_id}");
+        assert_eq!(
+            operations["getorder"]["path_params"]["order_id"],
+            "order_id"
+        );
+        assert_eq!(operations["getorder"]["query_params"]["expand"], "expand");
+        assert_eq!(operations["createorder"]["body_param"], "body");
+        let definitions = plugin["manifest"]["capabilities"].as_array().unwrap();
+        let read = definitions
+            .iter()
+            .find(|definition| definition["name"] == "getorder")
+            .unwrap();
+        assert_eq!(read["risk_level"], "low");
+        let remove = definitions
+            .iter()
+            .find(|definition| definition["name"] == "deleteorder")
+            .unwrap();
+        assert_eq!(remove["risk_level"], "high");
+    }
+}

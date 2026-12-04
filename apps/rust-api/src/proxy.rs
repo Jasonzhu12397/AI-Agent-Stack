@@ -699,6 +699,10 @@ pub fn router(state: AppState) -> Router {
                 post(crate::workflow_steps::reject),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/plugins/openapi-import/",
+                post(crate::openapi_import::import_openapi),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/model-providers/",
                 get(crate::model_api::list_providers).post(crate::model_api::create_provider),
             )
