@@ -62,6 +62,7 @@ from .metal3_skill import (
     wait_for_baremetalhosts_ready,
     wait_for_capi_control_plane_ready,
 )
+from packages.node_files_runner import NodeFilesError, execute as execute_node_files
 from .target_bootstrap import TargetBootstrapError, execute_target_agent_bootstrap
 
 LOG = logging.getLogger("eph-agent")
@@ -415,6 +416,16 @@ def execute(
             },
             "side_effects": False,
         }
+    if action == "eph.node_files.execute":
+        try:
+            return execute_node_files(command.get("payload", {}))
+        except NodeFilesError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
     if action == "eph.bootstrap.render":
         payload = command.get("payload", {})
         try:

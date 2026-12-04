@@ -668,6 +668,7 @@ const EPH_COMMANDS: &[&str] = &[
     "metal3.host.inspect",
     "cluster.manifest.validate",
     "eph.preflight",
+    "eph.node_files.execute",
     "eph.network.configure",
     "eph.source.observe",
     "eph.bootstrap.render",
@@ -732,6 +733,7 @@ const TARGET_COMMANDS: &[&str] = &[
 ];
 const LOCAL_COMMANDS: &[&str] = &["local.system_info", "local.disk_usage"];
 const MUTATING_COMMANDS: &[&str] = &[
+    "eph.node_files.execute",
     "target.capi.pivot",
     "target.worker.provision",
     "target.node_files.execute",

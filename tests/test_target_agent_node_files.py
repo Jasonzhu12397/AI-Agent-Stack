@@ -118,3 +118,32 @@ def test_target_agent_blocks_a_path_escape_during_dispatch(tmp_path, monkeypatch
     assert result["status"] == "blocked"
     assert result["error_code"] == "NODE_FILES_SCRIPT_PATH_INVALID"
     assert result["side_effects"] is False
+
+
+def test_eph_agent_dispatches_the_same_bundle_runner(tmp_path, monkeypatch):
+    from apps.eph_agent.main import execute
+
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = execute({"action": "eph.node_files.execute", "payload": _payload(bundle)})
+    assert result["status"] == "succeeded", result
+    assert (bundle / "order").read_text().split() == ["pre", "post"]
+
+
+def test_eph_agent_blocks_a_path_escape(tmp_path, monkeypatch):
+    from apps.eph_agent.main import execute
+
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = execute(
+        {
+            "action": "eph.node_files.execute",
+            "payload": {
+                "bundle_dir": str(bundle),
+                "stages": [{"phase": "preinit", "script": "/etc/passwd.sh"}],
+            },
+        }
+    )
+    assert result["status"] == "blocked"
+    assert result["error_code"] == "NODE_FILES_SCRIPT_PATH_INVALID"

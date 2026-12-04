@@ -3,7 +3,9 @@
 This directory holds the reviewed node bootstrap manifest. The scripts live in
 the target OS image under `/node_files`; they are not duplicated here.
 
-The Target Agent executes `target.node_files.execute` with:
+Both Agents execute the same shared runner. EPH uses
+`eph.node_files.execute` for the live-OS bundle; Target uses
+`target.node_files.execute` for the installed node bundle. Payload:
 
 ~~~json
 {
@@ -16,7 +18,7 @@ The Target Agent executes `target.node_files.execute` with:
 }
 ~~~
 
-Rules enforced by `apps/target_agent/node_files.py`:
+Rules enforced by `packages/node_files_runner.py` (both Agents share it):
 
 - the bundle must resolve inside `/node_files` or
   `/opt/ai-agent-stack/node-files` (override with `NODE_FILES_ALLOWED_ROOTS`);
