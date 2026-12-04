@@ -14,6 +14,7 @@ use crate::proxy::AppState;
 use crate::tenancy::{project_editor, tenant_role};
 
 pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
+const MAX_BATCH_SIZE: usize = 50;
 const SUPPORTED_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SUPPORTED_TASK_TYPES: [&str; 2] = ["demo.echo", "demo.sleep"];
 
@@ -878,7 +879,7 @@ async fn dispatch(
                 json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}}, "serverInfo": {"name": "ai-agent-stack", "version": "1.0.0"}}),
             ))
         }
-        "notifications/initialized" => Ok(None),
+        "notifications/initialized" | "notifications/cancelled" => Ok(None),
         "ping" => Ok(Some(json!({}))),
         "tools/list" => Ok(Some(tools())),
         "tools/call" => {
@@ -957,7 +958,39 @@ pub async fn serve(
         Err(_) => return Json(rpc_error(-32700, "Invalid JSON.")).into_response(),
     };
     if payload.is_array() {
-        return Json(rpc_error(-32600, "Batch requests are not supported.")).into_response();
+        let items = payload.as_array().cloned().unwrap_or_default();
+        if items.is_empty() || items.len() > MAX_BATCH_SIZE {
+            return Json(rpc_error(
+                -32600,
+                "A batch must contain between 1 and 50 requests.",
+            ))
+            .into_response();
+        }
+        let mut responses: Vec<Value> = Vec::new();
+        for item in items {
+            let notification = item.get("id").is_none();
+            if !item.is_object() {
+                responses.push(rpc_error(-32600, "Request must be a JSON object."));
+                continue;
+            }
+            let id = item.get("id").cloned().unwrap_or(Value::Null);
+            match dispatch(&state, &tenant_id, &project_id, user.id, &item).await {
+                Ok(None) => continue,
+                Ok(Some(result)) => {
+                    responses.push(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                }
+                Err(mut error) => {
+                    if !notification {
+                        error["id"] = id;
+                        responses.push(error);
+                    }
+                }
+            }
+        }
+        if responses.is_empty() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        return Json(Value::Array(responses)).into_response();
     }
     let id = payload.get("id").cloned().unwrap_or(Value::Null);
     match dispatch(&state, &tenant_id, &project_id, user.id, &payload).await {

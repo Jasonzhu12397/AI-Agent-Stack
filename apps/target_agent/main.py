@@ -115,6 +115,7 @@ from .network_upgrade import (
 from .node_files import NodeFilesError
 from .node_files import execute as execute_node_files
 from .node_files import inspect_bundle as inspect_node_files
+from .node_files import preflight as preflight_node_files
 from .ntp_attestation import NtpAttestationError, verify_control_plane_ntp_bootstrap
 from .ntp_policy import (
     NtpPolicyError,
@@ -1354,6 +1355,16 @@ def execute(
         )
         if response is not None:
             return response
+    if action == "target.node_files.preflight":
+        try:
+            return preflight_node_files(command.get("payload", {}))
+        except NodeFilesError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
     if action == "target.node_files.inspect":
         try:
             return inspect_node_files(command.get("payload", {}))

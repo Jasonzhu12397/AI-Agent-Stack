@@ -18,6 +18,14 @@
 #     script: preinit.sh
 #     rollback: rollback_preinit.sh
 bundle_dir: /node_files
+# Read-only host gate checked before any stage runs. A missing item blocks
+# execution with NODE_FILES_PREFLIGHT_FAILED and no side effects.
+preflight:
+  commands: [bash, python3]
+  paths: [/node_files]
+  min_free_disk_gb: 20
+  kernel_modules: [br_netfilter, overlay]
+  systemd_units: [containerd]
 stages:
   - phase: preinit
     script: preinit.sh

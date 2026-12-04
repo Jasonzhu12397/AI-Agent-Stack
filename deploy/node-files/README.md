@@ -58,6 +58,27 @@ The Agent does not invent missing scripts. A payload that names a script outside
 the bundle or a bundle outside the allowlist is blocked before anything runs.
 
 
+## Host preflight
+
+A manifest may declare a read-only preflight gate:
+
+```yaml
+preflight:
+  commands: [bash, python3]
+  paths: [/node_files]
+  min_free_disk_gb: 20
+  kernel_modules: [br_netfilter, overlay]
+  systemd_units: [containerd]
+```
+
+The Agent checks binaries on `PATH`, required paths, free space on `/`,
+loaded kernel modules and installed systemd unit files. Any missing item blocks
+execution with `NODE_FILES_PREFLIGHT_FAILED` before a single stage runs.
+`eph.node_files.preflight` and `target.node_files.preflight` expose the same
+evidence as a standalone read-only action. Command names are validated against
+a strict name pattern, so a preflight declaration can never smuggle in shell
+arguments.
+
 ## Experience memory and self-repair
 
 The EPH and Target Agents are not stateless: each one keeps a local SQLite

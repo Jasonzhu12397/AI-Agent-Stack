@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -33,6 +34,8 @@ DEFAULT_BUNDLE_ROOTS = ("/node_files", "/opt/ai-agent-stack/node-files")
 MAX_OUTPUT = 65_536
 MAX_TIMEOUT = 3_600
 MAX_REPAIRS = 4
+MAX_PREFLIGHT_ITEMS = 32
+COMMAND_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 STATE_ENV = "NODE_FILES_STATE_DIR"
 ROOTS_ENV = "NODE_FILES_ALLOWED_ROOTS"
 
@@ -103,7 +106,7 @@ def _validate_bundle(value: Any) -> tuple[Path, Path]:
     return bundle, bundle
 
 
-def _load_manifest(bundle: Path, value: Any) -> Any:
+def _load_manifest_document(bundle: Path, value: Any) -> dict[str, Any]:
     name = value if isinstance(value, str) and value.strip() else None
     candidates = [bundle / name] if name else [bundle / item for item in MANIFEST_NAMES]
     for path in candidates:
@@ -124,10 +127,14 @@ def _load_manifest(bundle: Path, value: Any) -> Any:
             raise NodeFilesError("NODE_FILES_MANIFEST_INVALID", str(exc)) from exc
         if not isinstance(document, dict):
             raise NodeFilesError("NODE_FILES_MANIFEST_INVALID")
-        return document.get("stages")
+        return document
     if name:
         raise NodeFilesError("NODE_FILES_MANIFEST_NOT_FOUND")
     raise NodeFilesError("NODE_FILES_STAGES_REQUIRED")
+
+
+def _load_manifest(bundle: Path, value: Any) -> Any:
+    return _load_manifest_document(bundle, value).get("stages")
 
 
 def _validate_env(value: Any) -> dict[str, str]:
@@ -265,6 +272,93 @@ def _learn(agent: str, signature: str | None, script: str, succeeded: bool) -> N
         return
 
 
+def _validate_preflight(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+    allowed = {
+        "commands",
+        "paths",
+        "min_free_disk_gb",
+        "kernel_modules",
+        "systemd_units",
+    }
+    if set(value) - allowed:
+        raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+    checks: dict[str, Any] = {}
+    for key in ("commands", "paths", "kernel_modules", "systemd_units"):
+        items = value.get(key, [])
+        if not isinstance(items, list) or len(items) > MAX_PREFLIGHT_ITEMS:
+            raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+        normalized: list[str] = []
+        for item in items:
+            if not isinstance(item, str) or not item.strip() or len(item) > 256:
+                raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+            if key == "commands" and not COMMAND_NAME.fullmatch(item):
+                raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+            if key == "paths" and not item.startswith("/"):
+                raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+            normalized.append(item)
+        if normalized:
+            checks[key] = normalized
+    minimum = value.get("min_free_disk_gb")
+    if minimum is not None:
+        if not isinstance(minimum, (int, float)) or not 0 <= minimum <= 10_000:
+            raise NodeFilesError("NODE_FILES_PREFLIGHT_INVALID")
+        checks["min_free_disk_gb"] = float(minimum)
+    return checks
+
+
+def _systemd_unit_present(unit: str) -> bool:
+    roots = (
+        Path("/etc/systemd/system"),
+        Path("/lib/systemd/system"),
+        Path("/usr/lib/systemd/system"),
+    )
+    names = (unit, f"{unit}.service") if not unit.endswith(".service") else (unit,)
+    return any((root / name).exists() for root in roots for name in names)
+
+
+def preflight_report(bundle: Path, value: Any) -> dict[str, Any]:
+    """Read-only host checks declared by the manifest. Never modifies the host."""
+    checks = _validate_preflight(value)
+    results: list[dict[str, Any]] = []
+
+    def add(kind: str, name: str, ok: bool, detail: str) -> None:
+        results.append({"kind": kind, "name": name, "ok": ok, "detail": detail})
+
+    for command in checks.get("commands", []):
+        found = shutil.which(command)
+        add("command", command, found is not None, found or "not found on PATH")
+    for item in checks.get("paths", []):
+        path = Path(item)
+        add("path", item, path.exists(), "present" if path.exists() else "missing")
+    minimum = checks.get("min_free_disk_gb")
+    if minimum is not None:
+        free = shutil.disk_usage("/").free / (1024**3)
+        add(
+            "disk",
+            "/",
+            free >= minimum,
+            f"{free:.1f} GiB free, {minimum:.1f} GiB required",
+        )
+    for module in checks.get("kernel_modules", []):
+        path = Path("/sys/module") / module.replace("-", "_")
+        add("kernel_module", module, path.is_dir(), str(path))
+    for unit in checks.get("systemd_units", []):
+        add("systemd_unit", unit, _systemd_unit_present(unit), "unit file present")
+    missing = [item for item in results if not item["ok"]]
+    return {
+        "status": "succeeded" if not missing else "failed",
+        "ok": not missing,
+        "checks": results,
+        "missing": missing,
+        "bundle_dir": str(bundle),
+        "side_effects": False,
+    }
+
+
 def _run(
     path: Path,
     cwd: Path,
@@ -317,12 +411,17 @@ def _run(
 def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     bundle, _ = _validate_bundle(payload.get("bundle_dir"))
     raw_stages = payload.get("stages")
+    preflight_value = payload.get("preflight")
     manifest_used = None
     if raw_stages is None:
         manifest = payload.get("manifest")
-        raw_stages = _load_manifest(bundle, manifest)
+        document = _load_manifest_document(bundle, manifest)
+        raw_stages = document.get("stages")
+        if preflight_value is None:
+            preflight_value = document.get("preflight")
         manifest_used = manifest if isinstance(manifest, str) and manifest else "manifest.yaml"
     stages = _validate_stages(raw_stages, bundle)
+    preflight = preflight_report(bundle, preflight_value)
     environment = _validate_env(payload.get("env"))
     resume = bool(payload.get("resume", True))
     dry_run = bool(payload.get("dry_run", False))
@@ -333,6 +432,8 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             "status": "planned",
             "error_code": None,
             "manifest": manifest_used,
+            "preflight": preflight,
+            "preflight_ok": preflight["ok"],
             "stages": [
                 {
                     "phase": stage["phase"],
@@ -344,6 +445,14 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 }
                 for stage in stages
             ],
+            "side_effects": False,
+        }
+    if not preflight["ok"]:
+        return {
+            "status": "blocked",
+            "error_code": "NODE_FILES_PREFLIGHT_FAILED",
+            "preflight": preflight,
+            "manifest": manifest_used,
             "side_effects": False,
         }
     state = _load_state() if resume else {}
@@ -545,6 +654,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             response: dict[str, Any] = {
                 "status": "failed",
                 "error_code": result["error_code"],
+                "preflight": preflight,
                 "failed_stage": stage["script"],
                 "signature": signature,
                 "diagnosis": result["diagnosis"],
@@ -575,6 +685,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     return {
         "status": "succeeded",
         "error_code": None,
+        "preflight": preflight,
         "stages": results,
         "manifest": manifest_used,
         "side_effects": True,
@@ -602,6 +713,21 @@ def _sensitive(name: str) -> bool:
         or lowered.startswith(("id_rsa", "id_ed25519"))
         or "kms" in lowered
     )
+
+
+def preflight(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate declared host prerequisites without running any stage."""
+    bundle, _ = _validate_bundle(payload.get("bundle_dir"))
+    value = payload.get("preflight")
+    if value is None:
+        try:
+            value = _load_manifest_document(bundle, payload.get("manifest")).get("preflight")
+        except NodeFilesError as exc:
+            if exc.code != "NODE_FILES_STAGES_REQUIRED":
+                raise
+    report = preflight_report(bundle, value)
+    report["declared"] = bool(value)
+    return report
 
 
 def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:

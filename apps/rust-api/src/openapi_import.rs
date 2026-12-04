@@ -300,13 +300,28 @@ async fn fetch_spec(url: &str) -> Result<Value, Response> {
     let bytes = crate::plugin_host_guard::read_limited_bytes(response, MAX_SPEC_BYTES)
         .await
         .map_err(|cause| error(StatusCode::BAD_GATEWAY, "OPENAPI_TOO_LARGE", cause))?;
-    serde_json::from_slice(&bytes).map_err(|cause| {
+    parse_spec(&bytes).map_err(|cause| {
         error(
             StatusCode::BAD_REQUEST,
             "OPENAPI_INVALID",
-            format!("Only JSON OpenAPI 3 documents are supported: {cause}"),
+            format!("OpenAPI 3 document is neither valid JSON nor YAML: {cause}"),
         )
     })
+}
+
+fn parse_spec(bytes: &[u8]) -> Result<Value, String> {
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+        if value.is_object() {
+            return Ok(value);
+        }
+        return Err("the document root must be an object".to_string());
+    }
+    let value: Value = serde_yaml::from_slice(bytes).map_err(|cause| cause.to_string())?;
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err("the document root must be an object".to_string())
+    }
 }
 
 /// `POST /api/v1/tenants/{tenant_id}/plugins/openapi-import/`
@@ -342,6 +357,19 @@ pub async fn import_openapi(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_yaml_openapi_and_rejects_non_objects() {
+        let yaml = b"openapi: '3.0.0'\ninfo:\n  title: Orders\npaths:\n  /orders:\n    get:\n      operationId: listOrders\n";
+        let parsed = parse_spec(yaml).unwrap();
+        assert_eq!(parsed["openapi"], "3.0.0");
+        assert_eq!(
+            parsed["paths"]["/orders"]["get"]["operationId"],
+            "listOrders"
+        );
+        assert!(parse_spec(b"- just\n- a list\n").is_err());
+        assert!(parse_spec(b"{broken").is_err());
+    }
 
     #[test]
     fn generates_operations_paths_queries_and_bodies() {

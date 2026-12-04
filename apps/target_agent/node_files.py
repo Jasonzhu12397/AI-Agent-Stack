@@ -7,6 +7,7 @@ from packages.node_files_runner import (  # noqa: F401
     STATE_ENV,
     NodeFilesError,
     inspect_bundle,
+    preflight,
 )
 from packages.node_files_runner import (
     execute as _execute,

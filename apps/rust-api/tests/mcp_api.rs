@@ -117,7 +117,7 @@ async fn creates_and_lists_task_through_mcp() {
 }
 
 #[tokio::test]
-async fn rejects_batch_requests() {
+async fn accepts_a_single_request_batch() {
     let state = state().await;
     let (status, body) = rpc(
         &state,
@@ -125,7 +125,10 @@ async fn rejects_batch_requests() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["error"]["code"], -32600);
+    let responses = body.as_array().unwrap();
+    assert_eq!(responses.len(), 1, "{body}");
+    assert_eq!(responses[0]["id"], 1);
+    assert_eq!(responses[0]["result"], json!({}));
 }
 
 #[tokio::test]
@@ -137,4 +140,60 @@ async fn read_only_project_viewers_cannot_use_the_mcp_endpoint() {
     let (status, body) = rpc_as(&state, "session-1", payload).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
+}
+
+#[tokio::test]
+async fn batch_requests_return_one_response_per_request_and_skip_notifications() {
+    let state = state().await;
+    let (status, body) = rpc(
+        &state,
+        json!([
+            {"jsonrpc": "2.0", "id": 11, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 12, "method": "tools/list"}
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let responses = body.as_array().unwrap();
+    assert_eq!(responses.len(), 2, "{body}");
+    assert_eq!(responses[0]["id"], 11);
+    assert_eq!(responses[1]["id"], 12);
+    assert!(responses.iter().all(|item| item.get("error").is_none()));
+}
+
+#[tokio::test]
+async fn empty_or_oversized_batches_are_rejected() {
+    let state = state().await;
+    let (status, body) = rpc(&state, json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["error"]["code"], -32600);
+
+    let oversized = (0..51)
+        .map(|index| json!({"jsonrpc": "2.0", "id": index, "method": "ping"}))
+        .collect::<Vec<_>>();
+    let (status, body) = rpc(&state, Value::Array(oversized)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["error"]["code"], -32600);
+}
+
+#[tokio::test]
+async fn batch_isolates_a_bad_member_while_others_succeed() {
+    let state = state().await;
+    let (status, body) = rpc(
+        &state,
+        json!([
+            {"jsonrpc": "2.0", "id": 21, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 22, "method": "not-a-method"},
+            7
+        ]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let responses = body.as_array().unwrap();
+    assert_eq!(responses.len(), 3, "{body}");
+    assert_eq!(responses[0]["id"], 21);
+    assert_eq!(responses[1]["id"], 22);
+    assert_eq!(responses[1]["error"]["code"], -32601);
+    assert_eq!(responses[2]["error"]["code"], -32600);
 }

@@ -35,6 +35,7 @@ from packages.agent_transport import (
 from packages.node_files_runner import NodeFilesError
 from packages.node_files_runner import execute as execute_node_files
 from packages.node_files_runner import inspect_bundle as inspect_node_files
+from packages.node_files_runner import preflight as preflight_node_files
 
 from .bootstrap_renderer import (
     render_agent_deployment,
@@ -435,6 +436,16 @@ def execute(
         )
         if response is not None:
             return response
+    if action == "eph.node_files.preflight":
+        try:
+            return preflight_node_files(command.get("payload", {}))
+        except NodeFilesError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
     if action == "eph.node_files.inspect":
         try:
             return inspect_node_files(command.get("payload", {}))

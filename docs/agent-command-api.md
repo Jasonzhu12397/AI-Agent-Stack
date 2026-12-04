@@ -807,6 +807,11 @@ no longer exists under that name.
 
 ## Node files bootstrap
 
+`eph.node_files.preflight` and `target.node_files.preflight` evaluate the
+manifest `preflight` block without side effects. `execute` runs the same gate
+automatically and returns `blocked` before any stage when a command, path,
+disk, kernel module or systemd unit is missing.
+
 `execute` accepts `"auto_repair": true` for manifest `on_failure` hooks and
 `"rollback_on_failure": true` for explicit `rollback` hooks. Rollback only
 runs declared inverse scripts and clears their idempotency keys on success.
