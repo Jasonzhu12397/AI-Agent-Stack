@@ -40,6 +40,23 @@ pub struct RefreshLock {
     key: i64,
 }
 
+impl Drop for RefreshLock {
+    fn drop(&mut self) {
+        // A panic inside the guarded refresh must not leave a session advisory
+        // lock behind on a pooled connection. Unlock on a detached task before
+        // the connection returns to the pool.
+        if let Some(mut connection) = self.connection.take() {
+            let key = self.key;
+            tokio::spawn(async move {
+                let _ = sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock(?)")
+                    .bind(key)
+                    .fetch_one(&mut *connection)
+                    .await;
+            });
+        }
+    }
+}
+
 impl RefreshLock {
     pub async fn release(mut self) {
         if let Some(connection) = self.connection.as_mut() {
