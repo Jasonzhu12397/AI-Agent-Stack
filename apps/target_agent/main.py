@@ -105,13 +105,14 @@ from .network_stack_adapter import (
     apply_network_stack,
     wait_for_network_stack_ready,
 )
-from .node_files import NodeFilesError, execute as execute_node_files
 from .network_upgrade import (
     NetworkUpgradeExecutionError,
     execute_network_revisions,
     execute_network_rollback,
     execute_network_upgrade,
 )
+from .node_files import NodeFilesError
+from .node_files import execute as execute_node_files
 from .ntp_attestation import NtpAttestationError, verify_control_plane_ntp_bootstrap
 from .ntp_policy import (
     NtpPolicyError,

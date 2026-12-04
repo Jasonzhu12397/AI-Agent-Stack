@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -147,3 +146,64 @@ def test_eph_agent_blocks_a_path_escape(tmp_path, monkeypatch):
     )
     assert result["status"] == "blocked"
     assert result["error_code"] == "NODE_FILES_SCRIPT_PATH_INVALID"
+
+
+def test_runs_the_bundle_manifest_without_an_inline_stage_list(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "manifest.yaml").write_text(
+        "stages:\n"
+        "  - phase: preinit\n"
+        "    script: preinit.sh\n"
+        "  - phase: finalize\n"
+        "    script: post.sh\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute({"bundle_dir": str(bundle), "manifest": "manifest.yaml"})
+    assert result["status"] == "succeeded", result
+    assert result["manifest"] == "manifest.yaml"
+    assert (bundle / "order").read_text().split() == ["pre", "post"]
+
+
+def test_dry_run_validates_without_running(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = node_files.execute({**_payload(bundle), "dry_run": True})
+    assert result["status"] == "planned"
+    assert result["side_effects"] is False
+    assert not (bundle / "order").exists()
+    assert [stage["script"] for stage in result["stages"]] == ["preinit.sh", "post.sh"]
+
+
+def test_rejects_a_phase_that_moves_backwards(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute(
+            {
+                "bundle_dir": str(bundle),
+                "stages": [
+                    {"phase": "postkubeadm", "script": "post.sh"},
+                    {"phase": "preinit", "script": "preinit.sh"},
+                ],
+            }
+        )
+    assert raised.value.code == "NODE_FILES_PHASE_ORDER_INVALID"
+
+
+def test_manifest_scripts_receive_only_explicit_environment(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "preinit.sh").write_text(
+        "echo \"$NODE_NAME\" > \"$NODE_FILES_ROOT/name\"\n", encoding="utf-8"
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    monkeypatch.setenv("LEAKED_SECRET", "do-not-inherit")
+    result = node_files.execute(
+        {**_payload(bundle), "env": {"NODE_NAME": "cp-01"}, "stages": [
+            {"phase": "preinit", "script": "preinit.sh"}
+        ]}
+    )
+    assert result["status"] == "succeeded", result
+    assert (bundle / "name").read_text().strip() == "cp-01"

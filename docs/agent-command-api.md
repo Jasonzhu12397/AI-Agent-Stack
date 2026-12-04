@@ -818,7 +818,9 @@ Payload:
 ~~~json
 {
   "bundle_dir": "/node_files",
+  "manifest": "manifest.yaml",
   "resume": true,
+  "dry_run": false,
   "stages": [
     {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900},
     {"phase": "postkubeadm", "script": "configure_network.sh", "timeout_seconds": 900}
@@ -829,8 +831,10 @@ Payload:
 The bundle must be under `/node_files` or `/opt/ai-agent-stack/node-files` unless
 `NODE_FILES_ALLOWED_ROOTS` overrides the allowlist. Scripts must be relative,
 end in `.sh` and resolve inside the bundle. Stages run with `bash -euo pipefail`
-and a minimal environment; stdout/stderr are capped and the process group is
-killed on timeout. Success is remembered per `phase:script:sha256` in
+and a minimal environment plus an explicit uppercase `env` map; stdout/stderr
+are capped and the process group is killed on timeout. A later phase may not
+move back to an earlier one, and `dry_run` validates and hashes the bundle
+without executing it. Success is remembered per `phase:script:sha256` in
 `/var/lib/ai-agent-stack/node-files/state.json`, so a restarted Agent resumes
 without repeating completed stages. The first failure stops the bundle and is
 reported with its exit code and logs. See `deploy/node-files/README.md`.

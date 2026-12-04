@@ -1,4 +1,4 @@
-"""Run the target node's pre/post-kubeadm file bundle in a fixed order.
+"""Run an EPH or target node file bundle in a fixed order.
 
 The bundle is OS-level configuration (preinit, prekubeadm, postkubeadm
 finalisation), so it stays a set of operator-reviewed scripts. The Agent owns
@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -18,6 +19,9 @@ from pathlib import Path
 from typing import Any
 
 PHASES = ("preinit", "prekubeadm", "postkubeadm", "finalize")
+MANIFEST_NAMES = ("manifest.yaml", "manifest.yml")
+MAX_MANIFEST_BYTES = 262_144
+ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 DEFAULT_BUNDLE_ROOTS = ("/node_files", "/opt/ai-agent-stack/node-files")
 MAX_OUTPUT = 65_536
 MAX_TIMEOUT = 3_600
@@ -91,6 +95,48 @@ def _validate_bundle(value: Any) -> tuple[Path, Path]:
     return bundle, bundle
 
 
+def _load_manifest(bundle: Path, value: Any) -> Any:
+    name = value if isinstance(value, str) and value.strip() else None
+    candidates = [bundle / name] if name else [bundle / item for item in MANIFEST_NAMES]
+    for path in candidates:
+        resolved = path.resolve()
+        if not _inside(resolved, bundle) or not resolved.is_file():
+            continue
+        if resolved.suffix not in (".yaml", ".yml"):
+            raise NodeFilesError("NODE_FILES_MANIFEST_INVALID")
+        if resolved.stat().st_size > MAX_MANIFEST_BYTES:
+            raise NodeFilesError("NODE_FILES_MANIFEST_TOO_LARGE")
+        try:
+            import yaml
+        except ImportError as exc:  # pragma: no cover - dependency is declared
+            raise NodeFilesError("NODE_FILES_MANIFEST_UNAVAILABLE") from exc
+        try:
+            document = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, OSError) as exc:
+            raise NodeFilesError("NODE_FILES_MANIFEST_INVALID", str(exc)) from exc
+        if not isinstance(document, dict):
+            raise NodeFilesError("NODE_FILES_MANIFEST_INVALID")
+        return document.get("stages")
+    if name:
+        raise NodeFilesError("NODE_FILES_MANIFEST_NOT_FOUND")
+    raise NodeFilesError("NODE_FILES_STAGES_REQUIRED")
+
+
+def _validate_env(value: Any) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 64:
+        raise NodeFilesError("NODE_FILES_ENV_INVALID")
+    environment: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not ENV_KEY.fullmatch(key):
+            raise NodeFilesError("NODE_FILES_ENV_INVALID")
+        if not isinstance(item, str) or len(item) > 4096 or "\x00" in item:
+            raise NodeFilesError("NODE_FILES_ENV_INVALID")
+        environment[key] = item
+    return environment
+
+
 def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value:
         raise NodeFilesError("NODE_FILES_STAGES_REQUIRED")
@@ -121,6 +167,8 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
         timeout = entry.get("timeout_seconds", 600)
         if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
             raise NodeFilesError("NODE_FILES_TIMEOUT_INVALID")
+        if stages and PHASES.index(phase) < PHASES.index(stages[-1]["phase"]):
+            raise NodeFilesError("NODE_FILES_PHASE_ORDER_INVALID")
         stages.append(
             {
                 "phase": phase,
@@ -133,14 +181,23 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
     return stages
 
 
-def _run(path: Path, cwd: Path, args: list[str], timeout: int) -> dict[str, Any]:
+def _run(
+    path: Path,
+    cwd: Path,
+    args: list[str],
+    timeout: int,
+    extra_environment: dict[str, str],
+) -> dict[str, Any]:
     started = time.monotonic()
     environment = {
-        "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        "PATH": os.environ.get(
+            "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        ),
         "NODE_FILES_ROOT": str(cwd),
         "HOME": os.environ.get("HOME", "/root"),
         "LANG": "C.UTF-8",
     }
+    environment.update(extra_environment)
     process = subprocess.Popen(
         ["/bin/bash", "-euo", "pipefail", str(path), *args],
         cwd=str(cwd),
@@ -175,8 +232,32 @@ def _run(path: Path, cwd: Path, args: list[str], timeout: int) -> dict[str, Any]
 
 def execute(payload: dict[str, Any]) -> dict[str, Any]:
     bundle, _ = _validate_bundle(payload.get("bundle_dir"))
-    stages = _validate_stages(payload.get("stages"), bundle)
+    raw_stages = payload.get("stages")
+    manifest_used = None
+    if raw_stages is None:
+        manifest = payload.get("manifest")
+        raw_stages = _load_manifest(bundle, manifest)
+        manifest_used = manifest if isinstance(manifest, str) and manifest else "manifest.yaml"
+    stages = _validate_stages(raw_stages, bundle)
+    environment = _validate_env(payload.get("env"))
     resume = bool(payload.get("resume", True))
+    dry_run = bool(payload.get("dry_run", False))
+    if dry_run:
+        return {
+            "status": "planned",
+            "error_code": None,
+            "manifest": manifest_used,
+            "stages": [
+                {
+                    "phase": stage["phase"],
+                    "script": stage["script"],
+                    "timeout_seconds": stage["timeout_seconds"],
+                    "sha256": _digest(stage["path"]),
+                }
+                for stage in stages
+            ],
+            "side_effects": False,
+        }
     state = _load_state() if resume else {}
     results: list[dict[str, Any]] = []
     for stage in stages:
@@ -193,7 +274,13 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
                 }
             )
             continue
-        outcome = _run(stage["path"], bundle, stage["args"], stage["timeout_seconds"])
+        outcome = _run(
+            stage["path"],
+            bundle,
+            stage["args"],
+            stage["timeout_seconds"],
+            environment,
+        )
         result = {
             "phase": stage["phase"],
             "script": stage["script"],
@@ -208,6 +295,7 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
                 "error_code": outcome["error_code"],
                 "failed_stage": stage["script"],
                 "stages": results,
+                "manifest": manifest_used,
                 "side_effects": True,
             }
         state[key] = "succeeded"
@@ -216,5 +304,6 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
         "status": "succeeded",
         "error_code": None,
         "stages": results,
+        "manifest": manifest_used,
         "side_effects": True,
     }

@@ -31,6 +31,8 @@ from packages.agent_transport import (
     CommandLeaseGuard,
     ConfigurationError,
 )
+from packages.node_files_runner import NodeFilesError
+from packages.node_files_runner import execute as execute_node_files
 
 from .bootstrap_renderer import (
     render_agent_deployment,
@@ -62,7 +64,6 @@ from .metal3_skill import (
     wait_for_baremetalhosts_ready,
     wait_for_capi_control_plane_ready,
 )
-from packages.node_files_runner import NodeFilesError, execute as execute_node_files
 from .target_bootstrap import TargetBootstrapError, execute_target_agent_bootstrap
 
 LOG = logging.getLogger("eph-agent")
