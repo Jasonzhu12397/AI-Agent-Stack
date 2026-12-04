@@ -1,6 +1,16 @@
 # The bundle is the OS node-files directory (normally /node_files). Stages are
 # executed in this order by the Target Agent, one shell entrypoint at a time.
 # Copy this file to node_files/manifest.yaml and list only reviewed scripts.
+#
+# A stage may declare explicit repair hooks shipped inside the bundle. With
+# `"auto_repair": true` the Agent runs them after a failure, retries the stage
+# once, and learns which repair script worked for that failure signature:
+#
+#   - phase: postkubeadm
+#     script: configure_network.sh
+#     on_failure:
+#       - script: repair_network.sh
+#         timeout_seconds: 300
 bundle_dir: /node_files
 stages:
   - phase: preinit

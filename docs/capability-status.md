@@ -58,6 +58,7 @@ passing unit test is never a hardware or live-provider result.
 | EPH → Target orchestration | CODE_COMPLETE | Cloud control dispatch, EPH preflight, cluster plan, approval hash and Target bootstrap paths exist with contract tests. No live management cluster has run the full sequence. |
 | Metal3 / CAPI / Ironic | CODE_COMPLETE | Declarative adapters and CI CRD integration against a real kind cluster. Real BMC, Ironic/IPA lifecycle, CAPI pivot and BMH ownership transfer are not verified on hardware. |
 | Target worker, NTP, Multi-CNI, SR-IOV | CODE_COMPLETE | Apply paths and RBAC preflight exist. Data-plane behaviour on physical NICs and NUMA hosts is unverified. |
+| Node bundle execution and Agent memory | CODE_COMPLETE | Both Agents load bundle manifests, inspect without side effects, enforce phase order and idempotency, record durable experience, learn repair hooks by failure signature and retry once with `auto_repair`. Tests cover repair recovery and cross-bundle isolation. Real `/node_files` scripts were not supplied, so no live node bootstrap has been executed. |
 | KubeVirt / Kube-OVN / workload pools | CODE_COMPLETE | VM create/start/stop/migrate, Kube-OVN inspection, namespace/label pool discovery and operator-defined pool definitions exist. No KVM + OVN hardware run has validated them. |
 
 ## Status rules

@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from apps.target_agent import node_files
+from packages import agent_memory
+
+
+@pytest.fixture(autouse=True)
+def memory_root(tmp_path, monkeypatch):
+    monkeypatch.setenv(agent_memory.MEMORY_ENV, str(tmp_path / "memory"))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    return tmp_path
+
+
+def _bundle(root, *, repair=True):
+    bundle = root / "bundle"
+    bundle.mkdir(parents=True)
+    (bundle / "pre.sh").write_text(
+        'if [ ! -f "$NODE_FILES_ROOT/fixed" ]; then echo "dependency missing" >&2; exit 3; fi\n',
+        encoding="utf-8",
+    )
+    if repair:
+        (bundle / "repair.sh").write_text('touch "$NODE_FILES_ROOT/fixed"\n', encoding="utf-8")
+    (bundle / "manifest.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "stages": [
+                    {
+                        "phase": "preinit",
+                        "script": "pre.sh",
+                        "on_failure": [{"script": "repair.sh"}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    return bundle
+
+
+def test_signature_ignores_timestamps_and_addresses():
+    first = agent_memory.failure_signature(
+        "NODE_FILES_STAGE_FAILED",
+        "2026-12-04T10:11:12Z pid 4123 failed at 0xdeadbeef",
+        3,
+        "pre.sh",
+    )
+    second = agent_memory.failure_signature(
+        "NODE_FILES_STAGE_FAILED",
+        "2026-12-05T01:02:03Z pid 9911 failed at 0xcafebabe",
+        3,
+        "pre.sh",
+    )
+    assert first == second
+
+
+def test_memory_records_and_recalls_experiences():
+    agent_memory.remember_experience(
+        "target",
+        action="node_files.execute",
+        outcome="failed",
+        script="pre.sh",
+        error_code="NODE_FILES_STAGE_FAILED",
+        signature="sig1",
+    )
+    agent_memory.remember_experience(
+        "target",
+        action="node_files.execute",
+        outcome="succeeded",
+        script="pre.sh",
+    )
+    events = agent_memory.recall("target", script="pre.sh")
+    assert [event["outcome"] for event in events] == ["succeeded", "failed"]
+    summary = agent_memory.stats("target")
+    assert summary["experiences"] == 2
+    assert summary["failed"] == 1
+
+
+def test_learned_fixes_are_ranked_by_real_successes():
+    agent_memory.learn_fix("target", "sig1", "repair-a.sh", False)
+    agent_memory.learn_fix("target", "sig1", "repair-b.sh", True)
+    agent_memory.learn_fix("target", "sig1", "repair-b.sh", True)
+    fixes = agent_memory.suggest_fixes("target", "sig1")
+    assert fixes[0]["repair_script"] == "repair-b.sh"
+    assert fixes[0]["trusted"] is True
+    assert fixes[1]["repair_script"] == "repair-a.sh"
+
+
+def test_agent_repairs_a_failed_stage_and_learns_the_fix(memory_root):
+    bundle = _bundle(memory_root)
+    first = node_files.execute(
+        {"bundle_dir": str(bundle), "manifest": "manifest.yaml", "auto_repair": True}
+    )
+    assert first["status"] == "succeeded"
+    stages = first["stages"]
+    assert stages[0]["status"] == "failed"
+    assert stages[1]["status"] == "succeeded"
+    assert stages[1]["attempt"] == 2
+    diagnosis = stages[0]["diagnosis"]
+    assert diagnosis["recovered"] is True
+    assert diagnosis["repair_attempts"][0]["script"] == "repair.sh"
+    stats = agent_memory.stats("target")
+    assert stats["learned_fixes"] >= 1
+    assert (bundle / "fixed").exists()
+
+
+def test_known_fix_is_suggested_but_not_run_without_auto_repair(memory_root):
+    first_bundle = _bundle(memory_root)
+    first = node_files.execute(
+        {"bundle_dir": str(first_bundle), "manifest": "manifest.yaml", "auto_repair": True}
+    )
+    assert first["status"] == "succeeded"
+    second_bundle = _bundle(memory_root / "second")
+    assert not (second_bundle / "fixed").exists()
+    second = node_files.execute(
+        {"bundle_dir": str(second_bundle), "manifest": "manifest.yaml", "auto_repair": False}
+    )
+    assert second["status"] == "failed"
+    suggestions = second["diagnosis"]["suggested_repairs"]
+    assert suggestions and suggestions[0]["repair_script"] == "repair.sh"
+    assert suggestions[0]["trusted"] is True
+
+
+def test_diagnose_and_memory_commands_are_read_only(memory_root):
+    from apps.target_agent.main import execute
+
+    bundle = _bundle(memory_root)
+    failed = node_files.execute(
+        {"bundle_dir": str(bundle), "manifest": "manifest.yaml", "auto_repair": False}
+    )
+    signature = failed["signature"]
+    assert signature
+    diagnosis = execute(
+        {
+            "action": "target.node_files.diagnose",
+            "payload": {
+                "script": "pre.sh",
+                "error_code": "NODE_FILES_STAGE_FAILED",
+                "stderr": "dependency missing",
+                "exit_code": 3,
+            },
+        }
+    )
+    assert diagnosis["signature"] == signature
+    recalled = execute({"action": "target.memory.recall", "payload": {"script": "pre.sh"}})
+    assert recalled["count"] >= 1
+    summary = execute({"action": "target.memory.stats", "payload": {}})
+    assert summary["memory"]["experiences"] >= 1
+    assert summary["side_effects"] is False
+
+
+def test_failed_repair_is_remembered_as_a_failure(memory_root):
+    bundle = _bundle(memory_root, repair=False)
+    (bundle / "repair.sh").write_text("exit 9\n", encoding="utf-8")
+    result = node_files.execute(
+        {"bundle_dir": str(bundle), "manifest": "manifest.yaml", "auto_repair": True}
+    )
+    assert result["status"] == "failed"
+    assert result["diagnosis"]["recovered"] is False
+    assert result["diagnosis"]["repair_attempts"][0]["status"] == "failed"
+    fixes = agent_memory.suggest_fixes("target", result["signature"])
+    assert not fixes or fixes[0]["failures"] >= 1
+
+
+def test_forget_removes_one_experience(memory_root):
+    from apps.target_agent.main import execute
+
+    experience = agent_memory.remember_experience(
+        "target", action="node_files.execute", outcome="succeeded"
+    )
+    result = execute(
+        {"action": "target.memory.forget", "payload": {"experience_id": experience["id"]}}
+    )
+    assert result["deleted"] is True
+    assert agent_memory.recall("target") == []
+
+
+def test_eph_and_target_memories_do_not_mix():
+    agent_memory.remember_experience(
+        "target", action="node_files.execute", outcome="succeeded", script="only-target.sh"
+    )
+    assert agent_memory.recall("target", script="only-target.sh")
+    assert agent_memory.recall("eph", script="only-target.sh") == []

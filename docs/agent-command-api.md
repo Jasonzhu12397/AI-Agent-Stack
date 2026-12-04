@@ -807,6 +807,13 @@ no longer exists under that name.
 
 ## Node files bootstrap
 
+`eph.node_files.diagnose` and `target.node_files.diagnose` explain a current or
+previous failure: they compute the stable signature, recall recent failed
+attempts and return repair scripts that actually worked on this host.
+
+`eph.memory.recall`, `eph.memory.stats` and their target equivalents expose durable Agent experience; `*.memory.forget` removes one
+experience by id and is the only mutating memory command.
+
 `eph.node_files.inspect` and `target.node_files.inspect` are read-only: they
 list scripts, hashes, executable bits, phase hints and sensitive-name flags
 without executing anything. `eph.node_files.execute` and

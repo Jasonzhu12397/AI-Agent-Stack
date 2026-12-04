@@ -58,6 +58,7 @@ from packages.agent_contracts.readonly_commands import (
     READONLY_ACTIONS,
     execute_readonly,
 )
+from packages.agent_memory_actions import handle as handle_agent_memory
 from packages.agent_transport import (
     AgentControlClient,
     AgentSettings,
@@ -163,6 +164,15 @@ CAPABILITIES = [
     "cluster.worker.repair",
 ]
 
+
+MEMORY_ACTIONS = frozenset(
+    {
+        "target.node_files.diagnose",
+        "target.memory.recall",
+        "target.memory.stats",
+        "target.memory.forget",
+    }
+)
 
 def _configure_in_cluster_kubeconfig() -> None:
     host = os.environ.get("KUBERNETES_SERVICE_HOST", "")
@@ -1337,6 +1347,13 @@ def execute(
             or storage_evidence.get("side_effects", False)
             or sriov_evidence.get("side_effects", False),
         }
+    if action in MEMORY_ACTIONS:
+        payload = command.get("payload", {})
+        response = handle_agent_memory(
+            "target", action, payload if isinstance(payload, dict) else {}
+        )
+        if response is not None:
+            return response
     if action == "target.node_files.inspect":
         try:
             return inspect_node_files(command.get("payload", {}))

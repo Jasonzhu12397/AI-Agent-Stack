@@ -56,3 +56,38 @@ Rules enforced by `packages/node_files_runner.py` (both Agents share it):
 
 The Agent does not invent missing scripts. A payload that names a script outside
 the bundle or a bundle outside the allowlist is blocked before anything runs.
+
+
+## Experience memory and self-repair
+
+The EPH and Target Agents are not stateless: each one keeps a local SQLite
+memory at `$AGENT_MEMORY_DIR` (default `/var/lib/ai-agent-stack/agent-memory`,
+one database per Agent). Every stage attempt is recorded with its outcome,
+exit code, script, SHA-256 and a stable failure signature that strips
+timestamps, PIDs, UUIDs and memory addresses.
+
+Manifest stages may declare bundle-local repair hooks:
+
+```yaml
+stages:
+  - phase: prekubeadm
+    script: prepare_cloud_init.sh
+    on_failure:
+      - script: repair_cloud_init.sh
+        timeout_seconds: 300
+```
+
+Call `execute` with `"auto_repair": true` to run at most four repair hooks
+after a failure, retry the failed stage once, and learn by failure signature
+which repair worked. Without `auto_repair` the Agent only returns suggestions;
+it never invents repair commands or executes a script outside the bundle.
+
+Read-only evidence for the upstream AI planner:
+
+- `eph.node_files.diagnose` / `target.node_files.diagnose`
+- `eph.memory.recall` / `target.memory.recall`
+- `eph.memory.stats` / `target.memory.stats`
+- `eph.memory.forget` / `target.memory.forget` (one experience by id)
+
+Idempotency keys now include the Agent and the bundle path, so two different
+bundles sharing a state directory cannot skip each other's stages.

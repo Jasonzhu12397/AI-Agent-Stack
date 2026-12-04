@@ -18,6 +18,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from packages.agent_memory import (
+    failure_signature,
+    learn_fix,
+    remember_experience,
+    suggest_fixes,
+)
+
 PHASES = ("preinit", "prekubeadm", "postkubeadm", "finalize")
 MANIFEST_NAMES = ("manifest.yaml", "manifest.yml")
 MAX_MANIFEST_BYTES = 262_144
@@ -25,6 +32,7 @@ ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 DEFAULT_BUNDLE_ROOTS = ("/node_files", "/opt/ai-agent-stack/node-files")
 MAX_OUTPUT = 65_536
 MAX_TIMEOUT = 3_600
+MAX_REPAIRS = 4
 STATE_ENV = "NODE_FILES_STATE_DIR"
 ROOTS_ENV = "NODE_FILES_ALLOWED_ROOTS"
 
@@ -169,6 +177,7 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
             raise NodeFilesError("NODE_FILES_TIMEOUT_INVALID")
         if stages and PHASES.index(phase) < PHASES.index(stages[-1]["phase"]):
             raise NodeFilesError("NODE_FILES_PHASE_ORDER_INVALID")
+        repairs = _validate_repairs(entry.get("on_failure"), bundle)
         stages.append(
             {
                 "phase": phase,
@@ -176,9 +185,70 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
                 "path": path,
                 "args": list(arguments),
                 "timeout_seconds": timeout,
+                "repairs": repairs,
             }
         )
     return stages
+
+
+def _validate_repairs(value: Any, bundle: Path) -> list[dict[str, Any]]:
+    """Repair hooks are explicit bundle scripts, never commands invented at runtime."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_REPAIRS:
+        raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+    repairs: list[dict[str, Any]] = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        script = entry.get("script")
+        if not isinstance(script, str) or not script.endswith(".sh"):
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        if script.startswith("/") or ".." in Path(script).parts:
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        path = (bundle / script).resolve()
+        if not _inside(path, bundle) or not path.is_file():
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        arguments = entry.get("args", [])
+        if not isinstance(arguments, list) or not all(
+            isinstance(item, str) and len(item) <= 4096 for item in arguments
+        ):
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        timeout = entry.get("timeout_seconds", 300)
+        if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
+            raise NodeFilesError("NODE_FILES_REPAIR_INVALID")
+        repairs.append(
+            {
+                "script": script,
+                "path": path,
+                "args": list(arguments),
+                "timeout": timeout,
+            }
+        )
+    return repairs
+
+
+def _remember(agent: str, **fields: Any) -> str | None:
+    try:
+        return remember_experience(agent, **fields)["id"]
+    except Exception:  # memory must never block node recovery
+        return None
+
+
+def _suggest(agent: str, signature: str | None) -> list[dict[str, Any]]:
+    try:
+        return suggest_fixes(agent, signature)
+    except Exception:
+        return []
+
+
+def _learn(agent: str, signature: str | None, script: str, succeeded: bool) -> None:
+    if not signature:
+        return
+    try:
+        learn_fix(agent, signature, script, succeeded)
+    except Exception:
+        return
 
 
 def _run(
@@ -230,7 +300,7 @@ def _run(
     }
 
 
-def execute(payload: dict[str, Any]) -> dict[str, Any]:
+def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     bundle, _ = _validate_bundle(payload.get("bundle_dir"))
     raw_stages = payload.get("stages")
     manifest_used = None
@@ -242,6 +312,7 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
     environment = _validate_env(payload.get("env"))
     resume = bool(payload.get("resume", True))
     dry_run = bool(payload.get("dry_run", False))
+    auto_repair = bool(payload.get("auto_repair", False))
     if dry_run:
         return {
             "status": "planned",
@@ -253,16 +324,18 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
                     "script": stage["script"],
                     "timeout_seconds": stage["timeout_seconds"],
                     "sha256": _digest(stage["path"]),
+                    "repair_scripts": [item["script"] for item in stage["repairs"]],
                 }
                 for stage in stages
             ],
             "side_effects": False,
         }
     state = _load_state() if resume else {}
+    bundle_scope = hashlib.sha256(str(bundle).encode("utf-8")).hexdigest()[:16]
     results: list[dict[str, Any]] = []
     for stage in stages:
         digest = _digest(stage["path"])
-        key = f"{stage['phase']}:{stage['script']}:{digest}"
+        key = f"{agent}:{bundle_scope}:{stage['phase']}:{stage['script']}:{digest}"
         if resume and state.get(key) == "succeeded":
             results.append(
                 {
@@ -272,6 +345,15 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
                     "reason": "already succeeded",
                     "sha256": digest,
                 }
+            )
+            _remember(
+                agent,
+                action="node_files.execute",
+                outcome="skipped",
+                phase=stage["phase"],
+                script=stage["script"],
+                sha256=digest,
+                detail="already succeeded",
             )
             continue
         outcome = _run(
@@ -289,15 +371,132 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
         }
         results.append(result)
         if outcome["status"] != "succeeded":
+            signature = failure_signature(
+                outcome["error_code"], outcome["stderr"], outcome["exit_code"], stage["script"]
+            )
+            result["signature"] = signature
+            result["memory_id"] = _remember(
+                agent,
+                action="node_files.execute",
+                outcome="failed",
+                phase=stage["phase"],
+                script=stage["script"],
+                sha256=digest,
+                exit_code=outcome["exit_code"],
+                error_code=outcome["error_code"],
+                signature=signature,
+                duration_seconds=outcome["duration_seconds"],
+                detail=outcome["stderr"][-2000:],
+            )
+            repairs: list[dict[str, Any]] = []
+            repaired = False
+            if auto_repair and stage["repairs"]:
+                for repair in stage["repairs"]:
+                    repair_outcome = _run(
+                        repair["path"],
+                        bundle,
+                        repair["args"],
+                        repair["timeout"],
+                        environment,
+                    )
+                    repair_result = {
+                        "script": repair["script"],
+                        **repair_outcome,
+                        "memory_id": _remember(
+                            agent,
+                            action="node_files.repair",
+                            outcome=repair_outcome["status"],
+                            phase=stage["phase"],
+                            script=stage["script"],
+                            sha256=_digest(repair["path"]),
+                            exit_code=repair_outcome["exit_code"],
+                            error_code=repair_outcome["error_code"],
+                            signature=signature,
+                            repair_script=repair["script"],
+                            duration_seconds=repair_outcome["duration_seconds"],
+                            detail=repair_outcome["stderr"][-2000:],
+                        ),
+                    }
+                    repairs.append(repair_result)
+                    _learn(
+                        agent,
+                        signature,
+                        repair["script"],
+                        repair_outcome["status"] == "succeeded",
+                    )
+                    if repair_outcome["status"] == "succeeded":
+                        retry = _run(
+                            stage["path"],
+                            bundle,
+                            stage["args"],
+                            stage["timeout_seconds"],
+                            environment,
+                        )
+                        retry_result = {
+                            "phase": stage["phase"],
+                            "script": stage["script"],
+                            "sha256": digest,
+                            "attempt": 2,
+                            **retry,
+                        }
+                        retry_result["memory_id"] = _remember(
+                            agent,
+                            action="node_files.execute",
+                            outcome=retry["status"],
+                            phase=stage["phase"],
+                            script=stage["script"],
+                            sha256=digest,
+                            exit_code=retry["exit_code"],
+                            error_code=retry["error_code"],
+                            signature=signature,
+                            repair_script=repair["script"],
+                            attempt=2,
+                            duration_seconds=retry["duration_seconds"],
+                            detail=retry["stderr"][-2000:],
+                        )
+                        results.append(retry_result)
+                        if retry["status"] == "succeeded":
+                            state[key] = "succeeded"
+                            _save_state(state)
+                            result["diagnosis"] = {
+                                "signature": signature,
+                                "suggested_repairs": _suggest(agent, signature),
+                                "repair_attempts": repairs,
+                                "recovered": True,
+                            }
+                            repaired = True
+                            break
+                        result = retry_result
+                        break
+            result["diagnosis"] = {
+                "signature": signature,
+                "suggested_repairs": _suggest(agent, signature),
+                "repair_attempts": repairs,
+                "recovered": repaired,
+            }
+            if repaired:
+                continue
             _save_state(state)
             return {
                 "status": "failed",
-                "error_code": outcome["error_code"],
+                "error_code": result["error_code"],
                 "failed_stage": stage["script"],
+                "signature": signature,
+                "diagnosis": result["diagnosis"],
                 "stages": results,
                 "manifest": manifest_used,
                 "side_effects": True,
             }
+        result["memory_id"] = _remember(
+            agent,
+            action="node_files.execute",
+            outcome="succeeded",
+            phase=stage["phase"],
+            script=stage["script"],
+            sha256=digest,
+            exit_code=outcome["exit_code"],
+            duration_seconds=outcome["duration_seconds"],
+        )
         state[key] = "succeeded"
         _save_state(state)
     return {

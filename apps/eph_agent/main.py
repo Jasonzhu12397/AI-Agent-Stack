@@ -24,6 +24,7 @@ from packages.agent_contracts.readonly_commands import (
     READONLY_ACTIONS,
     execute_readonly,
 )
+from packages.agent_memory_actions import handle as handle_agent_memory
 from packages.agent_transport import (
     AgentControlClient,
     AgentSettings,
@@ -70,6 +71,15 @@ from .target_bootstrap import TargetBootstrapError, execute_target_agent_bootstr
 LOG = logging.getLogger("eph-agent")
 CAPABILITIES = sorted(EPH_ACTIONS)
 
+
+MEMORY_ACTIONS = frozenset(
+    {
+        "eph.node_files.diagnose",
+        "eph.memory.recall",
+        "eph.memory.stats",
+        "eph.memory.forget",
+    }
+)
 
 def _run_read_only(
     command: list[str],
@@ -418,6 +428,13 @@ def execute(
             },
             "side_effects": False,
         }
+    if action in MEMORY_ACTIONS:
+        payload = command.get("payload", {})
+        response = handle_agent_memory(
+            "eph", action, payload if isinstance(payload, dict) else {}
+        )
+        if response is not None:
+            return response
     if action == "eph.node_files.inspect":
         try:
             return inspect_node_files(command.get("payload", {}))

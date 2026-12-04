@@ -6,6 +6,13 @@ from packages.node_files_runner import (  # noqa: F401
     ROOTS_ENV,
     STATE_ENV,
     NodeFilesError,
-    execute,
     inspect_bundle,
 )
+from packages.node_files_runner import (
+    execute as _execute,
+)
+
+
+def execute(payload: dict[str, object]) -> dict[str, object]:
+    """Run as the target Agent so its experience memory is host-specific."""
+    return _execute(payload, agent="target")
