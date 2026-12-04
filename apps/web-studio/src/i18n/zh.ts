@@ -1673,6 +1673,8 @@ export const zhCN: Record<string, string> = {
 "Stored encrypted with the platform key; never echoed back by the API.": "使用平台密钥加密存储，接口不会回显。",
 "Registered agents": "已注册 Agent",
 "Last probe": "最近探测",
+"Routing priority": "路由优先级",
+"Higher priority is tried first when no agent is named. The top three verified agents form the failover set.": "未指定代理时，优先级高者先尝试；最多三个已验证代理组成故障切换集合。",
 "External agent {0} registered.": "外部 Agent {0} 已注册。",
 "External agent {0} is reachable (HTTP {1}).": "外部 Agent {0} 可访问（HTTP {1}）。",
 "External agent {0}: {1} (HTTP {2}).": "外部 Agent {0}：{1}（HTTP {2}）。",

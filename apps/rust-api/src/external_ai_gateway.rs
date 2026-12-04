@@ -27,16 +27,16 @@ const TASK_DEADLINE_SECONDS: i64 = 60;
 #[derive(Debug)]
 pub struct DelegateError {
     pub status: StatusCode,
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
     pub task_id: Option<String>,
 }
 
 impl DelegateError {
-    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+    fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             status,
-            code,
+            code: code.into(),
             message: message.into(),
             task_id: None,
         }
@@ -84,52 +84,62 @@ fn rand_bytes() -> [u8; 32] {
 
 /// Pick the agent a conversation delegates to: the oldest enabled registration
 /// in the project, so the choice is deterministic and visible in the registry.
-async fn pick_agent(
+struct AgentTarget {
+    id: String,
+    name: String,
+    base_url: String,
+    protocol: String,
+    auth_type: String,
+    sealed: String,
+}
+
+async fn pick_agents(
     pool: &AnyPool,
     postgres: bool,
     tenant_id: &str,
     project_id: &str,
     requested: Option<&str>,
-) -> Option<sqlx::any::AnyRow> {
+) -> Vec<AgentTarget> {
     let enabled = crate::sqldialect::boolean(postgres, true);
     // Only an agent whose connectivity probe passed may receive work: an
     // enabled row that was never verified would fail mid-turn.
-    let verified = "last_status = 'online'";
-    let columns =
-        "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, sealed_secret";
-    match requested {
-        // A conversation names the agent it delegates to, so the choice survives
-        // reloads and the registry shows the same target the composer picked.
-        Some(agent_id) => {
-            let sql = format!(
-                "{columns} FROM core_externalagent \
-                 WHERE CAST(id AS TEXT) = ? AND tenant_id = ? AND project_id = ? \
-                   AND enabled = {enabled} AND {verified} LIMIT 1"
-            );
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(agent_id)
-                .bind(tenant_id)
-                .bind(project_id)
-                .fetch_optional(pool)
-                .await
-                .ok()
-                .flatten()
-        }
-        None => {
-            let sql = format!(
-                "{columns} FROM core_externalagent \
-                 WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \
-                   AND {verified} ORDER BY created_at ASC LIMIT 1"
-            );
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(tenant_id)
-                .bind(project_id)
-                .fetch_optional(pool)
-                .await
-                .ok()
-                .flatten()
-        }
+    let columns = "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, \
+                   sealed_secret FROM core_externalagent";
+    let requested = requested.map(str::trim).filter(|value| !value.is_empty());
+    let sql = match requested {
+        // A conversation names the agent it delegates to, so an explicit choice
+        // never silently falls over to a different service.
+        Some(_) => format!(
+            "{columns} WHERE CAST(id AS TEXT) = ? AND tenant_id = ? AND project_id = ? \
+             AND enabled = {enabled} AND last_status = 'online' LIMIT 1"
+        ),
+        // Unnamed delegation routes by operator priority, then by age. Up to
+        // three verified agents form the failover set.
+        None => format!(
+            "{columns} WHERE tenant_id = ? AND project_id = ? AND enabled = {enabled} \
+             AND last_status = 'online' ORDER BY priority DESC, created_at ASC LIMIT 3"
+        ),
+    };
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    if let Some(agent_id) = requested {
+        query = query.bind(agent_id);
     }
+    let rows = query
+        .bind(tenant_id)
+        .bind(project_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    rows.into_iter()
+        .map(|row| AgentTarget {
+            id: row.try_get("id").unwrap_or_default(),
+            name: row.try_get("name").unwrap_or_default(),
+            base_url: row.try_get("base_url").unwrap_or_default(),
+            protocol: row.try_get("protocol").unwrap_or_default(),
+            auth_type: row.try_get("auth_type").unwrap_or_default(),
+            sealed: row.try_get("sealed_secret").unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// Validate the agent a conversation asks for. A target other than `external_ai`
@@ -150,8 +160,12 @@ pub(crate) async fn selected_agent(
     let Some(agent_id) = agent_id else {
         return Ok(None);
     };
-    match pick_agent(pool, postgres, tenant_id, project_id, Some(agent_id)).await {
-        Some(row) => Ok(Some(row.try_get("id").unwrap_or_default())),
+    match pick_agents(pool, postgres, tenant_id, project_id, Some(agent_id))
+        .await
+        .into_iter()
+        .next()
+    {
+        Some(agent) => Ok(Some(agent.id)),
         None => Err(DelegateError::new(
             StatusCode::BAD_REQUEST,
             "EXTERNAL_AGENT_NOT_FOUND",
@@ -287,6 +301,49 @@ pub struct DelegationRequest<'a> {
 }
 
 /// Delegate one turn and record the attempt in `core_externalagenttask`.
+struct AttemptFailure {
+    code: String,
+    message: &'static str,
+    detail: String,
+}
+
+fn request_body(
+    protocol: &str,
+    task_id: &str,
+    project_id: &str,
+    thread_id: &str,
+    prompt: &str,
+    deadline: &str,
+    callback_path: &str,
+) -> Value {
+    match protocol {
+        "openai_compatible" => json!({
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": false,
+        }),
+        "a2a" => json!({
+            "jsonrpc": "2.0",
+            "id": task_id,
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "messageId": task_id,
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": prompt}],
+                }
+            }
+        }),
+        _ => json!({
+            "task_id": task_id,
+            "project_id": project_id,
+            "thread_id": thread_id,
+            "prompt": prompt,
+            "deadline_at": deadline,
+            "callback_url": callback_path,
+        }),
+    }
+}
+
 pub async fn delegate(
     state: &AppState,
     pool: &AnyPool,
@@ -316,35 +373,14 @@ pub async fn delegate(
         ),
         None => original_prompt.to_string(),
     };
-    let Some(agent) = pick_agent(pool, postgres, tenant_id, project_id, agent_id).await else {
+    let candidates = pick_agents(pool, postgres, tenant_id, project_id, agent_id).await;
+    if candidates.is_empty() {
         return Err(DelegateError::new(
             StatusCode::CONFLICT,
             "NO_EXTERNAL_AGENT",
             "This project has no enabled external agent to delegate to.",
         ));
-    };
-    let agent_id: String = agent.try_get("id").unwrap_or_default();
-    let agent_name: String = agent.try_get("name").unwrap_or_default();
-    let base_url: String = agent.try_get("base_url").unwrap_or_default();
-    let protocol: String = agent.try_get("protocol").unwrap_or_default();
-    let auth_type: String = agent.try_get("auth_type").unwrap_or_default();
-    let sealed: String = agent.try_get("sealed_secret").unwrap_or_default();
-
-    let suffix = match protocol.as_str() {
-        "openai_compatible" => "/chat/completions",
-        "a2a" => "",
-        _ => "/tasks",
-    };
-    let url = format!("{}{}", base_url.trim_end_matches('/'), suffix);
-    let target = crate::external_ai_api::validate_target(&url)
-        .await
-        .map_err(|code| {
-            DelegateError::new(
-                StatusCode::BAD_REQUEST,
-                code,
-                "The external agent URL is not a safe public HTTPS target.",
-            )
-        })?;
+    }
 
     // The idempotency key makes a retried turn reuse the first attempt instead
     // of calling the external service twice.
@@ -364,7 +400,7 @@ pub async fn delegate(
         let task_id: String = row.try_get("id").unwrap_or_default();
         return Ok(json!({
             "task_id": task_id,
-            "agent": agent_name,
+            "agent": "",
             "status": status,
             "output": response,
             "error": error,
@@ -372,39 +408,38 @@ pub async fn delegate(
         }));
     }
 
+    let client = match reqwest::Client::builder()
+        .timeout(DELEGATE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+    {
+        Ok(client) => client,
+        Err(cause) => {
+            return Err(DelegateError::new(
+                StatusCode::BAD_GATEWAY,
+                "EXTERNAL_AGENT_CLIENT_FAILED",
+                format!("Could not build the HTTP client: {cause}"),
+            ));
+        }
+    };
     let task_id = uuid::Uuid::new_v4().to_string();
-    let callback_token = random_token();
     let deadline = (Utc::now() + ChronoDuration::seconds(TASK_DEADLINE_SECONDS))
         .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
     let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    let first = &candidates[0];
+    let callback_token = random_token();
     let callback_path = format!("/api/v1/external-agents/callbacks/{task_id}/{callback_token}/");
-    let request_body = match protocol.as_str() {
-        "openai_compatible" => json!({
-            "messages": [{"role": "user", "content": prompt.clone()}],
-            "stream": false,
-        }),
-        "a2a" => json!({
-            "jsonrpc": "2.0",
-            "id": task_id,
-            "method": "message/send",
-            "params": {
-                "message": {
-                    "messageId": task_id,
-                    "role": "user",
-                    "parts": [{"kind": "text", "text": prompt.clone()}],
-                }
-            }
-        }),
-        _ => json!({
-            "task_id": task_id,
-            "project_id": project_id,
-            "thread_id": thread_id,
-            "prompt": prompt.clone(),
-            "deadline_at": deadline,
-            "callback_url": callback_path,
-        }),
-    };
-    let request_text = serde_json::to_string(&request_body).unwrap_or_else(|_| "{}".to_string());
+    let first_body = request_body(
+        &first.protocol,
+        &task_id,
+        project_id,
+        thread_id,
+        &prompt,
+        &deadline,
+        &callback_path,
+    );
+    let first_text = serde_json::to_string(&first_body).unwrap_or_else(|_| "{}".to_string());
     if let Err(cause) = sqlx::query(
         "INSERT INTO core_externalagenttask \
          (id, tenant_id, project_id, agent_id, thread_id, status, prompt, request, response, error, \
@@ -414,10 +449,10 @@ pub async fn delegate(
     .bind(&task_id)
     .bind(tenant_id)
     .bind(project_id)
-    .bind(&agent_id)
+    .bind(&first.id)
     .bind(thread_id)
-    .bind(prompt)
-    .bind(&request_text)
+    .bind(&prompt)
+    .bind(&first_text)
     .bind(hash_token(&callback_token))
     .bind(idempotency_key)
     .bind(&deadline)
@@ -433,182 +468,198 @@ pub async fn delegate(
         ));
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(DELEGATE_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-    {
-        Ok(client) => client,
-        Err(cause) => {
-            fail_task(
-                pool,
-                &task_id,
-                "EXTERNAL_AGENT_CLIENT_FAILED",
-                &cause.to_string(),
+    let mut last_failure: Option<AttemptFailure> = None;
+    for (index, agent) in candidates.iter().enumerate() {
+        let attempt_callback = random_token();
+        let attempt_path =
+            format!("/api/v1/external-agents/callbacks/{task_id}/{attempt_callback}/");
+        let body = request_body(
+            &agent.protocol,
+            &task_id,
+            project_id,
+            thread_id,
+            &prompt,
+            &deadline,
+            &attempt_path,
+        );
+        let body_text = serde_json::to_string(&body).unwrap_or_else(|_| "{}".to_string());
+        let attempt_now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+        {
+            // Every attempt rewrites the task row to its own agent and callback
+            // digest, so the callback token in the body always matches storage.
+            // Failover reuses the row so the chat sees one delegation and one
+            // task id while the attempts remain auditable by agent.
+            let _ = sqlx::query(
+                "UPDATE core_externalagenttask SET agent_id = ?, request = ?, \
+                 callback_token_hash = ?, status = 'queued', error = '', updated_at = ? \
+                 WHERE CAST(id AS TEXT) = ?",
             )
+            .bind(&agent.id)
+            .bind(&body_text)
+            .bind(hash_token(&attempt_callback))
+            .bind(&attempt_now)
+            .bind(&task_id)
+            .execute(pool)
             .await;
-            return Err(DelegateError::new(
-                StatusCode::BAD_GATEWAY,
-                "EXTERNAL_AGENT_CLIENT_FAILED",
-                "Could not build the HTTP client.",
-            ));
         }
-    };
-    let started = std::time::Instant::now();
-    // Kept for the follow-up poll of an asynchronous A2A task.
-    let auth_key = match crate::external_ai_api::agent_bearer_token(
-        &client,
-        &auth_type,
-        &sealed,
-        state.config.platform_secret_key.as_deref(),
-    )
-    .await
-    {
-        Ok(token) => token,
-        Err(code) => {
-            fail_task(pool, &task_id, code, "").await;
-            let mut error = DelegateError::new(
-                StatusCode::BAD_GATEWAY,
-                code,
-                "The external agent credential could not be resolved.",
-            );
-            error.task_id = Some(task_id);
-            return Err(error);
-        }
-    };
-    let mut request = client.post(target.clone()).json(&request_body);
-    if let Some(key) = auth_key.as_deref() {
-        request = request.bearer_auth(key);
-    }
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(cause) => {
-            let code = if cause.is_timeout() {
-                "EXTERNAL_AGENT_TIMEOUT"
-            } else {
-                "EXTERNAL_AGENT_UNREACHABLE"
-            };
-            fail_task(pool, &task_id, code, &cause.to_string()).await;
-            let mut error = DelegateError::new(
-                StatusCode::BAD_GATEWAY,
-                code,
-                "The external agent did not answer in time.",
-            );
-            error.task_id = Some(task_id);
-            return Err(error);
-        }
-    };
-    let status = response.status();
-    if status.is_redirection() {
-        fail_task(pool, &task_id, "EXTERNAL_AGENT_REDIRECT_REFUSED", "").await;
-        let mut error = DelegateError::new(
-            StatusCode::BAD_GATEWAY,
-            "EXTERNAL_AGENT_REDIRECT_REFUSED",
-            "The external agent redirected the delegation, which is not followed.",
-        );
-        error.task_id = Some(task_id);
-        return Err(error);
-    }
-    if response.content_length().unwrap_or(0) as usize > MAX_RESPONSE_BYTES {
-        fail_task(pool, &task_id, "EXTERNAL_AGENT_RESPONSE_TOO_LARGE", "").await;
-        let mut error = DelegateError::new(
-            StatusCode::BAD_GATEWAY,
-            "EXTERNAL_AGENT_RESPONSE_TOO_LARGE",
-            "The external agent answered with an oversized body.",
-        );
-        error.task_id = Some(task_id);
-        return Err(error);
-    }
-    let bytes = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(cause) => {
-            fail_task(
-                pool,
-                &task_id,
-                "EXTERNAL_AGENT_BODY_FAILED",
-                &cause.to_string(),
-            )
-            .await;
-            let mut error = DelegateError::new(
-                StatusCode::BAD_GATEWAY,
-                "EXTERNAL_AGENT_BODY_FAILED",
-                "The external agent response could not be read.",
-            );
-            error.task_id = Some(task_id);
-            return Err(error);
-        }
-    };
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        fail_task(pool, &task_id, "EXTERNAL_AGENT_RESPONSE_TOO_LARGE", "").await;
-        let mut error = DelegateError::new(
-            StatusCode::BAD_GATEWAY,
-            "EXTERNAL_AGENT_RESPONSE_TOO_LARGE",
-            "The external agent answered with an oversized body.",
-        );
-        error.task_id = Some(task_id);
-        return Err(error);
-    }
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let latency_ms = started.elapsed().as_millis() as u64;
-    if !status.is_success() {
-        let code = format!("EXTERNAL_AGENT_STATUS_{}", status.as_u16());
-        fail_task(pool, &task_id, &code, &truncate(&bytes)).await;
-        let mut error = DelegateError::new(
-            StatusCode::BAD_GATEWAY,
-            "EXTERNAL_AGENT_STATUS",
-            format!("The external agent answered with HTTP {}.", status.as_u16()),
-        );
-        error.task_id = Some(task_id);
-        return Err(error);
-    }
-    let body = if protocol == "a2a" && a2a_is_pending(&body) {
-        match a2a_poll(&client, target.as_str(), auth_key.as_deref(), &body).await {
-            Ok(body) => body,
-            Err(cause) => {
-                fail_task(pool, &task_id, "EXTERNAL_AGENT_POLL_FAILED", &cause).await;
-                let mut error = DelegateError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "EXTERNAL_AGENT_POLL_FAILED",
-                    "The A2A task did not finish.",
-                );
-                error.task_id = Some(task_id);
-                return Err(error);
+        let suffix = match agent.protocol.as_str() {
+            "openai_compatible" => "/chat/completions",
+            "a2a" => "",
+            _ => "/tasks",
+        };
+        let url = format!("{}{}", agent.base_url.trim_end_matches('/'), suffix);
+        let target = match crate::external_ai_api::validate_target(&url).await {
+            Ok(target) => target,
+            Err(code) => {
+                last_failure = Some(AttemptFailure {
+                    code: code.to_string(),
+                    message: "The external agent URL is not a safe public HTTPS target.",
+                    detail: String::new(),
+                });
+                continue;
             }
+        };
+        let started = std::time::Instant::now();
+        let auth_key = match crate::external_ai_api::agent_bearer_token(
+            &client,
+            &agent.auth_type,
+            &agent.sealed,
+            state.config.platform_secret_key.as_deref(),
+        )
+        .await
+        {
+            Ok(token) => token,
+            Err(code) => {
+                last_failure = Some(AttemptFailure {
+                    code: code.to_string(),
+                    message: "The external agent credential could not be resolved.",
+                    detail: String::new(),
+                });
+                continue;
+            }
+        };
+        let mut outbound = client.post(target.clone()).json(&body);
+        if let Some(key) = auth_key.as_deref() {
+            outbound = outbound.bearer_auth(key);
         }
-    } else {
-        body
-    };
-    let Some(output) = extract_text(&protocol, &body) else {
-        fail_task(pool, &task_id, "EXTERNAL_AGENT_EMPTY_RESPONSE", "").await;
-        let mut error = DelegateError::new(
-            StatusCode::BAD_GATEWAY,
-            "EXTERNAL_AGENT_EMPTY_RESPONSE",
-            "The external agent answered without an output field.",
-        );
-        error.task_id = Some(task_id);
-        return Err(error);
-    };
-    let completed = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
-    let _ = sqlx::query(
-        "UPDATE core_externalagenttask SET status = 'succeeded', response = ?, updated_at = ?, \
-         completed_at = ? WHERE CAST(id AS TEXT) = ?",
-    )
-    .bind(&output)
-    .bind(&completed)
-    .bind(&completed)
-    .bind(&task_id)
-    .execute(pool)
-    .await;
-    Ok(json!({
-        "task_id": task_id,
-        "agent": agent_name,
-        "status": "succeeded",
-        "output": output,
-        "error": "",
-        "latency_ms": latency_ms,
-        "reused": false,
-    }))
+        let response = match outbound.send().await {
+            Ok(response) => response,
+            Err(cause) => {
+                let code = if cause.is_timeout() {
+                    "EXTERNAL_AGENT_TIMEOUT"
+                } else {
+                    "EXTERNAL_AGENT_UNREACHABLE"
+                };
+                last_failure = Some(AttemptFailure {
+                    code: code.to_string(),
+                    message: "The external agent did not answer in time.",
+                    detail: cause.to_string(),
+                });
+                continue;
+            }
+        };
+        let status = response.status();
+        if status.is_redirection() {
+            last_failure = Some(AttemptFailure {
+                code: "EXTERNAL_AGENT_REDIRECT_REFUSED".to_string(),
+                message: "The external agent redirected the delegation, which is not followed.",
+                detail: String::new(),
+            });
+            continue;
+        }
+        if response.content_length().unwrap_or(0) as usize > MAX_RESPONSE_BYTES {
+            last_failure = Some(AttemptFailure {
+                code: "EXTERNAL_AGENT_RESPONSE_TOO_LARGE".to_string(),
+                message: "The external agent answered with an oversized body.",
+                detail: String::new(),
+            });
+            continue;
+        }
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes,
+            Err(cause) => {
+                last_failure = Some(AttemptFailure {
+                    code: "EXTERNAL_AGENT_BODY_FAILED".to_string(),
+                    message: "The external agent response could not be read.",
+                    detail: cause.to_string(),
+                });
+                continue;
+            }
+        };
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            last_failure = Some(AttemptFailure {
+                code: "EXTERNAL_AGENT_RESPONSE_TOO_LARGE".to_string(),
+                message: "The external agent answered with an oversized body.",
+                detail: String::new(),
+            });
+            continue;
+        }
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let latency_ms = started.elapsed().as_millis() as u64;
+        if !status.is_success() {
+            last_failure = Some(AttemptFailure {
+                code: "EXTERNAL_AGENT_STATUS".to_string(),
+                message: "The external agent answered with an error status.",
+                detail: truncate(&bytes),
+            });
+            continue;
+        }
+        let parsed = if agent.protocol == "a2a" && a2a_is_pending(&parsed) {
+            match a2a_poll(&client, target.as_str(), auth_key.as_deref(), &parsed).await {
+                Ok(parsed) => parsed,
+                Err(cause) => {
+                    last_failure = Some(AttemptFailure {
+                        code: "EXTERNAL_AGENT_POLL_FAILED".to_string(),
+                        message: "The A2A task did not finish.",
+                        detail: cause,
+                    });
+                    continue;
+                }
+            }
+        } else {
+            parsed
+        };
+        let Some(output) = extract_text(&agent.protocol, &parsed) else {
+            last_failure = Some(AttemptFailure {
+                code: "EXTERNAL_AGENT_EMPTY_RESPONSE".to_string(),
+                message: "The external agent answered without an output field.",
+                detail: String::new(),
+            });
+            continue;
+        };
+        let completed = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+        let _ = sqlx::query(
+            "UPDATE core_externalagenttask SET status = 'succeeded', response = ?, updated_at = ?, \
+             completed_at = ? WHERE CAST(id AS TEXT) = ?",
+        )
+        .bind(&output)
+        .bind(&completed)
+        .bind(&completed)
+        .bind(&task_id)
+        .execute(pool)
+        .await;
+        return Ok(json!({
+            "task_id": task_id,
+            "agent": agent.name,
+            "status": "succeeded",
+            "output": output,
+            "error": "",
+            "latency_ms": latency_ms,
+            "reused": false,
+            "attempts": index + 1,
+            "failover": index > 0,
+        }));
+    }
+
+    let failure = last_failure.unwrap_or(AttemptFailure {
+        code: "EXTERNAL_AGENT_UNAVAILABLE".to_string(),
+        message: "No external agent could answer the delegation.",
+        detail: String::new(),
+    });
+    fail_task(pool, &task_id, &failure.code, &failure.detail).await;
+    let mut error = DelegateError::new(StatusCode::BAD_GATEWAY, failure.code, failure.message);
+    error.task_id = Some(task_id);
+    Err(error)
 }
 
 fn truncate(bytes: &[u8]) -> String {
@@ -924,5 +975,72 @@ mod tests {
             "artifacts": [{"parts": [{"text": "done"}]}]
         }});
         assert!(!a2a_is_pending(&completed));
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    use sqlx::any::AnyPoolOptions;
+
+    async fn pool() -> AnyPool {
+        sqlx::any::install_default_drivers();
+        let pool = AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE core_externalagent (\
+             id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, name TEXT, base_url TEXT, \
+             protocol TEXT, auth_type TEXT, sealed_secret TEXT, enabled INTEGER, \
+             priority INTEGER, last_status TEXT, created_at TIMESTAMP)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    async fn insert(pool: &AnyPool, id: &str, name: &str, priority: i64, created: &str) {
+        sqlx::query(
+            "INSERT INTO core_externalagent VALUES (?, 't', 'p', ?, 'https://a.example', 'rest', \
+             'none', '', 1, ?, 'online', ?)",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(priority)
+        .bind(created)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn routes_by_priority_then_age_and_caps_the_failover_set() {
+        let pool = pool().await;
+        insert(&pool, "a", "Old", 0, "2025-01-01").await;
+        insert(&pool, "b", "High", 10, "2025-02-01").await;
+        insert(&pool, "c", "Second high", 10, "2025-03-01").await;
+        insert(&pool, "d", "Low", -5, "2024-01-01").await;
+        let names: Vec<String> = pick_agents(&pool, false, "t", "p", None)
+            .await
+            .into_iter()
+            .map(|agent| agent.name)
+            .collect();
+        assert_eq!(names, ["High", "Second high", "Old"]);
+    }
+
+    #[tokio::test]
+    async fn an_explicit_agent_is_never_mixed_with_other_candidates() {
+        let pool = pool().await;
+        insert(&pool, "a", "Old", 0, "2025-01-01").await;
+        insert(&pool, "b", "High", 10, "2025-02-01").await;
+        let candidates = pick_agents(&pool, false, "t", "p", Some("a")).await;
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].name, "Old");
+        assert!(pick_agents(&pool, false, "t", "p", Some("missing"))
+            .await
+            .is_empty());
     }
 }

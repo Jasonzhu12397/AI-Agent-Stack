@@ -132,7 +132,8 @@ async fn registers_lists_and_deletes_an_agent() {
             "name": "Remote fleet",
             "base_url": "https://93.184.216.34/",
             "protocol": "rest",
-            "auth_type": "none"
+            "auth_type": "none",
+            "priority": 7
         })),
     )
     .await;
@@ -141,6 +142,7 @@ async fn registers_lists_and_deletes_an_agent() {
     let (status, body) = call(&state, "GET", BASE, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["results"][0]["name"], "Remote fleet");
+    assert_eq!(body["results"][0]["priority"], 7);
     assert!(body["results"][0].get("sealed_secret").is_none());
 
     let (status, _) = call(
@@ -151,6 +153,19 @@ async fn registers_lists_and_deletes_an_agent() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, invalid) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "Bad priority",
+            "base_url": "https://93.184.216.34/",
+            "priority": 101
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
 
     let id = body["results"][0]["id"].as_str().unwrap().to_string();
     let (status, _) = call(&state, "DELETE", &format!("{BASE}{id}/"), None).await;

@@ -213,6 +213,10 @@ impl AppState {
             version: "0020_workflow_run_logs",
             sql: include_str!("../migrations/0020_workflow_run_logs.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0021_external_agent_routing",
+            sql: include_str!("../migrations/0021_external_agent_routing.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

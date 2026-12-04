@@ -3579,6 +3579,7 @@ export type ExternalAgent = {
   auth_type: string;
   capabilities: Record<string, unknown>;
   enabled: boolean;
+  priority: number;
   last_status: string;
   last_error: string;
   last_tested_at: string | null;
@@ -3640,6 +3641,7 @@ export function createExternalAgent(
     base_url: string;
     protocol: string;
     auth_type: string;
+    priority?: number;
     api_key?: string;
     oauth_token_url?: string;
     oauth_client_id?: string;

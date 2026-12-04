@@ -256,6 +256,7 @@ fn agent_json(row: &sqlx::any::AnyRow) -> Value {
         "auth_type": text(row, "auth_type"),
         "capabilities": serde_json::from_str::<Value>(&text(row, "capabilities")).unwrap_or_else(|_| json!({})),
         "enabled": row.try_get::<i64, _>("enabled").map(|value| value != 0).unwrap_or(false),
+        "priority": row.try_get::<i64, _>("priority").unwrap_or(0),
         "last_status": text(row, "last_status"),
         "last_error": text(row, "last_error"),
         "last_tested_at": row.try_get::<Option<String>, _>("last_tested_at").ok().flatten(),
@@ -283,7 +284,7 @@ pub async fn list(
     let rows = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, \
          CAST(project_id AS TEXT) AS project_id, name, base_url, protocol, auth_type, \
-         capabilities, enabled, last_status, last_error, CAST(last_tested_at AS TEXT) AS last_tested_at, \
+         capabilities, enabled, priority, last_status, last_error, CAST(last_tested_at AS TEXT) AS last_tested_at, \
          CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at \
          FROM core_externalagent WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC",
     )
@@ -411,6 +412,19 @@ pub async fn create(
             json!({}),
         );
     };
+    let priority = match body.get("priority") {
+        None => 0,
+        Some(value) => match value.as_i64() {
+            Some(priority) if (-100..=100).contains(&priority) => priority,
+            _ => {
+                return invalid(
+                    "INVALID_PRIORITY",
+                    "priority must be an integer between -100 and 100.",
+                    json!({}),
+                )
+            }
+        },
+    };
     let now: String = match sqlx::query_scalar("SELECT CAST(CURRENT_TIMESTAMP AS TEXT)")
         .fetch_one(pool)
         .await
@@ -428,8 +442,8 @@ pub async fn create(
     let result = sqlx::query(
         "INSERT INTO core_externalagent \
          (id, tenant_id, project_id, name, base_url, protocol, auth_type, sealed_secret, capabilities, \
-          enabled, last_status, last_error, last_tested_at, created_at, updated_at, created_by_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'untested', '', NULL, ?, ?, ?)",
+          enabled, priority, last_status, last_error, last_tested_at, created_at, updated_at, created_by_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'untested', '', NULL, ?, ?, ?)",
     )
     .bind(uuid::Uuid::new_v4().simple().to_string())
     .bind(&tenant_id)
@@ -440,6 +454,7 @@ pub async fn create(
     .bind(&auth_type)
     .bind(&sealed)
     .bind(json!({}).to_string())
+    .bind(priority)
     .bind(&now)
     .bind(&now)
     .bind(user_id)

@@ -1683,7 +1683,7 @@ async fn external_ai_turn(
                 .to_string();
             (
                 output,
-                "",
+                String::new(),
                 json!({
                     "execution_target": "external_ai",
                     "external_task_id": value.get("task_id"),
@@ -1713,7 +1713,7 @@ async fn external_ai_turn(
                     "External AI delegation failed: {} ({})",
                     failure.message, failure.code
                 ),
-                failure.code,
+                failure.code.clone(),
                 json!({
                     "execution_target": "external_ai",
                     "external_task_id": failure.task_id,
@@ -1736,7 +1736,7 @@ async fn external_ai_turn(
     .bind(&reply)
     .bind(&usage_text)
     .bind("[]")
-    .bind(error_code)
+    .bind(&error_code)
     .bind(&assistant_now)
     .execute(&mut *transaction)
     .await

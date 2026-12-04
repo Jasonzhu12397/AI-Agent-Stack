@@ -46,6 +46,7 @@ const form = ref({
   base_url: "",
   protocol: "rest",
   auth_type: "none",
+  priority: 0,
   api_key: "",
   oauth_token_url: "",
   oauth_client_id: "",
@@ -125,6 +126,7 @@ async function submit(): Promise<void> {
       base_url: form.value.base_url.trim(),
       protocol: form.value.protocol,
       auth_type: form.value.auth_type,
+      priority: form.value.priority,
       api_key: form.value.api_key.trim() || undefined,
       oauth_token_url: form.value.oauth_token_url.trim() || undefined,
       oauth_client_id: form.value.oauth_client_id.trim() || undefined,
@@ -134,6 +136,7 @@ async function submit(): Promise<void> {
     message.value = tf("External agent {0} registered.", form.value.name.trim());
     form.value.name = "";
     form.value.base_url = "";
+    form.value.priority = 0;
     form.value.api_key = "";
     form.value.oauth_token_url = "";
     form.value.oauth_client_id = "";
@@ -229,6 +232,11 @@ watch([activeTenantId, activeProjectId], () => void load());
           <small>{{ t("HTTPS only. Loopback, private networks and metadata addresses are rejected.") }}</small>
         </label>
         <label>
+          <span>{{ t("Routing priority") }}</span>
+          <el-input-number v-model="form.priority" :min="-100" :max="100" />
+          <small>{{ t("Higher priority is tried first when no agent is named. The top three verified agents form the failover set.") }}</small>
+        </label>
+        <label>
           <span>{{ t("Protocol") }}</span>
           <el-select v-model="form.protocol">
             <el-option
@@ -285,6 +293,7 @@ watch([activeTenantId, activeProjectId], () => void load());
       </div>
       <el-table :data="agents" empty-text="—">
         <el-table-column prop="name" :label="t('Name')" min-width="180" />
+        <el-table-column prop="priority" :label="t('Routing priority')" width="130" />
         <el-table-column prop="protocol" :label="t('Protocol')" width="150" />
         <el-table-column prop="auth_type" :label="t('Authentication')" width="140" />
         <el-table-column :label="t('Status')" width="150">
