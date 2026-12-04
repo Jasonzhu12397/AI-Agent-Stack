@@ -1713,8 +1713,9 @@ pub async fn create_agent_node(
     };
     let sql = format!(
         "INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, capabilities, \
-         labels, credential_hash, status, created_at, updated_at, created_by_id, tenant_id, project_id) \
-         VALUES (?, ?, ?, ?, '', ?, ?, ?, 'offline', {now_expr}, {now_expr}, ?, ?, ?)"
+         labels, credential_hash, client_certificate_fingerprint, status, created_at, updated_at, \
+         created_by_id, tenant_id, project_id) \
+         VALUES (?, ?, ?, ?, '', ?, ?, ?, '', 'offline', {now_expr}, {now_expr}, ?, ?, ?)"
     );
     let result = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(&node_id)
@@ -3081,6 +3082,257 @@ pub async fn report_inventory(
         "attestation": "unverified_agent_report",
     }))
     .into_response()
+}
+
+fn telemetry_percent(value: Option<&Value>, field: &str) -> Result<Option<f64>, Response> {
+    let Some(value) = value else { return Ok(None) };
+    let number = value
+        .as_f64()
+        .filter(|number| number.is_finite() && (0.0..=100.0).contains(number))
+        .ok_or_else(|| {
+            error(
+                StatusCode::BAD_REQUEST,
+                &format!("{field} must be a number between 0 and 100."),
+            )
+        })?;
+    Ok(Some(number))
+}
+
+fn telemetry_items(payload: &Value, field: &str, allowed: &[&str]) -> Result<Vec<Value>, Response> {
+    let Some(raw) = payload.get(field) else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = raw.as_array() else {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            &format!("{field} must be an array."),
+        ));
+    };
+    if items.len() > 100 {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            &format!("{field} accepts at most 100 entries."),
+        ));
+    }
+    let mut clean = Vec::new();
+    for item in items {
+        let Some(object) = item.as_object() else {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                &format!("{field} entries must be objects."),
+            ));
+        };
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.len() > 120 {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                &format!("{field} name is too long."),
+            ));
+        }
+        let status = object
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        if status.len() > 40 {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                &format!("{field} status is too long."),
+            ));
+        }
+        let mut entry = serde_json::Map::new();
+        entry.insert("name".into(), json!(name));
+        entry.insert("status".into(), json!(status));
+        for key in allowed {
+            let value = telemetry_percent(object.get(*key), &format!("{field}.{key}"))?;
+            entry.insert(
+                (*key).into(),
+                value.map_or(Value::Null, |value| json!(value)),
+            );
+        }
+        clean.push(Value::Object(entry));
+    }
+    Ok(clean)
+}
+
+pub async fn submit_telemetry(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let node = match authenticate_node(pool, &headers, payload.get("node_id")).await {
+        Ok(node) => node,
+        Err(response) => return response,
+    };
+    if serde_json::to_vec(&payload)
+        .map(|bytes| bytes.len())
+        .unwrap_or(0)
+        > 32768
+    {
+        return error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "telemetry payload must not exceed 32 KiB.",
+        );
+    }
+    let host = payload.get("host").and_then(Value::as_object);
+    let cpu = match telemetry_percent(host.and_then(|host| host.get("cpu_pct")), "host.cpu_pct") {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let memory = match telemetry_percent(
+        host.and_then(|host| host.get("memory_pct")),
+        "host.memory_pct",
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let disk = match telemetry_percent(host.and_then(|host| host.get("disk_pct")), "host.disk_pct")
+    {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let virtual_machines =
+        match telemetry_items(&payload, "virtual_machines", &["cpu_pct", "memory_pct"]) {
+            Ok(items) => items,
+            Err(response) => return response,
+        };
+    let kubernetes = match telemetry_items(&payload, "kubernetes", &["cpu_pct", "memory_pct"]) {
+        Ok(items) => items,
+        Err(response) => return response,
+    };
+    let vm_running = virtual_machines
+        .iter()
+        .filter(|item| {
+            item.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|status| matches!(status, "active" | "running" | "started"))
+        })
+        .count() as i64;
+    let k8s_ready = kubernetes
+        .iter()
+        .filter(|item| {
+            item.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|status| {
+                    matches!(status, "ready" | "running" | "active" | "succeeded")
+                })
+        })
+        .count() as i64;
+    let detail = json!({"virtual_machines": virtual_machines, "kubernetes": kubernetes});
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let captured_at = timestamp();
+    let inserted = sqlx::query(
+        "INSERT INTO core_agenttelemetry (id, tenant_id, project_id, node_id, captured_at, \
+         host_cpu_pct, host_memory_pct, host_disk_pct, vm_total, vm_running, k8s_total, k8s_ready, detail) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&node.tenant_id)
+    .bind(&node.project_id)
+    .bind(&node.id)
+    .bind(&captured_at)
+    .bind(cpu)
+    .bind(memory)
+    .bind(disk)
+    .bind(virtual_machines.len() as i64)
+    .bind(vm_running)
+    .bind(kubernetes.len() as i64)
+    .bind(k8s_ready)
+    .bind(serde_json::to_string(&detail).unwrap_or_else(|_| "{}".into()))
+    .execute(pool)
+    .await;
+    match inserted {
+        Ok(_) => Json(json!({
+            "id": id,
+            "node_id": node.id,
+            "captured_at": captured_at,
+            "virtual_machines": virtual_machines.len(),
+            "kubernetes": kubernetes.len(),
+        }))
+        .into_response(),
+        Err(cause) => database_error(cause.to_string()),
+    }
+}
+
+fn telemetry_snapshot(row: &sqlx::any::AnyRow) -> Value {
+    let detail: Value = row
+        .try_get::<Option<String>, _>("detail")
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_else(|| json!({}));
+    json!({
+        "id": row.try_get::<Option<String>, _>("id").ok().flatten(),
+        "node_id": row.try_get::<Option<String>, _>("node_id").ok().flatten(),
+        "captured_at": row.try_get::<Option<String>, _>("captured_at").ok().flatten(),
+        "host": {
+            "cpu_pct": row.try_get::<Option<f64>, _>("host_cpu_pct").ok().flatten(),
+            "memory_pct": row.try_get::<Option<f64>, _>("host_memory_pct").ok().flatten(),
+            "disk_pct": row.try_get::<Option<f64>, _>("host_disk_pct").ok().flatten(),
+        },
+        "virtual_machines": {
+            "total": row.try_get::<Option<i64>, _>("vm_total").ok().flatten().unwrap_or(0),
+            "running": row.try_get::<Option<i64>, _>("vm_running").ok().flatten().unwrap_or(0),
+            "items": detail.get("virtual_machines").cloned().unwrap_or_else(|| json!([])),
+        },
+        "kubernetes": {
+            "total": row.try_get::<Option<i64>, _>("k8s_total").ok().flatten().unwrap_or(0),
+            "ready": row.try_get::<Option<i64>, _>("k8s_ready").ok().flatten().unwrap_or(0),
+            "items": detail.get("kubernetes").cloned().unwrap_or_else(|| json!([])),
+        },
+    })
+}
+
+pub async fn list_telemetry(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+        || crate::tenancy::project_editor(pool, &tenant_id, &project_id, user.id)
+            .await
+            .unwrap_or(false);
+    if !admin {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Tenant or project administrator role is required.",
+        );
+    }
+    let rows = sqlx::query(
+        "SELECT CAST(id AS TEXT) AS id, CAST(node_id AS TEXT) AS node_id, CAST(captured_at AS TEXT) AS captured_at, \
+         host_cpu_pct, host_memory_pct, host_disk_pct, vm_total, vm_running, k8s_total, k8s_ready, detail \
+         FROM core_agenttelemetry WHERE tenant_id = ? AND project_id = ? \
+         ORDER BY captured_at DESC LIMIT 50",
+    )
+    .bind(&tenant_id)
+    .bind(&project_id)
+    .fetch_all(pool)
+    .await;
+    match rows {
+        Ok(rows) => Json(json!({
+            "count": rows.len(),
+            "results": rows.iter().map(telemetry_snapshot).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(cause) => database_error(cause.to_string()),
+    }
 }
 
 #[cfg(test)]

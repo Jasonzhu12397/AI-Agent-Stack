@@ -7,6 +7,7 @@ import {
   getCloudVms,
   getFleetMachines,
   getTasks,
+  getTelemetry,
   verifyAuditChain,
   type AgentNode,
   type CloudVm,
@@ -14,6 +15,7 @@ import {
   type FleetMachine,
   type Project,
   type Task,
+  type TelemetrySnapshot,
   type Tenant,
 } from "../services/api";
 import { t } from "../i18n";
@@ -44,6 +46,7 @@ const audit = ref<{ count: number; valid: boolean } | null>(null);
 const hosts = ref<FleetMachine[]>([]);
 const virtualMachines = ref<CloudVm[]>([]);
 const clusters = ref<ClusterDeployment[]>([]);
+const telemetry = ref<TelemetrySnapshot[]>([]);
 const error = ref("");
 const loading = ref(false);
 
@@ -69,6 +72,21 @@ const runningVms = computed(
 const readyClusters = computed(
   () => clusters.value.filter((cluster) => ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase())).length,
 );
+const latestTelemetry = computed(() => telemetry.value[0] ?? null);
+const hostCpu = computed(() => latestTelemetry.value?.host.cpu_pct ?? null);
+const hostMemory = computed(() => latestTelemetry.value?.host.memory_pct ?? null);
+function utilization(items: Array<Record<string, unknown>> | undefined, key: string): number | null {
+  const values = (items ?? [])
+    .map((item) => item[key])
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (!values.length) return null;
+  return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10;
+}
+const vmCpu = computed(() => utilization(latestTelemetry.value?.virtual_machines.items, "cpu_pct"));
+const vmMemory = computed(() => utilization(latestTelemetry.value?.virtual_machines.items, "memory_pct"));
+const k8sCpu = computed(() => utilization(latestTelemetry.value?.kubernetes.items, "cpu_pct"));
+const k8sMemory = computed(() => utilization(latestTelemetry.value?.kubernetes.items, "memory_pct"));
+
 function ratio(part: number, whole: number): number {
   return whole ? Math.round((part / whole) * 100) : 0;
 }
@@ -150,10 +168,12 @@ async function refresh(): Promise<void> {
       getFleetMachines(props.tenantId, props.projectId, { limit: 100 }),
       getCloudVms(props.tenantId, props.projectId),
       getClusterDeployments(props.tenantId, props.projectId),
+      getTelemetry(props.tenantId, props.projectId),
     ]);
     if (resources[0].status === "fulfilled") hosts.value = resources[0].value.results;
     if (resources[1].status === "fulfilled") virtualMachines.value = resources[1].value.results;
     if (resources[2].status === "fulfilled") clusters.value = resources[2].value.results;
+    if (resources[3].status === "fulfilled") telemetry.value = resources[3].value.results;
     try {
       const [events, proof] = await Promise.all([
         getAuditEvents(props.tenantId, props.projectId),
@@ -303,6 +323,8 @@ onUnmounted(() => {
           <span><em>{{ onlineHosts }}</em>{{ t("online") }}</span>
           <span><em>{{ bmcReadyHosts }}</em>{{ t("BMC configured") }}</span>
           <span><em>{{ hosts.length - onlineHosts }}</em>{{ t("offline") }}</span>
+          <span v-if="hostCpu !== null">CPU <em>{{ hostCpu }}%</em> {{ t("memory") }} <em>{{ hostMemory }}%</em></span>
+          <span v-else>{{ t("No host telemetry reported") }}</span>
         </div>
         <div class="resource-meter"><i :style="{ width: `${ratio(onlineHosts, hosts.length)}%` }"></i></div>
         <small>{{ onlineHosts }}/{{ hosts.length }} {{ t("hosts reporting heartbeat") }}</small>
@@ -316,6 +338,8 @@ onUnmounted(() => {
         <div class="resource-facts">
           <span><em>{{ runningVms }}</em>{{ t("running") }}</span>
           <span><em>{{ virtualMachines.length - runningVms }}</em>{{ t("stopped or pending") }}</span>
+          <span v-if="vmCpu !== null">CPU <em>{{ vmCpu }}%</em> {{ t("memory") }} <em>{{ vmMemory }}%</em></span>
+          <span v-else>{{ t("No VM telemetry reported") }}</span>
         </div>
         <div class="resource-meter is-violet"><i :style="{ width: `${ratio(runningVms, virtualMachines.length)}%` }"></i></div>
         <small>{{ t("Provider inventory, refreshed from the cloud VM API") }}</small>
@@ -329,6 +353,8 @@ onUnmounted(() => {
         <div class="resource-facts">
           <span><em>{{ readyClusters }}</em>{{ t("ready") }}</span>
           <span><em>{{ clusters.length - readyClusters }}</em>{{ t("provisioning or failed") }}</span>
+          <span v-if="k8sCpu !== null">CPU <em>{{ k8sCpu }}%</em> {{ t("memory") }} <em>{{ k8sMemory }}%</em></span>
+          <span v-else>{{ t("No K8s telemetry reported") }}</span>
         </div>
         <div class="resource-meter is-blue"><i :style="{ width: `${ratio(readyClusters, clusters.length)}%` }"></i></div>
         <small>{{ t("ClusterDeployment records, not a live kubelet probe") }}</small>

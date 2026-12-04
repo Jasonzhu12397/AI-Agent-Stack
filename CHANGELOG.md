@@ -19,7 +19,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   the task records, so operators can see throughput and tail latency without
   a separate metrics store. A resource strip adds host, cloud VM and K8s
   cluster KPIs from the Fleet, Cloud VM and ClusterDeployment APIs, with zero
-  values shown as zero rather than replaced by sample data.
+  values shown as zero rather than replaced by sample data. Agent nodes now
+  report host CPU, memory and disk samples plus K8s node readiness and usage
+  to the control plane, and the overview cards show the latest measured
+  percentages instead of static counts. Local agent enrolment also writes an
+  empty client-certificate fingerprint so SQLite no longer rejects node
+  registration.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in

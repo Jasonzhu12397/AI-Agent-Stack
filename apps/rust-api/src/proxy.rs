@@ -189,6 +189,10 @@ impl AppState {
             version: "0014_workload_pools",
             sql: include_str!("../migrations/0014_workload_pools.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0015_agent_telemetry",
+            sql: include_str!("../migrations/0015_agent_telemetry.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -281,6 +285,14 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/agent-runtime/commands/{command_id}/lease/renew/",
                 axum::routing::post(crate::agent_runtime_api::renew_lease),
+            )
+            .route(
+                "/api/v1/agent-runtime/telemetry/",
+                axum::routing::post(crate::agent_runtime_api::submit_telemetry),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/telemetry/",
+                get(crate::agent_runtime_api::list_telemetry),
             )
             .route(
                 "/api/v1/agent-nodes/{node_id}/client-certificate/",

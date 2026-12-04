@@ -1851,6 +1851,28 @@ export function cloudVmAction(vmId: string, action: string): Promise<CloudVm> {
   });
 }
 
+export type TelemetrySnapshot = {
+  id: string;
+  node_id: string;
+  captured_at: string;
+  host: { cpu_pct: number | null; memory_pct: number | null; disk_pct: number | null };
+  virtual_machines: { total: number; running: number; items: Array<Record<string, unknown>> };
+  kubernetes: { total: number; ready: number; items: Array<Record<string, unknown>> };
+};
+
+export function getTelemetry(
+  tenantId: string,
+  projectId: string,
+): Promise<{ count: number; results: TelemetrySnapshot[] }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/telemetry/",
+  );
+}
+
 export function getClusterDeployments(
   tenantId: string,
   projectId: string,
