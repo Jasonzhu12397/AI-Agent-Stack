@@ -557,6 +557,23 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .dashboard-metrics span { color: var(--text-muted); font-size: calc(13px * var(--app-font-scale, 1)); }
 .dashboard-metrics strong { color: var(--text-strong); font: 700 32px "DM Mono", monospace; }
 .dashboard-metrics small { color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
+.resource-monitor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.resource-head { display: flex; grid-column: 1 / -1; align-items: flex-end; justify-content: space-between; gap: 20px; padding: 2px 0 0; }
+.resource-head span { color: var(--text-muted); font: 9px "DM Mono", monospace; letter-spacing: .1em; }
+.resource-head h4 { margin: 3px 0 0; color: var(--text-strong); font-size: calc(15px * var(--app-font-scale, 1)); }
+.resource-head small { max-width: 560px; color: var(--text-muted); font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.6; text-align: right; }
+.resource-card { display: grid; gap: 11px; min-width: 0; padding: 16px 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
+.resource-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; }
+.resource-title span { grid-column: 1 / -1; color: var(--text-muted); font: 9px "DM Mono", monospace; letter-spacing: .1em; }
+.resource-title strong { color: var(--text-strong); font-size: calc(14px * var(--app-font-scale, 1)); }
+.resource-title b { color: var(--text-strong); font: 700 calc(24px * var(--app-font-scale, 1)) "DM Mono", monospace; }
+.resource-facts { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--text-muted); font-size: calc(11px * var(--app-font-scale, 1)); }
+.resource-facts em { margin-right: 4px; color: var(--text-strong); font: 600 calc(13px * var(--app-font-scale, 1)) "DM Mono", monospace; font-style: normal; }
+.resource-meter { height: 5px; overflow: hidden; background: var(--hairline); border-radius: 999px; }
+.resource-meter i { display: block; height: 100%; background: #31a77c; border-radius: 999px; transition: width .2s ease; }
+.resource-meter.is-violet i { background: #8b72c8; }
+.resource-meter.is-blue i { background: #4f86c9; }
+.resource-card small { color: var(--text-muted); font-size: calc(10px * var(--app-font-scale, 1)); line-height: 1.5; }
 .dashboard-observability { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; }
 .observability-score { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 18px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; }
 .score-ring { display: grid; place-items: center; width: 108px; height: 108px; border-radius: 50%; flex: none; }
@@ -597,7 +614,7 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .infra-actions a:hover { background: #ecf7f1; }
 .dashboard-task small { color: var(--text-muted); font: 11px "DM Mono", monospace; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .dashboard-quick { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .hero-main { align-items: flex-start; flex-direction: column; } .hero-actions { width: 100%; } .hero-context { width: 100%; margin-left: 0; } .dashboard-hero .dashboard-context { width: 100%; } .dashboard-health, .dashboard-metrics, .dashboard-observability { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-observability { grid-template-columns: 1fr; } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 760px) { .dashboard-head { align-items: flex-start; flex-direction: column; } .hero-main { align-items: flex-start; flex-direction: column; } .hero-actions { width: 100%; } .hero-context { width: 100%; margin-left: 0; } .dashboard-hero .dashboard-context { width: 100%; } .dashboard-health, .dashboard-metrics, .resource-monitor, .dashboard-observability { grid-template-columns: repeat(2, minmax(0, 1fr)); } .resource-head { align-items: flex-start; flex-direction: column; } .dashboard-observability { grid-template-columns: 1fr; } .dashboard-panels { grid-template-columns: 1fr; } .dashboard-banner { align-items: flex-start; flex-direction: column; } }
 
 .cluster-build-form { margin-bottom: 14px; border-color: #e3eaf2; background: linear-gradient(110deg, var(--surface), var(--surface-soft) 55%, var(--page)); }
 .cluster-build-form strong { color: var(--text-strong); font-size: calc(12px * var(--app-font-scale, 1)); }

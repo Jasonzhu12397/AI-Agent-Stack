@@ -3,9 +3,15 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   getAgentNodes,
   getAuditEvents,
+  getClusterDeployments,
+  getCloudVms,
+  getFleetMachines,
   getTasks,
   verifyAuditChain,
   type AgentNode,
+  type CloudVm,
+  type ClusterDeployment,
+  type FleetMachine,
   type Project,
   type Task,
   type Tenant,
@@ -35,6 +41,9 @@ function chooseProject(value: string): void {
 const tasks = ref<Task[]>([]);
 const nodes = ref<AgentNode[]>([]);
 const audit = ref<{ count: number; valid: boolean } | null>(null);
+const hosts = ref<FleetMachine[]>([]);
+const virtualMachines = ref<CloudVm[]>([]);
+const clusters = ref<ClusterDeployment[]>([]);
 const error = ref("");
 const loading = ref(false);
 
@@ -50,6 +59,19 @@ const failedTasks = computed(
 const onlineNodes = computed(
   () => nodes.value.filter((node) => node.status === "online").length,
 );
+const onlineHosts = computed(
+  () => hosts.value.filter((host) => (host.observed_status || host.status) === "online").length,
+);
+const bmcReadyHosts = computed(() => hosts.value.filter((host) => host.bmc_configured).length);
+const runningVms = computed(
+  () => virtualMachines.value.filter((vm) => ["active", "running", "started"].includes(vm.status.toLowerCase())).length,
+);
+const readyClusters = computed(
+  () => clusters.value.filter((cluster) => ["ready", "running", "active", "succeeded"].includes(cluster.status.toLowerCase())).length,
+);
+function ratio(part: number, whole: number): number {
+  return whole ? Math.round((part / whole) * 100) : 0;
+}
 const latestTasks = computed(() => tasks.value.slice(0, 6));
 const finishedTasks = computed(() =>
   tasks.value.filter((task) => task.finished_at && Number.isFinite(new Date(task.finished_at).getTime())),
@@ -124,6 +146,14 @@ async function refresh(): Promise<void> {
     ]);
     tasks.value = taskPage.results;
     nodes.value = nodePage.results;
+    const resources = await Promise.allSettled([
+      getFleetMachines(props.tenantId, props.projectId, { limit: 100 }),
+      getCloudVms(props.tenantId, props.projectId),
+      getClusterDeployments(props.tenantId, props.projectId),
+    ]);
+    if (resources[0].status === "fulfilled") hosts.value = resources[0].value.results;
+    if (resources[1].status === "fulfilled") virtualMachines.value = resources[1].value.results;
+    if (resources[2].status === "fulfilled") clusters.value = resources[2].value.results;
     try {
       const [events, proof] = await Promise.all([
         getAuditEvents(props.tenantId, props.projectId),
@@ -254,6 +284,56 @@ onUnmounted(() => {
         <small>{{ t("EPH and target cluster agents") }}</small>
       </article>
     </div>
+
+    <section class="resource-monitor">
+      <header class="resource-head">
+        <div>
+          <span>CAPACITY / INVENTORY</span>
+          <h4>{{ t("Resource monitoring") }}</h4>
+        </div>
+        <small>{{ t("Host, VM and K8s KPIs from the live resource APIs; zero means no record, never a fabricated sample.") }}</small>
+      </header>
+      <article class="resource-card">
+        <div class="resource-title">
+          <span>{{ t("HOST / BARE METAL") }}</span>
+          <strong>{{ t("Bare-metal hosts") }}</strong>
+          <b>{{ hosts.length }}</b>
+        </div>
+        <div class="resource-facts">
+          <span><em>{{ onlineHosts }}</em>{{ t("online") }}</span>
+          <span><em>{{ bmcReadyHosts }}</em>{{ t("BMC configured") }}</span>
+          <span><em>{{ hosts.length - onlineHosts }}</em>{{ t("offline") }}</span>
+        </div>
+        <div class="resource-meter"><i :style="{ width: `${ratio(onlineHosts, hosts.length)}%` }"></i></div>
+        <small>{{ onlineHosts }}/{{ hosts.length }} {{ t("hosts reporting heartbeat") }}</small>
+      </article>
+      <article class="resource-card">
+        <div class="resource-title">
+          <span>{{ t("CLOUD / VIRTUAL MACHINE") }}</span>
+          <strong>{{ t("Cloud VMs") }}</strong>
+          <b>{{ virtualMachines.length }}</b>
+        </div>
+        <div class="resource-facts">
+          <span><em>{{ runningVms }}</em>{{ t("running") }}</span>
+          <span><em>{{ virtualMachines.length - runningVms }}</em>{{ t("stopped or pending") }}</span>
+        </div>
+        <div class="resource-meter is-violet"><i :style="{ width: `${ratio(runningVms, virtualMachines.length)}%` }"></i></div>
+        <small>{{ t("Provider inventory, refreshed from the cloud VM API") }}</small>
+      </article>
+      <article class="resource-card">
+        <div class="resource-title">
+          <span>{{ t("KUBERNETES / DEPLOYMENT") }}</span>
+          <strong>{{ t("K8s clusters") }}</strong>
+          <b>{{ clusters.length }}</b>
+        </div>
+        <div class="resource-facts">
+          <span><em>{{ readyClusters }}</em>{{ t("ready") }}</span>
+          <span><em>{{ clusters.length - readyClusters }}</em>{{ t("provisioning or failed") }}</span>
+        </div>
+        <div class="resource-meter is-blue"><i :style="{ width: `${ratio(readyClusters, clusters.length)}%` }"></i></div>
+        <small>{{ t("ClusterDeployment records, not a live kubelet probe") }}</small>
+      </article>
+    </section>
 
     <section class="dashboard-observability">
       <article class="observability-score">

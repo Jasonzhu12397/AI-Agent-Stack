@@ -17,7 +17,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   execution quality (success rate, median end-to-end latency, settled and
   in-flight counts) and draws the latency of the last eight finished runs from
   the task records, so operators can see throughput and tail latency without
-  a separate metrics store.
+  a separate metrics store. A resource strip adds host, cloud VM and K8s
+  cluster KPIs from the Fleet, Cloud VM and ClusterDeployment APIs, with zero
+  values shown as zero rather than replaced by sample data.
 - Self-service registration accepts an email address or a phone number. A new
   member receives an owner tenant and a default project in the same
   transaction, together with the connector catalogue and enabled built-in
