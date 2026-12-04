@@ -10,6 +10,7 @@ aes-gcm = "0.10"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["clock"] }
 hex = "0.4"
+libc = "0.2"
 pbkdf2 = "0.12"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 hmac = "0.12"

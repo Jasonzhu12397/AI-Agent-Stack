@@ -18,7 +18,7 @@ const FORBIDDEN_CREDENTIAL_KEYS: [&str; 12] = [
     "bearer_token",
 ];
 
-const NODE_TYPES: [&str; 11] = [
+const NODE_TYPES: [&str; 12] = [
     "start",
     "llm",
     "condition",
@@ -28,6 +28,7 @@ const NODE_TYPES: [&str; 11] = [
     "approval",
     "loop",
     "http",
+    "code",
     "wait",
     "end",
 ];
@@ -510,6 +511,22 @@ fn validate_config(
     }
     if node_type == "http" {
         validate_http_config(node_id, config)?;
+    }
+    if node_type == "code" {
+        let language = config
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("python");
+        let source = config
+            .get("source")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("Code node {node_id} requires source."))?;
+        let timeout = config
+            .get("timeout_seconds")
+            .and_then(Value::as_i64)
+            .unwrap_or(10);
+        crate::workflow_sandbox::validate(language, source, timeout)
+            .map_err(|message| format!("Code node {node_id}: {message}"))?;
     }
     if let Some(compensation) = config.get("compensation") {
         let compensation = compensation

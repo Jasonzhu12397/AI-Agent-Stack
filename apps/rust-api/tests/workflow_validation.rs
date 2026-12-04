@@ -302,3 +302,45 @@ fn workflow_token_budget_cannot_exceed_the_global_ceiling() {
     });
     assert!(validate(&too_large).unwrap_err().contains("token_budget"));
 }
+
+#[test]
+fn code_nodes_require_a_supported_language_and_bounded_source() {
+    let valid = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "run", "type": "code", "config": {
+                "language": "python",
+                "source": "print(sum(range(10)))",
+                "timeout_seconds": 5
+            }},
+            {"id": "end", "type": "end", "config": {"input_from": "run"}}
+        ],
+        "edges": [{"source": "start", "target": "run"}, {"source": "run", "target": "end"}]
+    });
+    assert!(validate(&valid).is_ok());
+
+    let bad_language = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "run", "type": "code", "config": {"language": "ruby", "source": "puts 1"}},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "run"}, {"source": "run", "target": "end"}]
+    });
+    assert!(validate(&bad_language)
+        .unwrap_err()
+        .contains("python or shell"));
+
+    let oversized = json!({
+        "nodes": [
+            {"id": "start", "type": "start", "config": {}},
+            {"id": "run", "type": "code", "config": {
+                "language": "shell",
+                "source": "x".repeat(32_769)
+            }},
+            {"id": "end", "type": "end", "config": {}}
+        ],
+        "edges": [{"source": "start", "target": "run"}, {"source": "run", "target": "end"}]
+    });
+    assert!(validate(&oversized).unwrap_err().contains("32 KiB"));
+}

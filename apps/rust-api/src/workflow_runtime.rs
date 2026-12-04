@@ -777,6 +777,25 @@ async fn execute_marketplace_agent(
     }
 }
 
+async fn execute_code_node(node: &Node) -> Result<Value, String> {
+    let language = node
+        .config
+        .get("language")
+        .and_then(Value::as_str)
+        .unwrap_or("python");
+    let source = node
+        .config
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Code node requires source.".to_string())?;
+    let timeout_seconds = node
+        .config
+        .get("timeout_seconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(10);
+    crate::workflow_sandbox::execute(language, source, timeout_seconds).await
+}
+
 async fn execute_http_node(
     node: &Node,
     run_state: &mut Map<String, Value>,
@@ -980,6 +999,7 @@ async fn execute_node(
     match node.node_type.as_str() {
         "start" => Ok(run.input_data.clone()),
         "http" => execute_http_node(node, run_state).await,
+        "code" => execute_code_node(node).await,
         "wait" => {
             let seconds = node
                 .config
