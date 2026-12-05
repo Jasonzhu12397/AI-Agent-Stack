@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t, tf } from "../i18n";
+import KubernetesClustersView from "./KubernetesClustersView.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -67,6 +68,7 @@ type FleetTab =
   | "dashboard"
   | "fleet"
   | "bmc"
+  | "kubernetes"
   | "eph"
   | "clusters"
   | "kubevirt"
@@ -80,6 +82,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "dashboard", label: "Overview" },
   { id: "fleet", label: "Fleet Inventory" },
   { id: "bmc", label: "BMC Management" },
+  { id: "kubernetes", label: "Kubernetes clusters" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
@@ -91,11 +94,17 @@ const tabs: { id: FleetTab; label: string }[] = [
 ];
 
 const route = useRoute();
-const activeTab = ref<FleetTab>(route.path === "/bmc" ? "bmc" : "dashboard");
+function tabFromRoute(): FleetTab {
+  const requested = route.query.tab;
+  return typeof requested === "string" && tabs.some((tab) => tab.id === requested)
+    ? (requested as FleetTab)
+    : "dashboard";
+}
+const activeTab = ref<FleetTab>(tabFromRoute());
 watch(
-  () => route.path,
-  (path) => {
-    activeTab.value = path === "/bmc" ? "bmc" : "dashboard";
+  () => route.query.tab,
+  () => {
+    activeTab.value = tabFromRoute();
   },
 );
 const tenants = ref<Tenant[]>([]);
@@ -2717,6 +2726,10 @@ onUnmounted(() => {
           <el-table-column prop="source" :label="t('Source')" min-width="160" />
         </el-table>
       </section>
+    </template>
+
+    <template v-else-if="activeTab === 'kubernetes'">
+      <KubernetesClustersView />
     </template>
 
     <template v-else-if="activeTab === 'kubevirt'">

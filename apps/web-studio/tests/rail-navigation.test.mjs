@@ -17,8 +17,6 @@ const SURFACES = [
   "/integrations",
   "/external-ai",
   "/infrastructure",
-  "/bmc",
-  "/kubernetes",
   "/registry",
   "/governance",
   "/audit",
@@ -34,6 +32,18 @@ test("every control-plane surface is a visible rail destination", () => {
       `${path} must be reachable from the rail`,
     );
   }
+});
+
+test("BMC and Kubernetes are tabs inside Metal3, not separate rail surfaces", () => {
+  assert.doesNotMatch(rail, /to: "\/bmc"/);
+  assert.doesNotMatch(rail, /to: "\/kubernetes"/);
+  const view = readFileSync(
+    new URL("../src/components/Metal3FleetView.vue", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /id: "bmc"/);
+  assert.match(view, /id: "kubernetes"/);
+  assert.match(view, /activeTab === 'kubernetes'/);
 });
 
 test("the rail does not hide surfaces behind a More popover", () => {

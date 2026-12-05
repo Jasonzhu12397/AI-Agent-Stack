@@ -106,8 +106,6 @@ const navGroups = computed(() => [
     label: t("Operate"),
     items: [
       { to: "/infrastructure", label: t("Metal3 fleet"), icon: "▣" },
-      { to: "/bmc", label: t("BMC management"), icon: "⚙" },
-      { to: "/kubernetes", label: t("Kubernetes clusters"), icon: "☸" },
       { to: "/registry", label: t("Image registry"), icon: "❏" },
     ],
   },

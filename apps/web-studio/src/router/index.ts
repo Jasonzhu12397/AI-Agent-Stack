@@ -9,7 +9,6 @@ import WorkspaceView from "../components/WorkspaceView.vue";
 import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import Metal3FleetView from "../components/Metal3FleetView.vue";
-import KubernetesClustersView from "../components/KubernetesClustersView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
 import PaymentsView from "../components/PaymentsView.vue";
 import BackendConsoleView from "../components/BackendConsoleView.vue";
@@ -93,17 +92,15 @@ const legacyRoutes: RouteRecordRaw[] = [
     component: Metal3FleetView,
     meta: { section: "overview", requiresAuth: true },
   },
+  // BMC and Kubernetes are Metal3 views, not separate consoles. Old links
+  // stay valid by opening the matching tab instead of growing the rail.
   {
     path: "/bmc",
-    name: "bmc-management",
-    component: Metal3FleetView,
-    meta: { section: "overview", requiresAuth: true },
+    redirect: { path: "/infrastructure", query: { tab: "bmc" } },
   },
   {
     path: "/kubernetes",
-    name: "kubernetes-clusters",
-    component: KubernetesClustersView,
-    meta: { section: "overview", requiresAuth: true },
+    redirect: { path: "/infrastructure", query: { tab: "kubernetes" } },
   },
   {
     path: "/backend",
