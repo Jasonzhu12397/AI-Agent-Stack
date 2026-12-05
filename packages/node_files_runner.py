@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -492,6 +493,31 @@ def syntax_report(stages: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _drain_limited(stream: Any, limit: int) -> tuple[str, bool]:
+    """Read a child pipe to EOF while retaining only the first `limit` chars.
+
+    Draining after the cap is mandatory: stopping would block the child on a
+    full pipe and turn a noisy script into a timeout instead of a truncation.
+    """
+    chunks: list[str] = []
+    total = 0
+    truncated = False
+    while True:
+        chunk = stream.read(8192)
+        if not chunk:
+            break
+        total += len(chunk)
+        if len("".join(chunks)) < limit:
+            remaining = limit - sum(len(item) for item in chunks)
+            if remaining > 0:
+                chunks.append(chunk[:remaining])
+        if total > limit:
+            truncated = True
+    if truncated:
+        chunks.append("\n...[truncated]")
+    return "".join(chunks), truncated
+
+
 def _run(
     path: Path,
     cwd: Path,
@@ -518,25 +544,51 @@ def _run(
         text=True,
         start_new_session=True,
     )
+    stdout_box: dict[str, Any] = {}
+    stderr_box: dict[str, Any] = {}
+
+    def drain(stream: Any, box: dict[str, Any]) -> None:
+        text, truncated = _drain_limited(stream, MAX_OUTPUT)
+        box["text"] = text
+        box["truncated"] = truncated
+
+    stdout_thread = threading.Thread(
+        target=drain, args=(process.stdout, stdout_box), daemon=True
+    )
+    stderr_thread = threading.Thread(
+        target=drain, args=(process.stderr, stderr_box), daemon=True
+    )
+    stdout_thread.start()
+    stderr_thread.start()
+    timed_out = False
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        timed_out = True
         os.killpg(process.pid, signal.SIGKILL)
-        stdout, stderr = process.communicate()
+        process.wait()
+    stdout_thread.join(timeout=5)
+    stderr_thread.join(timeout=5)
+    stdout = stdout_box.get("text", "")
+    stderr = stderr_box.get("text", "")
+    truncated = bool(stdout_box.get("truncated") or stderr_box.get("truncated"))
+    if timed_out:
         return {
             "status": "failed",
             "error_code": "NODE_FILES_TIMEOUT",
             "exit_code": None,
-            "stdout": _truncate(stdout or ""),
-            "stderr": _truncate(stderr or ""),
+            "stdout": stdout,
+            "stderr": stderr,
+            "stdout_truncated": truncated,
             "duration_seconds": round(time.monotonic() - started, 3),
         }
     return {
         "status": "succeeded" if process.returncode == 0 else "failed",
         "error_code": None if process.returncode == 0 else "NODE_FILES_STAGE_FAILED",
         "exit_code": process.returncode,
-        "stdout": _truncate(stdout or ""),
-        "stderr": _truncate(stderr or ""),
+        "stdout": stdout,
+        "stderr": stderr,
+        "stdout_truncated": truncated,
         "duration_seconds": round(time.monotonic() - started, 3),
     }
 

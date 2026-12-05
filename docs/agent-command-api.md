@@ -859,8 +859,11 @@ Payload:
 The bundle must be under `/node_files` or `/opt/ai-agent-stack/node-files` unless
 `NODE_FILES_ALLOWED_ROOTS` overrides the allowlist. Scripts must be relative,
 end in `.sh` and resolve inside the bundle. Stages run with `bash -euo pipefail`
-and a minimal environment plus an explicit uppercase `env` map; stdout/stderr
-are capped and the process group is killed on timeout. A stage or manifest `checksums` may pin script digests; every pin is verified
+and a minimal environment plus an explicit uppercase `env` map; stdout and
+stderr are capped at 65,536 characters each while the pipes are continuously
+drained, so a noisy script can neither exhaust Agent memory nor block on a full
+pipe, and truncation is reported as `stdout_truncated`; the process group is
+killed on timeout. A stage or manifest `checksums` may pin script digests; every pin is verified
 before the first stage and a mismatch stops with `NODE_FILES_DIGEST_MISMATCH`
 and no side effects. A later phase may not move back to an earlier one, and `dry_run` validates and hashes the bundle
 without executing it. When no manifest and no payload `stages` exist,

@@ -355,3 +355,27 @@ def test_prune_keeps_successes_and_bounds_history():
 def test_prune_rejects_out_of_range_fix_limit():
     with pytest.raises(agent_memory.AgentMemoryError):
         agent_memory.prune_memory("target", keep_fixes=5000)
+
+
+def test_noisy_script_output_is_capped_without_blocking(memory_root):
+    bundle = memory_root / "noisy"
+    bundle.mkdir()
+    (bundle / "noisy.sh").write_text(
+        "head -c 2000000 /dev/zero | tr '\\0' x\n", encoding="utf-8"
+    )
+    (bundle / "manifest.yaml").write_text(
+        yaml.safe_dump(
+            {"stages": [{"phase": "preinit", "script": "noisy.sh", "timeout_seconds": 30}]}
+        ),
+        encoding="utf-8",
+    )
+    result = node_files.execute(
+        {"bundle_dir": str(bundle), "manifest": "manifest.yaml"}
+    )
+    assert result["status"] == "succeeded"
+    stage = result["stages"][0]
+    assert stage["stdout_truncated"] is True
+    from packages import node_files_runner
+
+    assert len(stage["stdout"]) <= node_files_runner.MAX_OUTPUT + len("\n...[truncated]")
+    assert stage["stdout"].endswith("...[truncated]")
