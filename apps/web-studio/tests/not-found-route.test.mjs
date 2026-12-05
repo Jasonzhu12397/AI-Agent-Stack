@@ -17,6 +17,12 @@ test("unknown paths fall through to the not-found view", () => {
   assert.match(router, /import NotFoundView from "\.\.\/components\/NotFoundView\.vue"/);
 });
 
+test("governance and docs redirects are not shadowed by workspace entries", () => {
+  const section = router.match(/const WORKSPACE_SECTIONS[\s\S]*?\n\];/)?.[0] ?? "";
+  assert.doesNotMatch(section, /"\/organization"/);
+  assert.doesNotMatch(section, /"\/docs"/);
+});
+
 test("the not-found view offers a way back into the workspace", () => {
   const paths = [...view.matchAll(/path:\s*"(\/[^"]*)"/g)].map((match) => match[1]);
   assert.ok(paths.includes("/"), "404 page must link home");

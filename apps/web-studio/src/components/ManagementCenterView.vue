@@ -38,12 +38,22 @@ const tabs: { id: ManagementTab; label: string }[] = [
 
 const route = useRoute();
 const router = useRouter();
+const storageKey = "ai-agent-stack:management-tab";
+
+function validTab(value: unknown): value is ManagementTab {
+  return typeof value === "string" && tabs.some((tab) => tab.id === value);
+}
 
 function tabFromRoute(): ManagementTab {
   const requested = route.query.tab;
-  return typeof requested === "string" && tabs.some((tab) => tab.id === requested)
-    ? (requested as ManagementTab)
-    : "plugins";
+  if (validTab(requested)) return requested;
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    if (validTab(saved)) return saved;
+  } catch {
+    // Storage can be unavailable in private modes; the default tab still works.
+  }
+  return "plugins";
 }
 
 const activeTab = ref<ManagementTab>(tabFromRoute());
@@ -56,7 +66,26 @@ watch(
 
 function selectTab(tab: ManagementTab): void {
   activeTab.value = tab;
+  try {
+    window.localStorage.setItem(storageKey, tab);
+  } catch {
+    // A failed write must not block navigation.
+  }
   router.replace({ path: "/management", query: { tab } });
+}
+
+function moveTab(event: KeyboardEvent, index: number): void {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  selectTab(tabs[next].id);
+  const button = (event.currentTarget as HTMLElement).parentElement?.children[next] as HTMLElement;
+  button?.focus();
 }
 </script>
 
@@ -64,13 +93,18 @@ function selectTab(tab: ManagementTab): void {
   <section class="management-center">
     <header class="management-head">
       <span class="management-title">{{ t("Plugin management center") }}</span>
-      <nav class="management-tabs" aria-label="Plugin management sections">
+      <nav class="management-tabs" role="tablist" aria-label="Plugin management sections">
         <button
-          v-for="tab in tabs"
+          v-for="(tab, index) in tabs"
           :key="tab.id"
           type="button"
+          role="tab"
+          :data-tab="tab.id"
+          :aria-selected="activeTab === tab.id"
+          :tabindex="activeTab === tab.id ? 0 : -1"
           :class="{ active: activeTab === tab.id }"
           @click="selectTab(tab.id)"
+          @keydown="moveTab($event, index)"
         >
           {{ t(tab.label) }}
         </button>
@@ -122,8 +156,11 @@ function selectTab(tab: ManagementTab): void {
 }
 .management-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .management-tabs button {
   border: 0;

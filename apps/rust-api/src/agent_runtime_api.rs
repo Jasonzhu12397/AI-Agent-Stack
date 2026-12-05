@@ -1245,6 +1245,109 @@ pub async fn list_node_commands(
     Json(json!({"count": results.len(), "results": results})).into_response()
 }
 
+pub async fn cancel_command(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(command_id): Path<String>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let row = match sqlx::query(
+        "SELECT CAST(node_id AS TEXT) AS node_id, CAST(tenant_id AS TEXT) AS tenant_id, \
+         CAST(project_id AS TEXT) AS project_id, command_type, status \
+         FROM core_agentcommand WHERE CAST(id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(&command_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Command not found."),
+        Err(error) => return database_error(error.to_string()),
+    };
+    let tenant_id: String = row.try_get("tenant_id").unwrap_or_default();
+    let project_id: String = row.try_get("project_id").unwrap_or_default();
+    let command_type: String = row.try_get("command_type").unwrap_or_default();
+    let status: String = row.try_get("status").unwrap_or_default();
+    if !crate::billing_api::tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return error(StatusCode::NOT_FOUND, "Command not found.");
+    }
+    let project_editor = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_projectmembership WHERE CAST(project_id AS TEXT) = ? \
+         AND user_id = ? AND role IN ('admin', 'editor')",
+    )
+    .bind(&project_id)
+    .bind(user.id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0)
+        > 0;
+    let tenant_admin = crate::billing_api::tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false);
+    if !project_editor && !tenant_admin {
+        return error(StatusCode::FORBIDDEN, "Project editor permission required.");
+    }
+    if !matches!(status.as_str(), "queued" | "waiting_approval") {
+        return if status == "running" {
+            error(
+                StatusCode::CONFLICT,
+                "Running commands cannot be cancelled; revoke the node to stop it.",
+            )
+        } else {
+            error(StatusCode::CONFLICT, "Command is already finished.")
+        };
+    }
+    let now = timestamp();
+    let result = sqlx::query(
+        "UPDATE core_agentcommand SET status = 'cancelled', finished_at = ?, \
+         error = ?, updated_at = ? WHERE CAST(id AS TEXT) = ? AND status IN ('queued', 'waiting_approval')",
+    )
+    .bind(&now)
+    .bind(json!({"code": "COMMAND_CANCELLED", "message": "Cancelled by an operator."}).to_string())
+    .bind(&now)
+    .bind(&command_id)
+    .execute(pool)
+    .await;
+    match result {
+        Ok(outcome) if outcome.rows_affected() == 0 => {
+            error(StatusCode::CONFLICT, "Command changed state before cancellation.")
+        }
+        Ok(_) => {
+            let metadata = json!({"command_type": command_type, "previous_status": status});
+            let _ = crate::audit::record_event(
+                pool,
+                state.config.database_url.as_deref().unwrap_or(""),
+                crate::audit::AuditEvent {
+                    tenant_id: Some(tenant_id.as_str()),
+                    project_id: Some(project_id.as_str()),
+                    event_type: "agent.command.cancelled",
+                    resource_type: "agent_command",
+                    resource_id: command_id.as_str(),
+                    outcome: "success",
+                    actor_id: Some(user.id),
+                    request_id: "",
+                    remote_addr: None,
+                    user_agent: "",
+                    metadata,
+                },
+            )
+            .await;
+            Json(json!({"id": command_id, "status": "cancelled", "finished_at": now}))
+                .into_response()
+        }
+        Err(error) => database_error(error.to_string()),
+    }
+}
+
 fn command_json(row: &sqlx::any::AnyRow) -> Value {
     json!({
         "id": row.try_get::<String, _>("id").unwrap_or_default(),

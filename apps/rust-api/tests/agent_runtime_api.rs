@@ -387,6 +387,41 @@ async fn approves_waiting_command_with_matching_plan_hash() {
 }
 
 #[tokio::test]
+async fn cancels_queued_commands_but_refuses_running_ones() {
+    let state = state().await;
+    for (command, expected) in [
+        ("44444444444444444444444444444444", StatusCode::OK),
+        (COMMAND, StatusCode::CONFLICT),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/agent-commands/{command}/cancel/"))
+            .header(
+                "cookie",
+                "sessionid=approver-session; csrftoken=0123456789abcdef0123456789abcdef",
+            )
+            .header(
+                "x-csrftoken",
+                format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+            )
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = router(state.clone()).oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, expected, "{body}");
+        if expected == StatusCode::OK {
+            assert_eq!(body["status"], "cancelled");
+            assert!(body["finished_at"].as_str().unwrap().len() >= 19);
+        }
+    }
+}
+
+#[tokio::test]
 async fn lists_commands_for_tenant_admin() {
     let state = state().await;
     let request = Request::builder()

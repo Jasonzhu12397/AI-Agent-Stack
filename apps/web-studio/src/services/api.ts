@@ -1609,6 +1609,13 @@ export function approveAgentCommand(
   });
 }
 
+export function cancelAgentCommand(commandId: string): Promise<AgentCommand> {
+  return request("/api/v1/agent-commands/" + commandId + "/cancel/", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
 export type NetworkSpecStatus = {
   version: number;
   current_version: number;

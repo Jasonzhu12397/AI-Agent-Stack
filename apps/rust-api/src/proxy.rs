@@ -593,6 +593,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::agent_runtime_api::approve_command),
             )
             .route(
+                "/api/v1/agent-commands/{command_id}/cancel/",
+                axum::routing::post(crate::agent_runtime_api::cancel_command),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/fleet/machines/discovery/",
                 axum::routing::post(crate::fleet_boot::discovery),
             )

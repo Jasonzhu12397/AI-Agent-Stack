@@ -40,8 +40,6 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/workflows", section: "workflows" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },
-  { path: "/organization", section: "organization" },
-  { path: "/docs", section: "docs" },
 ];
 
 /** Stale links to the integration surface, kept as redirects rather than 404s. */

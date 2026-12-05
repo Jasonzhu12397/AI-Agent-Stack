@@ -13,6 +13,7 @@ import {
 } from "../domain/preflightSnapshots.ts";
 import {
   approveAgentCommand,
+  cancelAgentCommand,
   cancelClusterDeployment,
   createAgentCommand,
   createClusterDeployment,
@@ -877,6 +878,20 @@ async function approveCommand(command: AgentCommand): Promise<void> {
   }
 }
 
+async function cancelCommand(command: AgentCommand): Promise<void> {
+  submitting.value = true;
+  error.value = "";
+  try {
+    await cancelAgentCommand(command.id);
+    info.value = t("Command cancelled before the node claimed it.");
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Cancellation failed.";
+  } finally {
+    submitting.value = false;
+  }
+}
+
 async function revokeNode(node: AgentNode): Promise<void> {
   if (!window.confirm("Revoke this node credential and cancel queued commands?")) return;
   try {
@@ -1624,6 +1639,14 @@ onUnmounted(() => {
                 <code>{{ command.plan_hash }}</code>
                 <el-button size="small" type="warning" :loading="submitting" @click="approveCommand(command)">
                   Approve plan hash
+                </el-button>
+                <el-button size="small" text type="danger" :loading="submitting" @click="cancelCommand(command)">
+                  Cancel
+                </el-button>
+              </div>
+              <div v-else-if="command.status === 'queued'" class="approval-row">
+                <el-button size="small" text type="danger" :loading="submitting" @click="cancelCommand(command)">
+                  Cancel before claim
                 </el-button>
               </div>
             </article>
