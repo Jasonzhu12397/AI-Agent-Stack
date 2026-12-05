@@ -441,6 +441,57 @@ def preflight_report(bundle: Path, value: Any) -> dict[str, Any]:
     }
 
 
+def syntax_report(stages: list[dict[str, Any]]) -> dict[str, Any]:
+    """Parse every declared shell script without executing it.
+
+    A syntax error is a bundle defect, not a node failure, so it is detected
+    before the first stage runs. Repair and rollback scripts are included.
+    """
+
+    scripts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for stage in stages:
+        candidates = [stage] + list(stage.get("repairs") or [])
+        rollback = stage.get("rollback")
+        if rollback:
+            candidates.append(rollback)
+        for item in candidates:
+            path = item["path"]
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                completed = subprocess.run(
+                    ["bash", "-n", key],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C"},
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                scripts.append(
+                    {
+                        "script": item["script"],
+                        "ok": False,
+                        "detail": str(exc)[:200],
+                    }
+                )
+                continue
+            detail = (completed.stderr or "").strip()[-400:]
+            scripts.append(
+                {
+                    "script": item["script"],
+                    "ok": completed.returncode == 0,
+                    "detail": detail,
+                }
+            )
+    return {
+        "ok": all(item["ok"] for item in scripts),
+        "scripts": scripts,
+    }
+
+
 def _run(
     path: Path,
     cwd: Path,
@@ -532,6 +583,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             "integrity": integrity,
             "preflight": preflight,
             "preflight_ok": preflight["ok"],
+            "syntax": syntax_report(stages),
             "stages": [
                 {
                     "phase": stage["phase"],
@@ -553,6 +605,16 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             "integrity": integrity,
             "manifest": manifest_used,
             "auto_discovered": discovered,
+            "side_effects": False,
+        }
+    syntax = syntax_report(stages)
+    if not syntax["ok"]:
+        return {
+            "status": "failed",
+            "error_code": "NODE_FILES_SYNTAX_INVALID",
+            "syntax": syntax,
+            "manifest": manifest_used,
+            "integrity": integrity,
             "side_effects": False,
         }
     if not preflight["ok"]:

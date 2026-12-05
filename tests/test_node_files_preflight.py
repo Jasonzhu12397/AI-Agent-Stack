@@ -100,3 +100,19 @@ def test_eph_dispatches_preflight_action(bundle):
     )
     assert result["ok"] is True
     assert result["side_effects"] is False
+
+
+def test_syntax_error_blocks_execution_before_any_side_effect(bundle):
+    (bundle / "stage.sh").write_text(
+        'if [ -f "$NODE_FILES_ROOT/x" ]; then\n', encoding="utf-8"
+    )
+    _write_manifest(bundle, None)
+    planned = node_files.execute(
+        {"bundle_dir": str(bundle), "manifest": "manifest.yaml", "dry_run": True}
+    )
+    assert planned["syntax"]["ok"] is False
+    result = node_files.execute({"bundle_dir": str(bundle), "manifest": "manifest.yaml"})
+    assert result["status"] == "failed"
+    assert result["error_code"] == "NODE_FILES_SYNTAX_INVALID"
+    assert result["side_effects"] is False
+    assert not (bundle / "stage-ran").exists()
