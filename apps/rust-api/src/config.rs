@@ -15,6 +15,61 @@ pub struct Config {
     pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
 }
 
+const SECRET_FILE_LIMIT: u64 = 4096;
+
+/// Load the platform master key without echoing it. Secret managers and KMS
+/// sidecars typically mount a short-lived file, so a file source is supported
+/// next to the environment variable; setting both is ambiguous and rejected.
+fn load_platform_secret_key(environment: &Option<String>) -> Result<Option<String>, String> {
+    let file = env::var("PLATFORM_SECRET_KEY_FILE").ok();
+    if environment.is_some() && file.as_ref().is_some_and(|path| !path.trim().is_empty()) {
+        return Err("set only one of PLATFORM_SECRET_KEY and PLATFORM_SECRET_KEY_FILE".to_string());
+    }
+    if let Some(key) = environment.as_ref().filter(|key| !key.trim().is_empty()) {
+        return Ok(Some(key.trim().to_string()));
+    }
+    if let Some(path) = file.as_ref().filter(|path| !path.trim().is_empty()) {
+        return read_secret_file(path).map(Some);
+    }
+    // systemd `LoadCredential=platform_secret_key:` exposes the same kind of
+    // short-lived file without an extra configuration knob.
+    if let Ok(directory) = env::var("CREDENTIALS_DIRECTORY") {
+        let candidate = std::path::Path::new(&directory).join("platform_secret_key");
+        if candidate.is_file() {
+            return read_secret_file(&candidate.to_string_lossy()).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+fn read_secret_file(path: &str) -> Result<String, String> {
+    let path = std::path::Path::new(path.trim());
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| "PLATFORM_SECRET_KEY_FILE cannot be read".to_string())?;
+    if !metadata.file_type().is_file() {
+        return Err("PLATFORM_SECRET_KEY_FILE must be a regular file, not a symlink".to_string());
+    }
+    if metadata.len() > SECRET_FILE_LIMIT {
+        return Err("PLATFORM_SECRET_KEY_FILE is too large".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(
+                "PLATFORM_SECRET_KEY_FILE must not be readable by group or others".to_string(),
+            );
+        }
+    }
+    let value = std::fs::read_to_string(path)
+        .map_err(|_| "PLATFORM_SECRET_KEY_FILE cannot be read".to_string())?;
+    let key = value.trim_end_matches(['\r', '\n']).to_string();
+    if key.is_empty() {
+        return Err("PLATFORM_SECRET_KEY_FILE is empty".to_string());
+    }
+    Ok(key)
+}
+
 impl Config {
     pub fn for_test(
         listen: String,
@@ -54,7 +109,7 @@ impl Config {
             return Err("RUST_API_EXTERNAL_SCHEME must be http or https".into());
         }
 
-        let platform_secret_key = env::var("PLATFORM_SECRET_KEY").ok();
+        let platform_secret_key = load_platform_secret_key(&env::var("PLATFORM_SECRET_KEY").ok())?;
         if platform_secret_key
             .as_ref()
             .is_some_and(|key| key.len() < 32)
@@ -62,7 +117,9 @@ impl Config {
             return Err("PLATFORM_SECRET_KEY must contain at least 32 characters".into());
         }
         if production && platform_secret_key.is_none() {
-            return Err("PLATFORM_SECRET_KEY is required in production".into());
+            return Err(
+                "PLATFORM_SECRET_KEY or PLATFORM_SECRET_KEY_FILE is required in production".into(),
+            );
         }
         if !database_url_acceptable(production, &database_url) {
             return Err(
@@ -123,6 +180,51 @@ fn parse_bool(name: &str, default: bool) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn secret_file(directory: &std::path::Path, contents: &str, mode: u32) -> std::path::PathBuf {
+        let path = directory.join("platform_secret_key");
+        std::fs::write(&path, contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        path
+    }
+
+    #[test]
+    fn reads_a_private_secret_file_and_trims_one_newline() {
+        let directory = std::env::temp_dir().join(format!("secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = secret_file(&directory, &format!("{}\n", "k".repeat(40)), 0o600);
+        let key = read_secret_file(&path.to_string_lossy()).unwrap();
+        assert_eq!(key, "k".repeat(40));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_group_readable_secret_files_and_symlinks() {
+        let directory = std::env::temp_dir().join(format!("secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = secret_file(&directory, &"k".repeat(40), 0o644);
+        assert!(read_secret_file(&path.to_string_lossy()).is_err());
+        let link = directory.join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(read_secret_file(&link.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn rejects_ambiguous_environment_and_file_sources() {
+        // Both source variables set at once is rejected before any read.
+        std::env::set_var("PLATFORM_SECRET_KEY_FILE", "/tmp/does-not-matter");
+        let result = load_platform_secret_key(&Some("x".repeat(40)));
+        std::env::remove_var("PLATFORM_SECRET_KEY_FILE");
+        assert!(result.is_err());
+    }
+
     #[test]
     fn rejects_invalid_external_scheme() {
         assert!(!matches!("ftp", "http" | "https"));
