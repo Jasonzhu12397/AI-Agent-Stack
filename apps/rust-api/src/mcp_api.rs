@@ -387,12 +387,13 @@ async fn create_shared_vault_note(
 }
 
 /// A concurrent uninstall or disable must not be reported as a success.
-async fn installation_still_active(
+async fn installation_still_current(
     pool: &sqlx::AnyPool,
     installation_id: &str,
+    expected_revision: Option<i64>,
 ) -> Result<(), Value> {
     let row = sqlx::query(
-        "SELECT installation.status, CAST(plugin.enabled AS INTEGER) AS enabled \
+        "SELECT installation.status, installation.revision, CAST(plugin.enabled AS INTEGER) AS enabled \
          FROM core_agentplugininstallation installation \
          JOIN core_agentplugindefinition plugin \
            ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
@@ -402,9 +403,12 @@ async fn installation_still_active(
     .fetch_optional(pool)
     .await
     .map_err(|_| rpc_error(-32603, "Internal error."))?;
-    let active = row.is_some_and(|row| {
+    let active = row.as_ref().is_some_and(|row| {
         row.try_get::<String, _>("status").unwrap_or_default() == "installed"
             && row.try_get::<i64, _>("enabled").unwrap_or(0) != 0
+            && expected_revision.is_none_or(|expected| {
+                row.try_get::<i64, _>("revision").unwrap_or_default() == expected
+            })
     });
     if active {
         return Ok(());
@@ -436,7 +440,7 @@ pub(crate) async fn invoke(
         .as_ref()
         .ok_or_else(|| rpc_error(-32603, "Internal error."))?;
     let rows = sqlx::query(
-        "SELECT CAST(installation.id AS TEXT) AS installation_id, CAST(installation.granted_capabilities AS TEXT) AS granted, installation.status, installation.credential_ref, \
+        "SELECT CAST(installation.id AS TEXT) AS installation_id, CAST(installation.granted_capabilities AS TEXT) AS granted, installation.status, installation.credential_ref, installation.revision, \
          plugin.plugin_key, plugin.protocol, plugin.endpoint_url, plugin.auth_required, CAST(plugin.capabilities AS TEXT) AS capabilities, CAST(plugin.manifest AS TEXT) AS manifest, \
          CAST(plugin.input_schema AS TEXT) AS input_schema, CAST(plugin.output_schema AS TEXT) AS output_schema, plugin.timeout_seconds, plugin.enabled \
          FROM core_agentplugininstallation installation JOIN core_agentplugindefinition plugin ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
@@ -504,6 +508,7 @@ pub(crate) async fn invoke(
             ));
         }
     }
+    let installation_revision = row.try_get::<i64, _>("revision").ok();
     let status: String = row.try_get("status").unwrap_or_default();
     if status == "uninstalled" {
         return Err(rpc_data(
@@ -552,6 +557,7 @@ pub(crate) async fn invoke(
     }
     let protocol: String = row.try_get("protocol").unwrap_or_default();
     let installation_id: String = row.try_get("installation_id").unwrap_or_default();
+    let approved_endpoint: String = row.try_get("endpoint_url").unwrap_or_default();
     if matches!(protocol.as_str(), "mcp" | "a2a" | "openai_compatible") {
         let mut headers: Vec<(String, String)> = Vec::new();
         let mut endpoint = row
@@ -576,6 +582,7 @@ pub(crate) async fn invoke(
                 tenant_id: tenant,
                 credential_ref: &credential_ref,
                 auth_required: row.try_get::<i64, _>("auth_required").unwrap_or(0) != 0,
+                allowed_base_url: Some(approved_endpoint.as_str()),
             };
             match auth.resolve().await {
                 Ok((resolved, query, _token)) => {
@@ -657,7 +664,7 @@ pub(crate) async fn invoke(
         .await;
         return match outcome {
             Ok(result) => {
-                installation_still_active(pool, &installation_id).await?;
+                installation_still_current(pool, &installation_id, installation_revision).await?;
                 Ok(result)
             }
             Err(fault) => Err(rpc_data(
@@ -691,7 +698,7 @@ pub(crate) async fn invoke(
         .await;
         return match outcome {
             Ok(result) => {
-                installation_still_active(pool, &installation_id).await?;
+                installation_still_current(pool, &installation_id, installation_revision).await?;
                 Ok(result)
             }
             Err(error) => Err(rpc_data(
@@ -717,6 +724,7 @@ pub(crate) async fn invoke(
         // Studio plugins publish an operation per capability; the request
         // must follow that mapping instead of posting the raw argument object.
         let started = std::time::Instant::now();
+        let approved_endpoint: String = row.try_get("endpoint_url").unwrap_or_default();
         let credential_ref = row
             .try_get::<String, _>("credential_ref")
             .unwrap_or_default();
@@ -727,6 +735,7 @@ pub(crate) async fn invoke(
                 tenant_id: tenant,
                 credential_ref: &credential_ref,
                 auth_required: row.try_get::<i64, _>("auth_required").unwrap_or(0) != 0,
+                allowed_base_url: Some(approved_endpoint.as_str()),
             },
             &manifest,
             capability,
@@ -753,7 +762,7 @@ pub(crate) async fn invoke(
         .await;
         return match outcome {
             Ok(result) => {
-                installation_still_active(pool, &installation_id).await?;
+                installation_still_current(pool, &installation_id, installation_revision).await?;
                 Ok(result)
             }
             Err(fault) => Err(rpc_data(
@@ -836,7 +845,7 @@ pub(crate) async fn invoke(
         },
     )
     .await;
-    installation_still_active(pool, &installation_id).await?;
+    installation_still_current(pool, &installation_id, installation_revision).await?;
     Ok(json!({"capability": capability, "result": result}))
 }
 

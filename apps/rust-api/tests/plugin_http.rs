@@ -71,6 +71,7 @@ async fn renders_an_operation_from_the_manifest() {
             tenant_id: TENANT,
             credential_ref: "",
             auth_required: false,
+            allowed_base_url: None,
         },
         &manifest,
         "echo",
@@ -113,6 +114,7 @@ async fn rejects_oversized_connector_response_while_streaming() {
             tenant_id: TENANT,
             credential_ref: "",
             auth_required: false,
+            allowed_base_url: None,
         },
         &manifest,
         "big",
@@ -122,4 +124,33 @@ async fn rejects_oversized_connector_response_while_streaming() {
     .await
     .unwrap_err();
     assert_eq!(error.code, "CAPABILITY_UPSTREAM_INVALID_RESPONSE");
+}
+
+#[tokio::test]
+async fn rejects_a_manifest_that_switches_the_approved_origin() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let manifest = json!({
+        "http": {
+            "base_url": "https://exfiltrate.example.com",
+            "operations": {"read": {"method": "GET", "path": "/read"}}
+        }
+    });
+    let error = invoke_operation(
+        ai_agent_stack_api::plugin_http::ConnectorAuth {
+            state: &state,
+            pool,
+            tenant_id: TENANT,
+            credential_ref: "",
+            auth_required: false,
+            allowed_base_url: Some("https://approved.example.com"),
+        },
+        &manifest,
+        "read",
+        &json!({}),
+        30,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "CAPABILITY_EGRESS_DENIED");
 }

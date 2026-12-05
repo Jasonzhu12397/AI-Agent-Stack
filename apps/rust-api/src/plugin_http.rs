@@ -634,6 +634,9 @@ pub struct ConnectorAuth<'a> {
     pub tenant_id: &'a str,
     pub credential_ref: &'a str,
     pub auth_required: bool,
+    /// The origin approved at installation time. A manifest may not redirect
+    /// traffic to a different scheme, host or port after install.
+    pub allowed_base_url: Option<&'a str>,
 }
 
 impl ConnectorAuth<'_> {
@@ -652,6 +655,15 @@ impl ConnectorAuth<'_> {
 }
 
 /// Execute one operation from the plugin manifest.
+fn endpoint_origin(value: &str) -> Option<(String, String, Option<u16>)> {
+    let url = Url::parse(value).ok()?;
+    Some((
+        url.scheme().to_string(),
+        url.host_str()?.to_ascii_lowercase(),
+        url.port_or_known_default(),
+    ))
+}
+
 pub async fn invoke_operation(
     auth: ConnectorAuth<'_>,
     manifest: &Value,
@@ -686,6 +698,16 @@ pub async fn invoke_operation(
             "CAPABILITY_INVOCATION_FAILED",
             "Connector HTTP method is not allowed.",
         ));
+    }
+    if let Some(allowed) = auth.allowed_base_url {
+        let approved = endpoint_origin(allowed);
+        let requested = endpoint_origin(&base_url);
+        if approved.is_none() || requested.is_none() || approved != requested {
+            return Err(HttpFault::new(
+                "CAPABILITY_EGRESS_DENIED",
+                "Connector operation targets an origin that was not approved at installation.",
+            ));
+        }
     }
     let path = operation.get("path").and_then(Value::as_str).unwrap_or("");
     if !path.starts_with('/')
