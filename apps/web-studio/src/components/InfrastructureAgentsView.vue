@@ -210,6 +210,12 @@ const buildStorageNodes = ref(
 );
 const commandType = ref("node.health");
 const commandPayload = ref("{}");
+const memoryBusy = ref(false);
+const memoryQuery = ref("");
+const memoryOutcome = ref("");
+const memoryStats = ref<Record<string, unknown> | null>(null);
+const memoryExperiences = ref<Array<Record<string, unknown>>>([]);
+const memoryStatus = ref("");
 const enrollmentToken = ref("");
 const enrollmentNodeId = ref("");
 const deploymentTargetNodeIds = ref<Record<string, string>>({});
@@ -864,6 +870,57 @@ function missingRequirements(deployment: ClusterDeployment): string[] {
   return Array.isArray(value) ? value.map(String) : [];
 }
 
+async function runMemory(action: "stats" | "recall" | "export"): Promise<void> {
+  const node = selectedNode.value;
+  if (!node) return;
+  memoryBusy.value = true;
+  error.value = "";
+  memoryStatus.value = "";
+  try {
+    const prefix = node.node_type === "eph_node" ? "eph" : "target";
+    const payload: Record<string, unknown> =
+      action === "recall"
+        ? {
+            script: memoryQuery.value.trim() || undefined,
+            outcome: memoryOutcome.value || undefined,
+            limit: 50,
+          }
+        : {};
+    const created = await createAgentCommand(node.id, `${prefix}.memory.${action}`, payload);
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      const response = await getAgentCommands(node.id);
+      const command = response.results.find((item) => item.id === created.id);
+      if (!command) continue;
+      if (command.status === "failed") {
+        memoryStatus.value = String(command.error?.code ?? "Memory query failed");
+        break;
+      }
+      if (command.result) {
+        if (action === "stats") {
+          memoryStats.value = (command.result.memory as Record<string, unknown>) ?? command.result;
+        } else if (action === "recall") {
+          const items = command.result.experiences;
+          memoryExperiences.value = Array.isArray(items)
+            ? (items as Array<Record<string, unknown>>)
+            : [];
+        } else {
+          memoryExperiences.value = [];
+          memoryStatus.value = `${Number(command.result.count ?? 0)} lessons exported`;
+        }
+        commands.value = response.results;
+        break;
+      }
+    }
+    if (!memoryStatus.value && action === "stats") memoryStatus.value = "Sent to the Agent; result will appear in command history.";
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to query Agent memory.";
+  } finally {
+    memoryBusy.value = false;
+  }
+}
+
 async function approveCommand(command: AgentCommand): Promise<void> {
   submitting.value = true;
   error.value = "";
@@ -1433,6 +1490,41 @@ onUnmounted(() => {
             <el-button type="primary" :loading="submitting" :disabled="selectedNode.status === 'revoked'" @click="dispatchCommand">
               Dispatch command
             </el-button>
+          </div>
+          <div class="memory-panel">
+            <div class="infra-panel-heading">
+              <h4>Agent memory</h4>
+              <el-tag size="small" effect="plain">learned on the node</el-tag>
+            </div>
+            <p class="memory-copy">
+              Query the durable experience store that drives repair ranking and quarantine. Nothing here is
+              fabricated by the platform: the Agent answers from its own local memory.
+            </p>
+            <div class="memory-controls">
+              <el-input v-model="memoryQuery" placeholder="Script name, for example pre.sh" clearable />
+              <el-select v-model="memoryOutcome" placeholder="Any outcome" clearable style="width: 140px">
+                <el-option label="Any outcome" value="" />
+                <el-option label="Succeeded" value="succeeded" />
+                <el-option label="Failed" value="failed" />
+              </el-select>
+              <el-button :loading="memoryBusy" @click="runMemory('stats')">Refresh memory</el-button>
+              <el-button :loading="memoryBusy" @click="runMemory('recall')">Recall</el-button>
+              <el-button :loading="memoryBusy" @click="runMemory('export')">Export lessons</el-button>
+            </div>
+            <small v-if="memoryStatus" class="memory-status">{{ memoryStatus }}</small>
+            <pre v-if="memoryStats" class="memory-json">{{ JSON.stringify(memoryStats, null, 2) }}</pre>
+            <div v-if="memoryExperiences.length" class="memory-list">
+              <article v-for="(experience, index) in memoryExperiences" :key="String(experience.id ?? index)">
+                <strong>{{ experience.script || "unknown script" }} · {{ experience.phase || "any phase" }}</strong>
+                <span>{{ experience.outcome || "unknown" }} · {{ experience.failure_signature || "no signature" }}</span>
+                <small>{{ experience.fix || experience.detail || "no recorded fix" }}</small>
+              </article>
+            </div>
+            <el-empty
+              v-else-if="!memoryStats && !memoryStatus"
+              description="Refresh to inspect the Agent's own memory"
+              :image-size="56"
+            />
           </div>
           <div class="deployment-list">
             <div class="infra-panel-heading">

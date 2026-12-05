@@ -2,6 +2,13 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Agent memory": "Agent 记忆",
+  "learned on the node": "在节点本地学习",
+  "Query the durable experience store that drives repair ranking and quarantine. Nothing here is fabricated by the platform: the Agent answers from its own local memory.": "查询驱动修复排序与隔离的持久经验库。这里的数据不是平台编造的，全部来自 Agent 本地记忆。",
+  "Refresh memory": "刷新记忆",
+  "Recall": "召回",
+  "Export lessons": "导出经验",
+  "Any outcome": "任意结果",
   "Issue ticket and enqueue": "签发票据并入队",
   "Choose a .tar.gz bundle first.": "请先选择一个 .tar.gz 节点包。",
   "Node bundles are limited to 16 MiB.": "节点包大小上限为 16 MiB。",

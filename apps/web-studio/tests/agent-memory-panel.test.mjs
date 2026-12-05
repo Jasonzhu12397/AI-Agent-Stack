@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const view = readFileSync(
+  new URL("../src/components/InfrastructureAgentsView.vue", import.meta.url),
+  "utf8",
+);
+const actions = readFileSync(
+  new URL("../../../packages/agent_memory_actions.py", import.meta.url),
+  "utf8",
+);
+const rust = readFileSync(
+  new URL("../../../apps/rust-api/src/agent_runtime_api.rs", import.meta.url),
+  "utf8",
+);
+
+test("the Agent console inspects real node memory instead of sample lessons", () => {
+  assert.match(view, /<h4>Agent memory<\/h4>/);
+  assert.match(view, /`\$\{prefix\}\.memory\.\$\{action\}`/);
+  assert.match(view, /await getAgentCommands\(node\.id\)/);
+  assert.match(view, /command\.result\.experiences/);
+  assert.doesNotMatch(view, /sampleExperience|mockMemory/i);
+  assert.match(actions, /if action\.endswith\("\.memory\.recall"\):/);
+  assert.match(actions, /if action\.endswith\("\.memory\.stats"\):/);
+  assert.match(rust, /"target\.memory\.recall"/);
+});
+
+test("memory export and import stay explicit and reviewable", () => {
+  assert.match(view, /runMemory\('export'\)/);
+  assert.match(rust, /"target\.memory\.import",\n/);
+});
