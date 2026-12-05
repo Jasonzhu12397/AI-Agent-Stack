@@ -753,3 +753,38 @@ async fn an_auto_renewal_lapse_moves_to_past_due_then_expires_after_grace() {
     .await;
     assert_eq!(dunning["attempts"][0]["status"], "failed");
 }
+
+#[tokio::test]
+async fn summarizes_paid_tax_by_currency_and_rejects_bad_ranges() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
+         currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         subtotal_cents, tax_cents, tax_rate_bps, tax_label, created_at, updated_at) \
+         VALUES ('order-tax-1', ?, 'plan-1', 'paid', 10600, 0, 'CNY', 'alipay', 'trade-tax-1', \
+         '{}', datetime('now'), 'idem-tax-1', 10000, 600, 600, 'VAT 6%', datetime('now'), \
+         datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/tax-summary/"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["totals"][0]["currency"], "CNY");
+    assert_eq!(body["totals"][0]["orders"], 1);
+    assert_eq!(body["totals"][0]["subtotal_cents"], 10000);
+    assert_eq!(body["totals"][0]["tax_cents"], 600);
+    let (status, body) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/tax-summary/?from=2026-13-01"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "TAX_SUMMARY_INVALID_RANGE");
+}

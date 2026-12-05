@@ -26,6 +26,23 @@ Every new order quotes tax on the net plan price:
 Refunds continue to operate on `amount_cents`, so a refund returns tax as well.
 Tax rate changes affect only orders created afterwards.
 
+## Tax summary
+
+```http
+GET /api/v1/tenants/<tenant_id>/billing/tax-summary/?from=2026-01-01&to=2026-03-31
+```
+
+The range is optional and inclusive; `from`/`to` must be `YYYY-MM-DD`, and `to`
+covers the whole day. Only `paid` orders count. The response groups by currency:
+
+```json
+{"totals":[{"currency":"CNY","orders":12,"subtotal_cents":120000,"tax_cents":7200,"total_cents":127200,"refunded_cents":0}]}
+```
+
+`refunded_cents` is the cumulative refunded total on those orders, so a refunded
+invoice still contributes its original tax while the refund amount is visible
+separately. This is a reporting aggregate, not a filed tax return.
+
 ## Dunning
 
 `POST /billing/subscription/auto-renew/` with `{"enabled": true}` flips

@@ -1,9 +1,10 @@
 #![allow(clippy::result_large_err)]
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{AnyPool, Row};
 
@@ -17,6 +18,12 @@ use crate::tenancy::normalize_timestamp;
 ///
 /// Rates are stored in basis points (1/100 of a percent) so that fractional
 /// sales tax rates survive a round trip without floating point drift.
+#[derive(Debug, Deserialize)]
+pub struct TaxSummaryQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
 pub(crate) struct TaxProfile {
     pub legal_name: String,
     pub tax_id: String,
@@ -252,6 +259,90 @@ pub async fn put_tax_profile(
             "tax_rate_bps": rate_bps,
             "tax_label": label,
         }
+    }))
+    .into_response()
+}
+
+fn valid_day(value: &str) -> bool {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+}
+
+pub async fn get_tax_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    Query(query): Query<TaxSummaryQuery>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return crate::billing_api::unavailable_response();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return crate::billing_api::not_found_response();
+    }
+    match tenant_admin(pool, &tenant_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => return crate::billing_api::admin_required_response(),
+        Err(error) => return crate::billing_api::database_error_response(error),
+    }
+    let from = query.from.unwrap_or_default().trim().to_string();
+    let to = query.to.unwrap_or_default().trim().to_string();
+    if (!from.is_empty() && !valid_day(&from)) || (!to.is_empty() && !valid_day(&to)) {
+        return bad_request(
+            "TAX_SUMMARY_INVALID_RANGE",
+            "from and to must be YYYY-MM-DD dates.",
+        );
+    }
+    if !from.is_empty() && !to.is_empty() && from > to {
+        return bad_request("TAX_SUMMARY_INVALID_RANGE", "from must not be after to.");
+    }
+    let mut sql = String::from(
+        "SELECT currency, COUNT(*) AS orders, \
+         COALESCE(SUM(subtotal_cents), 0) AS subtotal_cents, \
+         COALESCE(SUM(tax_cents), 0) AS tax_cents, \
+         COALESCE(SUM(amount_cents), 0) AS total_cents, \
+         COALESCE(SUM(refunded_cents), 0) AS refunded_cents \
+         FROM core_order WHERE CAST(tenant_id AS TEXT) = ? AND status = 'paid'",
+    );
+    if !from.is_empty() {
+        sql.push_str(" AND created_at >= ?");
+    }
+    if !to.is_empty() {
+        sql.push_str(" AND created_at < date(?, '+1 day')");
+    }
+    sql.push_str(" GROUP BY currency ORDER BY currency");
+    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&tenant_id);
+    if !from.is_empty() {
+        statement = statement.bind(&from);
+    }
+    if !to.is_empty() {
+        statement = statement.bind(&to);
+    }
+    let rows = match statement.fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(error) => return crate::billing_api::database_error_response(error.to_string()),
+    };
+    let mut totals = Vec::new();
+    for row in rows {
+        totals.push(json!({
+            "currency": row.try_get::<String, _>("currency").unwrap_or_default(),
+            "orders": row.try_get::<i64, _>("orders").unwrap_or(0),
+            "subtotal_cents": row.try_get::<i64, _>("subtotal_cents").unwrap_or(0),
+            "tax_cents": row.try_get::<i64, _>("tax_cents").unwrap_or(0),
+            "total_cents": row.try_get::<i64, _>("total_cents").unwrap_or(0),
+            "refunded_cents": row.try_get::<i64, _>("refunded_cents").unwrap_or(0),
+        }));
+    }
+    Json(json!({
+        "from": if from.is_empty() { Value::Null } else { json!(from) },
+        "to": if to.is_empty() { Value::Null } else { json!(to) },
+        "totals": totals,
     }))
     .into_response()
 }

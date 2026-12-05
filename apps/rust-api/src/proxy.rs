@@ -963,6 +963,10 @@ pub fn router(state: AppState) -> Router {
                 get(crate::billing_lifecycle::get_dunning),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/billing/tax-summary/",
+                get(crate::billing_lifecycle::get_tax_summary),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/billing/payments/credentials/{channel}/",
                 get(crate::billing_api::get_payment_credentials)
                     .put(crate::billing_api::put_payment_credentials),
