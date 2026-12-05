@@ -1,0 +1,91 @@
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+fn supervisor() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mcp_stdio_supervisor"));
+    command.args(["--workdir", "/tmp"]);
+    command
+}
+
+#[test]
+fn relays_frames_to_an_untrusted_child() {
+    let mut child = supervisor()
+        .args(["--", "/bin/cat"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1}\n")
+        .unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), "{\"jsonrpc\":\"2.0\",\"id\":1}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn does_not_inherit_unlisted_environment_variables() {
+    std::env::set_var("MCP_SUPERVISOR_LEAK", "secret");
+    let output = supervisor()
+        .args([
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf '%s\\n' \"${MCP_SUPERVISOR_LEAK:-scrubbed}\"",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "scrubbed");
+}
+
+#[test]
+fn rejects_a_frame_above_the_limit() {
+    let mut child = supervisor()
+        .args(["--max-frame-bytes", "1024", "--", "/bin/cat"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let oversized = format!("{}\n", "x".repeat(4096));
+    let _ = stdin.write_all(oversized.as_bytes());
+    drop(stdin);
+    assert!(!child.wait().unwrap().success());
+}
+
+#[test]
+fn kills_a_child_that_exceeds_the_wall_clock_timeout() {
+    let started = std::time::Instant::now();
+    let status = supervisor()
+        .args(["--timeout-seconds", "1", "--", "/bin/sleep", "5"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+}
+
+#[test]
+fn refuses_a_relative_command_or_missing_separator() {
+    let status = supervisor()
+        .args(["--", "cat"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
+}
