@@ -601,6 +601,23 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                 return
             self._send(404, {"error": "NOT_FOUND"})
 
+        def do_DELETE(self) -> None:
+            try:
+                if self.path.startswith("/api/v1/control/projects/"):
+                    parts = self.path.strip("/").split("/")
+                    if len(parts) == 7 and parts[3] == "projects" and parts[5] == "skills":
+                        project_id = _parse_uuid(parts[4], "PROJECT_ID")
+                        skill_id = _parse_uuid(parts[6], "SKILL_ID")
+                        self._delete_skill(project_id, skill_id)
+                        return
+            except (ControlApiError, WorkspaceError) as exc:
+                self._send(400, {"error": str(exc)})
+                return
+            except psycopg.Error:
+                self._send(503, {"error": "PERSISTENCE_UNAVAILABLE"})
+                return
+            self._send(404, {"error": "NOT_FOUND"})
+
         def do_POST(self) -> None:
             try:
                 document = self._body()
@@ -647,6 +664,17 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     self._create_project(document)
                     return
                 if self.path.startswith("/api/v1/control/projects/"):
+                    parts = self.path.strip("/").split("/")
+                    if len(parts) == 8 and parts[3] == "projects" and parts[5] == "skills":
+                        project_id = _parse_uuid(parts[4], "PROJECT_ID")
+                        skill_id = _parse_uuid(parts[6], "SKILL_ID")
+                        if parts[7] == "enable":
+                            self._set_skill_enabled(project_id, skill_id, True)
+                        elif parts[7] == "disable":
+                            self._set_skill_enabled(project_id, skill_id, False)
+                        else:
+                            raise ControlApiError("SKILL_ACTION_INVALID")
+                        return
                     raw_id, collection = normalize_workspace_path(self.path)
                     project_id = _parse_uuid(raw_id, "PROJECT_ID")
                     if collection == "skills":
@@ -891,6 +919,108 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     (skill_id,),
                 ).fetchone()
             self._send(200, {"created": True, **row})
+
+        def _skill_row(self, skill_id: UUID) -> dict[str, Any]:
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                row = connection.execute(
+                    """
+                    SELECT skill_id, project_id, name, version, description, manifest,
+                           enabled, allowed_roles, created_at, updated_at
+                    FROM agent_control_skills WHERE skill_id = %s
+                    """,
+                    (skill_id,),
+                ).fetchone()
+            if row is None:
+                raise ControlApiError("SKILL_NOT_FOUND")
+            return row
+
+        def _skill_dependents(self, skill: dict[str, Any]) -> list[str]:
+            """Names of enabled skills whose requirements match this version."""
+
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT skill_id, name, manifest FROM agent_control_skills
+                    WHERE project_id = %s AND enabled = TRUE AND skill_id <> %s
+                    """,
+                    (skill["project_id"], skill["skill_id"]),
+                ).fetchall()
+            dependents = []
+            for row in rows:
+                requirements = row["manifest"].get("requires", [])
+                if not isinstance(requirements, list):
+                    continue
+                for requirement in requirements:
+                    if not isinstance(requirement, dict):
+                        continue
+                    if requirement.get("name") != skill["name"]:
+                        continue
+                    if version_matches(skill["version"], str(requirement.get("version", ""))):
+                        dependents.append(row["name"])
+                        break
+            return dependents
+
+        def _set_skill_enabled(self, project_id: UUID, skill_id: UUID, enabled: bool) -> None:
+            self._require_platform_api()
+            project = self._project_row(project_id)
+            if project["status"] != "active":
+                raise ControlApiError("PROJECT_NOT_ACTIVE")
+            skill = self._skill_row(skill_id)
+            if skill["project_id"] != project_id:
+                raise ControlApiError("SKILL_NOT_FOUND")
+            if not enabled:
+                dependents = self._skill_dependents(skill)
+                if dependents:
+                    raise ControlApiError("SKILL_DEPENDENCY_IN_USE")
+            else:
+                # Re-check dependencies before reactivation: an installed
+                # dependency may have been disabled while this skill was off.
+                with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                    installed = connection.execute(
+                        """
+                        SELECT name, version FROM agent_control_skills
+                        WHERE project_id = %s AND enabled = TRUE
+                        """,
+                        (project_id,),
+                    ).fetchall()
+                for requirement in skill["manifest"].get("requires", []) or []:
+                    if not any(
+                        row["name"] == requirement.get("name")
+                        and version_matches(row["version"], str(requirement.get("version", "")))
+                        for row in installed
+                    ):
+                        raise ControlApiError("SKILL_DEPENDENCY_UNSATISFIED")
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                row = connection.execute(
+                    """
+                    UPDATE agent_control_skills
+                    SET enabled = %s, updated_at = NOW()
+                    WHERE skill_id = %s AND project_id = %s
+                    RETURNING skill_id, project_id, name, version, description, manifest,
+                              enabled, allowed_roles, created_at, updated_at
+                    """,
+                    (enabled, skill_id, project_id),
+                ).fetchone()
+            if row is None:
+                raise ControlApiError("SKILL_NOT_FOUND")
+            self._send(200, {"updated": True, **row})
+
+        def _delete_skill(self, project_id: UUID, skill_id: UUID) -> None:
+            self._require_platform_api()
+            project = self._project_row(project_id)
+            if project["status"] != "active":
+                raise ControlApiError("PROJECT_NOT_ACTIVE")
+            skill = self._skill_row(skill_id)
+            if skill["project_id"] != project_id:
+                raise ControlApiError("SKILL_NOT_FOUND")
+            if self._skill_dependents(skill):
+                raise ControlApiError("SKILL_DEPENDENCY_IN_USE")
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                connection.execute(
+                    "DELETE FROM agent_control_skills WHERE skill_id = %s AND project_id = %s",
+                    (skill_id, project_id),
+                )
+            self._send(200, {"deleted": True, "skill_id": str(skill_id)})
 
         def _list_skills(self, project_id: UUID) -> None:
             self._require_platform_api()

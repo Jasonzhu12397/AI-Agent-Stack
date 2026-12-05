@@ -6,7 +6,18 @@ Skills are project-scoped and versioned. Behavior that changed in this pass:
 
 `agent_control_skills` is keyed by `(project_id, name, version)`. Creating the
 same name and version twice returns `SKILL_VERSION_CONFLICT`; an existing row is
-never overwritten. Publishing a lower **major** than a version that already
+never overwritten.
+
+```http
+POST /api/v1/control/projects/<project>/skills/<skill>/enable
+POST /api/v1/control/projects/<project>/skills/<skill>/disable
+DELETE /api/v1/control/projects/<project>/skills/<skill>
+```
+
+Disabling and deleting are refused with `SKILL_DEPENDENCY_IN_USE` while an
+enabled skill's `requires` matches that version. Re-enabling re-resolves
+dependencies against currently enabled skills and fails with
+`SKILL_DEPENDENCY_UNSATISFIED` if one was disabled in the meantime. Publishing a lower **major** than a version that already
 exists for the same name returns `SKILL_VERSION_REGRESSION`, so consumers
 cannot silently fall back to an older contract.
 
