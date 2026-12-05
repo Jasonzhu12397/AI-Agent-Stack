@@ -232,6 +232,31 @@ def test_memory_export_and_import_commands_are_dispatched():
     assert imported["side_effects"] is True
 
 
+def test_memory_prune_command_is_dispatched_for_both_agents():
+    from apps.eph_agent.main import execute
+    from apps.target_agent.main import execute as target_execute
+
+    for index in range(3):
+        agent_memory.remember_experience(
+            "target",
+            action="node_files.execute",
+            outcome="failed",
+            script=f"pre-{index}.sh",
+            signature="sig-prune",
+        )
+    pruned = target_execute(
+        {"action": "target.memory.prune", "payload": {"keep_experiences": 1}}
+    )
+    assert pruned["status"] == "succeeded"
+    assert pruned["deleted"] == 2
+    stats = execute({"action": "eph.memory.stats", "payload": {}})
+    assert stats["status"] == "succeeded"
+    pruned_eph = execute(
+        {"action": "eph.memory.prune", "payload": {"keep_experiences": 10}}
+    )
+    assert pruned_eph["status"] == "succeeded"
+
+
 def test_rank_repairs_quarantines_never_succeeding_scripts():
     signature = agent_memory.failure_signature(
         "NODE_FILES_STAGE_FAILED", "dependency missing", 3, "pre.sh"
@@ -286,3 +311,47 @@ def test_repairs_skip_a_quarantined_script(memory_root):
         stage["phase"] == "preinit" for stage in result["stages"]
     )
     assert at_least_one
+
+
+def test_prune_keeps_successes_and_bounds_history():
+    for index in range(5):
+        agent_memory.remember_experience(
+            "target",
+            action="node_files.execute",
+            phase="preinit",
+            script="pre.sh",
+            sha256="a" * 64,
+            outcome="failed",
+            exit_code=3,
+            error_code="NODE_FILES_STAGE_FAILED",
+            signature="sig-old",
+            detail=f"failure {index}",
+        )
+    agent_memory.remember_experience(
+        "target",
+        action="node_files.execute",
+        phase="preinit",
+        script="pre.sh",
+        sha256="a" * 64,
+        outcome="succeeded",
+        exit_code=0,
+        signature="sig-win",
+        detail="fixed",
+    )
+    for index in range(4):
+        agent_memory.learn_fix("target", f"sig-{index}", f"repair-{index}.sh", index % 2 == 0)
+    result = agent_memory.prune_memory("target", keep_experiences=2, keep_fixes=2)
+    assert result["deleted_experiences"] == 4
+    assert result["kept_experiences"] == 2
+    remaining = agent_memory.recall("target", limit=10)
+    assert len(remaining) == 2
+    assert any(item["outcome"] == "succeeded" for item in remaining)
+    assert result["deleted_fixes"] == 2
+    assert agent_memory.export_lessons("target")["count"] == 2
+    with pytest.raises(agent_memory.AgentMemoryError):
+        agent_memory.prune_memory("target", keep_experiences=0)
+
+
+def test_prune_rejects_out_of_range_fix_limit():
+    with pytest.raises(agent_memory.AgentMemoryError):
+        agent_memory.prune_memory("target", keep_fixes=5000)

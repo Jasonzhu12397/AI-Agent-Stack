@@ -382,6 +382,57 @@ def forget_experience(agent: str, experience_id: str) -> bool:
     return cursor.rowcount > 0
 
 
+def prune_memory(agent: str, keep_experiences: int = 500, keep_fixes: int = 200) -> dict[str, int]:
+    """Bound memory growth while keeping every successful lesson.
+
+    Successes sort ahead of failures, so a prune never discards the evidence
+    that made a repair trusted; only the oldest surplus rows are dropped.
+    """
+    agent = _validate_agent(agent)
+    if not isinstance(keep_experiences, int) or not 1 <= keep_experiences <= 5000:
+        raise AgentMemoryError("AGENT_MEMORY_KEEP_INVALID")
+    if not isinstance(keep_fixes, int) or not 1 <= keep_fixes <= 2000:
+        raise AgentMemoryError("AGENT_MEMORY_KEEP_INVALID")
+    with _connect(agent) as connection:
+        before = connection.execute(
+            "SELECT COUNT(*) FROM experiences WHERE agent = ?", (agent,)
+        ).fetchone()[0]
+        connection.execute(
+            """
+            DELETE FROM experiences
+            WHERE agent = ? AND id NOT IN (
+                SELECT id FROM experiences WHERE agent = ?
+                ORDER BY CASE WHEN outcome = 'succeeded' THEN 0 ELSE 1 END,
+                         created_at DESC, id DESC
+                LIMIT ?
+            )
+            """,
+            (agent, agent, keep_experiences),
+        )
+        deleted_experiences = before - connection.execute(
+            "SELECT COUNT(*) FROM experiences WHERE agent = ?", (agent,)
+        ).fetchone()[0]
+        fixes_before = connection.execute("SELECT COUNT(*) FROM fixes").fetchone()[0]
+        connection.execute(
+            """
+            DELETE FROM fixes
+            WHERE rowid NOT IN (
+                SELECT rowid FROM fixes
+                ORDER BY successes DESC, last_success_at DESC, updated_at DESC
+                LIMIT ?
+            )
+            """,
+            (keep_fixes,),
+        )
+        deleted_fixes = fixes_before - connection.execute("SELECT COUNT(*) FROM fixes").fetchone()[0]
+    return {
+        "deleted_experiences": deleted_experiences,
+        "deleted_fixes": deleted_fixes,
+        "kept_experiences": min(before, keep_experiences),
+        "kept_fixes": min(fixes_before, keep_fixes),
+    }
+
+
 def diagnose(agent: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Explain the current or last failure and what worked before."""
     agent = _validate_agent(agent)

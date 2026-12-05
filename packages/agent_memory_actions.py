@@ -10,6 +10,7 @@ from packages.agent_memory import (
     export_lessons,
     forget_experience,
     import_lessons,
+    prune_memory,
     recall,
     stats,
 )
@@ -48,6 +49,26 @@ def handle(agent: str, action: str, payload: dict[str, Any]) -> dict[str, Any] |
                 "output": {"detail": exc.detail},
                 "side_effects": False,
             }
+    if action.endswith(".memory.prune"):
+        try:
+            result = prune_memory(
+                agent,
+                keep_experiences=int(payload.get("keep_experiences", 500) or 500),
+                keep_fixes=int(payload.get("keep_fixes", 200) or 200),
+            )
+        except (AgentMemoryError, TypeError, ValueError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code if isinstance(exc, AgentMemoryError) else "AGENT_MEMORY_KEEP_INVALID",
+                "output": {"detail": str(getattr(exc, "detail", exc))},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "deleted": result["deleted_experiences"],
+            "pruned": result,
+            "side_effects": result["deleted_experiences"] > 0 or result["deleted_fixes"] > 0,
+        }
     if action.endswith(".memory.forget"):
         experience_id = payload.get("experience_id")
         try:

@@ -174,6 +174,7 @@ MEMORY_ACTIONS = frozenset(
         "target.memory.export",
         "target.memory.import",
         "target.memory.forget",
+        "target.memory.prune",
     }
 )
 

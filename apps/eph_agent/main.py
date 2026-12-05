@@ -81,6 +81,7 @@ MEMORY_ACTIONS = frozenset(
         "eph.memory.export",
         "eph.memory.import",
         "eph.memory.forget",
+        "eph.memory.prune",
     }
 )
 
