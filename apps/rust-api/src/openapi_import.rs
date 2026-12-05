@@ -104,11 +104,11 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
             Some("apiKey") => {
                 let location = scheme.get("in").and_then(Value::as_str).unwrap_or("");
                 let field = scheme.get("name").and_then(Value::as_str).unwrap_or("");
-                if !matches!(location, "header" | "query")
-                    || field.is_empty()
-                    || field.len() > 100
+                if !matches!(location, "header" | "query") || field.is_empty() || field.len() > 100
                 {
-                    warnings.push(json!({"scheme": name, "reason": "api key location or name is invalid"}));
+                    warnings.push(
+                        json!({"scheme": name, "reason": "api key location or name is invalid"}),
+                    );
                     continue;
                 }
                 schemes.insert(
@@ -123,7 +123,9 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 if !matches!(http_scheme.as_str(), "bearer" | "basic") {
-                    warnings.push(json!({"scheme": name, "reason": "http scheme is not bearer or basic"}));
+                    warnings.push(
+                        json!({"scheme": name, "reason": "http scheme is not bearer or basic"}),
+                    );
                     continue;
                 }
                 schemes.insert(name.clone(), json!({"type": "http", "scheme": http_scheme}));
@@ -151,10 +153,7 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
                     warnings.push(json!({"scheme": name, "reason": "no supported oauth2 flow"}));
                     continue;
                 }
-                schemes.insert(
-                    name.clone(),
-                    json!({"type": "oauth2", "flows": supported}),
-                );
+                schemes.insert(name.clone(), json!({"type": "oauth2", "flows": supported}));
             }
             other => warnings.push(json!({
                 "scheme": name,
@@ -165,10 +164,7 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
     (schemes, warnings)
 }
 
-fn operation_security(
-    operation: &Map<String, Value>,
-    global: Option<&Value>,
-) -> Vec<String> {
+fn operation_security(operation: &Map<String, Value>, global: Option<&Value>) -> Vec<String> {
     let declared = operation
         .get("security")
         .or(global)

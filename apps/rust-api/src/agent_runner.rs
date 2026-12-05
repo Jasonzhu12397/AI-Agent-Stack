@@ -6,7 +6,7 @@ use sqlx::{AnyPool, Row};
 use crate::proxy::AppState;
 
 const MAX_ITERATIONS: i64 = 8;
-const MAX_TOOL_CALLS: i64 = 32;
+pub(crate) const MAX_TOOL_CALLS: i64 = 32;
 const MAX_TOOL_RESULT_BYTES: usize = 8192;
 
 struct AgentRunRecord {
@@ -21,9 +21,9 @@ struct AgentRunRecord {
     project_id: String,
 }
 
-struct CapabilityTool {
-    plugin_id: String,
-    capability: String,
+pub(crate) struct CapabilityTool {
+    pub(crate) plugin_id: String,
+    pub(crate) capability: String,
 }
 
 pub async fn execute(
@@ -390,7 +390,7 @@ async fn renew(
     crate::worker::renew_lease(pool, state, task_id, worker_id, lease_token).await
 }
 
-fn serialize_tool_result(result: &Value) -> String {
+pub(crate) fn serialize_tool_result(result: &Value) -> String {
     let text = serde_json::to_string(result).unwrap_or_else(|_| {
         "{\"ok\":false,\"error\":\"Tool returned an unserializable result.\"}".into()
     });
@@ -499,7 +499,7 @@ async fn persist_state(
         .map_err(|error| error.to_string())
 }
 
-async fn capability_tools(
+pub(crate) async fn capability_tools(
     pool: &AnyPool,
     state: &AppState,
     tenant_id: &str,

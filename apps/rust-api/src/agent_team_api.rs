@@ -920,18 +920,14 @@ fn resolve_member(
             Some(field),
         ));
     }
-    if !agent.tool_allowlist.is_empty() {
-        return Err(config_error(
-            "TEAM_AGENT_TOOLS_UNSUPPORTED",
-            &format!("{field} grants plugin tools, which are not supported inside a team run yet. Publish a tool-free version for team use."),
-            Some(field),
-        ));
-    }
+    // Capability tools are executed inside the workflow agent node with the
+    // same install, egress and revision fences as a standalone agent run, so a
+    // published allowlist no longer blocks team membership.
     Ok(TeamAgent {
         name: agent.name.clone(),
         version_id: agent.version_id.clone(),
         version: agent.version,
-        tool_allowlist: Vec::new(),
+        tool_allowlist: agent.tool_allowlist.clone(),
     })
 }
 
@@ -1185,7 +1181,7 @@ pub async fn publish_team(
             .and_then(|value| serde_json::from_str(&value).ok())
             .unwrap_or(json!({}));
         let allowlist = snapshot
-            .get("tool_allowlist")
+            .get("capability_allowlist")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();

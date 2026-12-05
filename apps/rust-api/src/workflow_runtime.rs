@@ -435,6 +435,7 @@ struct ModelCall<'a> {
     messages: &'a [Value],
     max_tokens: i64,
     timeout: i64,
+    tools: Option<&'a [Value]>,
 }
 
 async fn complete_with_budget(
@@ -449,6 +450,7 @@ async fn complete_with_budget(
         messages,
         max_tokens,
         timeout,
+        tools,
     } = call;
     let pool = ctx
         .state
@@ -477,7 +479,7 @@ async fn complete_with_budget(
     )
     .await?;
     match model
-        .complete(ctx.state, credential, messages, max_tokens, None, timeout)
+        .complete(ctx.state, credential, messages, max_tokens, tools, timeout)
         .await
     {
         Ok(completion) => {
@@ -1158,6 +1160,7 @@ async fn execute_node(
                     messages: &messages,
                     max_tokens,
                     timeout,
+                    tools: None,
                 },
             )
             .await?;
@@ -1415,9 +1418,18 @@ async fn execute_node(
             if serialized.len() > MAX_WORKFLOW_RUN_INPUT_BYTES {
                 return Err("WORKFLOW_AGENT_INPUT_BUDGET_EXCEEDED".to_string());
             }
-            let estimated_input = serde_json::to_vec(&json!({"messages": messages, "tools": []}))
-                .map(|bytes| bytes.len() as i64)
-                .unwrap_or(0);
+            let (tools, tool_map) = crate::agent_runner::capability_tools(
+                pool,
+                ctx.state,
+                &run.tenant_id,
+                &run.project_id,
+                &snapshot,
+            )
+            .await?;
+            let estimated_input =
+                serde_json::to_vec(&json!({"messages": messages, "tools": tools}))
+                    .map(|bytes| bytes.len() as i64)
+                    .unwrap_or(0);
             let (used_input, used_output) = token_usage(run_state)?;
             let configured = snapshot
                 .get("max_tokens")
@@ -1440,20 +1452,96 @@ async fn execute_node(
                 .and_then(Value::as_i64)
                 .unwrap_or(60)
                 .clamp(1, 120);
-            let completion = complete_with_budget(
-                ctx,
-                run,
-                &format!("agent-{}", node.id),
-                ModelCall {
-                    model: &model,
-                    credential: &credential,
-                    messages: &messages,
-                    max_tokens,
-                    timeout,
-                },
-            )
-            .await?;
-            bump_usage(run_state, completion.input_tokens, completion.output_tokens);
+            let mut tool_calls_total = 0_i64;
+            let mut loop_index = 0_i64;
+            let completion = loop {
+                if loop_index >= 4 {
+                    return Err("Workflow agent exceeded the tool-call iterations.".to_string());
+                }
+                let completion = complete_with_budget(
+                    ctx,
+                    run,
+                    &format!("agent-{}-{}", node.id, loop_index),
+                    ModelCall {
+                        model: &model,
+                        credential: &credential,
+                        messages: &messages,
+                        max_tokens,
+                        timeout,
+                        tools: if tools.is_empty() { None } else { Some(&tools) },
+                    },
+                )
+                .await?;
+                bump_usage(run_state, completion.input_tokens, completion.output_tokens);
+                if completion.tool_calls.is_empty() {
+                    break completion;
+                }
+                if tools.is_empty() {
+                    return Err(
+                        "Model returned tool calls but no tools were authorized.".to_string()
+                    );
+                }
+                tool_calls_total += completion.tool_calls.len() as i64;
+                if tool_calls_total > 8 {
+                    return Err("Workflow agent exceeded the tool-call limit.".to_string());
+                }
+                messages.push(json!({
+                    "role": "assistant",
+                    "content": if completion.content.is_empty() { Value::Null } else { json!(completion.content) },
+                    "tool_calls": completion.tool_calls,
+                }));
+                for call in &completion.tool_calls {
+                    let call_id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                    let function_name = call
+                        .pointer("/function/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let arguments = match call.pointer("/function/arguments") {
+                        Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+                            .unwrap_or_else(|_| json!({"invalid": true})),
+                        Some(Value::Object(_)) => call
+                            .pointer("/function/arguments")
+                            .cloned()
+                            .unwrap_or_else(|| json!({"invalid": true})),
+                        _ => json!({"invalid": true}),
+                    };
+                    let result = if !arguments.is_object() {
+                        json!({"ok": false, "error": "Tool arguments must be a JSON object."})
+                    } else if let Some(tool) = tool_map.get(function_name) {
+                        match crate::mcp_api::invoke(
+                            ctx.state,
+                            &run.tenant_id,
+                            &run.project_id,
+                            &json!({"capability": tool.capability, "arguments": arguments}),
+                            Some(&tool.plugin_id),
+                        )
+                        .await
+                        {
+                            Ok(value) => value,
+                            Err(error) => json!({
+                                "ok": false,
+                                "error": error
+                                    .pointer("/error/message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Capability execution failed."),
+                                "code": error
+                                    .pointer("/error/data/code")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("CAPABILITY_INVOCATION_FAILED"),
+                            }),
+                        }
+                    } else {
+                        json!({"ok": false, "error": "Model called an unknown tool."})
+                    };
+                    let serialized = crate::agent_runner::serialize_tool_result(&result);
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": serialized,
+                    }));
+                }
+                loop_index += 1;
+            };
             let output = json!({
                 "content": completion.content,
                 "input_tokens": completion.input_tokens,
@@ -1463,6 +1551,7 @@ async fn execute_node(
                 "latency_ms": completion.latency_ms,
                 "agent_id": row.try_get::<String, _>("agent_id").unwrap_or_default(),
                 "agent_version": row.try_get::<i64, _>("version").unwrap_or(0),
+                "tool_calls": tool_calls_total,
             });
             checkpoint_pending_llm(ctx, run, run_state, &node.id, &output).await?;
             let (total_input, total_output) = token_usage(run_state)?;
