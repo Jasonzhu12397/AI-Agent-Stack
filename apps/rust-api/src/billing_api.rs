@@ -475,6 +475,136 @@ where
     })
 }
 
+pub async fn get_invoice_html(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, order_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return not_found();
+    }
+    let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&order_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    let payload = order_payload(&row);
+    if payload["status"].as_str() != Some("paid") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": {"code": "INVOICE_ORDER_NOT_PAID", "message": "Only paid orders have an invoice.", "details": {}}})),
+        )
+            .into_response();
+    }
+    let document = render_invoice_html(&order_id, &payload, &seller_identity());
+    (
+        StatusCode::OK,
+        [(
+            "content-type".to_string(),
+            "text/html; charset=utf-8".to_string(),
+        )],
+        document,
+    )
+        .into_response()
+}
+
+fn money(cents: i64) -> String {
+    format!("{}.{:02}", cents / 100, (cents % 100).abs())
+}
+
+fn escape_html(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// Printable invoice document. It is generated from the frozen order snapshot,
+/// so later billing-profile edits cannot change an issued invoice.
+fn render_invoice_html(order_id: &str, order: &Value, seller: &Value) -> String {
+    let currency = order["currency"].as_str().unwrap_or("");
+    let number = format!("INV-{order_id}");
+    let buyer = &order["invoice"];
+    let seller_name = seller["legal_name"].as_str().unwrap_or("");
+    let seller_tax = seller["tax_id"].as_str().unwrap_or("");
+    let seller_country = seller["country"].as_str().unwrap_or("");
+    let buyer_name = buyer["legal_name"].as_str().unwrap_or("");
+    let buyer_tax = buyer["tax_id"].as_str().unwrap_or("");
+    let buyer_country = buyer["country"].as_str().unwrap_or("");
+    let plan = order["plan"].as_str().unwrap_or("");
+    let subtotal = order["subtotal_cents"].as_i64().unwrap_or(0);
+    let tax = order["tax_cents"].as_i64().unwrap_or(0);
+    let total = order["amount_cents"].as_i64().unwrap_or(subtotal + tax);
+    let refunded = order["refunded_cents"].as_i64().unwrap_or(0);
+    let tax_label = order["tax_label"].as_str().unwrap_or("Tax");
+    let issued_at = order["paid_at"].as_str().unwrap_or("");
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>{number}</title><style>\
+         body{{font-family:Helvetica,Arial,sans-serif;margin:40px;color:#111}}\
+         .row{{display:flex;justify-content:space-between;gap:24px}}\
+         h1{{font-size:22px;margin:0 0 4px}}\
+         table{{width:100%;border-collapse:collapse;margin-top:24px}}\
+         th,td{{border-bottom:1px solid #ddd;padding:8px;text-align:left}}\
+         td.num,th.num{{text-align:right}}\
+         .muted{{color:#666;font-size:12px}}\
+         .total{{font-weight:bold;font-size:16px}}\
+         </style></head><body>\
+         <h1>Invoice {number}</h1>\
+         <div class=\"muted\">Issued {issued_at}</div>\
+         <div class=\"row\" style=\"margin-top:24px\">\
+         <div><strong>Seller</strong><br>{seller_name}<br>\
+         Tax ID: {seller_tax}<br>{seller_country}</div>\
+         <div><strong>Buyer</strong><br>{buyer_name}<br>\
+         Tax ID: {buyer_tax}<br>{buyer_country}</div></div>\
+         <table><thead><tr><th>Item</th><th class=\"num\">Amount ({currency})</th></tr></thead>\
+         <tbody><tr><td>{plan}</td><td class=\"num\">{subtotal_money}</td></tr>\
+         <tr><td>{tax_label}</td><td class=\"num\">{tax_money}</td></tr>\
+         <tr class=\"total\"><td>Total</td><td class=\"num\">{total_money}</td></tr>\
+         <tr><td>Refunded</td><td class=\"num\">{refunded_money}</td></tr>\
+         </tbody></table></body></html>",
+        number = escape_html(&number),
+        issued_at = escape_html(issued_at),
+        seller_name = escape_html(seller_name),
+        seller_tax = escape_html(seller_tax),
+        seller_country = escape_html(seller_country),
+        buyer_name = escape_html(buyer_name),
+        buyer_tax = escape_html(buyer_tax),
+        buyer_country = escape_html(buyer_country),
+        plan = escape_html(plan),
+        tax_label = escape_html(tax_label),
+        currency = escape_html(currency),
+        subtotal_money = money(subtotal),
+        tax_money = money(tax),
+        total_money = money(total),
+        refunded_money = money(refunded),
+    )
+}
+
 fn order_select(state: &AppState, suffix: &str) -> String {
     let paid = timestamp(state, "order_row", "paid_at");
     let created = timestamp(state, "order_row", "created_at");
@@ -3450,5 +3580,45 @@ mod seller_identity_tests {
         assert_eq!(seller["legal_name"], "");
         assert_eq!(seller["tax_id"], "");
         assert_eq!(seller["country"], "");
+    }
+}
+
+#[cfg(test)]
+mod invoice_html_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn html_escapes_buyer_text_and_renders_money() {
+        let order = json!({
+            "plan": "starter<script>",
+            "currency": "CNY",
+            "subtotal_cents": 10000,
+            "tax_cents": 600,
+            "amount_cents": 10600,
+            "refunded_cents": 0,
+            "tax_label": "VAT 6%",
+            "paid_at": "2026-12-05T00:00:00Z",
+            "invoice": {
+                "legal_name": "A & B <Ltd>",
+                "tax_id": "91310000",
+                "country": "CN"
+            }
+        });
+        let seller = json!({"legal_name": "Acme & Co", "tax_id": "EU1", "country": "DE"});
+        let html = render_invoice_html("order-1", &order, &seller);
+        assert!(html.contains("A &amp; B &lt;Ltd&gt;"));
+        assert!(html.contains("starter&lt;script&gt;"));
+        assert!(html.contains("Acme &amp; Co"));
+        assert!(html.contains("106.00"));
+        assert!(html.contains("6.00"));
+        assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn money_never_loses_cents() {
+        assert_eq!(money(0), "0.00");
+        assert_eq!(money(5), "0.05");
+        assert_eq!(money(10600), "106.00");
     }
 }

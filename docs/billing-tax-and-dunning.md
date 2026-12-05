@@ -92,3 +92,11 @@ fully refunded order settles the exact remainder, so rounding leaves no
 residue. `GET /billing/tax-summary/` includes paid, partially refunded and fully
 refunded orders and reports both gross (`tax_cents`) and collected-after-refund
 (`net_tax_cents`) totals.
+
+
+## Printable invoice
+
+`GET /billing/orders/<id>/invoice.html` renders the same frozen buyer and seller
+identity as the JSON invoice, with escaped text and a print-friendly table.
+`GET /billing/orders/<id>/invoice/` remains the machine-readable form. Only paid
+orders have either document.

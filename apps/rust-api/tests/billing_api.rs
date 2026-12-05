@@ -837,3 +837,34 @@ async fn summarizes_paid_tax_by_currency_and_rejects_bad_ranges() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["code"], "TAX_SUMMARY_INVALID_RANGE");
 }
+
+#[tokio::test]
+async fn renders_a_printable_invoice_page() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
+         currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         subtotal_cents, tax_cents, tax_rate_bps, tax_label, invoice_legal_name, \
+         invoice_tax_id, invoice_country, created_at, updated_at) \
+         VALUES ('order-html-1', ?, 'plan-1', 'paid', 10600, 0, 'CNY', 'alipay', 'trade-html-1', \
+         '{}', datetime('now'), 'idem-html-1', 10000, 600, 600, 'VAT 6%', 'A & B <Ltd>', \
+         '91310000', 'CN', datetime('now'), datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, _) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/orders/order-html-1/invoice.html"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/orders/order-1/invoice.html"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
