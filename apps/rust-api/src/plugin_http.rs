@@ -29,6 +29,32 @@ impl HttpFault {
 
 const ALLOWED_METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
+fn form_pairs(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
+    let Some(object) = body.as_object() else {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Form connector bodies must be a flat object.",
+        ));
+    };
+    let mut pairs = Vec::with_capacity(object.len());
+    for (name, value) in object {
+        let text = match value {
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(flag) => flag.to_string(),
+            Value::Null => continue,
+            Value::Array(_) | Value::Object(_) => {
+                return Err(HttpFault::new(
+                    "CAPABILITY_INVOCATION_FAILED",
+                    "Form connector bodies accept scalar fields only.",
+                ))
+            }
+        };
+        pairs.push((name.clone(), text));
+    }
+    Ok(pairs)
+}
+
 fn forbidden_header(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
@@ -895,7 +921,12 @@ pub async fn invoke_operation(
         request = request.query(&query);
     }
     if let Some(body) = body {
-        request = request.json(&body);
+        if operation.get("body_encoding").and_then(Value::as_str) == Some("form") {
+            let pairs = form_pairs(&body)?;
+            request = request.form(&pairs);
+        } else {
+            request = request.json(&body);
+        }
     }
     let started = std::time::Instant::now();
     let response = request.send().await.map_err(|error| {
@@ -1074,5 +1105,21 @@ mod credential_tests {
         );
         assert!(parse_credential("plain-token").is_err());
         assert!(parse_credential("").is_err());
+    }
+
+    #[test]
+    fn form_bodies_flatten_scalars_and_reject_nesting() {
+        let body = serde_json::json!({"user": "ada", "age": 36, "active": true, "skip": null});
+        let pairs = form_pairs(&body).unwrap();
+        assert_eq!(
+            pairs,
+            vec![
+                ("active".to_string(), "true".to_string()),
+                ("age".to_string(), "36".to_string()),
+                ("user".to_string(), "ada".to_string()),
+            ]
+        );
+        assert!(form_pairs(&serde_json::json!({"nested": {"a": 1}})).is_err());
+        assert!(form_pairs(&serde_json::json!(["a"])).is_err());
     }
 }

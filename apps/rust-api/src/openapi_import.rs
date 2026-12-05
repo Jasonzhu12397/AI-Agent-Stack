@@ -351,13 +351,24 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 }
             }
             let mut body_param = None;
-            if let Some(body) = operation
+            let mut body_encoding = None;
+            let content = operation
                 .get("requestBody")
-                .and_then(|value| value.get("content"))
-                .and_then(|value| value.get("application/json"))
-                .and_then(|value| value.get("schema"))
-                .filter(|value| value.is_object())
-            {
+                .and_then(|value| value.get("content"));
+            if let Some((media_type, body)) = content.and_then(|content| {
+                ["application/json", "application/x-www-form-urlencoded"]
+                    .iter()
+                    .find_map(|media_type| {
+                        content
+                            .get(*media_type)
+                            .and_then(|value| value.get("schema"))
+                            .filter(|value| value.is_object())
+                            .map(|schema| (*media_type, schema))
+                    })
+            }) {
+                if media_type == "application/x-www-form-urlencoded" {
+                    body_encoding = Some("form");
+                }
                 input_properties.insert("body".into(), body.clone());
                 if operation
                     .get("requestBody")
@@ -390,6 +401,9 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
             }
             if let Some(body_param) = body_param {
                 operation.insert("body_param".into(), json!(body_param));
+            }
+            if let Some(body_encoding) = body_encoding {
+                operation.insert("body_encoding".into(), json!(body_encoding));
             }
             let required_schemes: Vec<String> = operation_security(&operation, global_security)
                 .into_iter()
@@ -647,5 +661,40 @@ mod tests {
             expand_server_template("https://{region}.example.com", &unresolved),
             "https://{region}.example.com"
         );
+    }
+
+    #[test]
+    fn form_request_bodies_are_marked_for_form_encoding() {
+        let spec = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Forms", "version": "1.0.0"},
+            "servers": [{"url": "https://forms.example.com"}],
+            "paths": {
+                "/login": {
+                    "post": {
+                        "operationId": "login",
+                        "requestBody": {
+                            "required": true,
+                            "content": {
+                                "application/x-www-form-urlencoded": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"user": {"type": "string"}}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let plugin =
+            build_plugin(&spec, "https://forms.example.com/openapi.json", &json!({})).unwrap();
+        let operation = plugin["manifest"]["http"]["operations"]
+            .as_object()
+            .and_then(|operations| operations.values().next())
+            .expect("one imported operation");
+        assert_eq!(operation["body_param"], "body");
+        assert_eq!(operation["body_encoding"], "form");
     }
 }
