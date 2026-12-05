@@ -832,6 +832,36 @@ async fn creates_node_commands_idempotently_and_rejects_forbidden_payloads() {
 
     let response = router(state.clone())
         .oneshot(create(
+            "command-create-node-bundle-raw",
+            json!({
+                "command_type": "target.node_files.inspect",
+                "payload": {"bundle_url": "http://127.0.0.1/bundle", "bundle_sha256": "a".repeat(64), "manifest": "manifest.yaml"}
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = router(state.clone())
+        .oneshot(create(
+            "command-create-node-bundle",
+            json!({
+                "command_type": "target.node_files.inspect",
+                "payload": {"bundle_url": "http://127.0.0.1/bundle", "bundle_sha256": "a".repeat(64), "manifest_name": "manifest.yaml"}
+            }),
+        ))
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["status"], "queued");
+
+    let response = router(state.clone())
+        .oneshot(create(
             "command-create-3",
             json!({
                 "command_type": "cluster.kubernetes.version.upgrade",
