@@ -89,7 +89,7 @@ async fn initializes_and_lists_tools() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 9);
 }
 
 #[tokio::test]
@@ -139,7 +139,7 @@ async fn read_only_project_viewers_cannot_use_the_mcp_endpoint() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = rpc_as(&state, "session-1", payload).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 9);
 }
 
 #[tokio::test]
@@ -196,4 +196,29 @@ async fn batch_isolates_a_bad_member_while_others_succeed() {
     assert_eq!(responses[1]["id"], 22);
     assert_eq!(responses[1]["error"]["code"], -32601);
     assert_eq!(responses[2]["error"]["code"], -32600);
+}
+
+#[tokio::test]
+async fn delegates_through_mcp_and_reports_no_registered_agent() {
+    let state = state().await;
+    let (status, body) = rpc(
+        &state,
+        json!({"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "platform_delegate_external_agent", "arguments": {"prompt": "hello", "idempotency_key": "mcp-delegate-1"}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["error"]["code"], -32000, "{body}");
+    assert_eq!(body["error"]["data"]["code"], "NO_EXTERNAL_AGENT", "{body}");
+}
+
+#[tokio::test]
+async fn delegate_requires_prompt_and_idempotency_key() {
+    let state = state().await;
+    let (status, body) = rpc(
+        &state,
+        json!({"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {"name": "platform_delegate_external_agent", "arguments": {"idempotency_key": "k"}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["error"]["code"], -32602, "{body}");
 }
