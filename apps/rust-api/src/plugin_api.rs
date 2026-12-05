@@ -2482,7 +2482,7 @@ pub async fn rotate_installation_credential(
                 "CREDENTIAL_NOT_FOUND",
             );
         }
-    } else if std::env::var("VAULT_ADDR").is_err() {
+    } else if std::env::var("VAULT_ADDR").is_err() || std::env::var("VAULT_TOKEN").is_err() {
         return legacy_error(
             "Credential resolver is not configured.",
             StatusCode::BAD_REQUEST,

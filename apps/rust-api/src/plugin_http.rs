@@ -8,6 +8,7 @@
 //! onto the stable capability fault codes.
 
 use serde_json::{json, Map, Value};
+use url::Url;
 
 use crate::proxy::AppState;
 
@@ -108,6 +109,139 @@ fn argument_text(value: &Value) -> Option<String> {
     }
 }
 
+fn parse_credential(plain: &str) -> Result<Value, HttpFault> {
+    serde_json::from_str::<Value>(plain).map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Connector credential has an invalid shape.",
+        )
+    })
+}
+
+fn vault_document_url(address: &str, path: &str) -> Result<Url, HttpFault> {
+    if path.is_empty()
+        || path.len() > 500
+        || path.contains("..")
+        || path.chars().any(char::is_whitespace)
+        || !path
+            .chars()
+            .all(|value| value.is_ascii_alphanumeric() || "-_/.".contains(value))
+    {
+        return Err(HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Vault secret path is invalid.",
+        ));
+    }
+    let base = Url::parse(address.trim_end_matches('/')).map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver is not configured.",
+        )
+    })?;
+    if !matches!(base.scheme(), "http" | "https")
+        || base.host_str().is_none()
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        return Err(HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver is not configured.",
+        ));
+    }
+    let mut url = base;
+    url.set_path(&format!("/v1/{}", path.trim_start_matches('/')));
+    Ok(url)
+}
+
+/// Fetch a JSON credential from Vault KV v2 (`data.data`) or KV v1 (`data`).
+/// Secrets never enter logs or error messages.
+async fn fetch_vault_credential(tenant_id: &str, path: &str) -> Result<Value, HttpFault> {
+    let address = std::env::var("VAULT_ADDR").map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver is not configured.",
+        )
+    })?;
+    let token = std::env::var("VAULT_TOKEN").map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver token is not configured.",
+        )
+    })?;
+    if tenant_id.is_empty()
+        || !tenant_id
+            .chars()
+            .all(|value| value.is_ascii_alphanumeric() || "-_".contains(value))
+    {
+        return Err(HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential tenant scope is invalid.",
+        ));
+    }
+    let scoped = format!("tenants/{tenant_id}/plugins/{path}");
+    let url = vault_document_url(&address, &scoped)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| {
+            HttpFault::new(
+                "CAPABILITY_AUTH_REQUIRED",
+                "Credential resolver is unavailable.",
+            )
+        })?;
+    let response = client
+        .get(url)
+        .header("X-Vault-Token", token)
+        .send()
+        .await
+        .map_err(|_| {
+            HttpFault::new(
+                "CAPABILITY_AUTH_REQUIRED",
+                "Credential resolver is unavailable.",
+            )
+        })?;
+    if !response.status().is_success() {
+        return Err(HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver did not return the secret.",
+        ));
+    }
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 512 * 1024)
+        .await
+        .map_err(|_| {
+            HttpFault::new(
+                "CAPABILITY_AUTH_REQUIRED",
+                "Credential resolver returned an invalid response.",
+            )
+        })?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver returned an invalid response.",
+        )
+    })?;
+    let data = body.get("data").ok_or_else(|| {
+        HttpFault::new(
+            "CAPABILITY_AUTH_REQUIRED",
+            "Credential resolver did not return the secret.",
+        )
+    })?;
+    let secret = data
+        .get("data")
+        .filter(|value| value.is_object())
+        .or_else(|| data.is_object().then_some(data))
+        .ok_or_else(|| {
+            HttpFault::new(
+                "CAPABILITY_AUTH_REQUIRED",
+                "Credential resolver did not return the secret.",
+            )
+        })?;
+    Ok(secret.clone())
+}
+
 /// Resolve a credential reference into request headers and an optional query
 /// credential. OAuth contracts refresh before use so a connector never sends
 /// an expired access token.
@@ -130,51 +264,78 @@ async fn resolve_auth(
             "Connector credential reference is missing.",
         ));
     }
-    let Some(secret) = state.config.platform_secret_key.as_deref() else {
-        return Err(HttpFault::new(
-            "CAPABILITY_AUTH_REQUIRED",
-            "Platform secret key is not configured.",
-        ));
-    };
-    let Some(id) = credential_ref.strip_prefix("plugin://") else {
-        return Err(HttpFault::new(
-            "CAPABILITY_AUTH_REQUIRED",
-            "Connector credential reference is invalid.",
-        ));
-    };
-    let sealed: Option<String> = sqlx::query_scalar(
-        "SELECT sealed_value FROM core_agentplugincredential \
-         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? LIMIT 1",
-    )
-    .bind(id)
-    .bind(tenant_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|_| {
+    let (scheme, rest) = credential_ref.split_once("://").ok_or_else(|| {
         HttpFault::new(
             "CAPABILITY_AUTH_REQUIRED",
-            "Connector credential could not be read.",
+            "Connector credential reference is invalid.",
         )
     })?;
-    let Some(sealed) = sealed else {
-        return Err(HttpFault::new(
-            "CAPABILITY_AUTH_REQUIRED",
-            "Connector credential could not be resolved.",
-        ));
-    };
-    let Some(plain) =
-        crate::plugin_studio_api::open_scope(secret, "agent-plugin-credential", &sealed)
-    else {
-        return Err(HttpFault::new(
-            "CAPABILITY_AUTH_REQUIRED",
-            "Connector credential could not be decrypted.",
-        ));
-    };
-    let Ok(credential) = serde_json::from_str::<Value>(&plain) else {
-        return Err(HttpFault::new(
-            "CAPABILITY_AUTH_REQUIRED",
-            "Connector credential has an invalid shape.",
-        ));
+    let mut oauth_context: Option<(String, String)> = None;
+    let credential = match scheme {
+        "plugin" => {
+            let Some(secret) = state.config.platform_secret_key.as_deref() else {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Platform secret key is not configured.",
+                ));
+            };
+            let sealed: Option<String> = sqlx::query_scalar(
+                "SELECT sealed_value FROM core_agentplugincredential \
+                 WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? LIMIT 1",
+            )
+            .bind(rest)
+            .bind(tenant_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|_| {
+                HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Connector credential could not be read.",
+                )
+            })?;
+            let Some(sealed) = sealed else {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Connector credential could not be resolved.",
+                ));
+            };
+            let Some(plain) =
+                crate::plugin_studio_api::open_scope(secret, "agent-plugin-credential", &sealed)
+            else {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Connector credential could not be decrypted.",
+                ));
+            };
+            oauth_context = Some((rest.to_string(), sealed));
+            parse_credential(&plain)?
+        }
+        "env" => {
+            if !rest.starts_with("PLUGIN_SECRET_")
+                || !rest.chars().all(|value| {
+                    value.is_ascii_uppercase() || value.is_ascii_digit() || value == '_'
+                })
+            {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Credential variable is outside the provider allowlist.",
+                ));
+            }
+            let plain = std::env::var(rest).map_err(|_| {
+                HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Credential variable is not available to the process.",
+                )
+            })?;
+            parse_credential(&plain)?
+        }
+        "vault" => fetch_vault_credential(tenant_id, rest).await?,
+        _ => {
+            return Err(HttpFault::new(
+                "CAPABILITY_AUTH_REQUIRED",
+                "No credential provider is registered for this scheme.",
+            ))
+        }
     };
     let credential_type = credential.get("type").and_then(Value::as_str).unwrap_or("");
     match credential_type {
@@ -228,8 +389,20 @@ async fn resolve_auth(
             ))
         }
         "oauth2" => {
+            let Some((id, sealed)) = oauth_context.as_ref() else {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "OAuth refresh requires a plugin credential contract.",
+                ));
+            };
+            let Some(secret) = state.config.platform_secret_key.as_deref() else {
+                return Err(HttpFault::new(
+                    "CAPABILITY_AUTH_REQUIRED",
+                    "Platform secret key is not configured.",
+                ));
+            };
             let token =
-                refresh_oauth(pool, tenant_id, id, secret, &sealed, credential.clone()).await?;
+                refresh_oauth(pool, tenant_id, id, secret, sealed, credential.clone()).await?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
@@ -808,5 +981,34 @@ mod tests {
     #[test]
     fn path_components_are_escaped() {
         assert_eq!(encode_component("a/b c"), "a%2Fb%20c");
+    }
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+
+    #[test]
+    fn vault_url_only_builds_safe_absolute_secret_paths() {
+        let url = vault_document_url("https://vault.example.com", "kv/data/plugins/api").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://vault.example.com/v1/kv/data/plugins/api"
+        );
+        assert!(vault_document_url("https://vault.example.com", "../sys/seal").is_err());
+        assert!(vault_document_url("file:///etc/passwd", "kv/data/x").is_err());
+        assert!(vault_document_url("https://user:pass@vault.example.com", "kv/data/x").is_err());
+        assert!(vault_document_url("https://vault.example.com?x=1", "kv/data/x").is_err());
+        assert!(vault_document_url("https://vault.example.com", "").is_err());
+    }
+
+    #[test]
+    fn credential_payloads_must_be_json_objects_or_values() {
+        assert_eq!(
+            parse_credential(r#"{"type":"bearer","token":"t"}"#).unwrap()["type"],
+            "bearer"
+        );
+        assert!(parse_credential("plain-token").is_err());
+        assert!(parse_credential("").is_err());
     }
 }
