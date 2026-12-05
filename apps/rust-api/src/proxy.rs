@@ -281,6 +281,10 @@ impl AppState {
             version: "0025_refund_tax_split",
             sql: include_str!("../migrations/0025_refund_tax_split.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0026_node_bundles",
+            sql: include_str!("../migrations/0026_node_bundles.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -577,6 +581,23 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/privacy/grants/{grant_id}/",
                 axum::routing::delete(crate::privacy_api::revoke_grant),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/",
+                axum::routing::get(crate::node_bundle_api::list)
+                    .post(crate::node_bundle_api::upload),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/{bundle_id}/",
+                axum::routing::delete(crate::node_bundle_api::delete),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/{bundle_id}/ticket/",
+                axum::routing::post(crate::node_bundle_api::ticket),
+            )
+            .route(
+                "/api/v1/node-bundles/{bundle_id}/download/",
+                axum::routing::get(crate::node_bundle_api::download),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/agent-nodes/",

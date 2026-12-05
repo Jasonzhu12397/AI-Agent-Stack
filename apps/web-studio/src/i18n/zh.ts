@@ -2,6 +2,20 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Issue ticket and enqueue": "签发票据并入队",
+  "Choose a .tar.gz bundle first.": "请先选择一个 .tar.gz 节点包。",
+  "Node bundles are limited to 16 MiB.": "节点包大小上限为 16 MiB。",
+  "Node bundle uploaded and pinned by digest.": "节点包已上传，并已按摘要固定。",
+  "Delete {name} {version}? Agents that already cached it keep their copy until the next sync.": "确认删除 {name} {version}？已缓存该包的 Agent 会在下次同步前保留副本。",
+  "Delete node bundle": "删除节点包",
+  "Choose an online node first.": "请先选择一个在线节点。",
+  "Node bundle dispatched. The Agent will verify the digest again before running.": "节点包已下发，Agent 会在执行前再次校验摘要。",
+  "NODE SUPPLY CHAIN": "节点供应链",
+  "Node bundles": "节点包",
+  "Reviewed node-files archives, pinned by digest and handed to EPH or Target Agents through short-lived tickets.": "经过审核的 node-files 归档，按摘要固定，并通过短期票据下发给 EPH 或 Target Agent。",
+  "Upload bundle": "上传节点包",
+  "Dispatch": "下发",
+  "Upload and pin digest": "上传并固定摘要",
   // Navigation and shell
   "Overview": "概览",
   "Control Agent": "控制智能体",

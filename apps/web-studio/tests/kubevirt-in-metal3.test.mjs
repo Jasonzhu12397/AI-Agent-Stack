@@ -19,3 +19,17 @@ test("the KubeVirt view has no fallback sample inventory", () => {
   assert.match(view, /kubevirtError\.value = t\("KubeVirt is not reachable/);
   assert.match(view, /The Target Agent did not answer the KubeVirt inventory in time/);
 });
+
+test("node bundles are a Metal3 view backed by signed tickets and verified agents", () => {
+  const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
+  const api = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
+  const runner = readFileSync(new URL("../../../packages/node_files_runner.py", import.meta.url), "utf8");
+  assert.match(view, /type FleetTab =[\s\S]*?"bundles"/);
+  assert.match(view, /<NodeBundlesView/);
+  assert.match(bundles, /createNodeBundleTicket\(props\.tenantId, props\.projectId, bundle\.id\)/);
+  assert.match(bundles, /manifest_name: "manifest\.yaml"/);
+  assert.doesNotMatch(bundles, /\bmanifest: "manifest\.yaml"/);
+  assert.match(api, /node-bundles\/.*ticket/s);
+  assert.match(runner, /NODE_FILES_BUNDLE_DIGEST_MISMATCH/);
+  assert.match(runner, /def _manifest_value/);
+});

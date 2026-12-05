@@ -2,6 +2,7 @@
 import { t, tf } from "../i18n";
 import KubernetesClustersView from "./KubernetesClustersView.vue";
 import RegistryView from "./RegistryView.vue";
+import NodeBundlesView from "./NodeBundlesView.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -71,6 +72,7 @@ type FleetTab =
   | "bmc"
   | "kubernetes"
   | "registry"
+  | "bundles"
   | "eph"
   | "clusters"
   | "kubevirt"
@@ -86,6 +88,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "bmc", label: "BMC Management" },
   { id: "kubernetes", label: "Kubernetes clusters" },
   { id: "registry", label: "Image registry" },
+  { id: "bundles", label: "Node bundles" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "kubevirt", label: "KubeVirt" },
@@ -2737,6 +2740,10 @@ onUnmounted(() => {
 
     <template v-else-if="activeTab === 'registry'">
       <RegistryView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
+    </template>
+
+    <template v-else-if="activeTab === 'bundles'">
+      <NodeBundlesView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
     </template>
 
     <template v-else-if="activeTab === 'kubevirt'">

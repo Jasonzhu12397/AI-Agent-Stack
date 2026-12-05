@@ -72,6 +72,7 @@ pub mod proxy;
 pub mod rag;
 pub mod readiness;
 pub mod realtime_api;
+pub mod node_bundle_api;
 pub mod registry_api;
 pub mod runtime_model;
 pub mod scheduled_api;

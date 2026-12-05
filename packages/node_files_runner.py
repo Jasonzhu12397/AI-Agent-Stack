@@ -15,8 +15,13 @@ import re
 import shutil
 import signal
 import subprocess
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +40,9 @@ MAX_MANIFEST_BYTES = 262_144
 ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 DEFAULT_BUNDLE_ROOTS = ("/node_files", "/opt/ai-agent-stack/node-files")
 MAX_OUTPUT = 65_536
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_ARCHIVE_FILES = 256
+MAX_EXTRACTED_BYTES = 64 * 1024 * 1024
 MAX_TIMEOUT = 3_600
 MAX_REPAIRS = 4
 MAX_PREFLIGHT_ITEMS = 32
@@ -52,9 +60,14 @@ class NodeFilesError(Exception):
 
 def _roots() -> tuple[Path, ...]:
     value = os.environ.get(ROOTS_ENV)
-    if value:
-        return tuple(Path(item).resolve() for item in value.split(":") if item)
-    return tuple(Path(item).resolve() for item in DEFAULT_BUNDLE_ROOTS)
+    configured = (
+        tuple(Path(item).resolve() for item in value.split(":") if item)
+        if value
+        else tuple(Path(item).resolve() for item in DEFAULT_BUNDLE_ROOTS)
+    )
+    # A downloaded bundle lives in the Agent's own cache, which is not one of
+    # the operator-provided roots. It is still a fixed, managed directory.
+    return (*configured, (_state_path().parent / "bundles").resolve())
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -97,6 +110,137 @@ def _truncate(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + "\n...[truncated]"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _allowed_origins() -> tuple[str, ...]:
+    value = os.environ.get("NODE_FILES_BUNDLE_ORIGINS", "")
+    if value.strip():
+        return tuple(item.strip().rstrip("/") for item in value.split(",") if item.strip())
+    # Local development and loopback platform URLs are the safe default; a
+    # production Agent sets the exact platform origin.
+    return ("https://", "http://127.0.0.1", "http://localhost")
+
+
+def _download(url: str) -> bytes:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise NodeFilesError("NODE_FILES_BUNDLE_URL_INVALID")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    allowed = _allowed_origins()
+    if not any(origin == item or origin.startswith(item) for item in allowed):
+        raise NodeFilesError("NODE_FILES_BUNDLE_URL_NOT_ALLOWED")
+    request = urllib.request.Request(url, headers={"User-Agent": "ai-agent-stack-node-files/1.0"})
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=60) as response:
+            if response.status != 200:
+                raise NodeFilesError("NODE_FILES_BUNDLE_DOWNLOAD_FAILED")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_ARCHIVE_BYTES:
+                    raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_TOO_LARGE")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except urllib.error.HTTPError as exc:
+        raise NodeFilesError("NODE_FILES_BUNDLE_DOWNLOAD_FAILED", str(exc.code)) from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise NodeFilesError("NODE_FILES_BUNDLE_DOWNLOAD_FAILED", str(exc)) from exc
+
+
+def _safe_member(name: str) -> bool:
+    if not name or name.startswith("/") or "\\" in name or "\x00" in name:
+        return False
+    parts = Path(name).parts
+    return bool(parts) and ".." not in parts
+
+
+def _extract_archive(data: bytes, staging: Path) -> None:
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        archive = tarfile.open(fileobj=__import__("io").BytesIO(data), mode="r:gz")
+    except (tarfile.TarError, OSError) as exc:
+        raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_INVALID", str(exc)) from exc
+    count = 0
+    extracted = 0
+    try:
+        for member in archive:
+            if member.isdir():
+                if not _safe_member(member.name):
+                    raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_INVALID")
+                (staging / member.name).mkdir(parents=True, exist_ok=True)
+                continue
+            if not member.isfile() or not _safe_member(member.name):
+                raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_INVALID")
+            count += 1
+            if count > MAX_ARCHIVE_FILES:
+                raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_TOO_MANY_FILES")
+            extracted += member.size
+            if extracted > MAX_EXTRACTED_BYTES:
+                raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_TOO_LARGE")
+            source = archive.extractfile(member)
+            if source is None:
+                raise NodeFilesError("NODE_FILES_BUNDLE_ARCHIVE_INVALID")
+            target = staging / member.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source, target.open("wb") as handle:
+                shutil.copyfileobj(source, handle, length=1 << 20)
+            target.chmod(0o755 if member.mode & 0o111 else 0o644)
+    finally:
+        archive.close()
+
+
+def _materialize_bundle(payload: dict[str, Any]) -> Path:
+    url = payload.get("bundle_url")
+    expected = payload.get("bundle_sha256")
+    if not isinstance(url, str) or not url:
+        raise NodeFilesError("NODE_FILES_BUNDLE_URL_REQUIRED")
+    if not isinstance(expected, str) or not DIGEST_RE.fullmatch(expected):
+        raise NodeFilesError("NODE_FILES_BUNDLE_DIGEST_REQUIRED")
+    cache = _state_path().parent / "bundles" / expected
+    if cache.is_dir() and any((cache / name).is_file() for name in MANIFEST_NAMES):
+        return cache
+    data = _download(url)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        raise NodeFilesError(
+            "NODE_FILES_BUNDLE_DIGEST_MISMATCH",
+            f"expected {expected}, got {actual}",
+        )
+    root = _state_path().parent / "bundles"
+    root.mkdir(parents=True, exist_ok=True)
+    staging = root / f".{expected}.{os.getpid()}.{time.monotonic_ns()}"
+    try:
+        _extract_archive(data, staging)
+        if not any((staging / name).is_file() for name in MANIFEST_NAMES):
+            raise NodeFilesError("NODE_FILES_MANIFEST_REQUIRED")
+        try:
+            os.replace(staging, cache)
+        except OSError:
+            # Another process materialised the same digest first.
+            if not cache.is_dir():
+                raise
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+    return cache
+
+
+def _resolve_bundle(payload: dict[str, Any]) -> Path:
+    value = payload.get("bundle_dir")
+    if isinstance(value, str) and value.strip():
+        bundle, _ = _validate_bundle(value)
+        return bundle
+    return _validate_bundle(str(_materialize_bundle(payload)))[0]
+
+
 def _validate_bundle(value: Any) -> tuple[Path, Path]:
     if not isinstance(value, str) or not value.strip():
         raise NodeFilesError("NODE_FILES_BUNDLE_REQUIRED")
@@ -134,6 +278,12 @@ def _load_manifest_document(bundle: Path, value: Any) -> dict[str, Any]:
     if name:
         raise NodeFilesError("NODE_FILES_MANIFEST_NOT_FOUND")
     raise NodeFilesError("NODE_FILES_STAGES_REQUIRED")
+
+
+def _manifest_value(payload: dict[str, Any]) -> Any:
+    """The platform command payload cannot use the forbidden key `manifest`."""
+    value = payload.get("manifest_name")
+    return value if isinstance(value, str) and value else payload.get("manifest")
 
 
 def _load_manifest(bundle: Path, value: Any) -> Any:
@@ -594,7 +744,7 @@ def _run(
 
 
 def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
-    bundle, _ = _validate_bundle(payload.get("bundle_dir"))
+    bundle = _resolve_bundle(payload)
     raw_stages = payload.get("stages")
     preflight_value = payload.get("preflight")
     manifest_used = None
@@ -603,7 +753,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     document: dict[str, Any] = {}
     if raw_stages is None:
         try:
-            document = _load_manifest_document(bundle, payload.get("manifest"))
+            document = _load_manifest_document(bundle, _manifest_value(payload))
         except NodeFilesError as exc:
             if not auto_discover or exc.code != "NODE_FILES_STAGES_REQUIRED":
                 raise
@@ -611,7 +761,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
         raw_stages = document.get("stages")
         if preflight_value is None:
             preflight_value = document.get("preflight")
-        manifest_used = payload.get("manifest")
+        manifest_used = _manifest_value(payload)
         if not (isinstance(manifest_used, str) and manifest_used):
             manifest_used = "manifest.yaml" if document else None
     if raw_stages is None and auto_discover:
@@ -1052,11 +1202,11 @@ def discover_stages(bundle: Path) -> dict[str, Any]:
 
 def preflight(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate declared host prerequisites without running any stage."""
-    bundle, _ = _validate_bundle(payload.get("bundle_dir"))
+    bundle = _resolve_bundle(payload)
     value = payload.get("preflight")
     if value is None:
         try:
-            value = _load_manifest_document(bundle, payload.get("manifest")).get("preflight")
+            value = _load_manifest_document(bundle, _manifest_value(payload)).get("preflight")
         except NodeFilesError as exc:
             if exc.code != "NODE_FILES_STAGES_REQUIRED":
                 raise
@@ -1067,7 +1217,7 @@ def preflight(payload: dict[str, Any]) -> dict[str, Any]:
 
 def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
     """List scripts without executing them. Read-only evidence for operators."""
-    bundle, _ = _validate_bundle(payload.get("bundle_dir"))
+    bundle = _resolve_bundle(payload)
     scripts: list[dict[str, Any]] = []
     for path in sorted(bundle.rglob("*.sh")):
         resolved = path.resolve()
@@ -1097,7 +1247,7 @@ def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
     checksum_ok = None
     document: dict[str, Any] = {}
     try:
-        document = _load_manifest_document(bundle, payload.get("manifest"))
+        document = _load_manifest_document(bundle, _manifest_value(payload))
         raw_stages = document.get("stages")
         staged = _validate_stages(raw_stages, bundle)
         checksums = _validate_checksums(bundle, document)
