@@ -78,6 +78,8 @@ MEMORY_ACTIONS = frozenset(
         "eph.node_files.diagnose",
         "eph.memory.recall",
         "eph.memory.stats",
+        "eph.memory.export",
+        "eph.memory.import",
         "eph.memory.forget",
     }
 )

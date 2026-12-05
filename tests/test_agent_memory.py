@@ -184,3 +184,49 @@ def test_eph_and_target_memories_do_not_mix():
     )
     assert agent_memory.recall("target", script="only-target.sh")
     assert agent_memory.recall("eph", script="only-target.sh") == []
+
+
+def test_lessons_export_has_no_host_details_and_import_merges():
+    agent_memory.learn_fix("target", "a" * 32, "repair.sh", True)
+    lessons = agent_memory.export_lessons("target")
+    assert lessons["version"] == 1
+    assert lessons["contains_secrets"] is False
+    assert lessons["fixes"][0]["repair_script"] == "repair.sh"
+    assert "detail" not in lessons["fixes"][0]
+    imported = agent_memory.import_lessons("eph", lessons)
+    assert imported["imported"] == 1
+    assert imported["side_effects"] is True
+    repeated = agent_memory.import_lessons("eph", lessons)
+    assert repeated["unchanged"] == 1
+    assert repeated["side_effects"] is False
+    assert agent_memory.suggest_fixes("eph", "a" * 32)[0]["repair_script"] == "repair.sh"
+
+
+def test_lessons_import_rejects_traversal_and_bad_shapes():
+    lessons = {
+        "version": 1,
+        "fixes": [
+            {"signature": "a" * 32, "repair_script": "../escape.sh", "successes": 1, "failures": 0},
+            {"signature": "not-hex", "repair_script": "ok.sh", "successes": 1, "failures": 0},
+            {"signature": "b" * 32, "repair_script": "ok.sh", "successes": -1, "failures": 0},
+        ],
+    }
+    result = agent_memory.import_lessons("eph", lessons)
+    assert result["imported"] == 0
+    assert result["skipped"] == 3
+    assert result["side_effects"] is False
+
+
+def test_memory_export_and_import_commands_are_dispatched():
+    from apps.eph_agent.main import execute
+    from apps.target_agent.main import execute as target_execute
+
+    agent_memory.learn_fix("target", "c" * 32, "repair.sh", True)
+    exported = target_execute({"action": "target.memory.export", "payload": {}})
+    assert exported["lessons"]["count"] == 1
+    assert exported["side_effects"] is False
+    imported = execute(
+        {"action": "eph.memory.import", "payload": {"lessons": exported["lessons"]}}
+    )
+    assert imported["imported"] == 1
+    assert imported["side_effects"] is True

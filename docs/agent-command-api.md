@@ -821,7 +821,9 @@ previous failure: they compute the stable signature, recall recent failed
 attempts and return repair scripts that actually worked on this host.
 
 `eph.memory.recall`, `eph.memory.stats` and their target equivalents expose durable Agent experience; `*.memory.forget` removes one
-experience by id and is the only mutating memory command.
+experience by id, and `*.memory.import` merges a sanitized lesson document
+produced by `*.memory.export`. Import is mutating because it changes learned
+repair confidence; forget removes one experience.
 
 `eph.node_files.inspect` and `target.node_files.inspect` are read-only: they
 list scripts, hashes, executable bits, phase hints and sensitive-name flags

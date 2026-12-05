@@ -7,7 +7,9 @@ from typing import Any
 from packages.agent_memory import (
     AgentMemoryError,
     diagnose,
+    export_lessons,
     forget_experience,
+    import_lessons,
     recall,
     stats,
 )
@@ -34,6 +36,18 @@ def handle(agent: str, action: str, payload: dict[str, Any]) -> dict[str, Any] |
         }
     if action.endswith(".memory.stats"):
         return {"status": "succeeded", "memory": stats(agent), "side_effects": False}
+    if action.endswith(".memory.export"):
+        return {"status": "succeeded", "lessons": export_lessons(agent), "side_effects": False}
+    if action.endswith(".memory.import"):
+        try:
+            return import_lessons(agent, payload.get("lessons"))
+        except AgentMemoryError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail},
+                "side_effects": False,
+            }
     if action.endswith(".memory.forget"):
         experience_id = payload.get("experience_id")
         try:

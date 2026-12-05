@@ -113,6 +113,16 @@ Read-only evidence for the upstream AI planner:
 Idempotency keys now include the Agent and the bundle path, so two different
 bundles sharing a state directory cannot skip each other's stages.
 
+### Fleet lesson sharing
+
+`*.memory.export` returns learned signature-to-repair mappings only: counts,
+signatures and bundle-relative repair script names. It never includes output,
+host paths, prompts or exception text. `*.memory.import` accepts that document,
+validates every signature and script path, merges by taking the stronger
+success/failure evidence, and skips malformed or path-escaping entries. This
+lets a healthy node teach its repair history to a new node without copying
+host state.
+
 
 ## Explicit rollback
 

@@ -373,3 +373,121 @@ def diagnose(agent: str, payload: dict[str, Any]) -> dict[str, Any]:
         "trusted_repair": suggestions[0] if suggestions and suggestions[0]["trusted"] else None,
         "side_effects": False,
     }
+
+
+LESSONS_VERSION = 1
+MAX_LESSONS = 2_000
+SIGNATURE_TEXT = re.compile(r"^[0-9a-f]{16,64}$")
+
+
+def export_lessons(agent: str) -> dict[str, Any]:
+    """Export learned repair mappings only: no host details, prompts or output."""
+    agent = _validate_agent(agent)
+    with _connect(agent) as connection:
+        rows = connection.execute(
+            """
+            SELECT signature, repair_script, successes, failures, last_success_at
+            FROM fixes ORDER BY signature, repair_script LIMIT ?
+            """,
+            (MAX_LESSONS,),
+        ).fetchall()
+    return {
+        "version": LESSONS_VERSION,
+        "source_agent": agent,
+        "exported_at": _now(),
+        "fixes": [dict(row) for row in rows],
+        "count": len(rows),
+        "contains_secrets": False,
+    }
+
+
+def _lesson_script(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.endswith(".sh") or len(value) > 300:
+        return None
+    if value.startswith("/") or ".." in Path(value).parts or any(ch.isspace() for ch in value):
+        return None
+    return value
+
+
+def import_lessons(agent: str, payload: Any) -> dict[str, Any]:
+    """Merge another node's learned fixes into this Agent's memory."""
+    agent = _validate_agent(agent)
+    if not isinstance(payload, dict) or payload.get("version") != LESSONS_VERSION:
+        raise AgentMemoryError("AGENT_MEMORY_LESSONS_INVALID")
+    fixes = payload.get("fixes")
+    if not isinstance(fixes, list) or len(fixes) > MAX_LESSONS:
+        raise AgentMemoryError("AGENT_MEMORY_LESSONS_INVALID")
+    imported = 0
+    upgraded = 0
+    unchanged = 0
+    skipped = 0
+    with _connect(agent) as connection:
+        for item in fixes:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            signature = item.get("signature")
+            script = _lesson_script(item.get("repair_script"))
+            successes = item.get("successes")
+            failures = item.get("failures")
+            if (
+                not isinstance(signature, str)
+                or not SIGNATURE_TEXT.fullmatch(signature)
+                or script is None
+                or not isinstance(successes, int)
+                or not isinstance(failures, int)
+                or not 0 <= successes <= 1_000_000
+                or not 0 <= failures <= 1_000_000
+            ):
+                skipped += 1
+                continue
+            existing = connection.execute(
+                "SELECT successes, failures, last_success_at FROM fixes "
+                "WHERE signature = ? AND repair_script = ?",
+                (signature, script),
+            ).fetchone()
+            now = _now()
+            if existing is None:
+                connection.execute(
+                    """
+                    INSERT INTO fixes (
+                        signature, repair_script, successes, failures, last_success_at, updated_at
+                    ) VALUES (?, ?, ?, ?, NULL, ?)
+                    """,
+                    (signature, script, successes, failures, now),
+                )
+                imported += 1
+                continue
+            merged_successes = max(int(existing["successes"]), successes)
+            merged_failures = min(int(existing["failures"]), failures)
+            if (
+                merged_successes == existing["successes"]
+                and merged_failures == existing["failures"]
+            ):
+                unchanged += 1
+                continue
+            connection.execute(
+                "UPDATE fixes SET successes = ?, failures = ?, updated_at = ? "
+                "WHERE signature = ? AND repair_script = ?",
+                (merged_successes, merged_failures, now, signature, script),
+            )
+            upgraded += 1
+        total = connection.execute("SELECT COUNT(*) FROM fixes").fetchone()[0]
+        if total > MAX_FIXES:
+            connection.execute(
+                """
+                DELETE FROM fixes WHERE (signature, repair_script) IN (
+                    SELECT signature, repair_script FROM fixes
+                    ORDER BY last_success_at IS NULL, last_success_at ASC LIMIT ?
+                )
+                """,
+                (total - MAX_FIXES,),
+            )
+    return {
+        "status": "succeeded",
+        "imported": imported,
+        "upgraded": upgraded,
+        "unchanged": unchanged,
+        "skipped": skipped,
+        "side_effects": bool(imported or upgraded),
+    }

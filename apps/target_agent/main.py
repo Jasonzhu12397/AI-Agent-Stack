@@ -171,6 +171,8 @@ MEMORY_ACTIONS = frozenset(
         "target.node_files.diagnose",
         "target.memory.recall",
         "target.memory.stats",
+        "target.memory.export",
+        "target.memory.import",
         "target.memory.forget",
     }
 )
