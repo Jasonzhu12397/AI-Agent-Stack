@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { t } from "../i18n";
 import {
+  approveAgentCommand,
+  cancelAgentCommand,
   createAgentCommand,
   createNodeBundleTicket,
   deleteNodeBundle,
   getAgentNodes,
+  getProjectAgentCommands,
   listNodeBundles,
   uploadNodeBundle,
+  type AgentCommand,
   type AgentNode,
   type NodeBundle,
   type NodeBundleTicket,
@@ -30,8 +34,14 @@ const dispatchBundle = ref<NodeBundle | null>(null);
 const dispatchNodeId = ref("");
 const dispatchAction = ref("execute");
 const dispatchTicket = ref<NodeBundleTicket | null>(null);
+const recentCommands = ref<AgentCommand[]>([]);
+const commandBusy = ref("");
+let commandTimer: number | undefined;
 
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
+const bundleCommands = computed(() =>
+  recentCommands.value.filter((command) => command.command_type.includes(".node_files.")),
+);
 const selectedNode = computed(() => nodes.value.find((node) => node.id === dispatchNodeId.value) ?? null);
 
 function formatSize(value: number): string {
@@ -51,6 +61,7 @@ async function load(): Promise<void> {
     ]);
     bundles.value = catalog.results;
     nodes.value = nodeList.results;
+    await loadCommands();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load node bundles.";
   } finally {
@@ -58,8 +69,24 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadCommands(): Promise<void> {
+  if (!props.tenantId || !props.projectId) return;
+  try {
+    const response = await getProjectAgentCommands(props.tenantId, props.projectId, { limit: 100 });
+    recentCommands.value = response.results;
+  } catch {
+    // Node bundle execution history is secondary to the catalog; the main error is handled by load().
+  }
+}
+
 watch(() => [props.tenantId, props.projectId], () => void load());
-onMounted(() => void load());
+onMounted(() => {
+  void load();
+  commandTimer = window.setInterval(() => void loadCommands(), 10000);
+});
+onUnmounted(() => {
+  if (commandTimer) window.clearInterval(commandTimer);
+});
 
 function chooseFile(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -156,12 +183,45 @@ async function dispatch(): Promise<void> {
     });
     ElMessage.success(t("Node bundle dispatched. The Agent will verify the digest again before running."));
     dispatchOpen.value = false;
+    await loadCommands();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Dispatch failed.";
   } finally {
     busy.value = "";
   }
 }
+async function approve(command: AgentCommand): Promise<void> {
+  commandBusy.value = "approve-" + command.id;
+  try {
+    await approveAgentCommand(command.id, command.plan_hash);
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Approval failed.";
+  } finally {
+    commandBusy.value = "";
+  }
+}
+
+async function cancel(command: AgentCommand): Promise<void> {
+  commandBusy.value = "cancel-" + command.id;
+  try {
+    await cancelAgentCommand(command.id);
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Cancel failed.";
+  } finally {
+    commandBusy.value = "";
+  }
+}
+
+function resultSummary(command: AgentCommand): string {
+  const result = command.result;
+  if (!result) return "";
+  const status = result.status;
+  if (typeof status === "string") return status;
+  return JSON.stringify(result).slice(0, 240);
+}
+
 </script>
 
 <template>
@@ -210,6 +270,41 @@ async function dispatch(): Promise<void> {
         </div>
       </article>
     </div>
+
+    <section class="execution-panel">
+      <div class="execution-head">
+        <div>
+          <h3>{{ t("Recent bundle executions") }}</h3>
+          <p>{{ t("Every dispatch is a real Agent command. Approve the plan hash before the node can execute a mutating bundle action.") }}</p>
+        </div>
+        <span>{{ bundleCommands.length }} {{ t("recent") }}</span>
+      </div>
+      <article v-for="command in bundleCommands" :key="command.id" class="execution-row">
+        <div>
+          <strong>{{ command.command_type }}</strong>
+          <small>{{ command.created_at }} · {{ command.attempts }} {{ t("attempts") }}</small>
+        </div>
+        <el-tag size="small" :type="command.status === 'succeeded' ? 'success' : command.status === 'failed' ? 'danger' : 'info'">
+          {{ command.status }}
+        </el-tag>
+        <p v-if="command.error" class="digest">{{ String(command.error.code ?? "Execution failed") }}</p>
+        <small v-else-if="resultSummary(command)" class="execution-result">{{ resultSummary(command) }}</small>
+        <div v-if="command.status === 'waiting_approval'" class="execution-actions">
+          <el-button size="small" type="warning" :loading="commandBusy === 'approve-' + command.id" @click="approve(command)">
+            {{ t("Approve plan hash") }}
+          </el-button>
+          <el-button size="small" text type="danger" :loading="commandBusy === 'cancel-' + command.id" @click="cancel(command)">
+            {{ t("Cancel") }}
+          </el-button>
+        </div>
+        <div v-else-if="command.status === 'queued'" class="execution-actions">
+          <el-button size="small" text type="danger" :loading="commandBusy === 'cancel-' + command.id" @click="cancel(command)">
+            {{ t("Cancel before claim") }}
+          </el-button>
+        </div>
+      </article>
+      <el-empty v-if="!bundleCommands.length" :description="t('No node bundle command has been dispatched yet')" :image-size="56" />
+    </section>
 
     <el-dialog v-model="uploadOpen" :title="t('Upload node bundle')" width="560px">
       <el-form label-position="top">
@@ -283,5 +378,15 @@ h2 { margin: 0; font-size: 26px; }
 .digest { display: block; margin: 10px 0; color: #3d5c54; font-size: 11px; word-break: break-all; }
 .bundle-meta { display: flex; gap: 16px; color: #7a8884; font-size: 12px; }
 .bundle-card-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.execution-panel { margin-top: 24px; border-top: 1px solid #e2e9e6; padding-top: 18px; }
+.execution-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.execution-head h3 { margin: 0 0 4px; font-size: 18px; }
+.execution-head p { margin: 0; max-width: 820px; color: #65736f; font-size: 13px; }
+.execution-head > span { color: #7a8884; font-size: 12px; }
+.execution-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; border-bottom: 1px solid #edf2f0; padding: 10px 0; }
+.execution-row strong { display: block; font-size: 13px; }
+.execution-row small { display: block; color: #7a8884; font-size: 11px; }
+.execution-result { grid-column: 1 / -1; color: #385a50 !important; }
+.execution-actions { grid-column: 1 / -1; display: flex; gap: 6px; }
 .dispatch-copy { margin: 0 0 12px; color: #4c5b57; }
 </style>

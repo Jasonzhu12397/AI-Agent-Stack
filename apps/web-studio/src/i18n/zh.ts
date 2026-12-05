@@ -2,6 +2,11 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Recent bundle executions": "最近的节点包执行",
+  "Every dispatch is a real Agent command. Approve the plan hash before the node can execute a mutating bundle action.": "每次下发都是真实的 Agent 命令。变更类节点包操作需要先批准计划哈希，节点才会执行。",
+  "recent": "条",
+  "attempts": "次尝试",
+  "No node bundle command has been dispatched yet": "尚未下发任何节点包命令",
   "Failure diagnosis": "故障诊断",
   "learned repairs": "学习到的修复",
   "The Agent derives a failure signature, recalls its own failed attempts and ranks repair scripts by past success. A repair is marked trusted only after it has succeeded without later failures.": "Agent 会推导失败特征，召回自身历史失败记录，并按历史成功率排序修复脚本。只有成功后再无失败的修复才会被标记为可信。",

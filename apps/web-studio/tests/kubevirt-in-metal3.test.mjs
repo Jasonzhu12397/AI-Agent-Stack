@@ -33,3 +33,12 @@ test("node bundles are a Metal3 view backed by signed tickets and verified agent
   assert.match(runner, /NODE_FILES_BUNDLE_DIGEST_MISMATCH/);
   assert.match(runner, /def _manifest_value/);
 });
+
+test("node bundle dispatch history is the real project command ledger", () => {
+  const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
+  assert.match(bundles, /getProjectAgentCommands\(props\.tenantId, props\.projectId, \{ limit: 100 \}\)/);
+  assert.match(bundles, /command\.command_type\.includes\("\.node_files\."\)/);
+  assert.match(bundles, /await approveAgentCommand\(command\.id, command\.plan_hash\)/);
+  assert.match(bundles, /await cancelAgentCommand\(command\.id\)/);
+  assert.doesNotMatch(bundles, /mockCommand|sampleExecution/i);
+});
