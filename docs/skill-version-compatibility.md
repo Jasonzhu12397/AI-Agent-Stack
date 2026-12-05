@@ -77,3 +77,12 @@ still match the target version; otherwise the request fails with
 `SKILL_DEPENDENCY_UNSATISFIED` or `SKILL_ROLLBACK_UNSATISFIED` and nothing is
 changed. Rollback never reinstalls code and never copies manifests between
 projects.
+
+
+## One enabled version per name
+
+The catalog has no per-consumer version selector, so publishing a new version
+replaces the previously enabled version of the same name. Before the swap the
+control agent verifies every enabled dependent still matches the new version;
+otherwise the publish fails with `SKILL_UPGRADE_UNSATISFIED` and the old version
+stays enabled. `rollback` reverses the swap to a previously installed version.

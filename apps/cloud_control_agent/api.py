@@ -893,6 +893,20 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     existing = parse_semver(row["version"])
                     if existing is not None and new_version is not None and new_version[0] < existing[0]:
                         raise ControlApiError("SKILL_VERSION_REGRESSION")
+                # Publishing a version replaces the enabled one, because the
+                # catalog has no per-consumer version selector. Refuse the
+                # upgrade if an enabled dependent would stop matching.
+                for row in installed:
+                    if not row["enabled"] or row["name"] == skill["name"]:
+                        continue
+                    requirements = [
+                        requirement
+                        for requirement in (row["manifest"].get("requires", []) or [])
+                        if isinstance(requirement, dict)
+                        and requirement.get("name") == skill["name"]
+                    ]
+                    if rollback_blocking_requirements(skill["version"], requirements):
+                        raise ControlApiError("SKILL_UPGRADE_UNSATISFIED")
                 try:
                     connection.execute(
                         """
@@ -913,6 +927,14 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     )
                 except psycopg.errors.UniqueViolation as exc:
                     raise ControlApiError("SKILL_VERSION_CONFLICT") from exc
+                connection.execute(
+                    """
+                    UPDATE agent_control_skills
+                    SET enabled = FALSE, updated_at = NOW()
+                    WHERE project_id = %s AND name = %s AND skill_id <> %s
+                    """,
+                    (project_id, skill["name"], skill_id),
+                )
                 row = connection.execute(
                     """
                     SELECT skill_id, project_id, name, version, description,
