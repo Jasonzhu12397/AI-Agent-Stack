@@ -827,7 +827,8 @@ repair confidence; forget removes one experience.
 
 `eph.node_files.inspect` and `target.node_files.inspect` are read-only: they
 list scripts, hashes, executable bits, phase hints and sensitive-name flags
-without executing anything. `eph.node_files.execute` and
+without executing anything, and return `proposed_stages` plus
+`discovery_skipped` inferred from recognizable script names. `eph.node_files.execute` and
 `target.node_files.execute` run the live-OS and
 installed-node bootstrap bundles through the same shared runner. EPH owns the
 live-OS preinit stages; Target owns the installed node pre/post-kubeadm stages.
@@ -842,6 +843,7 @@ Payload:
   "manifest": "manifest.yaml",
   "resume": true,
   "dry_run": false,
+  "auto_discover": false,
   "stages": [
     {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900},
     {"phase": "postkubeadm", "script": "configure_network.sh", "timeout_seconds": 900}
@@ -855,7 +857,10 @@ end in `.sh` and resolve inside the bundle. Stages run with `bash -euo pipefail`
 and a minimal environment plus an explicit uppercase `env` map; stdout/stderr
 are capped and the process group is killed on timeout. A later phase may not
 move back to an earlier one, and `dry_run` validates and hashes the bundle
-without executing it. Success is remembered per `phase:script:sha256` in
+without executing it. When no manifest and no payload `stages` exist,
+`auto_discover: true` uses the reviewed-proposal rules to infer an ordered plan;
+it never proposes repair, rollback or credential-looking files, and the result
+reports `auto_discovered: true`. Success is remembered per `phase:script:sha256` in
 `/var/lib/ai-agent-stack/node-files/state.json`, so a restarted Agent resumes
 without repeating completed stages. The first failure stops the bundle and is
 reported with its exit code and logs. See `deploy/node-files/README.md`.
