@@ -31,6 +31,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_plan (id TEXT PRIMARY KEY, code VARCHAR(64) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, interval VARCHAR(16) NOT NULL, price_cents INTEGER NOT NULL, currency VARCHAR(8) NOT NULL, token_quota_daily INTEGER NOT NULL, token_quota_monthly INTEGER NOT NULL, token_quota_daily_expired INTEGER NOT NULL, token_quota_monthly_expired INTEGER NOT NULL, trial_days INTEGER NOT NULL, features TEXT NOT NULL, region_scope VARCHAR(16) NOT NULL, active BOOLEAN NOT NULL)",
         "CREATE TABLE core_subscription (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, started_at DATETIME, current_period_start DATETIME, current_period_end DATETIME, cancel_at_period_end BOOLEAN NOT NULL, renewal_mode VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_subscriptionplanchange (id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL UNIQUE, tenant_id TEXT NOT NULL, target_plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, effective_at DATETIME NOT NULL, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_paymentchannelsecret (id TEXT PRIMARY KEY, channel VARCHAR(32) NOT NULL, slot VARCHAR(64) NOT NULL, sealed_value TEXT NOT NULL, updated_by_id INTEGER, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenanttokenbudget (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE, daily_limit INTEGER NOT NULL, monthly_limit INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenanttokenusage (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, reserved_tokens INTEGER NOT NULL, consumed_tokens INTEGER NOT NULL, expires_at DATETIME NOT NULL, settled_at DATETIME, scope_ref TEXT, agent_run_id TEXT, workflow_run_id TEXT)",
@@ -561,4 +562,100 @@ async fn reconciles_a_paid_order_when_the_callback_was_lost() {
     .await
     .unwrap();
     assert_eq!(audits, 1);
+}
+
+async fn seed_plan(pool: &sqlx::AnyPool, id: &str, code: &str, price: i64, monthly: i64) {
+    sqlx::query(
+        "INSERT INTO core_plan (id, code, name, description, interval, price_cents, currency, \
+         token_quota_daily, token_quota_monthly, token_quota_daily_expired, \
+         token_quota_monthly_expired, trial_days, features, region_scope, active) \
+         VALUES (?, ?, ?, 'test plan', 'monthly', ?, 'CNY', 100, ?, 0, 0, 0, '[]', 'domestic', 1)",
+    )
+    .bind(id)
+    .bind(code)
+    .bind(code)
+    .bind(price)
+    .bind(monthly)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_downgrade_is_scheduled_then_applied_at_the_period_boundary() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    seed_plan(pool, "plan-cheap", "cheap", 4900, 1000).await;
+    sqlx::query(
+        "UPDATE core_subscription SET current_period_end = datetime('now', '-1 minute') \
+         WHERE id = 'sub-1'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/change/"),
+        Some(json!({"plan_code": "cheap"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["subscription"]["pending_change"]["plan"], "cheap");
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/settle/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, subscription) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/"),
+    )
+    .await;
+    assert_eq!(subscription["subscription"]["plan"], "cheap");
+    assert_eq!(subscription["subscription"]["status"], "active");
+    assert!(subscription["subscription"]["current_period_end"].is_string());
+}
+
+#[tokio::test]
+async fn an_upgrade_requires_a_paid_order_for_the_target_plan() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    seed_plan(pool, "plan-pro", "pro", 29900, 8000).await;
+    sqlx::query(
+        "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
+         currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         created_at, updated_at) VALUES ('order-pro', ?, 'plan-pro', 'pending', 29900, 0, \
+         'CNY', 'alipay', 'trade-pro', '{}', NULL, 'idem-pro', datetime('now'), datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/change/"),
+        Some(json!({"plan_code": "pro", "order_id": "order-pro"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "SUBSCRIPTION_UPGRADE_ORDER_REQUIRED");
+    sqlx::query("UPDATE core_order SET status = 'paid' WHERE id = 'order-pro'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/change/"),
+        Some(json!({"plan_code": "pro", "order_id": "order-pro"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["subscription"]["plan"], "pro");
+    assert_eq!(body["subscription"]["status"], "active");
 }

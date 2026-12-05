@@ -217,6 +217,10 @@ impl AppState {
             version: "0021_external_agent_routing",
             sql: include_str!("../migrations/0021_external_agent_routing.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0022_subscription_plan_changes",
+            sql: include_str!("../migrations/0022_subscription_plan_changes.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -916,6 +920,10 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/users/me/sessions/{session_key}/revoke/",
                 axum::routing::post(crate::account_api::revoke_session),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/billing/subscription/change/",
+                axum::routing::post(crate::billing_api::change_subscription),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/billing/subscription/trial/",

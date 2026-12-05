@@ -27,7 +27,7 @@ passing unit test is never a hardware or live-provider result.
 | Model endpoint policy | TESTED | One validator serves provider creation and chat preflight: HTTPS plus remote allowlist, HTTP plus local allowlist, no embedded credentials, query, fragment or non-443 HTTPS port. Workflow and agent model calls re-validate at request time, resolve the public address once and pin the connection to it, disable redirects and proxy use, and cap response bodies at 16 MiB. |
 | Token budget | TESTED | Reservation, expiry and settlement paths have SQLite and PostgreSQL tests. High-concurrency reservation contention and settlement rollback are still unproven. |
 | OAuth token refresh | TESTED | Plugin OAuth refreshes serialise per credential. PostgreSQL takes a session advisory lock so replicas sharing the database cannot rotate the same refresh token twice; SQLite uses a process mutex. A caller that acquires the lock after another refresh reuses a token with more than 60 seconds left instead of exchanging it again. Login throttles are durable in `rust_login_throttle` and shared across replicas. |
-| Subscription and payment | IN_PROGRESS | Billing API, credentials and reconciliation exist; recurring renewal, downgrade, refund, tax and dunning are not closed. |
+| Subscription and payment | IN_PROGRESS | Billing API, credentials and reconciliation exist; recurring renewal, refund, tax and dunning are not closed. Plan changes now exist: a paid target-plan order upgrades immediately, while a cheaper plan is scheduled at the period boundary and applied by settlement; pending changes are visible on the subscription and are cancelled with a cancellation. |
 
 ## Agent platform
 

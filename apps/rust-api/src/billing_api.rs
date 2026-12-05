@@ -1003,6 +1003,14 @@ pub async fn cancel_subscription(
             return database_error(error.to_string());
         }
     }
+    let cancel_pending = format!(
+        "UPDATE core_subscriptionplanchange SET status = 'cancelled', updated_at = {now_expr} \
+         WHERE CAST(subscription_id AS TEXT) = ? AND status = 'scheduled'"
+    );
+    let _ = sqlx::query(sqlx::AssertSqlSafe(cancel_pending))
+        .bind(&subscription.id)
+        .execute(pool)
+        .await;
     let event_type = if mode == "immediate" {
         "billing.subscription.cancelled_immediately"
     } else {
@@ -1119,6 +1127,274 @@ pub async fn resume_subscription(
     }
 }
 
+pub async fn change_subscription(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return not_found();
+    }
+    if !tenant_admin(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return admin_required();
+    }
+    let Json(payload) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return subscription_error(
+                "SUBSCRIPTION_PLAN_REQUIRED",
+                "A JSON body with plan_code is required.",
+                400,
+                json!({"plan_code": ["required"]}),
+            )
+        }
+    };
+    let plan_code = payload
+        .get("plan_code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if plan_code.is_empty() {
+        return subscription_error(
+            "SUBSCRIPTION_PLAN_REQUIRED",
+            "plan_code is required.",
+            400,
+            json!({"plan_code": ["required"]}),
+        );
+    }
+    let subscription = match latest_subscription(&state, pool, &tenant_id).await {
+        Ok(Some(subscription)) => subscription,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    if subscription.status == "cancelled" || subscription.status == "expired" {
+        return subscription_error(
+            "SUBSCRIPTION_INVALID_TRANSITION",
+            &format!(
+                "Subscription in status {} cannot change plan.",
+                subscription.status
+            ),
+            409,
+            json!({"status": subscription.status}),
+        );
+    }
+    let current = match plan_row(pool, &subscription.plan_code).await {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return not_found(),
+        Err(response) => return response,
+    };
+    let target = match plan_row(pool, &plan_code).await {
+        Ok(Some(plan)) if plan.active => plan,
+        Ok(_) => {
+            return subscription_error(
+                "SUBSCRIPTION_PLAN_NOT_FOUND",
+                "The target plan is not available.",
+                404,
+                json!({"plan_code": plan_code}),
+            )
+        }
+        Err(response) => return response,
+    };
+    if target.code == current.code {
+        return subscription_error(
+            "SUBSCRIPTION_PLAN_UNCHANGED",
+            "The subscription already uses this plan.",
+            409,
+            json!({"plan_code": plan_code}),
+        );
+    }
+    let current_price = match plan_price(pool, &current.id).await {
+        Ok(price) => price,
+        Err(response) => return response,
+    };
+    let target_price = match plan_price(pool, &target.id).await {
+        Ok(price) => price,
+        Err(response) => return response,
+    };
+    let now_expr = if is_postgres(&state) {
+        "NOW()"
+    } else {
+        "datetime('now')"
+    };
+    if target_price > current_price {
+        let order_id = payload
+            .get("order_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if order_id.is_empty() {
+            return subscription_error(
+                "SUBSCRIPTION_UPGRADE_ORDER_REQUIRED",
+                "An upgrade requires a paid order for the target plan.",
+                409,
+                json!({"plan_code": target.code}),
+            );
+        }
+        let order = sqlx::query(
+            "SELECT status, CAST(plan_id AS TEXT) AS plan_id FROM core_order \
+             WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? LIMIT 1",
+        )
+        .bind(&order_id)
+        .bind(&tenant_id)
+        .fetch_optional(pool)
+        .await;
+        let order = match order {
+            Ok(Some(order)) => order,
+            Ok(None) => {
+                return subscription_error(
+                    "SUBSCRIPTION_UPGRADE_ORDER_REQUIRED",
+                    "The referenced order does not belong to this tenant.",
+                    409,
+                    json!({"order_id": order_id}),
+                )
+            }
+            Err(error) => return database_error(error.to_string()),
+        };
+        let order_status: String = order.try_get("status").unwrap_or_default();
+        let order_plan: String = order.try_get("plan_id").unwrap_or_default();
+        if order_status != "paid" || order_plan != target.id {
+            return subscription_error(
+                "SUBSCRIPTION_UPGRADE_ORDER_REQUIRED",
+                "The referenced order is not a paid order for the target plan.",
+                409,
+                json!({"order_id": order_id, "status": order_status}),
+            );
+        }
+        let update = format!(
+            "UPDATE core_subscription SET plan_id = ?, status = 'active', \
+             cancel_at_period_end = {}, updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?",
+            if is_postgres(&state) { "FALSE" } else { "0" }
+        );
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+            .bind(&target.id)
+            .bind(&subscription.id)
+            .execute(pool)
+            .await
+        {
+            return database_error(error.to_string());
+        }
+        let budget = format!(
+            "UPDATE core_tenanttokenbudget SET \
+             monthly_limit = CASE WHEN monthly_limit < ? THEN ? ELSE monthly_limit END, \
+             daily_limit = CASE WHEN daily_limit < ? THEN ? ELSE daily_limit END, \
+             updated_at = {now_expr} WHERE CAST(tenant_id AS TEXT) = ?"
+        );
+        let _ = sqlx::query(sqlx::AssertSqlSafe((budget).to_string()))
+            .bind(target.quota_monthly)
+            .bind(target.quota_monthly)
+            .bind(target.quota_daily)
+            .bind(target.quota_daily)
+            .bind(&tenant_id)
+            .execute(pool)
+            .await;
+        let _ = sqlx::query(
+            "DELETE FROM core_subscriptionplanchange \
+             WHERE CAST(subscription_id AS TEXT) = ?",
+        )
+        .bind(&subscription.id)
+        .execute(pool)
+        .await;
+        if let Err(response) = append_billing_audit(
+            &state,
+            &tenant_id,
+            "billing.subscription.upgraded",
+            "subscription",
+            &subscription.id,
+            user.id,
+            json!({"from": current.code, "to": target.code, "order_id": order_id}),
+        )
+        .await
+        {
+            return response;
+        }
+    } else {
+        let Some(effective_at) = subscription.current_period_end.clone() else {
+            return subscription_error(
+                "SUBSCRIPTION_PERIOD_UNKNOWN",
+                "The current period end is unknown; cannot schedule a downgrade.",
+                409,
+                json!({}),
+            );
+        };
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let upsert = format!(
+            "INSERT INTO core_subscriptionplanchange \
+             (id, subscription_id, tenant_id, target_plan_id, status, effective_at, \
+              created_by_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, 'scheduled', ?, ?, {now_expr}, {now_expr}) \
+             ON CONFLICT (subscription_id) DO UPDATE SET target_plan_id = excluded.target_plan_id, \
+             status = 'scheduled', effective_at = excluded.effective_at, \
+             created_by_id = excluded.created_by_id, updated_at = {now_expr}"
+        );
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((upsert).to_string()))
+            .bind(&id)
+            .bind(&subscription.id)
+            .bind(&tenant_id)
+            .bind(&target.id)
+            .bind(&effective_at)
+            .bind(user.id)
+            .execute(pool)
+            .await
+        {
+            return database_error(error.to_string());
+        }
+        let update = format!(
+            "UPDATE core_subscription SET cancel_at_period_end = {}, \
+             updated_at = {now_expr} WHERE CAST(id AS TEXT) = ?",
+            if is_postgres(&state) { "FALSE" } else { "0" }
+        );
+        let _ = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
+            .bind(&subscription.id)
+            .execute(pool)
+            .await;
+        if let Err(response) = append_billing_audit(
+            &state,
+            &tenant_id,
+            "billing.subscription.downgrade_scheduled",
+            "subscription",
+            &subscription.id,
+            user.id,
+            json!({"from": current.code, "to": target.code, "effective_at": effective_at}),
+        )
+        .await
+        {
+            return response;
+        }
+    }
+    match subscription_payload(&state, pool, &subscription.id).await {
+        Ok(Value::Null) => not_found(),
+        Ok(value) => Json(json!({"subscription": value})).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn plan_price(pool: &AnyPool, plan_id: &str) -> Result<i64, Response> {
+    let row = sqlx::query("SELECT price_cents FROM core_plan WHERE CAST(id AS TEXT) = ? LIMIT 1")
+        .bind(plan_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| database_error(error.to_string()))?;
+    Ok(row
+        .and_then(|row| row.try_get::<i64, _>("price_cents").ok())
+        .unwrap_or(0))
+}
+
 pub async fn settle_subscriptions(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1163,6 +1439,97 @@ pub async fn settle_subscriptions(
         let id: String = row.try_get("id").unwrap_or_default();
         let plan_id: String = row.try_get("plan_id").unwrap_or_default();
         let cancel = row.try_get::<i64, _>("cancel_int").unwrap_or(0) != 0;
+        if !cancel {
+            let effective_compare = if is_postgres(&state) {
+                "effective_at <= ?"
+            } else {
+                "datetime(effective_at) <= datetime(?)"
+            };
+            let pending_sql = format!(
+                "SELECT CAST(target_plan_id AS TEXT) AS target_plan_id \
+                 FROM core_subscriptionplanchange \
+                 WHERE CAST(subscription_id AS TEXT) = ? AND status = 'scheduled' \
+                   AND {effective_compare} LIMIT 1"
+            );
+            let pending = sqlx::query(sqlx::AssertSqlSafe(pending_sql))
+                .bind(&id)
+                .bind(&now)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+            if let Some(pending) = pending {
+                let target_plan_id: String = pending.try_get("target_plan_id").unwrap_or_default();
+                let plan = match plan_limits(pool, &target_plan_id).await {
+                    Ok(Some(plan)) => plan,
+                    Ok(None) => continue,
+                    Err(error) => return database_error(error),
+                };
+                if let Err(response) = set_budget_limits(
+                    &state,
+                    &tenant_id,
+                    plan.quota_daily_expired,
+                    plan.quota_monthly_expired,
+                )
+                .await
+                {
+                    return response;
+                }
+                let period_days = sqlx::query_scalar::<_, String>(
+                    "SELECT interval FROM core_plan WHERE CAST(id AS TEXT) = ? LIMIT 1",
+                )
+                .bind(&target_plan_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+                .map(|interval| if interval == "yearly" { 365 } else { 30 })
+                .unwrap_or(30);
+                let interval = if is_postgres(&state) {
+                    format!("current_period_end + INTERVAL '{period_days} days'")
+                } else {
+                    format!("datetime(current_period_end, '+{period_days} days')")
+                };
+                let apply = format!(
+                    "UPDATE core_subscription SET plan_id = ?, status = 'active', \
+                     current_period_start = current_period_end, \
+                     current_period_end = {interval}, cancel_at_period_end = {}, \
+                     updated_at = ? WHERE CAST(id AS TEXT) = ?",
+                    if is_postgres(&state) { "FALSE" } else { "0" }
+                );
+                if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((apply).to_string()))
+                    .bind(&target_plan_id)
+                    .bind(&now)
+                    .bind(&id)
+                    .execute(pool)
+                    .await
+                {
+                    return database_error(error.to_string());
+                }
+                let mark = "UPDATE core_subscriptionplanchange SET status = 'applied', \
+                            updated_at = ? WHERE CAST(subscription_id AS TEXT) = ? \
+                            AND status = 'scheduled'";
+                let _ = sqlx::query(sqlx::AssertSqlSafe((mark).to_string()))
+                    .bind(&now)
+                    .bind(&id)
+                    .execute(pool)
+                    .await;
+                if let Err(response) = append_billing_audit(
+                    &state,
+                    &tenant_id,
+                    "billing.subscription.downgraded",
+                    "subscription",
+                    &id,
+                    user.id,
+                    json!({"plan_code": plan.code, "effective_at": now}),
+                )
+                .await
+                {
+                    return response;
+                }
+                continue;
+            }
+        }
         let target = if cancel { "cancelled" } else { "expired" };
         let plan = match plan_limits(pool, &plan_id).await {
             Ok(Some(plan)) => plan,
@@ -1358,6 +1725,7 @@ async fn subscription_payload(
     let period_start_at: Option<String> = row.try_get("period_start").ok();
     let period_end_at: Option<String> = row.try_get("period_end").ok();
     let cancel = row.try_get::<i64, _>("cancel_int").unwrap_or(0) != 0;
+    let pending = pending_plan_change(pool, id).await.unwrap_or(None);
     Ok(json!({
         "id": row.try_get::<String, _>("id").unwrap_or_default(),
         "plan": row.try_get::<String, _>("plan_code").unwrap_or_default(),
@@ -1368,6 +1736,35 @@ async fn subscription_payload(
         "cancel_at_period_end": cancel,
         "renewal_mode": row.try_get::<String, _>("renewal_mode").unwrap_or_default(),
         "cancel_effective_at": if cancel { period_end_at.as_deref().map(normalize_timestamp) } else { None },
+        "pending_change": pending,
+    }))
+}
+
+async fn pending_plan_change(
+    pool: &AnyPool,
+    subscription_id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT change.status, plan.code AS plan_code, \
+         CAST(change.effective_at AS TEXT) AS effective_text \
+         FROM core_subscriptionplanchange change \
+         JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(change.target_plan_id AS TEXT) \
+         WHERE CAST(change.subscription_id AS TEXT) = ? AND change.status = 'scheduled' LIMIT 1",
+    )
+    .bind(subscription_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| {
+        json!({
+            "plan": row.try_get::<String, _>("plan_code").unwrap_or_default(),
+            "effective_at": row
+                .try_get::<Option<String>, _>("effective_text")
+                .ok()
+                .flatten()
+                .as_deref()
+                .map(normalize_timestamp),
+            "status": row.try_get::<String, _>("status").unwrap_or_default(),
+        })
     }))
 }
 
