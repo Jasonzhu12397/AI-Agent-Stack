@@ -461,8 +461,49 @@ async fn resolve_auth(
                     "Platform secret key is not configured.",
                 ));
             };
-            let token =
-                refresh_oauth(pool, tenant_id, id, secret, sealed, credential.clone()).await?;
+            // A rotated refresh token is single-use. Serialise refresh per
+            // credential, then re-read what the winner stored instead of
+            // presenting the token it already replaced.
+            let scope = format!("plugin-oauth-refresh:{tenant_id}:{id}");
+            let lock = crate::oauth_refresh_lock::acquire(
+                pool,
+                crate::tenancy::is_postgres(state),
+                &scope,
+            )
+            .await
+            .map_err(|_| {
+                HttpFault::new(
+                    "CAPABILITY_OAUTH_REFRESH_BUSY",
+                    "Another OAuth refresh holds this credential; retry shortly.",
+                )
+            })?;
+            let mut sealed = sealed.clone();
+            let mut contract = credential.clone();
+            if let Ok(Some(current)) = sqlx::query_scalar::<_, String>(
+                "SELECT sealed_value FROM core_agentplugincredential \
+                 WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+            )
+            .bind(id)
+            .bind(tenant_id)
+            .fetch_optional(pool)
+            .await
+            {
+                if &current != &sealed {
+                    if let Some(plain) = crate::plugin_studio_api::open_scope(
+                        secret,
+                        "agent-plugin-credential",
+                        &current,
+                    ) {
+                        if let Ok(parsed) = serde_json::from_str::<Value>(&plain) {
+                            sealed = current;
+                            contract = parsed;
+                        }
+                    }
+                }
+            }
+            let result = refresh_oauth(pool, tenant_id, id, secret, &sealed, contract).await;
+            lock.release().await;
+            let token = result?;
             Ok((
                 vec![("Authorization".into(), format!("Bearer {token}"))],
                 None,
