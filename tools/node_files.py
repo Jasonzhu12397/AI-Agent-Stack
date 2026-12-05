@@ -19,6 +19,11 @@ def main() -> int:
     parser.add_argument("--bundle", required=True, help="Node files directory")
     parser.add_argument("--manifest", default=None, help="Manifest file inside the bundle")
     parser.add_argument("--json-out", default=None, help="Write the result to this file")
+    parser.add_argument(
+        "--auto-discover",
+        action="store_true",
+        help="Allow dry-run to infer stages from recognizable script names",
+    )
     arguments = parser.parse_args()
     payload = {"bundle_dir": arguments.bundle}
     if arguments.manifest:
@@ -28,6 +33,7 @@ def main() -> int:
             result = inspect_bundle(payload)
         else:
             payload["dry_run"] = True
+            payload["auto_discover"] = arguments.auto_discover
             result = execute(payload)
     except NodeFilesError as exc:
         result = {

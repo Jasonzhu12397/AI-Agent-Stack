@@ -413,13 +413,24 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     raw_stages = payload.get("stages")
     preflight_value = payload.get("preflight")
     manifest_used = None
+    auto_discover = payload.get("auto_discover") is True
+    discovered = False
     if raw_stages is None:
-        manifest = payload.get("manifest")
-        document = _load_manifest_document(bundle, manifest)
+        try:
+            document = _load_manifest_document(bundle, payload.get("manifest"))
+        except NodeFilesError as exc:
+            if not auto_discover or exc.code != "NODE_FILES_STAGES_REQUIRED":
+                raise
+            document = {}
         raw_stages = document.get("stages")
         if preflight_value is None:
             preflight_value = document.get("preflight")
-        manifest_used = manifest if isinstance(manifest, str) and manifest else "manifest.yaml"
+        manifest_used = payload.get("manifest")
+        if not (isinstance(manifest_used, str) and manifest_used):
+            manifest_used = "manifest.yaml" if document else None
+    if raw_stages is None and auto_discover:
+        raw_stages = discover_stages(bundle)["stages"]
+        discovered = True
     stages = _validate_stages(raw_stages, bundle)
     preflight = preflight_report(bundle, preflight_value)
     environment = _validate_env(payload.get("env"))
@@ -432,6 +443,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             "status": "planned",
             "error_code": None,
             "manifest": manifest_used,
+            "auto_discovered": discovered,
             "preflight": preflight,
             "preflight_ok": preflight["ok"],
             "stages": [
@@ -660,6 +672,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 "diagnosis": result["diagnosis"],
                 "stages": results,
                 "manifest": manifest_used,
+                "auto_discovered": discovered,
                 "side_effects": True,
             }
             if rollbacks:
@@ -688,6 +701,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
         "preflight": preflight,
         "stages": results,
         "manifest": manifest_used,
+        "auto_discovered": discovered,
         "side_effects": True,
     }
 
@@ -713,6 +727,79 @@ def _sensitive(name: str) -> bool:
         or lowered.startswith(("id_rsa", "id_ed25519"))
         or "kms" in lowered
     )
+
+
+DISCOVERY_PHASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("preinit", ("preinit", "prepare_cloud_init", "disk_partition", "prepare_partition", "cloud_init")),
+    ("prekubeadm", ("prekubeadm", "pre_kubeadm", "etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler")),
+    ("postkubeadm", ("postkubeadm", "post_kubeadm", "configure_network", "configure_dns", "haproxy", "registry", "sys_tuning", "kernel", "kubelet", "kubeadm_config")),
+    ("finalize", ("finalize", "report_postkubeadm", "restart_cr", "cleanup")),
+)
+DISCOVERY_DIR_PHASES = {
+    "preinit": "preinit",
+    "prekubeadm": "prekubeadm",
+    "postkubeadm": "postkubeadm",
+    "finalize": "finalize",
+}
+
+
+def _discovery_phase(relative: str) -> str | None:
+    lowered = relative.lower()
+    name = lowered.rsplit("/", 1)[-1]
+    if name.endswith((".repair.sh", "_repair.sh")) or "/repair/" in lowered or "/rollback/" in lowered:
+        return None
+    if name.startswith(("finalize", "report_postkubeadm")):
+        return "finalize"
+    for phase, keywords in DISCOVERY_PHASES:
+        if any(keyword in name for keyword in keywords):
+            return phase
+    for part in lowered.split("/")[:-1]:
+        for prefix, phase in DISCOVERY_DIR_PHASES.items():
+            if part.startswith(prefix):
+                return phase
+    return None
+
+
+def discover_stages(bundle: Path) -> dict[str, Any]:
+    """Propose an ordered manifest from recognizable script names.
+
+    Read-only. Discovery is deliberately conservative: a script must carry a
+    known phase keyword or sit under a phase directory, and repair, rollback and
+    credential-looking files are never proposed. Operators can review this
+    proposal through inspect or dry_run before granting ``auto_discover``.
+    """
+    phases: dict[str, list[dict[str, Any]]] = {phase: [] for phase, _ in DISCOVERY_PHASES}
+    skipped: list[dict[str, str]] = []
+    candidates = []
+    for path in bundle.rglob("*.sh"):
+        resolved = path.resolve()
+        if _inside(resolved, bundle) and resolved.is_file():
+            relative = resolved.relative_to(bundle).as_posix()
+            candidates.append((relative.count("/"), relative, resolved))
+    for _, relative, resolved in sorted(candidates):
+        if _sensitive(relative.rsplit("/", 1)[-1]):
+            skipped.append({"script": relative, "reason": "sensitive name"})
+            continue
+        phase = _discovery_phase(relative)
+        if phase is None:
+            skipped.append({"script": relative, "reason": "unrecognized phase"})
+            continue
+        phases[phase].append(
+            {
+                "phase": phase,
+                "script": relative,
+                "timeout_seconds": 600,
+                "discovered": True,
+            }
+        )
+    stages = [stage for phase, _ in DISCOVERY_PHASES for stage in phases[phase]]
+    return {
+        "status": "succeeded" if stages else "failed",
+        "stages": stages,
+        "script_count": sum(len(items) for items in phases.values()),
+        "skipped": skipped,
+        "side_effects": False,
+    }
 
 
 def preflight(payload: dict[str, Any]) -> dict[str, Any]:
@@ -764,6 +851,7 @@ def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
     except NodeFilesError as exc:
         if exc.code != "NODE_FILES_STAGES_REQUIRED":
             error = exc.code
+    proposal = discover_stages(bundle)
     return {
         "status": "succeeded" if error is None else "failed",
         "error_code": error,
@@ -772,5 +860,8 @@ def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
         "scripts": scripts,
         "script_count": len(scripts),
         "declared_stages": len(stages) if isinstance(stages, list) else 0,
+        "discovered_stages": len(proposal["stages"]),
+        "proposed_stages": proposal["stages"],
+        "discovery_skipped": proposal["skipped"],
         "side_effects": False,
     }

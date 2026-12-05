@@ -28,6 +28,29 @@ python3 tools/node_files.py inspect --bundle /node_files
 python3 tools/node_files.py dry-run --bundle /node_files --manifest manifest.yaml
 ```
 
+When the image has no manifest yet, `discover_stages` proposes one from script
+names without writing or executing anything. It is deliberately conservative:
+
+- only `preinit`, `prepare_cloud_init`, `disk_partition`, `prekubeadm`, etcd and
+  control-plane, `postkubeadm`, network/registry/kubelet, `finalize` keywords or
+  matching phase directories are recognized;
+- files under `repair/`, `rollback/`, `*_repair.sh`, and sensitive names such as
+  `id_rsa*` or anything containing `kms` are never proposed;
+- one stage per script with a 600 second default timeout;
+- `inspect` always returns `proposed_stages` and `discovery_skipped` for review;
+- execution only uses discovery when the payload explicitly sets
+  `"auto_discover": true`, and the result carries `"auto_discovered": true`.
+
+Preview a discovered plan without executing it:
+
+```bash
+python3 tools/node_files.py dry-run --bundle /node_files --auto-discover
+```
+
+Discovery is an operator aid, not a substitute for review: a filename can only
+approximate ordering, so inspect the proposed order and prefer a reviewed
+manifest when the bundle ships one.
+
 `inspect` performs no writes and no execution. It lists every `.sh` file with
 its SHA-256, size, executable bit, a filename-based phase hint and a
 `sensitive_name` flag (keys, `id_rsa*`, `authorized_keys`, KMS material). The

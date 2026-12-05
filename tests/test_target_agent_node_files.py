@@ -240,3 +240,79 @@ def test_eph_agent_exposes_the_read_only_inspector(tmp_path, monkeypatch):
     result = execute({"action": "eph.node_files.inspect", "payload": {"bundle_dir": str(bundle)}})
     assert result["script_count"] == 2
     assert result["side_effects"] is False
+
+
+def _discoverable_bundle(tmp_path: Path) -> Path:
+    bundle = tmp_path / "discover"
+    (bundle / "init-only-scripts").mkdir(parents=True)
+    (bundle / "postkubeadm").mkdir()
+    (bundle / "repair").mkdir()
+    (bundle / "preinit.sh").write_text("echo pre >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    (bundle / "init-only-scripts" / "prepare_cloud_init.sh").write_text(
+        "echo cloud >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+    )
+    (bundle / "postkubeadm" / "configure_network.sh").write_text(
+        "echo net >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+    )
+    (bundle / "finalize_postkubeadm.sh").write_text(
+        "echo done >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+    )
+    (bundle / "repair" / "postkubeadm_repair.sh").write_text("exit 1\n", encoding="utf-8")
+    (bundle / "id_rsa.sh").write_text("exit 1\n", encoding="utf-8")
+    (bundle / "unknown_tool.sh").write_text("exit 1\n", encoding="utf-8")
+    return bundle
+
+
+def test_discovery_proposes_only_recognizable_scripts_in_phase_order(tmp_path):
+    bundle = _discoverable_bundle(tmp_path)
+    proposal = node_files.discover_stages(bundle)
+    assert [stage["phase"] for stage in proposal["stages"]] == [
+        "preinit",
+        "preinit",
+        "postkubeadm",
+        "finalize",
+    ]
+    assert [stage["script"] for stage in proposal["stages"]] == [
+        "preinit.sh",
+        "init-only-scripts/prepare_cloud_init.sh",
+        "postkubeadm/configure_network.sh",
+        "finalize_postkubeadm.sh",
+    ]
+    skipped = {item["script"] for item in proposal["skipped"]}
+    assert skipped == {"repair/postkubeadm_repair.sh", "id_rsa.sh", "unknown_tool.sh"}
+
+
+def test_auto_discovery_requires_an_explicit_flag(tmp_path, monkeypatch):
+    bundle = _discoverable_bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute({"bundle_dir": str(bundle), "dry_run": True})
+    assert raised.value.code == "NODE_FILES_STAGES_REQUIRED"
+
+
+def test_auto_discovery_dry_run_plans_without_executing(tmp_path, monkeypatch):
+    bundle = _discoverable_bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = node_files.execute({"bundle_dir": str(bundle), "dry_run": True, "auto_discover": True})
+    assert result["status"] == "planned"
+    assert result["auto_discovered"] is True
+    assert [stage["script"] for stage in result["stages"]] == [
+        "preinit.sh",
+        "init-only-scripts/prepare_cloud_init.sh",
+        "postkubeadm/configure_network.sh",
+        "finalize_postkubeadm.sh",
+    ]
+    assert result["side_effects"] is False
+    assert not (bundle / "order").exists()
+
+
+def test_auto_discovery_executes_explicitly_and_keeps_idempotency(tmp_path, monkeypatch):
+    bundle = _discoverable_bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    first = node_files.execute({"bundle_dir": str(bundle), "auto_discover": True})
+    assert first["status"] == "succeeded", first
+    assert (bundle / "order").read_text().split() == ["pre", "cloud", "net", "done"]
+    second = node_files.execute({"bundle_dir": str(bundle), "auto_discover": True})
+    assert [item["status"] for item in second["stages"]] == ["skipped"] * 4
+    assert (bundle / "order").read_text().split() == ["pre", "cloud", "net", "done"]

@@ -6,6 +6,7 @@ from packages.node_files_runner import (  # noqa: F401
     ROOTS_ENV,
     STATE_ENV,
     NodeFilesError,
+    discover_stages,
     inspect_bundle,
     preflight,
 )
