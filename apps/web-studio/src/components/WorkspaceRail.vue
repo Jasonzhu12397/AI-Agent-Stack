@@ -97,14 +97,15 @@ const navGroups = computed(() => [
     key: "connect",
     label: t("Connect"),
     items: [
-      { to: "/management", label: t("Plugins · Skills · Partners"), icon: "⧉" },
+      { to: "/management?tab=plugins", label: t("Plugins · Skills · Partners"), icon: "⧉" },
     ],
   },
 ]);
 
 function isActive(path: string): boolean {
-  if (path === "/") return route.path === "/";
-  return route.path === path || route.path.startsWith(`${path}/`);
+  const target = path.split("?")[0];
+  if (target === "/") return route.path === "/";
+  return route.path === target || route.path.startsWith(`${target}/`);
 }
 
 async function chooseThread(threadId: string): Promise<void> {

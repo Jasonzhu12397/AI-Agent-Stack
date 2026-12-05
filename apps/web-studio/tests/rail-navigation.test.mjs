@@ -14,14 +14,13 @@ const SURFACES = [
   "/models",
   "/marketplace",
   "/knowledge",
-  "/management",
+  "/management?tab=plugins",
 ];
 
 test("every control-plane surface is a visible rail destination", () => {
   for (const path of SURFACES) {
-    assert.match(
-      rail,
-      new RegExp(`to: "${path.replace("/", "\\/")}"`),
+    assert.ok(
+      rail.includes(`to: "${path}"`),
       `${path} must be reachable from the rail`,
     );
   }
