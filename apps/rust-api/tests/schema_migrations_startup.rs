@@ -65,6 +65,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0021_external_agent_routing",
             "0022_subscription_plan_changes",
             "0023_billing_tax_and_dunning",
+            "0024_invoice_snapshot",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

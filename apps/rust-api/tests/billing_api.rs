@@ -36,7 +36,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_tenanttokenbudget (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE, daily_limit INTEGER NOT NULL, monthly_limit INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenanttokenusage (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, reserved_tokens INTEGER NOT NULL, consumed_tokens INTEGER NOT NULL, expires_at DATETIME NOT NULL, settled_at DATETIME, scope_ref TEXT, agent_run_id TEXT, workflow_run_id TEXT)",
         "CREATE TABLE core_entitlementgrant (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, order_id TEXT NOT NULL, subscription_id TEXT, period VARCHAR(16) NOT NULL, tokens INTEGER NOT NULL, expires_at DATETIME, reason TEXT NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, amount_cents INTEGER NOT NULL, refunded_cents INTEGER NOT NULL, currency VARCHAR(8) NOT NULL, channel VARCHAR(16) NOT NULL, provider_trade_no VARCHAR(128) NOT NULL, payment_instruction TEXT NOT NULL, paid_at DATETIME, idempotency_key VARCHAR(160) NOT NULL, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, subtotal_cents INTEGER NOT NULL DEFAULT 0, tax_cents INTEGER NOT NULL DEFAULT 0, tax_rate_bps INTEGER NOT NULL DEFAULT 0, tax_label TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE core_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, amount_cents INTEGER NOT NULL, refunded_cents INTEGER NOT NULL, currency VARCHAR(8) NOT NULL, channel VARCHAR(16) NOT NULL, provider_trade_no VARCHAR(128) NOT NULL, payment_instruction TEXT NOT NULL, paid_at DATETIME, idempotency_key VARCHAR(160) NOT NULL, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, subtotal_cents INTEGER NOT NULL DEFAULT 0, tax_cents INTEGER NOT NULL DEFAULT 0, tax_rate_bps INTEGER NOT NULL DEFAULT 0, tax_label TEXT NOT NULL DEFAULT '', invoice_legal_name TEXT NOT NULL DEFAULT '', invoice_tax_id TEXT NOT NULL DEFAULT '', invoice_country TEXT NOT NULL DEFAULT '')",
         "CREATE TABLE core_billingprofile (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE, legal_name VARCHAR(160) NOT NULL, tax_id VARCHAR(64) NOT NULL, country VARCHAR(2) NOT NULL, tax_rate_bps INTEGER NOT NULL, tax_label VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_dunningattempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, subscription_id TEXT NOT NULL, order_id TEXT, attempt_no INTEGER NOT NULL, status VARCHAR(16) NOT NULL, reason VARCHAR(80) NOT NULL, scheduled_at DATETIME NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_modelprovider (id TEXT PRIMARY KEY, tenant_id TEXT, name VARCHAR(120) NOT NULL, provider_type VARCHAR(32) NOT NULL, base_url VARCHAR(300) NOT NULL, credential_ref VARCHAR(300) NOT NULL, config TEXT NOT NULL, enabled BOOLEAN NOT NULL, deployment_region VARCHAR(32) NOT NULL)",
@@ -761,10 +761,11 @@ async fn summarizes_paid_tax_by_currency_and_rejects_bad_ranges() {
     sqlx::query(
         "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
          currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
-         subtotal_cents, tax_cents, tax_rate_bps, tax_label, created_at, updated_at) \
+         subtotal_cents, tax_cents, tax_rate_bps, tax_label, invoice_legal_name, \
+         invoice_tax_id, invoice_country, created_at, updated_at) \
          VALUES ('order-tax-1', ?, 'plan-1', 'paid', 10600, 0, 'CNY', 'alipay', 'trade-tax-1', \
-         '{}', datetime('now'), 'idem-tax-1', 10000, 600, 600, 'VAT 6%', datetime('now'), \
-         datetime('now'))",
+         '{}', datetime('now'), 'idem-tax-1', 10000, 600, 600, 'VAT 6%', 'Acme Cloud Ltd.', \
+         '91310000MA1FL0000X', 'CN', datetime('now'), datetime('now'))",
     )
     .bind(TENANT)
     .execute(pool)
@@ -780,6 +781,22 @@ async fn summarizes_paid_tax_by_currency_and_rejects_bad_ranges() {
     assert_eq!(body["totals"][0]["orders"], 1);
     assert_eq!(body["totals"][0]["subtotal_cents"], 10000);
     assert_eq!(body["totals"][0]["tax_cents"], 600);
+    let (status, body) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/orders/order-tax-1/invoice/"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["invoice_number"], "INV-order-tax-1");
+    assert_eq!(body["buyer"]["legal_name"], "Acme Cloud Ltd.");
+    assert_eq!(body["order"]["tax_cents"], 600);
+    let (status, body) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/orders/order-1/invoice/"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "INVOICE_ORDER_NOT_PAID");
     let (status, body) = call(
         &state,
         &format!("/api/v1/tenants/{TENANT}/billing/tax-summary/?from=2026-13-01"),

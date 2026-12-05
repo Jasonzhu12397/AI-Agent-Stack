@@ -383,6 +383,66 @@ pub async fn get_order(
     Json(payload).into_response()
 }
 
+pub async fn get_invoice(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, order_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return not_found();
+    }
+    let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&order_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error.to_string()),
+    };
+    let Some(row) = row else {
+        return not_found();
+    };
+    let payload = order_payload(&row);
+    if payload["status"].as_str() != Some("paid") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": {"code": "INVOICE_ORDER_NOT_PAID", "message": "Only paid orders have an invoice.", "details": {}}})),
+        )
+            .into_response();
+    }
+    Json(json!({
+        "invoice_number": format!("INV-{}", order_id),
+        "issued_at": payload["paid_at"],
+        "seller": {"legal_name": "", "tax_id": ""},
+        "buyer": payload["invoice"],
+        "order": {
+            "id": payload["id"],
+            "plan": payload["plan"],
+            "currency": payload["currency"],
+            "subtotal_cents": payload["subtotal_cents"],
+            "tax_cents": payload["tax_cents"],
+            "tax_rate_bps": payload["tax_rate_bps"],
+            "tax_label": payload["tax_label"],
+            "amount_cents": payload["amount_cents"],
+            "refunded_cents": payload["refunded_cents"],
+            "channel": payload["channel"],
+        },
+    }))
+    .into_response()
+}
+
 fn order_select(state: &AppState, suffix: &str) -> String {
     let paid = timestamp(state, "order_row", "paid_at");
     let created = timestamp(state, "order_row", "created_at");
@@ -392,7 +452,8 @@ fn order_select(state: &AppState, suffix: &str) -> String {
          plan.code AS plan_code, order_row.status, order_row.amount_cents, \
          order_row.refunded_cents, order_row.currency, order_row.channel, \
          order_row.subtotal_cents, order_row.tax_cents, order_row.tax_rate_bps, \
-         order_row.tax_label, \
+         order_row.tax_label, order_row.invoice_legal_name, order_row.invoice_tax_id, \
+         order_row.invoice_country, \
          order_row.provider_trade_no, {paid} AS paid, order_row.idempotency_key, \
          {created} AS created, {payment} AS payment_text FROM core_order order_row \
          JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(order_row.plan_id AS TEXT) \
@@ -412,6 +473,11 @@ fn order_payload(row: &sqlx::any::AnyRow) -> Value {
         "tax_cents": row.try_get::<i64, _>("tax_cents").unwrap_or(0),
         "tax_rate_bps": row.try_get::<i64, _>("tax_rate_bps").unwrap_or(0),
         "tax_label": row.try_get::<String, _>("tax_label").unwrap_or_default(),
+        "invoice": {
+            "legal_name": row.try_get::<String, _>("invoice_legal_name").unwrap_or_default(),
+            "tax_id": row.try_get::<String, _>("invoice_tax_id").unwrap_or_default(),
+            "country": row.try_get::<String, _>("invoice_country").unwrap_or_default(),
+        },
         "currency": row.try_get::<String, _>("currency").unwrap_or_default(),
         "channel": row.try_get::<String, _>("channel").unwrap_or_default(),
         "provider_trade_no": row.try_get::<String, _>("provider_trade_no").unwrap_or_default(),
@@ -2830,8 +2896,9 @@ pub async fn create_order(
         "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
          currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
          subtotal_cents, tax_cents, tax_rate_bps, tax_label, \
+         invoice_legal_name, invoice_tax_id, invoice_country, \
          created_by_id, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, \
-         NULL, ?, ?, ?, ?, ?, ?, {now}, {now})"
+         NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, {now}, {now})"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&order_id)
@@ -2847,6 +2914,9 @@ pub async fn create_order(
         .bind(tax_cents)
         .bind(profile.rate_bps)
         .bind(&tax_label)
+        .bind(&profile.legal_name)
+        .bind(&profile.tax_id)
+        .bind(&profile.country)
         .bind(user.id)
         .execute(pool)
         .await

@@ -26,6 +26,21 @@ Every new order quotes tax on the net plan price:
 Refunds continue to operate on `amount_cents`, so a refund returns tax as well.
 Tax rate changes affect only orders created afterwards.
 
+## Invoice record
+
+```http
+GET /api/v1/tenants/<tenant_id>/billing/orders/<order_id>/invoice/
+```
+
+Only `paid` orders produce an invoice; anything else returns
+`INVOICE_ORDER_NOT_PAID` with 409. The buyer identity is frozen onto the order
+at creation (`invoice_legal_name`, `invoice_tax_id`, `invoice_country`) so editing
+the billing profile later cannot rewrite an issued invoice. The response carries
+`invoice_number` (`INV-<order id>`), `issued_at` (the paid timestamp), the buyer
+block, and the order's net/tax/rate/total/refund lines. A PDF rendering and a
+seller identity block remain PLANNED; this endpoint is the immutable record they
+will render from.
+
 ## Tax summary
 
 ```http

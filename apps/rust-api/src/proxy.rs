@@ -225,6 +225,10 @@ impl AppState {
             version: "0023_billing_tax_and_dunning",
             sql: include_str!("../migrations/0023_billing_tax_and_dunning.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0024_invoice_snapshot",
+            sql: include_str!("../migrations/0024_invoice_snapshot.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -795,6 +799,10 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/billing/orders/{order_id}/status/",
                 get(crate::billing_api::get_order_status),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/billing/orders/{order_id}/invoice/",
+                get(crate::billing_api::get_invoice),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/billing/orders/{order_id}/close/",
