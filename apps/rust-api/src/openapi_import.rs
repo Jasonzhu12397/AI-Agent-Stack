@@ -446,7 +446,11 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 .get("requestBody")
                 .and_then(|value| value.get("content"));
             if let Some((media_type, body)) = content.and_then(|content| {
-                ["application/json", "application/x-www-form-urlencoded"]
+                [
+                    "application/json",
+                    "application/x-www-form-urlencoded",
+                    "multipart/form-data",
+                ]
                     .iter()
                     .find_map(|media_type| {
                         content
@@ -458,6 +462,8 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
             }) {
                 if media_type == "application/x-www-form-urlencoded" {
                     body_encoding = Some("form");
+                } else if media_type == "multipart/form-data" {
+                    body_encoding = Some("multipart");
                 }
                 input_properties.insert("body".into(), resolve_schema(body, &spec, 0));
                 if operation
@@ -790,6 +796,43 @@ mod tests {
             .expect("one imported operation");
         assert_eq!(operation["body_param"], "body");
         assert_eq!(operation["body_encoding"], "form");
+    }
+
+    #[test]
+    fn multipart_request_bodies_are_marked_for_multipart_encoding() {
+        let spec = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Uploads", "version": "1.0.0"},
+            "servers": [{"url": "https://upload.example.com"}],
+            "paths": {
+                "/notes": {
+                    "post": {
+                        "operationId": "createNote",
+                        "requestBody": {
+                            "content": {
+                                "multipart/form-data": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "title": {"type": "string"},
+                                            "body": {"type": "string"}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let plugin =
+            build_plugin(&spec, "https://upload.example.com/openapi.json", &json!({})).unwrap();
+        let operation = plugin["manifest"]["http"]["operations"]
+            .as_object()
+            .and_then(|operations| operations.values().next())
+            .expect("one imported operation");
+        assert_eq!(operation["body_param"], "body");
+        assert_eq!(operation["body_encoding"], "multipart");
     }
 
     #[test]

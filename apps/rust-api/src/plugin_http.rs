@@ -63,6 +63,32 @@ fn form_pairs(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
     Ok(pairs)
 }
 
+fn multipart_fields(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
+    let Some(object) = body.as_object() else {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Multipart connector bodies must be a flat object.",
+        ));
+    };
+    let mut fields = Vec::with_capacity(object.len());
+    for (name, value) in object {
+        let text = match value {
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(flag) => flag.to_string(),
+            Value::Null => continue,
+            Value::Array(_) | Value::Object(_) => {
+                return Err(HttpFault::new(
+                    "CAPABILITY_INVOCATION_FAILED",
+                    "Multipart connector bodies accept scalar text fields only; file parts are not supported.",
+                ))
+            }
+        };
+        fields.push((name.clone(), text));
+    }
+    Ok(fields)
+}
+
 fn forbidden_header(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
@@ -940,6 +966,13 @@ pub async fn invoke_operation(
         if operation.get("body_encoding").and_then(Value::as_str) == Some("form") {
             let pairs = form_pairs(&body)?;
             request = request.form(&pairs);
+        } else if operation.get("body_encoding").and_then(Value::as_str) == Some("multipart") {
+            let fields = multipart_fields(&body)?;
+            let mut form = reqwest::multipart::Form::new();
+            for (name, text) in fields {
+                form = form.text(name, text);
+            }
+            request = request.multipart(form);
         } else {
             request = request.json(&body);
         }
@@ -1137,6 +1170,22 @@ mod credential_tests {
         );
         assert!(form_pairs(&serde_json::json!({"nested": {"a": 1}})).is_err());
         assert!(form_pairs(&serde_json::json!(["a"])).is_err());
+    }
+
+    #[test]
+    fn multipart_bodies_accept_scalar_text_fields_only() {
+        let body = serde_json::json!({"title": "Q4", "count": 3, "draft": false, "skip": null});
+        let fields = multipart_fields(&body).unwrap();
+        assert_eq!(
+            fields,
+            vec![
+                ("count".to_string(), "3".to_string()),
+                ("draft".to_string(), "false".to_string()),
+                ("title".to_string(), "Q4".to_string()),
+            ]
+        );
+        assert!(multipart_fields(&serde_json::json!({"file": {"base64": "AA=="}})).is_err());
+        assert!(multipart_fields(&serde_json::json!(["a"])).is_err());
     }
 
     #[test]
