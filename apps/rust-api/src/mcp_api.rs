@@ -724,6 +724,16 @@ pub(crate) async fn invoke(
     if crate::plugin_http::has_operations(&manifest) {
         // Studio plugins publish an operation per capability; the request
         // must follow that mapping instead of posting the raw argument object.
+        if let Err(retry_after) = state.allow_connector_call(tenant) {
+            return Err(rpc_data(
+                -32602,
+                "Connector invocation rate limit exceeded for this tenant.",
+                json!({
+                    "code": "CAPABILITY_RATE_LIMITED",
+                    "retry_after": retry_after,
+                }),
+            ));
+        }
         let started = std::time::Instant::now();
         let approved_endpoint: String = row.try_get("endpoint_url").unwrap_or_default();
         let credential_ref = row

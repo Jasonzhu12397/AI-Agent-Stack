@@ -8,11 +8,58 @@ use tower::Layer as _;
 
 use crate::config::Config;
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Config,
     pub identity_pool: Option<sqlx::AnyPool>,
     pub client: reqwest::Client,
+    connector_calls: std::sync::Arc<std::sync::Mutex<HashMap<String, (Instant, u64)>>>,
+}
+
+const CONNECTOR_WINDOW: Duration = Duration::from_secs(60);
+
+/// Returns `Err(retry_after_seconds)` when a tenant has exhausted its connector
+/// invocation allowance for the current one-minute window. A limit of zero
+/// disables the guard for deployments that police traffic elsewhere.
+fn check_connector_rate(
+    calls: &mut HashMap<String, (Instant, u64)>,
+    tenant: &str,
+    limit: u64,
+    now: Instant,
+) -> Result<(), u64> {
+    if limit == 0 || tenant.is_empty() {
+        return Ok(());
+    }
+    if calls.len() > 1024 {
+        calls.retain(|_, (start, _)| now.duration_since(*start) < CONNECTOR_WINDOW);
+    }
+    let entry = calls.entry(tenant.to_string()).or_insert((now, 0));
+    if now.duration_since(entry.0) >= CONNECTOR_WINDOW {
+        *entry = (now, 0);
+    }
+    if entry.1 >= limit {
+        let elapsed = now.duration_since(entry.0).as_secs();
+        return Err(60u64.saturating_sub(elapsed).max(1));
+    }
+    entry.1 += 1;
+    Ok(())
+}
+
+impl AppState {
+    /// Count one connector invocation for the tenant or report how long the
+    /// caller should wait. The counter is in-process and intentionally cheap;
+    /// it is a safety valve, not a billing meter.
+    pub fn allow_connector_call(&self, tenant: &str) -> Result<(), u64> {
+        let limit = self.config.connector_rate_limit_per_minute;
+        let mut calls = match self.connector_calls.lock() {
+            Ok(calls) => calls,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        check_connector_rate(&mut calls, tenant, limit, Instant::now())
+    }
 }
 
 /// SQLite refuses to open a database file that does not exist yet, so a
@@ -92,6 +139,7 @@ impl AppState {
             config,
             identity_pool,
             client: reqwest::Client::new(),
+            connector_calls: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
     }
 
@@ -1295,5 +1343,33 @@ mod sqlite_boot_tests {
         prepare_sqlite_database(&url).unwrap();
         assert!(path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod connector_rate_tests {
+    use super::*;
+
+    #[test]
+    fn connector_rate_window_rejects_after_the_limit_and_recovers() {
+        let mut calls = HashMap::new();
+        let start = Instant::now();
+        assert!(check_connector_rate(&mut calls, "t1", 2, start).is_ok());
+        assert!(check_connector_rate(&mut calls, "t1", 2, start).is_ok());
+        let retry = check_connector_rate(&mut calls, "t1", 2, start).unwrap_err();
+        assert!((59..=60).contains(&retry));
+        assert!(check_connector_rate(&mut calls, "t2", 2, start).is_ok());
+        let later = start + CONNECTOR_WINDOW + Duration::from_secs(1);
+        assert!(check_connector_rate(&mut calls, "t1", 2, later).is_ok());
+    }
+
+    #[test]
+    fn disabled_or_empty_rate_limits_never_block() {
+        let mut calls = HashMap::new();
+        let now = Instant::now();
+        assert!(check_connector_rate(&mut calls, "t1", 0, now).is_ok());
+        assert!(check_connector_rate(&mut calls, "t1", 0, now).is_ok());
+        assert!(check_connector_rate(&mut calls, "", 1, now).is_ok());
     }
 }

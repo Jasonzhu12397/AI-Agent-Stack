@@ -12,6 +12,7 @@ pub struct Config {
     pub static_dir: Option<String>,
     pub worker_enabled: bool,
     pub worker_poll_seconds: u64,
+    pub connector_rate_limit_per_minute: u64,
     pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
 }
 
@@ -86,6 +87,7 @@ impl Config {
             static_dir: None,
             worker_enabled: false,
             worker_poll_seconds: 2,
+            connector_rate_limit_per_minute: 120,
             trusted_proxy_cidrs: Vec::new(),
         }
     }
@@ -153,6 +155,10 @@ impl Config {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
             worker_enabled: parse_bool("RUST_API_WORKER_ENABLED", true)?,
+            connector_rate_limit_per_minute: env::var("CONNECTOR_RATE_LIMIT_PER_MINUTE")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(120),
             worker_poll_seconds: env::var("RUST_API_WORKER_POLL_SECONDS")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
