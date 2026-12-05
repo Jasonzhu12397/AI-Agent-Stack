@@ -998,6 +998,43 @@ async fn execute_node(
     run_state: &mut Map<String, Value>,
     run: &WorkflowRun,
 ) -> Result<Value, String> {
+    // A node may carry its own ceiling, which caps that member's spend even
+    // when the run still has budget left. The previous run limit is restored
+    // afterwards so later nodes are not permanently tightened.
+    let node_budget = node
+        .config
+        .get("token_budget")
+        .and_then(Value::as_i64)
+        .filter(|budget| (1..=MAX_WORKFLOW_RUN_TOTAL_TOKENS).contains(budget));
+    let previous_limit = match node_budget {
+        Some(budget) => {
+            let (input, output) = token_usage(run_state)?;
+            let limit = node_token_ceiling(input, output, run_token_limit(run_state), budget)?;
+            Some(run_state.insert("_token_limit".into(), json!(limit)))
+        }
+        None => None,
+    };
+    let result = execute_node_inner(ctx, graph, node, run_state, run).await;
+    if let Some(previous) = previous_limit {
+        match previous {
+            Some(value) => {
+                run_state.insert("_token_limit".into(), value);
+            }
+            None => {
+                run_state.remove("_token_limit");
+            }
+        }
+    }
+    result
+}
+
+async fn execute_node_inner(
+    ctx: &NodeContext<'_>,
+    graph: &Graph,
+    node: &Node,
+    run_state: &mut Map<String, Value>,
+    run: &WorkflowRun,
+) -> Result<Value, String> {
     match node.node_type.as_str() {
         "start" => Ok(run.input_data.clone()),
         "http" => execute_http_node(node, run_state).await,
@@ -1667,6 +1704,18 @@ async fn task_cancel_requested(pool: &AnyPool, task_id: &str) -> bool {
         .ok()
         .flatten()
         .is_some_and(|(status,)| status == "cancel_requested" || status == "cancelled")
+}
+
+fn node_token_ceiling(
+    input: i64,
+    output: i64,
+    run_limit: i64,
+    node_budget: i64,
+) -> Result<i64, String> {
+    if input + output >= run_limit {
+        return Err("WORKFLOW_NODE_TOKEN_BUDGET_EXHAUSTED".to_string());
+    }
+    Ok((input + output + node_budget).min(run_limit))
 }
 
 fn run_token_limit(state: &Map<String, Value>) -> i64 {
@@ -2474,5 +2523,15 @@ mod parallel_batch_tests {
             },
         );
         assert!(parallel_agent_batch(&graph, &steps).is_none());
+    }
+
+    #[test]
+    fn node_budget_caps_a_member_without_tightening_the_run() {
+        assert_eq!(node_token_ceiling(100, 50, 16_000, 400).unwrap(), 550);
+        assert_eq!(node_token_ceiling(100, 450, 600, 1000).unwrap(), 600);
+        assert_eq!(
+            node_token_ceiling(500, 100, 600, 50).unwrap_err(),
+            "WORKFLOW_NODE_TOKEN_BUDGET_EXHAUSTED"
+        );
     }
 }
