@@ -425,7 +425,7 @@ pub async fn get_invoice(
     Json(json!({
         "invoice_number": format!("INV-{}", order_id),
         "issued_at": payload["paid_at"],
-        "seller": {"legal_name": "", "tax_id": ""},
+        "seller": seller_identity(),
         "buyer": payload["invoice"],
         "order": {
             "id": payload["id"],
@@ -441,6 +441,38 @@ pub async fn get_invoice(
         },
     }))
     .into_response()
+}
+
+/// Platform seller identity for issued invoices.
+///
+/// The seller is the platform operator, not the tenant, so it is deployment
+/// configuration rather than tenant billing data. An unset legal name is
+/// reported as empty instead of guessing one.
+fn seller_identity() -> Value {
+    seller_identity_from(|key| std::env::var(key).ok())
+}
+
+fn seller_identity_from<F>(lookup: F) -> Value
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let legal_name = lookup("BILLING_SELLER_LEGAL_NAME")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let tax_id = lookup("BILLING_SELLER_TAX_ID")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let country = lookup("BILLING_SELLER_COUNTRY")
+        .unwrap_or_default()
+        .trim()
+        .to_uppercase();
+    json!({
+        "legal_name": legal_name,
+        "tax_id": tax_id,
+        "country": country,
+    })
 }
 
 fn order_select(state: &AppState, suffix: &str) -> String {
@@ -3392,4 +3424,31 @@ pub(crate) async fn append_billing_audit_public(
         metadata,
     )
     .await
+}
+
+#[cfg(test)]
+mod seller_identity_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn seller_identity_reads_deployment_configuration() {
+        let vars = HashMap::from([
+            ("BILLING_SELLER_LEGAL_NAME", "  Acme Cloud Ltd  "),
+            ("BILLING_SELLER_TAX_ID", " EU123 "),
+            ("BILLING_SELLER_COUNTRY", " de "),
+        ]);
+        let seller = seller_identity_from(|key| vars.get(key).map(|value| (*value).to_string()));
+        assert_eq!(seller["legal_name"], "Acme Cloud Ltd");
+        assert_eq!(seller["tax_id"], "EU123");
+        assert_eq!(seller["country"], "DE");
+    }
+
+    #[test]
+    fn unset_seller_identity_is_not_invented() {
+        let seller = seller_identity_from(|_| None);
+        assert_eq!(seller["legal_name"], "");
+        assert_eq!(seller["tax_id"], "");
+        assert_eq!(seller["country"], "");
+    }
 }
