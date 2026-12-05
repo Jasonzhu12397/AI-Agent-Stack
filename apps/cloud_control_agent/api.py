@@ -878,6 +878,7 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                 for requirement in skill["requirements"]:
                     satisfied = any(
                         row["name"] == requirement["name"]
+                        and bool(row["enabled"])
                         and version_matches(row["version"], requirement["version"])
                         for row in installed
                     )
