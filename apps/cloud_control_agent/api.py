@@ -43,6 +43,8 @@ from .network_evidence import (
 from .workflow_controller import reconcile_workflow_runs
 from .workspace import (
     MAX_WORKFLOW_STEPS,
+    parse_semver,
+    version_matches,
     WORK_KINDS,
     WorkspaceError,
     normalize_approval,
@@ -828,16 +830,45 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     version=document.get("version"),
                     description=document.get("description", ""),
                     manifest=document.get("manifest"),
+                    allowed_roles=document.get("allowed_roles"),
                 )
             except WorkspaceError as exc:
                 raise ControlApiError(str(exc)) from exc
             with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                installed = connection.execute(
+                    """
+                    SELECT name, version, enabled FROM agent_control_skills
+                    WHERE project_id = %s ORDER BY name, version
+                    """,
+                    (project_id,),
+                ).fetchall()
+                # Versions are immutable, so a dependency must already exist at
+                # creation time; it cannot be resolved later.
+                for requirement in skill["requirements"]:
+                    satisfied = any(
+                        row["name"] == requirement["name"]
+                        and version_matches(row["version"], requirement["version"])
+                        for row in installed
+                    )
+                    if not satisfied:
+                        raise ControlApiError("SKILL_DEPENDENCY_UNSATISFIED")
+                # A new major version may coexist, but publishing a lower major
+                # than one already present would silently downgrade the contract
+                # consumers resolved against.
+                new_version = parse_semver(skill["version"])
+                for row in installed:
+                    if row["name"] != skill["name"]:
+                        continue
+                    existing = parse_semver(row["version"])
+                    if existing is not None and new_version is not None and new_version[0] < existing[0]:
+                        raise ControlApiError("SKILL_VERSION_REGRESSION")
                 try:
                     connection.execute(
                         """
                         INSERT INTO agent_control_skills (
-                            skill_id, project_id, name, version, description, manifest
-                        ) VALUES (%s, %s, %s, %s, %s, %s)
+                            skill_id, project_id, name, version, description, manifest,
+                            allowed_roles
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             skill_id,
@@ -846,6 +877,7 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                             skill["version"],
                             skill["description"],
                             Jsonb(skill["manifest"]),
+                            Jsonb(skill["allowed_roles"]),
                         ),
                     )
                 except psycopg.errors.UniqueViolation as exc:
@@ -853,7 +885,7 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                 row = connection.execute(
                     """
                     SELECT skill_id, project_id, name, version, description,
-                           manifest, enabled, created_at
+                           manifest, enabled, allowed_roles, created_at
                     FROM agent_control_skills WHERE skill_id = %s
                     """,
                     (skill_id,),
@@ -867,7 +899,7 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                 rows = connection.execute(
                     """
                     SELECT skill_id, name, version, description, manifest, enabled,
-                           created_at, updated_at
+                           allowed_roles, created_at, updated_at
                     FROM agent_control_skills WHERE project_id = %s
                     ORDER BY name, version
                     """,
@@ -1119,9 +1151,11 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                             """
                             SELECT skill_id, name, version, description, manifest
                             FROM agent_control_skills
-                            WHERE project_id = %s AND enabled = TRUE ORDER BY name, version
+                            WHERE project_id = %s AND enabled = TRUE
+                              AND allowed_roles @> %s::jsonb
+                            ORDER BY name, version
                             """,
-                            (row["project_id"],),
+                            (row["project_id"], Jsonb([agent["role"]])),
                         ).fetchall()
                         plugins = connection.execute(
                             """
@@ -2258,9 +2292,11 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                             """
                             SELECT skill_id, name, version, description, manifest
                             FROM agent_control_skills
-                            WHERE project_id = %s AND enabled = TRUE ORDER BY name, version
+                            WHERE project_id = %s AND enabled = TRUE
+                              AND allowed_roles @> %s::jsonb
+                            ORDER BY name, version
                             """,
-                            (row["project_id"],),
+                            (row["project_id"], Jsonb([agent["role"]])),
                         ).fetchall()
                         plugins = connection.execute(
                             """

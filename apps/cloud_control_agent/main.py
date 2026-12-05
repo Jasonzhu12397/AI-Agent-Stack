@@ -151,10 +151,16 @@ def initialize_store(connection: psycopg.Connection[Any]) -> None:
             description TEXT NOT NULL DEFAULT '',
             manifest JSONB NOT NULL,
             enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            allowed_roles JSONB NOT NULL DEFAULT '["eph", "target"]'::jsonb,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             UNIQUE (project_id, name, version)
         )
+    """)
+    connection.execute("""
+        ALTER TABLE agent_control_skills
+        ADD COLUMN IF NOT EXISTS allowed_roles JSONB NOT NULL
+        DEFAULT '["eph", "target"]'::jsonb
     """)
     connection.execute("""
         CREATE TABLE IF NOT EXISTS agent_control_plugins (

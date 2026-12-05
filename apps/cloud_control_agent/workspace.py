@@ -48,6 +48,9 @@ MAX_LOOP_ITERATIONS = 10
 WORKFLOW_JOIN_POLICIES = frozenset({"all", "any"})
 WORKFLOW_RUN_STATUSES = frozenset({"running", "succeeded", "failed", "cancelled"})
 AGENT_ROLES = frozenset({"eph", "target"})
+SEMVER_PATTERN = re.compile(r"^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$")
+MAX_SKILL_REQUIREMENTS = 16
+SUPPORTED_SKILL_PLATFORM_API = frozenset({1, 2, 3})
 
 
 class WorkspaceError(ValueError):
@@ -91,6 +94,104 @@ def normalize_name(value: Any, field: str = "name") -> str:
     return text
 
 
+def parse_semver(value: str) -> tuple[int, int, int] | None:
+    """Return the numeric triple for a strict ``MAJOR.MINOR.PATCH`` version."""
+
+    match = SEMVER_PATTERN.fullmatch(value)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def version_matches(version: str, constraint: str) -> bool:
+    """Match a concrete semver against the small constraint grammar we allow.
+
+    Supported forms are ``1.2.3`` (exact), ``^1.2.3`` (same major, at least the
+    given minor/patch), ``~1.2.3`` (same major and minor, at least the given
+    patch), ``>=1.2.3`` and the trailing wildcards ``1.*`` / ``1.2.*``. Anything
+    else never matches, so an unknown constraint cannot silently widen.
+    """
+
+    actual = parse_semver(version)
+    if actual is None:
+        return False
+    text = constraint.strip()
+    if text.startswith(">="):
+        floor = parse_semver(text[2:].strip())
+        return floor is not None and actual >= floor
+    if text.startswith("^"):
+        floor = parse_semver(text[1:].strip())
+        return floor is not None and actual >= floor and actual[0] == floor[0]
+    if text.startswith("~"):
+        floor = parse_semver(text[1:].strip())
+        return floor is not None and actual >= floor and actual[:2] == floor[:2]
+    if text.endswith(".*"):
+        prefix = text[:-2]
+        parts = prefix.split(".")
+        try:
+            numbers = [int(part) for part in parts]
+        except ValueError:
+            return False
+        return len(numbers) in (1, 2) and tuple(numbers) == actual[: len(numbers)]
+    exact = parse_semver(text)
+    return exact is not None and actual == exact
+
+
+def skill_requirements(manifest: dict[str, Any]) -> list[dict[str, str]]:
+    """Validate ``manifest.requires`` entries without resolving them."""
+
+    raw = manifest.get("requires", [])
+    if not isinstance(raw, list) or len(raw) > MAX_SKILL_REQUIREMENTS:
+        raise WorkspaceError(
+            f"manifest.requires must be a list of at most {MAX_SKILL_REQUIREMENTS} entries."
+        )
+    requirements: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise WorkspaceError("manifest.requires entries must be objects.")
+        unknown = set(item) - {"name", "version"}
+        if unknown:
+            raise WorkspaceError("manifest.requires entries accept only name and version.")
+        name = normalize_name(item.get("name"), "manifest.requires.name")
+        constraint = item.get("version")
+        if not isinstance(constraint, str) or not constraint.strip():
+            raise WorkspaceError("manifest.requires.version is required.")
+        constraint = constraint.strip()
+        if len(constraint) > MAX_VERSION_LENGTH:
+            raise WorkspaceError("manifest.requires.version is too long.")
+        # Reject a constraint that cannot parse to avoid shipping a skill whose
+        # dependency can never be satisfied.
+        probe = constraint
+        for prefix in (">=", "^", "~"):
+            if probe.startswith(prefix):
+                probe = probe[len(prefix):].strip()
+                break
+        if probe.endswith(".*"):
+            probe = probe[:-2] + ".0.0"
+        if parse_semver(probe) is None:
+            raise WorkspaceError(
+                "manifest.requires.version must be semver, ^, ~, >= or a trailing wildcard."
+            )
+        requirements.append({"name": name, "version": constraint})
+    return requirements
+
+
+def normalize_skill_roles(value: Any) -> list[str]:
+    """Validate the agent roles a skill is authorized for."""
+
+    if value is None:
+        return sorted(AGENT_ROLES)
+    if not isinstance(value, list) or not value:
+        raise WorkspaceError("allowed_roles must list at least one agent role.")
+    roles = []
+    for item in value:
+        if not isinstance(item, str) or item not in AGENT_ROLES:
+            raise WorkspaceError("allowed_roles entries must be eph or target.")
+        if item not in roles:
+            roles.append(item)
+    return sorted(roles)
+
+
 def normalize_version(value: Any) -> str:
     text = _bounded_text(value, "version", maximum=MAX_VERSION_LENGTH)
     if not VERSION_PATTERN.fullmatch(text):
@@ -126,6 +227,7 @@ def normalize_skill(
     version: Any,
     description: Any = "",
     manifest: Any,
+    allowed_roles: Any = None,
 ) -> dict[str, Any]:
     """Validate a skill manifest without interpreting its implementation."""
 
@@ -146,9 +248,31 @@ def normalize_skill(
     for key in ("inputs", "outputs"):
         if key in document:
             _bounded_json(document[key], f"manifest.{key}", maximum=MAX_MANIFEST_BYTES)
+    compat = document.get("compat", {})
+    if not isinstance(compat, dict):
+        raise WorkspaceError("manifest.compat must be an object.")
+    unknown_compat = set(compat) - {"platform_api"}
+    if unknown_compat:
+        raise WorkspaceError("manifest.compat accepts only platform_api.")
+    platform_api = compat.get("platform_api", 1)
+    if not isinstance(platform_api, int) or isinstance(platform_api, bool):
+        raise WorkspaceError("manifest.compat.platform_api must be an integer.")
+    if platform_api not in SUPPORTED_SKILL_PLATFORM_API:
+        raise WorkspaceError(
+            "SKILL_PLATFORM_API_UNSUPPORTED: manifest.compat.platform_api "
+            f"{platform_api} is not supported by this control plane."
+        )
+    requirements = skill_requirements(document)
+    normalized_version = normalize_version(version)
+    if parse_semver(normalized_version) is None:
+        raise WorkspaceError(
+            "version must be strict MAJOR.MINOR.PATCH for compatibility checks."
+        )
     return {
+        "allowed_roles": normalize_skill_roles(allowed_roles),
+        "requirements": requirements,
         "name": normalize_name(name),
-        "version": normalize_version(version),
+        "version": normalized_version,
         "description": _bounded_text(
             description,
             "description",
@@ -182,7 +306,7 @@ def normalize_plugin(
             )
     return {
         "name": normalize_name(name),
-        "version": normalize_version(version),
+        "version": normalized_version,
         "kind": kind,
         "description": _bounded_text(
             description,
