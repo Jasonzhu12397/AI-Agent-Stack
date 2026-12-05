@@ -30,3 +30,11 @@ test("memory export and import stay explicit and reviewable", () => {
   assert.match(view, /runMemory\('export'\)/);
   assert.match(rust, /"target\.memory\.import",\n/);
 });
+
+test("the console can ask the Agent to rank learned repairs for a failure", () => {
+  assert.match(view, /<h4>Failure diagnosis<\/h4>/);
+  assert.match(view, /`\$\{prefix\}\.node_files\.diagnose`/);
+  assert.match(view, /diagnosisResult.suggested_repairs/);
+  assert.match(actions, /if action\.endswith\("\.node_files\.diagnose"\):/);
+  assert.doesNotMatch(view, /sampleRepair|mockRepair/i);
+});

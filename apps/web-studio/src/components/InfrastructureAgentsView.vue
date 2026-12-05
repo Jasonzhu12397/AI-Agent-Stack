@@ -216,6 +216,12 @@ const memoryOutcome = ref("");
 const memoryStats = ref<Record<string, unknown> | null>(null);
 const memoryExperiences = ref<Array<Record<string, unknown>>>([]);
 const memoryStatus = ref("");
+const diagnosisBusy = ref(false);
+const diagnosisScript = ref("pre.sh");
+const diagnosisErrorCode = ref("");
+const diagnosisStderr = ref("");
+const diagnosisResult = ref<Record<string, unknown> | null>(null);
+const diagnosisStatus = ref("");
 const enrollmentToken = ref("");
 const enrollmentNodeId = ref("");
 const deploymentTargetNodeIds = ref<Record<string, string>>({});
@@ -921,6 +927,47 @@ async function runMemory(action: "stats" | "recall" | "export"): Promise<void> {
   }
 }
 
+async function runDiagnosis(): Promise<void> {
+  const node = selectedNode.value;
+  if (!node) return;
+  diagnosisBusy.value = true;
+  diagnosisStatus.value = "";
+  diagnosisResult.value = null;
+  error.value = "";
+  try {
+    const prefix = node.node_type === "eph_node" ? "eph" : "target";
+    const created = await createAgentCommand(node.id, `${prefix}.node_files.diagnose`, {
+      script: diagnosisScript.value.trim() || undefined,
+      error_code: diagnosisErrorCode.value.trim() || undefined,
+      stderr: diagnosisStderr.value.trim() || undefined,
+      limit: 10,
+    });
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      const response = await getAgentCommands(node.id);
+      const command = response.results.find((item) => item.id === created.id);
+      if (!command) continue;
+      if (command.status === "failed") {
+        diagnosisStatus.value = String(command.error?.code ?? "Diagnosis failed");
+        break;
+      }
+      if (command.result) {
+        diagnosisResult.value = command.result;
+        commands.value = response.results;
+        break;
+      }
+    }
+    if (!diagnosisResult.value && !diagnosisStatus.value) {
+      diagnosisStatus.value = "Sent to the Agent; diagnosis will appear in command history.";
+    }
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to diagnose the node.";
+  } finally {
+    diagnosisBusy.value = false;
+  }
+}
+
 async function approveCommand(command: AgentCommand): Promise<void> {
   submitting.value = true;
   error.value = "";
@@ -1525,6 +1572,43 @@ onUnmounted(() => {
               description="Refresh to inspect the Agent's own memory"
               :image-size="56"
             />
+          </div>
+          <div class="memory-panel">
+            <div class="infra-panel-heading">
+              <h4>Failure diagnosis</h4>
+              <el-tag size="small" effect="plain">learned repairs</el-tag>
+            </div>
+            <p class="memory-copy">
+              The Agent derives a failure signature, recalls its own failed attempts and ranks repair scripts by
+              past success. A repair is marked trusted only after it has succeeded without later failures.
+            </p>
+            <div class="memory-controls">
+              <el-input v-model="diagnosisScript" placeholder="Script name" style="max-width: 150px" />
+              <el-input v-model="diagnosisErrorCode" placeholder="Error code" style="max-width: 150px" />
+              <el-button :loading="diagnosisBusy" @click="runDiagnosis">Diagnose failure</el-button>
+            </div>
+            <label class="diagnosis-stderr">
+              Optional stderr
+              <el-input v-model="diagnosisStderr" type="textarea" :rows="2" placeholder="Last lines from the failed script" />
+            </label>
+            <small v-if="diagnosisStatus" class="memory-status">{{ diagnosisStatus }}</small>
+            <template v-if="diagnosisResult">
+              <p class="diagnosis-signature">
+                Signature <code>{{ diagnosisResult.signature || "not derivable" }}</code>
+                <el-tag v-if="diagnosisResult.trusted_repair" type="success" size="small">trusted repair available</el-tag>
+              </p>
+              <div v-if="Array.isArray(diagnosisResult.suggested_repairs) && diagnosisResult.suggested_repairs.length" class="memory-list">
+                <article v-for="(repair, index) in diagnosisResult.suggested_repairs" :key="index">
+                  <strong>{{ (repair as Record<string, unknown>).repair_script || "repair" }}</strong>
+                  <span>
+                    {{ Number((repair as Record<string, unknown>).successes ?? 0) }} successes ·
+                    {{ Number((repair as Record<string, unknown>).failures ?? 0) }} failures ·
+                    {{ (repair as Record<string, unknown>).trusted ? "trusted" : "unproven" }}
+                  </span>
+                </article>
+              </div>
+              <el-empty v-else description="No learned repair matches this failure yet" :image-size="44" />
+            </template>
           </div>
           <div class="deployment-list">
             <div class="infra-panel-heading">

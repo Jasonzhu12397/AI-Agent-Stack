@@ -2,6 +2,17 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Failure diagnosis": "故障诊断",
+  "learned repairs": "学习到的修复",
+  "The Agent derives a failure signature, recalls its own failed attempts and ranks repair scripts by past success. A repair is marked trusted only after it has succeeded without later failures.": "Agent 会推导失败特征，召回自身历史失败记录，并按历史成功率排序修复脚本。只有成功后再无失败的修复才会被标记为可信。",
+  "Diagnose failure": "诊断故障",
+  "Optional stderr": "可选 stderr",
+  "Signature": "特征",
+  "trusted repair available": "存在可信修复",
+  "Script name": "脚本名",
+  "Error code": "错误码",
+  "Last lines from the failed script": "失败脚本的最后几行输出",
+  "No learned repair matches this failure yet": "暂无匹配该故障的已学习修复",
   "Agent memory": "Agent 记忆",
   "learned on the node": "在节点本地学习",
   "Query the durable experience store that drives repair ranking and quarantine. Nothing here is fabricated by the platform: the Agent answers from its own local memory.": "查询驱动修复排序与隔离的持久经验库。这里的数据不是平台编造的，全部来自 Agent 本地记忆。",
