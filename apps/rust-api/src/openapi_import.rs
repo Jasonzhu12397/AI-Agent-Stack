@@ -77,6 +77,118 @@ fn schema_object(schema: Option<&Value>) -> Value {
 }
 
 /// Build the plugin payload from an OpenAPI document.
+/// Describe authentication schemes without copying any secret material.
+///
+/// Only schemes the executor can satisfy through a credential reference are
+/// kept: API key in a header or query, HTTP bearer/basic, and OAuth 2.0 flows.
+/// Unknown schemes are reported as warnings rather than silently dropped.
+fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
+    let mut schemes = Map::new();
+    let mut warnings = Vec::new();
+    let Some(declared) = spec
+        .get("components")
+        .and_then(|components| components.get("securitySchemes"))
+        .and_then(Value::as_object)
+    else {
+        return (schemes, warnings);
+    };
+    for (name, scheme) in declared {
+        if name.len() > 100 || schemes.len() >= 20 {
+            warnings.push(json!({"scheme": name, "reason": "scheme limit reached"}));
+            continue;
+        }
+        let Some(scheme) = scheme.as_object() else {
+            continue;
+        };
+        match scheme.get("type").and_then(Value::as_str) {
+            Some("apiKey") => {
+                let location = scheme.get("in").and_then(Value::as_str).unwrap_or("");
+                let field = scheme.get("name").and_then(Value::as_str).unwrap_or("");
+                if !matches!(location, "header" | "query")
+                    || field.is_empty()
+                    || field.len() > 100
+                {
+                    warnings.push(json!({"scheme": name, "reason": "api key location or name is invalid"}));
+                    continue;
+                }
+                schemes.insert(
+                    name.clone(),
+                    json!({"type": "api_key", "in": location, "name": field}),
+                );
+            }
+            Some("http") => {
+                let http_scheme = scheme
+                    .get("scheme")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if !matches!(http_scheme.as_str(), "bearer" | "basic") {
+                    warnings.push(json!({"scheme": name, "reason": "http scheme is not bearer or basic"}));
+                    continue;
+                }
+                schemes.insert(name.clone(), json!({"type": "http", "scheme": http_scheme}));
+            }
+            Some("oauth2") => {
+                let flows = scheme.get("flows").and_then(Value::as_object);
+                let supported: Vec<String> = flows
+                    .map(|flows| {
+                        flows
+                            .keys()
+                            .filter(|flow| {
+                                matches!(
+                                    flow.as_str(),
+                                    "authorizationCode"
+                                        | "clientCredentials"
+                                        | "implicit"
+                                        | "password"
+                                )
+                            })
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if supported.is_empty() {
+                    warnings.push(json!({"scheme": name, "reason": "no supported oauth2 flow"}));
+                    continue;
+                }
+                schemes.insert(
+                    name.clone(),
+                    json!({"type": "oauth2", "flows": supported}),
+                );
+            }
+            other => warnings.push(json!({
+                "scheme": name,
+                "reason": format!("unsupported scheme type {}", other.unwrap_or("unknown")),
+            })),
+        }
+    }
+    (schemes, warnings)
+}
+
+fn operation_security(
+    operation: &Map<String, Value>,
+    global: Option<&Value>,
+) -> Vec<String> {
+    let declared = operation
+        .get("security")
+        .or(global)
+        .and_then(Value::as_array);
+    let mut names = Vec::new();
+    if let Some(declared) = declared {
+        for requirement in declared {
+            let Some(requirement) = requirement.as_object() else {
+                continue;
+            };
+            for name in requirement.keys() {
+                if !names.contains(name) && names.len() < 8 {
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
+    names
+}
+
 pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result<Value, String> {
     let Some(paths) = spec.get("paths").and_then(Value::as_object) else {
         return Err("OpenAPI document has no paths object.".into());
@@ -112,6 +224,8 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
         .and_then(|info| info.get("description"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    let (security_schemes, security_warnings) = collect_security_schemes(spec);
+    let global_security = spec.get("security");
     let mut operations = Map::new();
     let mut definitions = Vec::new();
     let mut names = BTreeMap::new();
@@ -224,6 +338,13 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
             if let Some(body_param) = body_param {
                 operation.insert("body_param".into(), json!(body_param));
             }
+            let required_schemes: Vec<String> = operation_security(&operation, global_security)
+                .into_iter()
+                .filter(|name| security_schemes.contains_key(name))
+                .collect();
+            if !required_schemes.is_empty() {
+                operation.insert("security_schemes".into(), json!(required_schemes));
+            }
             operations.insert(capability.clone(), Value::Object(operation));
             let input_schema = json!({
                 "type": "object",
@@ -254,6 +375,7 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
         "generated_from": "openapi",
         "http": {"base_url": base_url.trim_end_matches('/'), "operations": operations},
         "capabilities": definitions,
+        "security": {"schemes": Value::Object(security_schemes.clone()), "warnings": security_warnings},
     });
     Ok(json!({
         "plugin_key": plugin_key,
@@ -377,6 +499,12 @@ mod tests {
             "openapi": "3.0.0",
             "info": {"title": "Orders", "description": "Order API"},
             "servers": [{"url": "https://api.example.com/v1"}],
+            "security": [{"apiKeyAuth": []}],
+            "components": {"securitySchemes": {
+                "apiKeyAuth": {"type": "apiKey", "in": "header", "name": "X-Api-Key"},
+                "bearerAuth": {"type": "http", "scheme": "bearer"},
+                "openId": {"type": "openIdConnect", "openIdConnectUrl": "https://example.com/.well-known"}
+            }},
             "paths": {
                 "/orders/{order_id}": {
                     "parameters": [{"name": "order_id", "in": "path", "required": true, "schema": {"type": "string"}}],
@@ -403,6 +531,18 @@ mod tests {
         );
         assert_eq!(operations["getorder"]["query_params"]["expand"], "expand");
         assert_eq!(operations["createorder"]["body_param"], "body");
+        assert_eq!(
+            operations["getorder"]["security_schemes"],
+            json!(["apiKeyAuth"])
+        );
+        assert_eq!(
+            plugin["manifest"]["security"]["schemes"]["apiKeyAuth"]["name"],
+            "X-Api-Key"
+        );
+        assert_eq!(
+            plugin["manifest"]["security"]["warnings"][0]["scheme"],
+            "openId"
+        );
         let definitions = plugin["manifest"]["capabilities"].as_array().unwrap();
         let read = definitions
             .iter()
