@@ -11,7 +11,8 @@
 //! Isolation applied here:
 //! - `env_clear` plus a small inherited allowlist and explicit `--env` pairs;
 //! - no shell, an absolute executable, a private working directory;
-//! - `setrlimit` for core dumps, file descriptors, processes, file size and CPU;
+//! - `setrlimit` for core dumps, address space, file descriptors, processes,
+//!   file size and CPU, plus `PR_SET_NO_NEW_PRIVS` and a private umask;
 //! - a wall-clock timeout, bounded frame size, bounded total stdout volume;
 //! - stderr is discarded so the protocol stream stays clean.
 //!
@@ -28,6 +29,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const DEFAULT_FRAME_BYTES: usize = 1024 * 1024;
 const DEFAULT_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
+const DEFAULT_MEMORY_MIB: u64 = 512;
 const CHILD_ENV_ALLOWLIST: [&str; 8] = [
     "PATH",
     "HOME",
@@ -47,13 +49,15 @@ struct Config {
     frame_bytes: usize,
     output_bytes: usize,
     timeout: Duration,
+    memory_mib: u64,
 }
 
 fn usage(message: &str) -> ! {
     eprintln!("mcp_stdio_supervisor: {message}");
     eprintln!(
         "usage: mcp_stdio_supervisor [--workdir DIR] [--timeout-seconds N] \
-         [--max-frame-bytes N] [--max-output-bytes N] [--env KEY=VALUE]... \
+         [--max-frame-bytes N] [--max-output-bytes N] [--max-memory-mib N] \
+         [--env KEY=VALUE]... \
          -- <absolute-command> [args...]"
     );
     std::process::exit(2);
@@ -76,6 +80,7 @@ fn parse() -> Config {
     let mut timeout = DEFAULT_TIMEOUT_SECONDS;
     let mut frame_bytes = DEFAULT_FRAME_BYTES;
     let mut output_bytes = DEFAULT_OUTPUT_BYTES;
+    let mut memory_mib = DEFAULT_MEMORY_MIB;
     let mut command: Option<PathBuf> = None;
     let mut command_args: Vec<String> = Vec::new();
     while let Some(argument) = args.next() {
@@ -108,6 +113,7 @@ fn parse() -> Config {
             "--max-output-bytes" => {
                 output_bytes = number("--max-output-bytes", args.next(), output_bytes)
             }
+            "--max-memory-mib" => memory_mib = number("--max-memory-mib", args.next(), memory_mib),
             _ => usage(&format!("unknown argument {argument}")),
         }
     }
@@ -127,6 +133,9 @@ fn parse() -> Config {
     if !(4096..=1024 * 1024 * 1024).contains(&output_bytes) {
         usage("--max-output-bytes must be between 4096 and 1073741824");
     }
+    if !(64..=4096).contains(&memory_mib) {
+        usage("--max-memory-mib must be between 64 and 4096");
+    }
     let workdir = match workdir {
         Some(path) => path,
         None => {
@@ -140,6 +149,19 @@ fn parse() -> Config {
     if !workdir.is_absolute() || !workdir.is_dir() {
         usage("--workdir must be an existing absolute directory");
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&workdir)
+            .map(|metadata| metadata.permissions().mode())
+            .unwrap_or(0);
+        // A sticky world-writable directory such as /tmp is tolerated: other
+        // users cannot remove entries this process creates. A plain
+        // world-writable directory is not.
+        if mode & 0o002 != 0 && mode & 0o1000 == 0 {
+            usage("--workdir must not be world-writable without the sticky bit");
+        }
+    }
     Config {
         command,
         args: command_args,
@@ -148,6 +170,7 @@ fn parse() -> Config {
         frame_bytes,
         output_bytes,
         timeout: Duration::from_secs(timeout),
+        memory_mib,
     }
 }
 
@@ -176,6 +199,7 @@ fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
     {
         let file_limit = config.output_bytes as u64;
         let cpu_limit = config.timeout.as_secs().saturating_add(5);
+        let address_space = config.memory_mib.saturating_mul(1024 * 1024);
         // SAFETY: the closure only calls async-signal-safe setrlimit and setsid.
         unsafe {
             command.pre_exec(move || {
@@ -204,6 +228,13 @@ fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
                     rlim_max: cpu_limit,
                 };
                 libc::setrlimit(libc::RLIMIT_CPU, &cpu);
+                let memory = libc::rlimit {
+                    rlim_cur: address_space,
+                    rlim_max: address_space,
+                };
+                libc::setrlimit(libc::RLIMIT_AS, &memory);
+                libc::umask(0o077);
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
                 libc::setsid();
                 Ok(())
             });

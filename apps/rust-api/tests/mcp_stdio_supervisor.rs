@@ -89,3 +89,33 @@ fn refuses_a_relative_command_or_missing_separator() {
         .unwrap();
     assert_eq!(status.code(), Some(2));
 }
+
+#[test]
+fn rejects_an_out_of_range_memory_limit() {
+    let status = supervisor()
+        .args(["--max-memory-mib", "8", "--", "/bin/cat"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
+}
+
+#[test]
+fn refuses_a_world_writable_workdir_without_the_sticky_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("mcp-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_mcp_stdio_supervisor"))
+        .args(["--workdir", dir.to_str().unwrap(), "--", "/bin/cat"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
