@@ -221,6 +221,27 @@ def normalize_project(
     }
 
 
+def rollback_blocking_requirements(
+    version: str, requirements: list[dict[str, str]]
+) -> list[str]:
+    """Constraints that a rollback target would stop satisfying.
+
+    A rollback disables sibling versions, so every enabled dependent must still
+    be satisfied by the single target version. Return the constraints that
+    would break so the caller can report them instead of silently breaking a
+    consumer.
+    """
+
+    blockers: list[str] = []
+    for requirement in requirements:
+        if not isinstance(requirement, dict):
+            continue
+        constraint = str(requirement.get("version", ""))
+        if constraint and not version_matches(version, constraint):
+            blockers.append(constraint)
+    return blockers
+
+
 def normalize_skill(
     *,
     name: Any,

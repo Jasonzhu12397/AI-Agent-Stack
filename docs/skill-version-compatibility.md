@@ -66,3 +66,14 @@ AND allowed_roles @> %s::jsonb   -- e.g. ["target"]
 A target agent therefore never receives a skill published for `eph` only, and
 vice versa. This is role isolation inside a project; per-user ACLs and cross-
 project sharing are not implemented.
+
+
+## Rollback
+
+`POST /api/v1/control/projects/<project>/skills/<skill>/rollback` re-enables an
+already installed version and disables every other version of the same name.
+The target's own dependencies must be enabled and every enabled dependent must
+still match the target version; otherwise the request fails with
+`SKILL_DEPENDENCY_UNSATISFIED` or `SKILL_ROLLBACK_UNSATISFIED` and nothing is
+changed. Rollback never reinstalls code and never copies manifests between
+projects.

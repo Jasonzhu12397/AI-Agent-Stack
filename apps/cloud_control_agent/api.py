@@ -44,6 +44,7 @@ from .workflow_controller import reconcile_workflow_runs
 from .workspace import (
     MAX_WORKFLOW_STEPS,
     parse_semver,
+    rollback_blocking_requirements,
     version_matches,
     WORK_KINDS,
     WorkspaceError,
@@ -672,6 +673,8 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                             self._set_skill_enabled(project_id, skill_id, True)
                         elif parts[7] == "disable":
                             self._set_skill_enabled(project_id, skill_id, False)
+                        elif parts[7] == "rollback":
+                            self._rollback_skill(project_id, skill_id)
                         else:
                             raise ControlApiError("SKILL_ACTION_INVALID")
                         return
@@ -1004,6 +1007,84 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
             if row is None:
                 raise ControlApiError("SKILL_NOT_FOUND")
             self._send(200, {"updated": True, **row})
+
+        def _rollback_skill(self, project_id: UUID, skill_id: UUID) -> None:
+            """Make one installed version the only enabled version of its name.
+
+            A rollback never reinstalls code: it re-enables a version that is
+            already on disk and disables its newer siblings. Every enabled
+            dependent must still be satisfied by the target version, and the
+            target's own dependencies must still be enabled.
+            """
+
+            self._require_platform_api()
+            project = self._project_row(project_id)
+            if project["status"] != "active":
+                raise ControlApiError("PROJECT_NOT_ACTIVE")
+            target = self._skill_row(skill_id)
+            if target["project_id"] != project_id:
+                raise ControlApiError("SKILL_NOT_FOUND")
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                dependents = connection.execute(
+                    """
+                    SELECT name, manifest FROM agent_control_skills
+                    WHERE project_id = %s AND enabled = TRUE AND name <> %s
+                    """,
+                    (project_id, target["name"]),
+                ).fetchall()
+            target_requirements = [
+                requirement
+                for requirement in (target["manifest"].get("requires", []) or [])
+                if isinstance(requirement, dict)
+            ]
+            # A disabled dependency cannot satisfy the version we are about to
+            # enable, even if it is installed.
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                enabled_rows = connection.execute(
+                    """
+                    SELECT name, version FROM agent_control_skills
+                    WHERE project_id = %s AND enabled = TRUE
+                    """,
+                    (project_id,),
+                ).fetchall()
+            for requirement in target_requirements:
+                name = str(requirement.get("name", ""))
+                constraint = str(requirement.get("version", ""))
+                if name == target["name"]:
+                    continue
+                if not any(
+                    row["name"] == name and version_matches(row["version"], constraint)
+                    for row in enabled_rows
+                ):
+                    raise ControlApiError("SKILL_DEPENDENCY_UNSATISFIED")
+            for dependent in dependents:
+                requirements = [
+                    requirement
+                    for requirement in (dependent["manifest"].get("requires", []) or [])
+                    if isinstance(requirement, dict)
+                    and requirement.get("name") == target["name"]
+                ]
+                blockers = rollback_blocking_requirements(target["version"], requirements)
+                if blockers:
+                    raise ControlApiError("SKILL_ROLLBACK_UNSATISFIED")
+            with psycopg.connect(database_url, row_factory=dict_row) as connection:
+                connection.execute(
+                    """
+                    UPDATE agent_control_skills
+                    SET enabled = (skill_id = %s), updated_at = NOW()
+                    WHERE project_id = %s AND name = %s
+                    """,
+                    (skill_id, project_id, target["name"]),
+                )
+                row = connection.execute(
+                    """
+                    SELECT skill_id, name, version, description, manifest, enabled,
+                           allowed_roles, created_at, updated_at
+                    FROM agent_control_skills WHERE skill_id = %s
+                    """,
+                    (skill_id,),
+                ).fetchone()
+            self._send(200, {"rolled_back": True, **row})
 
         def _delete_skill(self, project_id: UUID, skill_id: UUID) -> None:
             self._require_platform_api()

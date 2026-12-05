@@ -108,3 +108,13 @@ def test_skill_roles_default_to_all_and_reject_unknown_roles():
             manifest=_manifest(),
             allowed_roles=[],
         )
+
+
+def test_rollback_reports_constraints_the_target_would_break():
+    from apps.cloud_control_agent.workspace import rollback_blocking_requirements
+
+    assert rollback_blocking_requirements("1.2.3", [{"version": "^1.0.0"}]) == []
+    assert rollback_blocking_requirements("2.0.0", [{"version": "^1.0.0"}]) == ["^1.0.0"]
+    assert rollback_blocking_requirements("1.2.3", [{"version": "1.*"}, {"version": ">=1.5.0"}]) == [
+        ">=1.5.0"
+    ]
