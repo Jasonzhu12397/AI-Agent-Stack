@@ -164,6 +164,61 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
     (schemes, warnings)
 }
 
+/// Substitute `{name}` server variables with their declared default.
+fn expand_server_template(template: &str, spec: &Value) -> String {
+    let variables = spec
+        .get("servers")
+        .and_then(Value::as_array)
+        .and_then(|servers| servers.first())
+        .and_then(|server| server.get("variables"))
+        .and_then(Value::as_object);
+    let mut expanded = template.to_string();
+    if let Some(variables) = variables {
+        for (name, definition) in variables {
+            let Some(default) = definition.get("default").and_then(Value::as_str) else {
+                continue;
+            };
+            expanded = expanded.replace(&format!("{{{name}}}"), default);
+        }
+    }
+    expanded
+}
+
+/// Resolve a declared server URL against the document address.
+///
+/// OpenAPI documents routinely use `/v1` or `./api` instead of an absolute
+/// host. Those resolve against the spec URL, never against a caller-supplied
+/// origin, and the result must still be HTTPS.
+fn resolve_base_url(value: &str, source_url: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("The imported base URL is empty.".into());
+    }
+    if trimmed.contains('{') || trimmed.contains('}') {
+        return Err("The imported base URL has an unresolved server variable.".into());
+    }
+    let absolute = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        url::Url::parse(trimmed).map_err(|_| "The imported base URL is invalid.".to_string())?
+    } else {
+        let source = url::Url::parse(source_url)
+            .map_err(|_| "OpenAPI source URL is invalid.".to_string())?;
+        source
+            .join(trimmed)
+            .map_err(|_| "The imported base URL is invalid.".to_string())?
+    };
+    if absolute.scheme() != "https" {
+        return Err("The imported base URL must be HTTPS.".into());
+    }
+    if absolute.host_str().is_none() || !absolute.username().is_empty() || absolute.password().is_some()
+    {
+        return Err("The imported base URL cannot embed credentials.".into());
+    }
+    if absolute.query().is_some() || absolute.fragment().is_some() {
+        return Err("The imported base URL cannot contain a query or fragment.".into());
+    }
+    Ok(absolute.as_str().trim_end_matches('/').to_string())
+}
+
 fn operation_security(operation: &Map<String, Value>, global: Option<&Value>) -> Vec<String> {
     let declared = operation
         .get("security")
@@ -189,7 +244,7 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
     let Some(paths) = spec.get("paths").and_then(Value::as_object) else {
         return Err("OpenAPI document has no paths object.".into());
     };
-    let base_url = overrides
+    let declared = overrides
         .get("base_url")
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -199,16 +254,18 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 .and_then(|servers| servers.first())
                 .and_then(|server| server.get("url"))
                 .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .or_else(|| {
-            let parsed = url::Url::parse(source_url).ok()?;
-            let origin = parsed.origin().ascii_serialization();
-            Some(origin)
-        })
-        .ok_or_else(|| "OpenAPI document has no servers[0].url.".to_string())?;
+                .map(|template| expand_server_template(template, spec))
+        });
+    let base_url = match declared {
+        Some(value) => resolve_base_url(&value, source_url)?,
+        None => {
+            let parsed = url::Url::parse(source_url)
+                .map_err(|_| "OpenAPI source URL is invalid.".to_string())?;
+            parsed.origin().ascii_serialization()
+        }
+    };
     if !base_url.starts_with("https://") {
-        return Err("The imported base URL must be HTTPS.".into());
+        return Err("The imported base URL must be HTTPS.".to_string());
     }
     let title = spec
         .get("info")
@@ -550,5 +607,45 @@ mod tests {
             .find(|definition| definition["name"] == "deleteorder")
             .unwrap();
         assert_eq!(remove["risk_level"], "high");
+    }
+
+    #[test]
+    fn relative_server_urls_resolve_against_the_document() {
+        assert_eq!(
+            resolve_base_url("/v1", "https://api.example.com/spec/openapi.json").unwrap(),
+            "https://api.example.com/v1"
+        );
+        assert_eq!(
+            resolve_base_url("./v1", "https://api.example.com/spec/openapi.json").unwrap(),
+            "https://api.example.com/spec/v1"
+        );
+        assert!(resolve_base_url("/v1", "http://api.example.com/openapi.json").is_err());
+        assert!(resolve_base_url("https://", "https://api.example.com/openapi.json").is_err());
+        assert!(resolve_base_url("https://u:p@api.example.com/v1", "https://api.example.com/o.json").is_err());
+        assert!(resolve_base_url("/v1?x=1", "https://api.example.com/o.json").is_err());
+    }
+
+    #[test]
+    fn server_variables_use_declared_defaults() {
+        let spec = serde_json::json!({
+            "servers": [{
+                "url": "https://{region}.example.com/{version}",
+                "variables": {
+                    "region": {"default": "eu"},
+                    "version": {"default": "v2"}
+                }
+            }]
+        });
+        assert_eq!(
+            expand_server_template("https://{region}.example.com/{version}", &spec),
+            "https://eu.example.com/v2"
+        );
+        let unresolved = serde_json::json!({
+            "servers": [{"url": "https://{region}.example.com"}]
+        });
+        assert_eq!(
+            expand_server_template("https://{region}.example.com", &unresolved),
+            "https://{region}.example.com"
+        );
     }
 }
