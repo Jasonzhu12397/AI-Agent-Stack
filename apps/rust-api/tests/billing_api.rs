@@ -868,3 +868,52 @@ async fn renders_a_printable_invoice_page() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn paying_a_renewal_order_recovers_a_past_due_subscription() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_subscription (id, tenant_id, plan_id, status, started_at, \
+         current_period_start, current_period_end, cancel_at_period_end, renewal_mode, \
+         created_at, updated_at) VALUES ('sub-past-due', ?, 'plan-1', 'past_due', \
+         datetime('now'), datetime('now', '-30 days'), datetime('now', '-2 days'), 0, \
+         'auto', datetime('now', '-60 days'), datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
+         currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         created_by_id, created_at, updated_at) VALUES ('order-renewal-1', ?, 'plan-1', \
+         'pending', 9900, 0, 'CNY', 'wechat', 'wx-renewal-1', '{}', NULL, 'idem-renewal-1', \
+         1, datetime('now'), datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(ai_agent_stack_api::billing_api::record_paid_order(
+        &state,
+        TENANT,
+        "order-renewal-1",
+        "wechat"
+    )
+    .await
+    .unwrap());
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM core_subscription WHERE id = 'sub-past-due'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "active");
+    let future: i64 = sqlx::query_scalar(
+        "SELECT current_period_end > datetime('now') FROM core_subscription          WHERE id = 'sub-past-due'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(future, 1);
+}

@@ -104,3 +104,11 @@ orders have either document.
 
 The JSON invoice also carries `lines` and `totals` (including `net_cents` after
 refunds) so a client can print or archive it without recomputing the split.
+
+
+## Recovery after dunning
+
+When an ordinary order for the same plan as a `past_due` subscription is paid,
+the subscription returns to `active`, its period advances from the previous
+period end, and its open dunning attempts are marked `recovered`. This closes
+the loop without pretending the platform can charge a card it never stored.

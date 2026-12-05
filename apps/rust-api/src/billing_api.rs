@@ -620,6 +620,63 @@ fn render_invoice_html(order_id: &str, order: &Value, seller: &Value) -> String 
     )
 }
 
+/// A paid order for the plan of a past-due subscription settles the lapse.
+///
+/// Renewal cannot be charged without a provider token, so the dunning flow asks
+/// the tenant to pay an ordinary order. Paying it must recover the subscription
+/// instead of only granting tokens.
+async fn recover_past_due_subscription(
+    pool: &AnyPool,
+    tenant_id: &str,
+    order_id: &str,
+    postgres: bool,
+) {
+    let plan_id: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(plan_id AS TEXT) FROM core_order WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(order_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(plan_id) = plan_id else {
+        return;
+    };
+    let subscription: Option<(String, String)> = sqlx::query_as(
+        "SELECT CAST(subscription.id AS TEXT), plan.interval FROM core_subscription subscription JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(subscription.plan_id AS TEXT) WHERE CAST(subscription.tenant_id AS TEXT) = ?            AND CAST(subscription.plan_id AS TEXT) = ? AND subscription.status = 'past_due' ORDER BY subscription.created_at DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(&plan_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((subscription_id, interval)) = subscription else {
+        return;
+    };
+    let days = if interval == "yearly" { 365 } else { 30 };
+    let period_end = if postgres {
+        format!("current_period_end + INTERVAL '{days} days'")
+    } else {
+        format!("datetime(current_period_end, '+{days} days')")
+    };
+    let update = format!(
+        "UPDATE core_subscription SET status = 'active',          current_period_start = current_period_end,          current_period_end = {period_end}, cancel_at_period_end = {inactive},          updated_at = CURRENT_TIMESTAMP WHERE CAST(id AS TEXT) = ? AND status = 'past_due'",
+        inactive = if postgres { "FALSE" } else { "0" }
+    );
+    let _ = sqlx::query(sqlx::AssertSqlSafe(update))
+        .bind(&subscription_id)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query(
+        "UPDATE core_dunningattempt SET status = 'recovered', updated_at = CURRENT_TIMESTAMP          WHERE CAST(subscription_id AS TEXT) = ? AND status <> 'recovered'",
+    )
+    .bind(&subscription_id)
+    .execute(pool)
+    .await;
+}
+
 fn order_select(state: &AppState, suffix: &str) -> String {
     let paid = timestamp(state, "order_row", "paid_at");
     let created = timestamp(state, "order_row", "created_at");
@@ -3264,6 +3321,7 @@ pub async fn record_paid_order(
         .commit()
         .await
         .map_err(|error| error.to_string())?;
+    recover_past_due_subscription(pool, tenant_id, order_id, postgres).await;
     let _ = crate::audit::record_event(
         pool,
         state.config.database_url.as_deref().unwrap_or(""),
