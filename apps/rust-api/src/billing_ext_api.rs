@@ -99,6 +99,33 @@ async fn append_audit(
     .await;
 }
 
+/// Split a refund between its net and tax components.
+///
+/// The refunded gross amount is apportioned by the order's tax rate; the last
+/// refund of a fully refunded order settles the exact remaining tax so rounding
+/// cannot leave a residue behind.
+fn refunded_tax_split(
+    cents: i64,
+    amount: i64,
+    subtotal: i64,
+    tax: i64,
+    refunded_subtotal: i64,
+    refunded_tax: i64,
+    fully_refunded: bool,
+) -> (i64, i64) {
+    if fully_refunded {
+        return (subtotal.max(refunded_subtotal), tax.max(refunded_tax));
+    }
+    let tax_delta = if amount > 0 {
+        let raw = (cents as i128 * tax as i128 + (amount / 2) as i128) / amount as i128;
+        (raw as i64).min((tax - refunded_tax).max(0))
+    } else {
+        0
+    };
+    let subtotal_delta = (cents - tax_delta).min((subtotal - refunded_subtotal).max(0));
+    (refunded_subtotal + subtotal_delta, refunded_tax + tax_delta)
+}
+
 pub async fn refund_order(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -147,6 +174,8 @@ pub async fn refund_order(
         }
     };
     let sql = "SELECT order_row.status, order_row.amount_cents, order_row.refunded_cents, \
+               order_row.subtotal_cents, order_row.tax_cents, \
+               order_row.refunded_subtotal_cents, order_row.refunded_tax_cents, \
                order_row.currency, order_row.channel, order_row.provider_trade_no, \
                plan.code AS plan_code FROM core_order order_row \
                JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(order_row.plan_id AS TEXT) \
@@ -165,6 +194,10 @@ pub async fn refund_order(
     let status: String = row.try_get("status").unwrap_or_default();
     let amount: i64 = row.try_get("amount_cents").unwrap_or(0);
     let refunded: i64 = row.try_get("refunded_cents").unwrap_or(0);
+    let subtotal: i64 = row.try_get("subtotal_cents").unwrap_or(0);
+    let tax: i64 = row.try_get("tax_cents").unwrap_or(0);
+    let refunded_subtotal: i64 = row.try_get("refunded_subtotal_cents").unwrap_or(0);
+    let refunded_tax: i64 = row.try_get("refunded_tax_cents").unwrap_or(0);
     let channel: String = row.try_get("channel").unwrap_or_default();
     if !matches!(status.as_str(), "paid" | "partial_refunded") {
         return order_error(
@@ -219,6 +252,15 @@ pub async fn refund_order(
             "No native payment provider is configured for this channel.",
         );
     }
+    let (subtotal_after, tax_after) = refunded_tax_split(
+        cents,
+        amount,
+        subtotal,
+        tax,
+        refunded_subtotal,
+        refunded_tax,
+        after >= amount,
+    );
     let target = if after >= amount {
         "refunded"
     } else {
@@ -320,11 +362,14 @@ pub async fn refund_order(
         .into_response();
     }
     let update = format!(
-        "UPDATE core_order SET refunded_cents = ?, status = ?, updated_at = {now} \
+        "UPDATE core_order SET refunded_cents = ?, refunded_subtotal_cents = ?, \
+         refunded_tax_cents = ?, status = ?, updated_at = {now} \
          WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((update).to_string()))
         .bind(after)
+        .bind(subtotal_after)
+        .bind(tax_after)
         .bind(target)
         .bind(&order_id)
         .bind(&tenant_id)
@@ -772,4 +817,28 @@ pub async fn payment_callback(
     )
     .await;
     Json(json!({"status": status, "order_id": order_id, "applied": true})).into_response()
+}
+
+#[cfg(test)]
+mod refund_tax_tests {
+    use super::refunded_tax_split;
+
+    #[test]
+    fn partial_refunds_split_tax_proportionally() {
+        // 100.00 gross = 90.00 net + 10.00 tax; refund 50.00.
+        assert_eq!(refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, false), (4_500, 500));
+        assert_eq!(
+            refunded_tax_split(2_500, 10_000, 9_000, 1_000, 4_500, 500, false),
+            (6_750, 750)
+        );
+    }
+
+    #[test]
+    fn final_refund_settles_the_whole_remainder() {
+        assert_eq!(
+            refunded_tax_split(2_500, 10_000, 9_000, 1_000, 6_750, 750, true),
+            (9_000, 1_000)
+        );
+        assert_eq!(refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, true), (9_000, 1_000));
+    }
 }

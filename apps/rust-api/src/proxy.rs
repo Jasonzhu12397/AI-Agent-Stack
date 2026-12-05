@@ -229,6 +229,10 @@ impl AppState {
             version: "0024_invoice_snapshot",
             sql: include_str!("../migrations/0024_invoice_snapshot.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0025_refund_tax_split",
+            sql: include_str!("../migrations/0025_refund_tax_split.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

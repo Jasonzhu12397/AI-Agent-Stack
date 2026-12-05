@@ -307,8 +307,12 @@ pub async fn get_tax_summary(
          COALESCE(SUM(subtotal_cents), 0) AS subtotal_cents, \
          COALESCE(SUM(tax_cents), 0) AS tax_cents, \
          COALESCE(SUM(amount_cents), 0) AS total_cents, \
-         COALESCE(SUM(refunded_cents), 0) AS refunded_cents \
-         FROM core_order WHERE CAST(tenant_id AS TEXT) = ? AND status = 'paid'",
+         COALESCE(SUM(refunded_cents), 0) AS refunded_cents, \
+         COALESCE(SUM(subtotal_cents - refunded_subtotal_cents), 0) AS net_subtotal_cents, \
+         COALESCE(SUM(tax_cents - refunded_tax_cents), 0) AS net_tax_cents, \
+         COALESCE(SUM(amount_cents - refunded_cents), 0) AS net_total_cents \
+         FROM core_order WHERE CAST(tenant_id AS TEXT) = ? \
+         AND status IN ('paid', 'partial_refunded', 'refunded')",
     );
     if !from.is_empty() {
         sql.push_str(" AND created_at >= ?");
@@ -337,6 +341,9 @@ pub async fn get_tax_summary(
             "tax_cents": row.try_get::<i64, _>("tax_cents").unwrap_or(0),
             "total_cents": row.try_get::<i64, _>("total_cents").unwrap_or(0),
             "refunded_cents": row.try_get::<i64, _>("refunded_cents").unwrap_or(0),
+            "net_subtotal_cents": row.try_get::<i64, _>("net_subtotal_cents").unwrap_or(0),
+            "net_tax_cents": row.try_get::<i64, _>("net_tax_cents").unwrap_or(0),
+            "net_total_cents": row.try_get::<i64, _>("net_total_cents").unwrap_or(0),
         }));
     }
     Json(json!({

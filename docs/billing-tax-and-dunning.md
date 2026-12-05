@@ -82,3 +82,13 @@ recovers a `past_due` subscription and resets its period.
 Provider-side charging with stored tokens, retry ladders and invoice PDFs are
 not implemented; they require a real payment integration and are tracked as
 PLANNED.
+
+
+## Refund tax split
+
+A refund of `cents` is split between net and tax by the order's tax rate and
+stored in `refunded_subtotal_cents` / `refunded_tax_cents`. The final refund of a
+fully refunded order settles the exact remainder, so rounding leaves no
+residue. `GET /billing/tax-summary/` includes paid, partially refunded and fully
+refunded orders and reports both gross (`tax_cents`) and collected-after-refund
+(`net_tax_cents`) totals.
