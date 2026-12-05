@@ -427,6 +427,21 @@ pub async fn get_invoice(
         "issued_at": payload["paid_at"],
         "seller": seller_identity(),
         "buyer": payload["invoice"],
+        "lines": [{
+            "description": payload["plan"],
+            "quantity": 1,
+            "subtotal_cents": payload["subtotal_cents"],
+            "tax_cents": payload["tax_cents"],
+            "total_cents": payload["amount_cents"],
+        }],
+        "totals": {
+            "subtotal_cents": payload["subtotal_cents"],
+            "tax_cents": payload["tax_cents"],
+            "total_cents": payload["amount_cents"],
+            "refunded_cents": payload["refunded_cents"],
+            "net_cents": payload["amount_cents"].as_i64().unwrap_or(0)
+                - payload["refunded_cents"].as_i64().unwrap_or(0),
+        },
         "order": {
             "id": payload["id"],
             "plan": payload["plan"],

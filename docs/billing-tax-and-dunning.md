@@ -100,3 +100,7 @@ refunded orders and reports both gross (`tax_cents`) and collected-after-refund
 identity as the JSON invoice, with escaped text and a print-friendly table.
 `GET /billing/orders/<id>/invoice/` remains the machine-readable form. Only paid
 orders have either document.
+
+
+The JSON invoice also carries `lines` and `totals` (including `net_cents` after
+refunds) so a client can print or archive it without recomputing the split.
