@@ -744,9 +744,9 @@ async fn queue(
     let hash = payload_hash(command_type, &payload);
     let id = uuid::Uuid::new_v4().simple().to_string();
     let sql = "INSERT INTO core_agentcommand \
-        (id, command_type, payload, status, idempotency_key, plan_hash, attempts, \
+        (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, attempts, \
          created_at, updated_at, node_id, project_id, requested_by_id, tenant_id, deployment_id) \
-        VALUES (?, ?, ?, 'queued', ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
+        VALUES (?, ?, ?, 'queued', ?, ?, '', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
     if let Err(error) = sqlx::query(sql)
         .bind(&id)
         .bind(command_type)

@@ -34,7 +34,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(64) NOT NULL, resource_type VARCHAR(64) NOT NULL, resource_id TEXT, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(39), user_agent TEXT NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64), event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, agent_node_id TEXT NOT NULL, vendor VARCHAR(256) NOT NULL, product_name VARCHAR(256) NOT NULL, system_uuid VARCHAR(128) NOT NULL, identity_material TEXT NOT NULL, identity_fingerprint VARCHAR(64) NOT NULL, identity_status VARCHAR(16) NOT NULL, identity_conflicts TEXT NOT NULL, hardware_inventory TEXT NOT NULL, inventory_source VARCHAR(48) NOT NULL, inventory_revision INTEGER NOT NULL, observed_at DATETIME, bmc_credential_ref VARCHAR(160) NOT NULL, bmc_endpoint VARCHAR(500) NOT NULL, bmc_trust_bundle_ref VARCHAR(160) NOT NULL, bmc_tls_verify BOOLEAN NOT NULL, bmc_configured_at DATETIME, bmc_identity_evidence TEXT NOT NULL, bmh_name VARCHAR(253) NOT NULL, capi_machine_name VARCHAR(253) NOT NULL, kubernetes_node_name VARCHAR(253) NOT NULL, lifecycle_state VARCHAR(32) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, cluster_name VARCHAR(63) NOT NULL, spec TEXT NOT NULL, plan_result TEXT, status VARCHAR(32) NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
-        "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(64) NOT NULL, payload TEXT NOT NULL, status VARCHAR(24) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, lease_token VARCHAR(32), lease_expires_at DATETIME, result TEXT, error TEXT, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, plan_hash VARCHAR(64), approved_plan_hash VARCHAR(64), approved_at DATETIME, approved_by_id INTEGER, started_at DATETIME, finished_at DATETIME, deployment_id TEXT, node_id TEXT, tenant_id TEXT, project_id TEXT, requested_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(64) NOT NULL, payload TEXT NOT NULL, status VARCHAR(24) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, lease_token VARCHAR(32), lease_expires_at DATETIME, result TEXT, error TEXT, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, plan_hash VARCHAR(64) NOT NULL, approved_plan_hash VARCHAR(64) NOT NULL, approved_at DATETIME, approved_by_id INTEGER, started_at DATETIME, finished_at DATETIME, deployment_id TEXT, node_id TEXT, tenant_id TEXT, project_id TEXT, requested_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -47,11 +47,11 @@ async fn state() -> AppState {
         .bind(NODE).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_clusterdeployment (id, cluster_name, spec, status, tenant_id, project_id, target_node_id, requested_by_id, created_at, updated_at) VALUES ('66666666666666666666666666666666', 'lab', '{\"kubernetes\": {\"directory\": \"/var/lib/etcd/backups\", \"keep_count\": 8}}', 'succeeded', 'tenant', 'project', ?, 1, datetime('now'), datetime('now'))")
         .bind(NODE).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, lease_token, lease_expires_at, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id, deployment_id) VALUES (?, 'cluster.scale', '{\"target_cluster_name\": \"lab\", \"desired_workers\": 3, \"execution_mode\": \"execute\", \"machine_deployment\": \"md-0\"}', 'running', 'key-1', ?, datetime('now', '+5 minutes'), 1, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 1, '66666666666666666666666666666666')")
+    sqlx::query("INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, lease_token, lease_expires_at, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id, deployment_id) VALUES (?, 'cluster.scale', '{\"target_cluster_name\": \"lab\", \"desired_workers\": 3, \"execution_mode\": \"execute\", \"machine_deployment\": \"md-0\"}', 'running', 'key-1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?, datetime('now', '+5 minutes'), 1, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 1, '66666666666666666666666666666666')")
          .bind(COMMAND).bind(LEASE).bind(NODE).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) VALUES ('44444444444444444444444444444444', 'cluster.observe', '{}', 'queued', 'key-2', 0, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 1)")
+    sqlx::query("INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) VALUES ('44444444444444444444444444444444', 'cluster.observe', '{}', 'queued', 'key-2', '', '', 0, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 1)")
         .bind(NODE).execute(&pool).await.unwrap();
-    sqlx::query(r#"INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) VALUES ('55555555555555555555555555555555', 'cluster.scale', '{"replicas":3}', 'waiting_approval', 'key-3', '70a2d11a46c7f689657269bbad9587111b8f38c00cddca74b550a2d0b803a0c9', 0, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 2)"#)
+    sqlx::query(r#"INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) VALUES ('55555555555555555555555555555555', 'cluster.scale', '{"replicas":3}', 'waiting_approval', 'key-3', '70a2d11a46c7f689657269bbad9587111b8f38c00cddca74b550a2d0b803a0c9', '', 0, 3, datetime('now'), datetime('now'), ?, 'tenant', 'project', 2)"#)
         .bind(NODE).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_project (id, tenant_id) VALUES ('project', 'tenant')")
         .execute(&pool)
@@ -223,11 +223,11 @@ async fn expires_approved_rollbacks_past_their_protection_horizon() {
     let pool = state.identity_pool.as_ref().unwrap();
     sqlx::query(
         "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-         lease_token, attempts, max_attempts, approved_at, created_at, updated_at, \
+         plan_hash, approved_plan_hash, lease_token, attempts, max_attempts, approved_at, created_at, updated_at, \
          node_id, tenant_id, project_id, requested_by_id, deployment_id) \
          VALUES ('77777777777777777777777777777777', 'cluster.kubernetes.version.rollback', \
          '{\"snapshot_path\": \"/var/lib/etcd/backups/lab-20260101T010101Z.db\"}', \
-         'queued', 'rb-key', NULL, 0, 3, datetime('now', '-2 days'), datetime('now'), \
+         'queued', 'rb-key', '', '', NULL, 0, 3, datetime('now', '-2 days'), datetime('now'), \
          datetime('now'), ?, 'tenant', 'project', 1, '66666666666666666666666666666666')",
     )
     .bind(NODE)
@@ -279,9 +279,9 @@ async fn applies_inspection_commands_to_machines_once() {
     let pool = state.identity_pool.as_ref().unwrap();
     sqlx::query(
         "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-         lease_token, attempts, max_attempts, result, created_at, updated_at, finished_at, \
+         plan_hash, approved_plan_hash, lease_token, attempts, max_attempts, result, created_at, updated_at, finished_at, \
          node_id, tenant_id, project_id, requested_by_id, deployment_id) \
-         VALUES ('inspect-1', 'metal3.host.inspect', '{}', 'succeeded', 'k', NULL, 1, 3, \
+         VALUES ('inspect-1', 'metal3.host.inspect', '{}', 'succeeded', 'k', '', '', NULL, 1, 3, \
          '{\"output\":{\"hosts\":[{\"bmh_name\":\"bmh-1\",\"bmc_host\":\"bmc.example.com\", \
          \"pci_addresses\":[\"0000:3b:00.0\"],\"nics\":[{\"name\":\"eth0\",\"pci_address\":\"0000:3b:00.0\",\"mac\":\"aa:bb:cc:dd:ee:ff\"}]}]}}', \
          datetime('now'), datetime('now'), datetime('now'), ?, 'tenant', 'project', 1, NULL)",

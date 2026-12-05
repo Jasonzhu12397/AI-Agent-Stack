@@ -688,9 +688,9 @@ async fn insert_backup(
         let requested_by: i64 = context.try_get("requested_by_id").unwrap_or(0);
         let command_id = uuid::Uuid::new_v4().simple().to_string();
         let insert = "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-                      plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, \
+                      plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, \
                       project_id, requested_by_id, deployment_id) \
-                      VALUES (?, ?, ?, 'queued', ?, ?, 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
+                      VALUES (?, ?, ?, 'queued', ?, ?, '', 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
         sqlx::query(insert)
             .bind(&command_id)
             .bind(ACTION)

@@ -1632,9 +1632,9 @@ pub async fn create_node_command(
     } else {
         let command_id = uuid::Uuid::new_v4().simple().to_string();
         let insert = "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-                      plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, \
-                      project_id, requested_by_id, deployment_id) \
-                      VALUES (?, ?, ?, ?, ?, ?, 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
+                      plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, \
+                      tenant_id, project_id, requested_by_id, deployment_id) \
+                      VALUES (?, ?, ?, ?, ?, ?, '', 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)";
         if let Err(error) = sqlx::query(insert)
             .bind(&command_id)
             .bind(&command_type)
@@ -2617,8 +2617,8 @@ pub async fn collect_fleet_network(
         let command_id = uuid::Uuid::new_v4().simple().to_string();
         let sql = format!(
             "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-             plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, \
-             requested_by_id) VALUES (?, 'host.network.observe', '{{}}', 'queued', ?, ?, 0, 3, \
+             plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, \
+             requested_by_id) VALUES (?, 'host.network.observe', '{{}}', 'queued', ?, ?, '', 0, 3, \
              {now_expr}, {now_expr}, ?, ?, ?, ?)"
         );
         match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))

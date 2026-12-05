@@ -1104,8 +1104,8 @@ pub async fn discovery(
                     continue;
                 }
                 let command_id = uuid::Uuid::new_v4().simple().to_string();
-                let sql = "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) \
-                           VALUES (?, 'metal3.host.inspect', '{}', 'queued', ?, ?, 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)";
+                let sql = "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) \
+                           VALUES (?, 'metal3.host.inspect', '{}', 'queued', ?, ?, '', 0, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?, ?, ?)";
                 match sqlx::query(sql)
                     .bind(&command_id)
                     .bind(&key)
