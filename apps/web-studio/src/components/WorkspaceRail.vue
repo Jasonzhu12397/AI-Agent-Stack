@@ -105,18 +105,13 @@ const navGroups = computed(() => [
     key: "operate",
     label: t("Operate"),
     items: [
-      { to: "/infrastructure", label: t("Metal3 fleet"), icon: "▣" },
-      { to: "/registry", label: t("Image registry"), icon: "❏" },
+      { to: "/management", label: t("Plugin management center"), icon: "▣" },
     ],
   },
   {
     key: "govern",
     label: t("Govern"),
     items: [
-      { to: "/governance", label: t("Governance"), icon: "⚖" },
-      { to: "/payments", label: t("Payments"), icon: "¥" },
-      { to: "/backend", label: t("Backend & API"), icon: "▤" },
-      { to: "/audit", label: t("Audit and activity"), icon: "≡" },
       { to: "/organization", label: t("Organization"), icon: "⚑" },
       { to: "/docs", label: t("Docs and matrix"), icon: "▥" },
     ],

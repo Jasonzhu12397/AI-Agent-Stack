@@ -25,7 +25,12 @@ test("payments console never renders a stored secret value", () => {
   assert.match(view, /type="password"/);
 });
 
-test("payments is a real route reachable from the rail", () => {
-  assert.match(router, /path: "\/payments"/);
-  assert.match(router, /component: PaymentsView/);
+test("payments is a management-center tab instead of a top-level page", () => {
+  assert.match(router, /path: "\/payments", redirect: \{ path: "\/management", query: \{ tab: "payments"/);
+  const center = readFileSync(
+    new URL("../src/components/ManagementCenterView.vue", import.meta.url),
+    "utf8",
+  );
+  assert.match(center, /id: "payments"/);
+  assert.match(center, /<PaymentsView/);
 });

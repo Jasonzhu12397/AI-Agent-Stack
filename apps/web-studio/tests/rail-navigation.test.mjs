@@ -16,12 +16,9 @@ const SURFACES = [
   "/knowledge",
   "/integrations",
   "/external-ai",
-  "/infrastructure",
-  "/registry",
-  "/governance",
-  "/audit",
   "/organization",
   "/docs",
+  "/management",
 ];
 
 test("every control-plane surface is a visible rail destination", () => {
@@ -34,16 +31,24 @@ test("every control-plane surface is a visible rail destination", () => {
   }
 });
 
-test("BMC and Kubernetes are tabs inside Metal3, not separate rail surfaces", () => {
-  assert.doesNotMatch(rail, /to: "\/bmc"/);
-  assert.doesNotMatch(rail, /to: "\/kubernetes"/);
+test("management modules live in one center, with Metal3 sub-tabs", () => {
+  for (const path of ["/infrastructure", "/bmc", "/kubernetes", "/registry", "/governance", "/payments", "/backend", "/audit"]) {
+    assert.doesNotMatch(rail, new RegExp(`to: "${path.replace("/", "\\/")}"`));
+  }
   const view = readFileSync(
     new URL("../src/components/Metal3FleetView.vue", import.meta.url),
     "utf8",
   );
-  assert.match(view, /id: "bmc"/);
-  assert.match(view, /id: "kubernetes"/);
-  assert.match(view, /activeTab === 'kubernetes'/);
+  for (const id of ["bmc", "kubernetes", "registry"]) {
+    assert.match(view, new RegExp(`id: "${id}"`));
+  }
+  const center = readFileSync(
+    new URL("../src/components/ManagementCenterView.vue", import.meta.url),
+    "utf8",
+  );
+  for (const id of ["metal3", "governance", "payments", "backend", "audit"]) {
+    assert.match(center, new RegExp(`id: "${id}"`));
+  }
 });
 
 test("the rail does not hide surfaces behind a More popover", () => {

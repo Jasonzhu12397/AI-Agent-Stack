@@ -8,10 +8,8 @@ import RegisterView from "../components/RegisterView.vue";
 import WorkspaceView from "../components/WorkspaceView.vue";
 import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
-import Metal3FleetView from "../components/Metal3FleetView.vue";
+import ManagementCenterView from "../components/ManagementCenterView.vue";
 import ExternalAiView from "../components/ExternalAiView.vue";
-import PaymentsView from "../components/PaymentsView.vue";
-import BackendConsoleView from "../components/BackendConsoleView.vue";
 import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
@@ -31,9 +29,6 @@ type WorkspaceSection =
   | "integrations"
   | "marketplace"
   | "knowledge"
-  | "registry"
-  | "governance"
-  | "audit"
   | "organization"
   | "docs"
   | "scheduled";
@@ -47,9 +42,6 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/integrations", section: "integrations" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },
-  { path: "/registry", section: "registry" },
-  { path: "/governance", section: "governance" },
-  { path: "/audit", section: "audit" },
   { path: "/organization", section: "organization" },
   { path: "/docs", section: "docs" },
 ];
@@ -86,34 +78,32 @@ const legacyRoutes: RouteRecordRaw[] = [
     // belongs on the sign-in screen, not in an empty shell.
     meta: { section, requiresAuth: true },
   })),
+  // Infrastructure, governance, billing, backend and audit are modules of one
+  // management center, not seven top-level consoles. Metal3 keeps its own
+  // sub-tabs (BMC, Kubernetes, Image registry) inside the first module.
   {
-    path: "/infrastructure",
-    name: "infrastructure",
-    component: Metal3FleetView,
+    path: "/management",
+    name: "management-center",
+    component: ManagementCenterView,
     meta: { section: "overview", requiresAuth: true },
   },
-  // BMC and Kubernetes are Metal3 views, not separate consoles. Old links
-  // stay valid by opening the matching tab instead of growing the rail.
+  { path: "/infrastructure", redirect: { path: "/management", query: { tab: "metal3" } } },
   {
     path: "/bmc",
-    redirect: { path: "/infrastructure", query: { tab: "bmc" } },
+    redirect: { path: "/management", query: { tab: "metal3", fleet: "bmc" } },
   },
   {
     path: "/kubernetes",
-    redirect: { path: "/infrastructure", query: { tab: "kubernetes" } },
+    redirect: { path: "/management", query: { tab: "metal3", fleet: "kubernetes" } },
   },
   {
-    path: "/backend",
-    name: "backend-console",
-    component: BackendConsoleView,
-    meta: { section: "governance", requiresAuth: true },
+    path: "/registry",
+    redirect: { path: "/management", query: { tab: "metal3", fleet: "registry" } },
   },
-  {
-    path: "/payments",
-    name: "payments",
-    component: PaymentsView,
-    meta: { section: "governance", requiresAuth: true },
-  },
+  { path: "/governance", redirect: { path: "/management", query: { tab: "governance" } } },
+  { path: "/payments", redirect: { path: "/management", query: { tab: "payments" } } },
+  { path: "/backend", redirect: { path: "/management", query: { tab: "backend" } } },
+  { path: "/audit", redirect: { path: "/management", query: { tab: "audit" } } },
   {
     path: "/external-ai",
     name: "external-ai",

@@ -1206,6 +1206,8 @@ export const zhCN: Record<string, string> = {
   "Agent marketplace": "智能体市场",
   "Image registry": "镜像仓库",
   "Metal3 fleet": "Metal3 集群",
+  "Plugin management center": "插件管理中心",
+  "Plugin management sections": "插件管理分区",
   "BMC management": "BMC 管理",
   "Infrastructure": "基础设施",
   "VIRTUAL MACHINE / TELEMETRY": "虚拟机 / 遥测",
