@@ -97,7 +97,23 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
             warnings.push(json!({"scheme": name, "reason": "scheme limit reached"}));
             continue;
         }
-        let Some(scheme) = scheme.as_object() else {
+        let resolved;
+        let scheme = match scheme.get("$ref").and_then(Value::as_str) {
+            Some(reference) => {
+                let Some(name) = reference.strip_prefix("#/components/securitySchemes/") else {
+                    warnings.push(json!({"scheme": name, "reason": "unsupported security reference"}));
+                    continue;
+                };
+                let Some(target) = spec.pointer(&format!("/components/securitySchemes/{name}")) else {
+                    warnings.push(json!({"scheme": name, "reason": "security reference is unresolved"}));
+                    continue;
+                };
+                resolved = target.clone();
+                resolved.as_object()
+            }
+            None => scheme.as_object(),
+        };
+        let Some(scheme) = scheme else {
             continue;
         };
         match scheme.get("type").and_then(Value::as_str) {
@@ -162,6 +178,80 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
         }
     }
     (schemes, warnings)
+}
+
+/// Resolve local `$ref` and `allOf` schema composition for a request body.
+///
+/// Models cannot follow a JSON pointer into the imported manifest, so a body
+/// schema must be self-contained before it becomes a tool schema. Cycles are
+/// bounded; an unresolved reference degrades to an open object rather than a
+/// schema that incorrectly rejects every payload.
+fn resolve_schema(value: &Value, spec: &Value, depth: usize) -> Value {
+    if depth >= 8 {
+        return json!({"type": "object"});
+    }
+    let Some(object) = value.as_object() else {
+        return value.clone();
+    };
+    if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+        let Some(name) = reference.strip_prefix("#/components/schemas/") else {
+            return json!({"type": "object"});
+        };
+        let Some(target) = spec.pointer(&format!("/components/schemas/{name}")) else {
+            return json!({"type": "object"});
+        };
+        return resolve_schema(target, spec, depth + 1);
+    }
+    if let Some(parts) = object.get("allOf").and_then(Value::as_array) {
+        let mut merged = serde_json::Map::new();
+        merged.insert("type".into(), json!("object"));
+        let mut properties = serde_json::Map::new();
+        let mut required: Vec<Value> = Vec::new();
+        for part in parts {
+            let resolved = resolve_schema(part, spec, depth + 1);
+            if let Some(items) = resolved.get("properties").and_then(Value::as_object) {
+                for (key, schema) in items {
+                    properties.insert(key.clone(), schema.clone());
+                }
+            }
+            if let Some(items) = resolved.get("required").and_then(Value::as_array) {
+                for item in items {
+                    if !required.contains(item) {
+                        required.push(item.clone());
+                    }
+                }
+            }
+        }
+        if !properties.is_empty() {
+            merged.insert("properties".into(), Value::Object(properties));
+        }
+        if !required.is_empty() {
+            merged.insert("required".into(), Value::Array(required));
+        }
+        return Value::Object(merged);
+    }
+    let mut resolved = object.clone();
+    for key in ["properties", "items", "additionalProperties", "oneOf", "anyOf"] {
+        if let Some(child) = object.get(key) {
+            let replaced = match child {
+                Value::Object(items) => Value::Object(
+                    items
+                        .iter()
+                        .map(|(name, schema)| (name.clone(), resolve_schema(schema, spec, depth + 1)))
+                        .collect(),
+                ),
+                Value::Array(items) => Value::Array(
+                    items
+                        .iter()
+                        .map(|schema| resolve_schema(schema, spec, depth + 1))
+                        .collect(),
+                ),
+                other => resolve_schema(other, spec, depth + 1),
+            };
+            resolved.insert(key.into(), replaced);
+        }
+    }
+    Value::Object(resolved)
 }
 
 /// Substitute `{name}` server variables with their declared default.
@@ -369,7 +459,7 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 if media_type == "application/x-www-form-urlencoded" {
                     body_encoding = Some("form");
                 }
-                input_properties.insert("body".into(), body.clone());
+                input_properties.insert("body".into(), resolve_schema(body, &spec, 0));
                 if operation
                     .get("requestBody")
                     .and_then(|value| value.get("required"))
@@ -385,6 +475,7 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 "delete" => "high",
                 _ => "medium",
             };
+            let declared_security = operation.get("security").cloned();
             let summary = operation
                 .get("summary")
                 .and_then(Value::as_str)
@@ -393,6 +484,9 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
             let mut operation = Map::new();
             operation.insert("method".into(), json!(method.to_ascii_uppercase()));
             operation.insert("path".into(), json!(path));
+            if let Some(security) = declared_security {
+                operation.insert("security".into(), security);
+            }
             if !path_params.is_empty() {
                 operation.insert("path_params".into(), Value::Object(path_params));
             }
@@ -696,5 +790,88 @@ mod tests {
             .expect("one imported operation");
         assert_eq!(operation["body_param"], "body");
         assert_eq!(operation["body_encoding"], "form");
+    }
+
+    #[test]
+    fn referenced_and_composed_body_schemas_become_self_contained() {
+        let spec = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Refs", "version": "1.0.0"},
+            "servers": [{"url": "https://refs.example.com"}],
+            "components": {
+                "schemas": {
+                    "Base": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+                    "Order": {
+                        "allOf": [
+                            {"$ref": "#/components/schemas/Base"},
+                            {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}
+                        ]
+                    }
+                }
+            },
+            "paths": {
+                "/orders": {
+                    "post": {
+                        "operationId": "createOrderRef",
+                        "requestBody": {
+                            "required": true,
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/Order"}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let plugin =
+            build_plugin(&spec, "https://refs.example.com/openapi.json", &json!({})).unwrap();
+        let capability = plugin["manifest"]["capabilities"]
+            .as_array()
+            .and_then(|items| items.first())
+            .expect("one capability");
+        let body = &capability["input_schema"]["properties"]["body"];
+        assert_eq!(body["properties"]["id"]["type"], "string");
+        assert_eq!(body["properties"]["item"]["type"], "string");
+        assert_eq!(body["required"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn referenced_security_schemes_are_described() {
+        let spec = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Auth", "version": "1.0.0"},
+            "servers": [{"url": "https://auth.example.com"}],
+            "components": {
+                "securitySchemes": {
+                    "Shared": {"type": "http", "scheme": "bearer"},
+                    "Alias": {"$ref": "#/components/securitySchemes/Shared"}
+                }
+            },
+            "paths": {
+                "/me": {
+                    "get": {
+                        "operationId": "me",
+                        "security": [{"Alias": []}]
+                    }
+                }
+            }
+        });
+        let plugin =
+            build_plugin(&spec, "https://auth.example.com/openapi.json", &json!({})).unwrap();
+        assert_eq!(
+            plugin["manifest"]["security"]["schemes"]["Alias"]["type"],
+            "http"
+        );
+        let operation = plugin["manifest"]["http"]["operations"]
+            .as_object()
+            .and_then(|items| items.values().next())
+            .expect("one operation");
+        assert_eq!(operation["security_schemes"][0], "Alias");
+        assert!(plugin["manifest"]["security"]["warnings"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
 }
