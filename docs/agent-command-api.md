@@ -845,7 +845,8 @@ Payload:
   "dry_run": false,
   "auto_discover": false,
   "stages": [
-    {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900},
+    {"phase": "preinit", "script": "preinit.sh", "args": [], "timeout_seconds": 900,
+     "sha256": "<optional expected digest>"},
     {"phase": "postkubeadm", "script": "configure_network.sh", "timeout_seconds": 900}
   ]
 }
@@ -855,8 +856,9 @@ The bundle must be under `/node_files` or `/opt/ai-agent-stack/node-files` unles
 `NODE_FILES_ALLOWED_ROOTS` overrides the allowlist. Scripts must be relative,
 end in `.sh` and resolve inside the bundle. Stages run with `bash -euo pipefail`
 and a minimal environment plus an explicit uppercase `env` map; stdout/stderr
-are capped and the process group is killed on timeout. A later phase may not
-move back to an earlier one, and `dry_run` validates and hashes the bundle
+are capped and the process group is killed on timeout. A stage or manifest `checksums` may pin script digests; every pin is verified
+before the first stage and a mismatch stops with `NODE_FILES_DIGEST_MISMATCH`
+and no side effects. A later phase may not move back to an earlier one, and `dry_run` validates and hashes the bundle
 without executing it. When no manifest and no payload `stages` exist,
 `auto_discover: true` uses the reviewed-proposal rules to infer an ordered plan;
 it never proposes repair, rollback or credential-looking files, and the result

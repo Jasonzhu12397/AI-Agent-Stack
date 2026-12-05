@@ -316,3 +316,104 @@ def test_auto_discovery_executes_explicitly_and_keeps_idempotency(tmp_path, monk
     second = node_files.execute({"bundle_dir": str(bundle), "auto_discover": True})
     assert [item["status"] for item in second["stages"]] == ["skipped"] * 4
     assert (bundle / "order").read_text().split() == ["pre", "cloud", "net", "done"]
+
+
+def _digest(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_stage_digest_mismatch_blocks_every_stage(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute(
+        {
+            "bundle_dir": str(bundle),
+            "stages": [
+                {
+                    "phase": "preinit",
+                    "script": "preinit.sh",
+                    "sha256": "0" * 64,
+                }
+            ],
+        }
+    )
+    assert result["status"] == "failed"
+    assert result["error_code"] == "NODE_FILES_DIGEST_MISMATCH"
+    assert result["side_effects"] is False
+    assert not (bundle / "order").exists()
+
+
+def test_matching_stage_digest_runs_normally(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute(
+        {
+            "bundle_dir": str(bundle),
+            "stages": [
+                {
+                    "phase": "preinit",
+                    "script": "preinit.sh",
+                    "sha256": _digest(bundle / "preinit.sh"),
+                }
+            ],
+        }
+    )
+    assert result["status"] == "succeeded", result
+    assert (bundle / "order").read_text().split() == ["pre"]
+
+
+def test_manifest_checksums_cover_scripts_outside_the_stage_list(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    helper = bundle / "common.sh"
+    helper.write_text("echo helper >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    (bundle / "manifest.yaml").write_text(
+        "stages:\n"
+        "  - phase: preinit\n"
+        "    script: preinit.sh\n"
+        "checksums:\n"
+        f"  common.sh: \"{'0' * 64}\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    result = node_files.execute({"bundle_dir": str(bundle)})
+    assert result["status"] == "failed"
+    assert result["error_code"] == "NODE_FILES_DIGEST_MISMATCH"
+    assert result["integrity"]["mismatches"][0]["script"] == "common.sh"
+    assert not (bundle / "order").exists()
+
+
+def test_manifest_checksum_paths_stay_inside_the_bundle(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "manifest.yaml").write_text(
+        "stages:\n"
+        "  - phase: preinit\n"
+        "    script: preinit.sh\n"
+        "checksums:\n"
+        f"  ../outside.sh: \"{'0' * 64}\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute({"bundle_dir": str(bundle)})
+    assert raised.value.code == "NODE_FILES_CHECKSUM_INVALID"
+
+
+def test_inspect_reports_manifest_integrity(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    (bundle / "manifest.yaml").write_text(
+        "stages:\n"
+        "  - phase: preinit\n"
+        "    script: preinit.sh\n"
+        "checksums:\n"
+        f"  preinit.sh: \"{_digest(bundle / 'preinit.sh')}\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    result = node_files.inspect_bundle({"bundle_dir": str(bundle)})
+    assert result["checksum_count"] == 1
+    assert result["checksum_ok"] is True

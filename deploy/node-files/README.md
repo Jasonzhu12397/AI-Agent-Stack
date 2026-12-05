@@ -64,6 +64,11 @@ Rules enforced by `packages/node_files_runner.py` (both Agents share it):
 - each script is relative to the bundle, ends in `.sh`, cannot contain `..`,
   and its resolved path must stay inside the bundle;
 - payload `stages` wins; otherwise `manifest.yaml` or the requested `manifest`;
+- an optional stage `sha256` or manifest `checksums` map pins reviewed content
+  (paths must stay inside the bundle); every pin is verified before the first
+  stage, a mismatch returns `NODE_FILES_DIGEST_MISMATCH` with
+  `side_effects: false`, and `dry_run`/`inspect` expose the expected and actual
+  digests so drift is visible before approval;
 - phases are `preinit`, `prekubeadm`, `postkubeadm`, `finalize`, in payload order
   and a later phase cannot move back to an earlier one;
 - `dry_run: true` validates and hashes every stage without running anything;

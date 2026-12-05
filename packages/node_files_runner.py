@@ -28,6 +28,7 @@ from packages.agent_memory import (
 
 PHASES = ("preinit", "prekubeadm", "postkubeadm", "finalize")
 MANIFEST_NAMES = ("manifest.yaml", "manifest.yml")
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_MANIFEST_BYTES = 262_144
 ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 DEFAULT_BUNDLE_ROOTS = ("/node_files", "/opt/ai-agent-stack/node-files")
@@ -137,6 +138,74 @@ def _load_manifest(bundle: Path, value: Any) -> Any:
     return _load_manifest_document(bundle, value).get("stages")
 
 
+def _validate_checksums(bundle: Path, document: dict[str, Any]) -> dict[str, str]:
+    """Optional manifest-wide script digests, verified before any stage runs."""
+    value = document.get("checksums")
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 500:
+        raise NodeFilesError("NODE_FILES_CHECKSUM_INVALID")
+    checksums: dict[str, str] = {}
+    for script, digest in value.items():
+        if (
+            not isinstance(script, str)
+            or script.startswith("/")
+            or ".." in Path(script).parts
+            or not script.endswith(".sh")
+            or not isinstance(digest, str)
+            or not DIGEST_RE.fullmatch(digest)
+        ):
+            raise NodeFilesError("NODE_FILES_CHECKSUM_INVALID")
+        path = (bundle / script).resolve()
+        if not _inside(path, bundle) or not path.is_file():
+            raise NodeFilesError("NODE_FILES_CHECKSUM_TARGET_NOT_FOUND", script)
+        checksums[script] = digest
+    return checksums
+
+
+def _verify_checksums(bundle: Path, stages: list[dict[str, Any]], checksums: dict[str, str]) -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    mismatches: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for stage in stages:
+        script = stage["script"]
+        if script in seen:
+            continue
+        seen.add(script)
+        expected = stage["expected_sha256"] or checksums.get(script)
+        actual = _digest(stage["path"])
+        entries.append(
+            {
+                "script": script,
+                "expected_sha256": expected,
+                "actual_sha256": actual,
+                "ok": expected is None or expected == actual,
+            }
+        )
+        if expected is not None and expected != actual:
+            mismatches.append(
+                {"script": script, "expected_sha256": expected, "actual_sha256": actual}
+            )
+    for script, expected in checksums.items():
+        if script in seen:
+            continue
+        path = (bundle / script).resolve()
+        actual = _digest(path)
+        entries.append(
+            {
+                "script": script,
+                "expected_sha256": expected,
+                "actual_sha256": actual,
+                "ok": expected == actual,
+            }
+        )
+        if expected != actual:
+            mismatches.append(
+                {"script": script, "expected_sha256": expected, "actual_sha256": actual}
+            )
+    return {"ok": not mismatches, "entries": entries, "mismatches": mismatches}
+
+
 def _validate_env(value: Any) -> dict[str, str]:
     if value is None:
         return {}
@@ -179,6 +248,11 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
             isinstance(item, str) and len(item) <= 4096 for item in arguments
         ):
             raise NodeFilesError("NODE_FILES_ARGUMENTS_INVALID")
+        expected_sha256 = entry.get("sha256")
+        if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str) or not DIGEST_RE.fullmatch(expected_sha256)
+        ):
+            raise NodeFilesError("NODE_FILES_CHECKSUM_INVALID")
         timeout = entry.get("timeout_seconds", 600)
         if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
             raise NodeFilesError("NODE_FILES_TIMEOUT_INVALID")
@@ -193,6 +267,7 @@ def _validate_stages(value: Any, bundle: Path) -> list[dict[str, Any]]:
                 "path": path,
                 "args": list(arguments),
                 "timeout_seconds": timeout,
+                "expected_sha256": expected_sha256,
                 "repairs": repairs,
                 "rollback": rollback,
             }
@@ -415,6 +490,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
     manifest_used = None
     auto_discover = payload.get("auto_discover") is True
     discovered = False
+    document: dict[str, Any] = {}
     if raw_stages is None:
         try:
             document = _load_manifest_document(bundle, payload.get("manifest"))
@@ -432,6 +508,8 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
         raw_stages = discover_stages(bundle)["stages"]
         discovered = True
     stages = _validate_stages(raw_stages, bundle)
+    checksums = _validate_checksums(bundle, document)
+    integrity = _verify_checksums(bundle, stages, checksums)
     preflight = preflight_report(bundle, preflight_value)
     environment = _validate_env(payload.get("env"))
     resume = bool(payload.get("resume", True))
@@ -444,6 +522,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             "error_code": None,
             "manifest": manifest_used,
             "auto_discovered": discovered,
+            "integrity": integrity,
             "preflight": preflight,
             "preflight_ok": preflight["ok"],
             "stages": [
@@ -452,6 +531,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                     "script": stage["script"],
                     "timeout_seconds": stage["timeout_seconds"],
                     "sha256": _digest(stage["path"]),
+                    "expected_sha256": stage["expected_sha256"],
                     "repair_scripts": [item["script"] for item in stage["repairs"]],
                     "rollback_script": stage["rollback"]["script"] if stage["rollback"] else None,
                 }
@@ -459,10 +539,20 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             ],
             "side_effects": False,
         }
+    if not integrity["ok"]:
+        return {
+            "status": "failed",
+            "error_code": "NODE_FILES_DIGEST_MISMATCH",
+            "integrity": integrity,
+            "manifest": manifest_used,
+            "auto_discovered": discovered,
+            "side_effects": False,
+        }
     if not preflight["ok"]:
         return {
             "status": "blocked",
             "error_code": "NODE_FILES_PREFLIGHT_FAILED",
+            "integrity": integrity,
             "preflight": preflight,
             "manifest": manifest_used,
             "side_effects": False,
@@ -845,11 +935,19 @@ def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
             break
     stages = None
     error = None
+    checksum_count = 0
+    checksum_ok = None
+    document: dict[str, Any] = {}
     try:
-        stages = _load_manifest(bundle, payload.get("manifest"))
-        _validate_stages(stages, bundle)
+        document = _load_manifest_document(bundle, payload.get("manifest"))
+        raw_stages = document.get("stages")
+        staged = _validate_stages(raw_stages, bundle)
+        checksums = _validate_checksums(bundle, document)
+        checksum_count = len(checksums)
+        checksum_ok = _verify_checksums(bundle, staged, checksums)["ok"]
+        stages = raw_stages
     except NodeFilesError as exc:
-        if exc.code != "NODE_FILES_STAGES_REQUIRED":
+        if exc.code not in ("NODE_FILES_STAGES_REQUIRED", "NODE_FILES_MANIFEST_NOT_FOUND"):
             error = exc.code
     proposal = discover_stages(bundle)
     return {
@@ -860,6 +958,8 @@ def inspect_bundle(payload: dict[str, Any]) -> dict[str, Any]:
         "scripts": scripts,
         "script_count": len(scripts),
         "declared_stages": len(stages) if isinstance(stages, list) else 0,
+        "checksum_count": checksum_count,
+        "checksum_ok": checksum_ok,
         "discovered_stages": len(proposal["stages"]),
         "proposed_stages": proposal["stages"],
         "discovery_skipped": proposal["skipped"],
