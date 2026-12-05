@@ -221,6 +221,10 @@ impl AppState {
             version: "0022_subscription_plan_changes",
             sql: include_str!("../migrations/0022_subscription_plan_changes.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0023_billing_tax_and_dunning",
+            sql: include_str!("../migrations/0023_billing_tax_and_dunning.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -944,6 +948,19 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/billing/subscription/settle/",
                 axum::routing::post(crate::billing_api::settle_subscriptions),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/billing/tax-profile/",
+                get(crate::billing_lifecycle::get_tax_profile)
+                    .put(crate::billing_lifecycle::put_tax_profile),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/billing/subscription/auto-renew/",
+                axum::routing::post(crate::billing_lifecycle::put_auto_renew),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/billing/dunning/",
+                get(crate::billing_lifecycle::get_dunning),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/billing/payments/credentials/{channel}/",

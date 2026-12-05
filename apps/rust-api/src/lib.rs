@@ -13,6 +13,7 @@ pub mod backup_queue;
 pub mod billing_api;
 pub mod billing_expiry;
 pub mod billing_ext_api;
+pub mod billing_lifecycle;
 pub mod bmc_network;
 pub mod capability_arguments;
 pub mod chat_api;

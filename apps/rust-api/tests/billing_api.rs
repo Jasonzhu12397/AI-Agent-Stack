@@ -36,7 +36,9 @@ async fn state() -> AppState {
         "CREATE TABLE core_tenanttokenbudget (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE, daily_limit INTEGER NOT NULL, monthly_limit INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenanttokenusage (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, reserved_tokens INTEGER NOT NULL, consumed_tokens INTEGER NOT NULL, expires_at DATETIME NOT NULL, settled_at DATETIME, scope_ref TEXT, agent_run_id TEXT, workflow_run_id TEXT)",
         "CREATE TABLE core_entitlementgrant (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, order_id TEXT NOT NULL, subscription_id TEXT, period VARCHAR(16) NOT NULL, tokens INTEGER NOT NULL, expires_at DATETIME, reason TEXT NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, amount_cents INTEGER NOT NULL, refunded_cents INTEGER NOT NULL, currency VARCHAR(8) NOT NULL, channel VARCHAR(16) NOT NULL, provider_trade_no VARCHAR(128) NOT NULL, payment_instruction TEXT NOT NULL, paid_at DATETIME, idempotency_key VARCHAR(160) NOT NULL, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, status VARCHAR(16) NOT NULL, amount_cents INTEGER NOT NULL, refunded_cents INTEGER NOT NULL, currency VARCHAR(8) NOT NULL, channel VARCHAR(16) NOT NULL, provider_trade_no VARCHAR(128) NOT NULL, payment_instruction TEXT NOT NULL, paid_at DATETIME, idempotency_key VARCHAR(160) NOT NULL, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, subtotal_cents INTEGER NOT NULL DEFAULT 0, tax_cents INTEGER NOT NULL DEFAULT 0, tax_rate_bps INTEGER NOT NULL DEFAULT 0, tax_label TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE core_billingprofile (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE, legal_name VARCHAR(160) NOT NULL, tax_id VARCHAR(64) NOT NULL, country VARCHAR(2) NOT NULL, tax_rate_bps INTEGER NOT NULL, tax_label VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_dunningattempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, subscription_id TEXT NOT NULL, order_id TEXT, attempt_no INTEGER NOT NULL, status VARCHAR(16) NOT NULL, reason VARCHAR(80) NOT NULL, scheduled_at DATETIME NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_modelprovider (id TEXT PRIMARY KEY, tenant_id TEXT, name VARCHAR(120) NOT NULL, provider_type VARCHAR(32) NOT NULL, base_url VARCHAR(300) NOT NULL, credential_ref VARCHAR(300) NOT NULL, config TEXT NOT NULL, enabled BOOLEAN NOT NULL, deployment_region VARCHAR(32) NOT NULL)",
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(80) NOT NULL, resource_type VARCHAR(80) NOT NULL, resource_id VARCHAR(160) NOT NULL, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(64), user_agent VARCHAR(300) NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64) NOT NULL, event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
     ] {
@@ -658,4 +660,96 @@ async fn an_upgrade_requires_a_paid_order_for_the_target_plan() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["subscription"]["plan"], "pro");
     assert_eq!(body["subscription"]["status"], "active");
+}
+
+#[tokio::test]
+async fn stores_a_tax_profile_and_rejects_out_of_range_rates() {
+    let state = state().await;
+    let (status, body) = request(
+        &state,
+        "PUT",
+        &format!("/api/v1/tenants/{TENANT}/billing/tax-profile/"),
+        Some(json!({
+            "legal_name": "Acme Cloud Ltd.",
+            "tax_id": "91310000MA1FL0000X",
+            "country": "cn",
+            "tax_rate_bps": 600,
+            "tax_label": "VAT 6%"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tax_profile"]["country"], "CN");
+    assert_eq!(body["tax_profile"]["tax_rate_bps"], 600);
+    let (status, body) = request(
+        &state,
+        "PUT",
+        &format!("/api/v1/tenants/{TENANT}/billing/tax-profile/"),
+        Some(json!({"country": "CN", "tax_rate_bps": 9000})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "TAX_PROFILE_INVALID");
+}
+
+#[tokio::test]
+async fn an_auto_renewal_lapse_moves_to_past_due_then_expires_after_grace() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "UPDATE core_subscription SET renewal_mode = 'auto', \
+         current_period_end = datetime('now', '-1 day') WHERE id = 'sub-1'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/settle/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, subscription) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/"),
+    )
+    .await;
+    assert_eq!(subscription["subscription"]["status"], "past_due");
+    let (status, dunning) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/dunning/"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dunning}");
+    assert_eq!(dunning["count"], 1);
+    assert_eq!(dunning["attempts"][0]["reason"], "auto_renewal_uncollected");
+    sqlx::query(
+        "UPDATE core_subscription SET current_period_end = datetime('now', '-10 days') \
+         WHERE id = 'sub-1'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/settle/"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, subscription) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/subscription/"),
+    )
+    .await;
+    assert_eq!(subscription["subscription"]["status"], "expired");
+    let (_, dunning) = call(
+        &state,
+        &format!("/api/v1/tenants/{TENANT}/billing/dunning/"),
+    )
+    .await;
+    assert_eq!(dunning["attempts"][0]["status"], "failed");
 }

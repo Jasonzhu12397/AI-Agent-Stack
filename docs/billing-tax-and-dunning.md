@@ -1,0 +1,52 @@
+# Tax and dunning
+
+Two additions close the invoice and failed-payment paths without pretending the
+platform can charge a card on its own.
+
+## Tax
+
+Tenant administrators set a billing profile once:
+
+```http
+PUT /api/v1/tenants/<tenant_id>/billing/tax-profile/
+{"legal_name":"Acme Cloud Ltd.","tax_id":"91310000MA1FL0000X","country":"CN","tax_rate_bps":600,"tax_label":"VAT 6%"}
+```
+
+`tax_rate_bps` is basis points, so 600 means 6%. The range is 0 to 3000 and
+`country` must be an ISO 3166-1 alpha-2 code. Rates are integers on purpose:
+fractional sales-tax rates round-trip without floating point drift.
+
+Every new order quotes tax on the net plan price:
+
+- `subtotal_cents` is the plan price
+- `tax_cents = round_half_up(subtotal_cents * tax_rate_bps / 10000)`
+- `amount_cents` is the total actually sent to the payment provider
+- `tax_rate_bps` and `tax_label` are frozen onto the order row
+
+Refunds continue to operate on `amount_cents`, so a refund returns tax as well.
+Tax rate changes affect only orders created afterwards.
+
+## Dunning
+
+`POST /billing/subscription/auto-renew/` with `{"enabled": true}` flips
+`renewal_mode` to `auto`. The platform does not hold a reusable payment token,
+so automatic renewal cannot silently charge: it fails into a controlled state.
+
+When settlement sees an `auto` subscription whose period has ended:
+
+1. Status becomes `past_due` and an attempt row is written with reason
+   `auto_renewal_uncollected`.
+2. The grace window `BILLING_GRACE_DAYS` (default 3, clamped to 0-30) keeps the
+   subscription and its budget alive.
+3. Once the grace window passes, settlement expires the subscription, marks
+   non-recovered attempts `failed` and audits `billing.subscription.dunning_exhausted`.
+
+`GET /billing/dunning/` returns the last 50 attempts with attempt number,
+status, reason, related order and creation time.
+
+`renew_subscription` still accepts a paid order for the same plan, which
+recovers a `past_due` subscription and resets its period.
+
+Provider-side charging with stored tokens, retry ladders and invoice PDFs are
+not implemented; they require a real payment integration and are tracked as
+PLANNED.

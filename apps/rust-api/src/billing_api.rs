@@ -391,6 +391,8 @@ fn order_select(state: &AppState, suffix: &str) -> String {
         "SELECT CAST(order_row.id AS TEXT) AS id, CAST(order_row.tenant_id AS TEXT) AS tenant, \
          plan.code AS plan_code, order_row.status, order_row.amount_cents, \
          order_row.refunded_cents, order_row.currency, order_row.channel, \
+         order_row.subtotal_cents, order_row.tax_cents, order_row.tax_rate_bps, \
+         order_row.tax_label, \
          order_row.provider_trade_no, {paid} AS paid, order_row.idempotency_key, \
          {created} AS created, {payment} AS payment_text FROM core_order order_row \
          JOIN core_plan plan ON CAST(plan.id AS TEXT) = CAST(order_row.plan_id AS TEXT) \
@@ -406,6 +408,10 @@ fn order_payload(row: &sqlx::any::AnyRow) -> Value {
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "amount_cents": row.try_get::<i64, _>("amount_cents").unwrap_or(0),
         "refunded_cents": row.try_get::<i64, _>("refunded_cents").unwrap_or(0),
+        "subtotal_cents": row.try_get::<i64, _>("subtotal_cents").unwrap_or(0),
+        "tax_cents": row.try_get::<i64, _>("tax_cents").unwrap_or(0),
+        "tax_rate_bps": row.try_get::<i64, _>("tax_rate_bps").unwrap_or(0),
+        "tax_label": row.try_get::<String, _>("tax_label").unwrap_or_default(),
         "currency": row.try_get::<String, _>("currency").unwrap_or_default(),
         "channel": row.try_get::<String, _>("channel").unwrap_or_default(),
         "provider_trade_no": row.try_get::<String, _>("provider_trade_no").unwrap_or_default(),
@@ -1420,16 +1426,27 @@ pub async fn settle_subscriptions(
         return admin_required();
     }
     let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let rows = match sqlx::query(
-        "SELECT CAST(id AS TEXT) AS id, CAST(plan_id AS TEXT) AS plan_id, status, \
-         CAST(cancel_at_period_end AS INTEGER) AS cancel_int FROM core_subscription \
-         WHERE CAST(tenant_id AS TEXT) = ? AND status IN ('trialing', 'active', 'past_due') \
-         AND current_period_end <= ? ORDER BY created_at ASC",
-    )
-    .bind(&tenant_id)
-    .bind(&now)
-    .fetch_all(pool)
-    .await
+    let grace_days = std::env::var("BILLING_GRACE_DAYS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .map(|value| value.clamp(0, 30))
+        .unwrap_or(3);
+    let period_end_text = timestamp(&state, "subscription", "current_period_end");
+    let rows_sql = format!(
+        "SELECT CAST(subscription.id AS TEXT) AS id, \
+         CAST(subscription.plan_id AS TEXT) AS plan_id, subscription.status, \
+         subscription.renewal_mode, {period_end_text} AS period_end_text, \
+         CAST(subscription.cancel_at_period_end AS INTEGER) AS cancel_int \
+         FROM core_subscription subscription \
+         WHERE CAST(subscription.tenant_id AS TEXT) = ? \
+         AND subscription.status IN ('trialing', 'active', 'past_due') \
+         AND subscription.current_period_end <= ? ORDER BY subscription.created_at ASC"
+    );
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(rows_sql))
+        .bind(&tenant_id)
+        .bind(&now)
+        .fetch_all(pool)
+        .await
     {
         Ok(rows) => rows,
         Err(error) => return database_error(error.to_string()),
@@ -1439,6 +1456,9 @@ pub async fn settle_subscriptions(
         let id: String = row.try_get("id").unwrap_or_default();
         let plan_id: String = row.try_get("plan_id").unwrap_or_default();
         let cancel = row.try_get::<i64, _>("cancel_int").unwrap_or(0) != 0;
+        let status: String = row.try_get("status").unwrap_or_default();
+        let renewal_mode: String = row.try_get("renewal_mode").unwrap_or_default();
+        let period_end_text: Option<String> = row.try_get("period_end_text").ok();
         if !cancel {
             let effective_compare = if is_postgres(&state) {
                 "effective_at <= ?"
@@ -1528,6 +1548,85 @@ pub async fn settle_subscriptions(
                     return response;
                 }
                 continue;
+            }
+            // Automatic renewal cannot be charged without a provider-confirmed
+            // payment, so the first lapse moves the subscription into past_due
+            // and opens a dunning attempt while the grace window runs.
+            if renewal_mode == "auto" && status != "past_due" {
+                let now_dt = db_time(&now).unwrap_or_else(chrono::Utc::now);
+                let end_dt = period_end_text
+                    .as_deref()
+                    .and_then(db_time)
+                    .unwrap_or(now_dt);
+                let expired_grace = now_dt > end_dt + chrono::Duration::days(grace_days);
+                if !expired_grace {
+                    if let Err(error) = mark_past_due(pool, &id, &now).await {
+                        return database_error(error);
+                    }
+                    if let Err(error) = open_dunning_attempt(
+                        &state,
+                        pool,
+                        &tenant_id,
+                        &id,
+                        None,
+                        "auto_renewal_uncollected",
+                        end_dt + chrono::Duration::days(grace_days),
+                    )
+                    .await
+                    {
+                        return database_error(error);
+                    }
+                    if let Err(response) = append_billing_audit(
+                        &state,
+                        &tenant_id,
+                        "billing.subscription.past_due",
+                        "subscription",
+                        &id,
+                        user.id,
+                        json!({
+                            "grace_days": grace_days,
+                            "grace_ends_at": (end_dt + chrono::Duration::days(grace_days)).format("%Y-%m-%d %H:%M:%S").to_string(),
+                        }),
+                    )
+                    .await
+                    {
+                        return response;
+                    }
+                    continue;
+                }
+            }
+            if status == "past_due" && renewal_mode == "auto" {
+                let now_dt = db_time(&now).unwrap_or_else(chrono::Utc::now);
+                let end_dt = period_end_text
+                    .as_deref()
+                    .and_then(db_time)
+                    .unwrap_or(now_dt);
+                if now_dt <= end_dt + chrono::Duration::days(grace_days) {
+                    continue;
+                }
+            }
+        }
+        if status == "past_due" {
+            let _ = sqlx::query(
+                "UPDATE core_dunningattempt SET status = 'failed', updated_at = ? \
+                 WHERE CAST(subscription_id AS TEXT) = ? AND status <> 'recovered'",
+            )
+            .bind(&now)
+            .bind(&id)
+            .execute(pool)
+            .await;
+            if let Err(response) = append_billing_audit(
+                &state,
+                &tenant_id,
+                "billing.subscription.dunning_exhausted",
+                "subscription",
+                &id,
+                user.id,
+                json!({"grace_days": grace_days}),
+            )
+            .await
+            {
+                return response;
             }
         }
         let target = if cancel { "cancelled" } else { "expired" };
@@ -1814,6 +1913,59 @@ async fn set_budget_limits(
         .await
         .map(|_| ())
         .map_err(|error| database_error(error.to_string()))
+}
+
+async fn mark_past_due(pool: &AnyPool, subscription_id: &str, now: &str) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE core_subscription SET status = 'past_due', updated_at = ? \
+         WHERE CAST(id AS TEXT) = ? AND status IN ('active', 'trialing')",
+    )
+    .bind(now)
+    .bind(subscription_id)
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+async fn open_dunning_attempt(
+    _state: &AppState,
+    pool: &AnyPool,
+    tenant_id: &str,
+    subscription_id: &str,
+    order_id: Option<&str>,
+    reason: &str,
+    scheduled_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    let attempt_no = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_dunningattempt \
+         WHERE CAST(subscription_id AS TEXT) = ?",
+    )
+    .bind(subscription_id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0)
+        + 1;
+    let now_text = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let scheduled_text = scheduled_at.format("%Y-%m-%d %H:%M:%S").to_string();
+    sqlx::query(
+        "INSERT INTO core_dunningattempt (id, tenant_id, subscription_id, order_id, \
+         attempt_no, status, reason, scheduled_at, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(tenant_id)
+    .bind(subscription_id)
+    .bind(order_id)
+    .bind(attempt_no)
+    .bind(reason)
+    .bind(&scheduled_text)
+    .bind(&now_text)
+    .bind(&now_text)
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 async fn append_billing_audit(
@@ -2621,10 +2773,20 @@ pub async fn create_order(
         );
     }
     let plan_id: String = plan.try_get("id").unwrap_or_default();
-    let amount_cents: i64 = plan.try_get("price_cents").unwrap_or(0);
+    let net_cents: i64 = plan.try_get("price_cents").unwrap_or(0);
     let currency: String = plan
         .try_get("currency")
         .unwrap_or_else(|_| "CNY".to_string());
+    // Tax is quoted on the net plan price, so the invoice keeps the pre-tax
+    // subtotal and the tax line separate from the total charged.
+    let profile = match crate::billing_lifecycle::tax_profile(pool, &tenant_id).await {
+        Ok(profile) => profile,
+        Err(error) => return database_error(error),
+    };
+    let (subtotal_cents, tax_cents) =
+        crate::billing_lifecycle::tax_breakdown(net_cents, profile.rate_bps);
+    let amount_cents = subtotal_cents.saturating_add(tax_cents);
+    let tax_label = profile.label.clone();
     let order_id = uuid::Uuid::new_v4().to_string();
     let order_context = crate::payments::OrderContext {
         id: order_id.clone(),
@@ -2667,8 +2829,9 @@ pub async fn create_order(
     let insert = format!(
         "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
          currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         subtotal_cents, tax_cents, tax_rate_bps, tax_label, \
          created_by_id, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, \
-         NULL, ?, ?, {now}, {now})"
+         NULL, ?, ?, ?, ?, ?, ?, {now}, {now})"
     );
     if let Err(error) = sqlx::query(sqlx::AssertSqlSafe((insert).to_string()))
         .bind(&order_id)
@@ -2680,6 +2843,10 @@ pub async fn create_order(
         .bind(&trade_no)
         .bind(serde_json::to_string(&instructions).unwrap_or_else(|_| "{}".to_string()))
         .bind(&idempotency_key)
+        .bind(subtotal_cents)
+        .bind(tax_cents)
+        .bind(profile.rate_bps)
+        .bind(&tax_label)
         .bind(user.id)
         .execute(pool)
         .await
@@ -3118,4 +3285,41 @@ pub async fn close_order(
     )
     .await;
     get_order(State(state), headers, Path((tenant_id, order_id))).await
+}
+
+pub(crate) fn unavailable_response() -> Response {
+    unavailable()
+}
+
+pub(crate) fn not_found_response() -> Response {
+    not_found()
+}
+
+pub(crate) fn admin_required_response() -> Response {
+    admin_required()
+}
+
+pub(crate) fn database_error_response(error: String) -> Response {
+    database_error(error)
+}
+
+pub(crate) async fn append_billing_audit_public(
+    state: &AppState,
+    tenant_id: &str,
+    event_type: &str,
+    resource_type: &str,
+    resource_id: &str,
+    actor_id: i64,
+    metadata: Value,
+) -> Result<(), Response> {
+    append_billing_audit(
+        state,
+        tenant_id,
+        event_type,
+        resource_type,
+        resource_id,
+        actor_id,
+        metadata,
+    )
+    .await
 }
