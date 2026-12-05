@@ -201,7 +201,7 @@ def learn_fix(agent: str, signature: str, repair_script: str, succeeded: bool) -
     now = _now()
     with _connect(agent) as connection:
         row = connection.execute(
-            "SELECT successes, failures FROM fixes WHERE signature = ? AND repair_script = ?",
+            "SELECT successes, failures, last_success_at FROM fixes WHERE signature = ? AND repair_script = ?",
             (signature, repair_script),
         ).fetchone()
         successes = int(row["successes"]) if row else 0
@@ -263,6 +263,46 @@ def suggest_fixes(agent: str, signature: str | None, limit: int = 5) -> list[dic
         }
         for row in rows
     ]
+
+
+def rank_repairs(
+    agent: str,
+    signature: str | None,
+    scripts: list[str],
+    *,
+    quarantine_after: int = 3,
+) -> dict[str, Any]:
+    """Order declared repairs by learned effectiveness and quarantine dead ones.
+
+    A repair that has failed at least ``quarantine_after`` times without ever
+    succeeding is skipped instead of burning the remaining repair budget. The
+    caller still reports it, so the operator can see why nothing ran.
+    """
+
+    agent = _validate_agent(agent)
+    ordered = list(scripts)
+    quarantined: list[str] = []
+    if not signature or not scripts:
+        return {"ordered": ordered, "quarantined": quarantined}
+    known = {
+        item["repair_script"]: item for item in suggest_fixes(agent, signature, limit=50)
+    }
+    for script in scripts:
+        item = known.get(script)
+        if item and item["successes"] == 0 and item["failures"] >= quarantine_after:
+            quarantined.append(script)
+    ordered = [script for script in ordered if script not in quarantined]
+    # Keep the manifest order as the stable tie-breaker while pulling proven
+    # repairs forward.
+    index = {script: position for position, script in enumerate(scripts)}
+    ordered.sort(
+        key=lambda script: (
+            -known.get(script, {}).get("successes", 0),
+            known.get(script, {}).get("failures", 0),
+            index.get(script, 0),
+        )
+    )
+    return {"ordered": ordered, "quarantined": quarantined}
 
 
 def recall(

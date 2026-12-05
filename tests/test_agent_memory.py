@@ -230,3 +230,59 @@ def test_memory_export_and_import_commands_are_dispatched():
     )
     assert imported["imported"] == 1
     assert imported["side_effects"] is True
+
+
+def test_rank_repairs_quarantines_never_succeeding_scripts():
+    signature = agent_memory.failure_signature(
+        "NODE_FILES_STAGE_FAILED", "dependency missing", 3, "pre.sh"
+    )
+    for _ in range(3):
+        agent_memory.learn_fix("target", signature, "dead.sh", False)
+    agent_memory.learn_fix("target", signature, "good.sh", True)
+    ranked = agent_memory.rank_repairs(
+        "target", signature, ["dead.sh", "good.sh", "fresh.sh"]
+    )
+    assert ranked["quarantined"] == ["dead.sh"]
+    assert ranked["ordered"] == ["good.sh", "fresh.sh"]
+
+
+def test_repairs_skip_a_quarantined_script(memory_root):
+    bundle = _bundle(memory_root)
+    marker = memory_root / "dead-ran"
+    (bundle / "dead.sh").write_text(
+        f"touch {marker}\n", encoding="utf-8"
+    )
+    signature = agent_memory.failure_signature(
+        "NODE_FILES_STAGE_FAILED", "dependency missing", 3, "pre.sh"
+    )
+    for _ in range(3):
+        agent_memory.learn_fix("target", signature, "dead.sh", False)
+    import yaml as _yaml
+
+    (bundle / "manifest.yaml").write_text(
+        _yaml.safe_dump(
+            {
+                "stages": [
+                    {
+                        "phase": "preinit",
+                        "script": "pre.sh",
+                        "on_failure": [{"script": "dead.sh"}, {"script": "repair.sh"}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = node_files.execute(
+        {
+            "bundle_dir": str(bundle),
+            "manifest": "manifest.yaml",
+            "auto_repair": True,
+        }
+    )
+    assert result["status"] == "succeeded"
+    assert not marker.exists()
+    at_least_one = any(
+        stage["phase"] == "preinit" for stage in result["stages"]
+    )
+    assert at_least_one

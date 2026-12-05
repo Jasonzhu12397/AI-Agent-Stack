@@ -22,6 +22,7 @@ from typing import Any
 from packages.agent_memory import (
     failure_signature,
     learn_fix,
+    rank_repairs,
     remember_experience,
     suggest_fixes,
 )
@@ -625,8 +626,12 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
             )
             repairs: list[dict[str, Any]] = []
             repaired = False
+            quarantined: list[str] = []
             if auto_repair and stage["repairs"]:
-                for repair in stage["repairs"]:
+                by_script = {repair["script"]: repair for repair in stage["repairs"]}
+                ranked = rank_repairs(agent, signature, list(by_script))
+                quarantined = ranked["quarantined"]
+                for repair in [by_script[name] for name in ranked["ordered"]]:
                     repair_outcome = _run(
                         repair["path"],
                         bundle,
@@ -697,6 +702,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                                 "signature": signature,
                                 "suggested_repairs": _suggest(agent, signature),
                                 "repair_attempts": repairs,
+                                "quarantined_repairs": quarantined,
                                 "recovered": True,
                             }
                             repaired = True
@@ -707,6 +713,7 @@ def execute(payload: dict[str, Any], agent: str = "eph") -> dict[str, Any]:
                 "signature": signature,
                 "suggested_repairs": _suggest(agent, signature),
                 "repair_attempts": repairs,
+                "quarantined_repairs": quarantined,
                 "recovered": repaired,
             }
             if repaired:
