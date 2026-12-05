@@ -112,3 +112,12 @@ When an ordinary order for the same plan as a `past_due` subscription is paid,
 the subscription returns to `active`, its period advances from the previous
 period end, and its open dunning attempts are marked `recovered`. This closes
 the loop without pretending the platform can charge a card it never stored.
+
+
+## Invoice rendering
+
+Two immutable renderings are available for paid orders: `invoice.html` for
+browsers and `invoice.pdf` for archival or email. The PDF is generated in
+process from the frozen order snapshot, uses the standard `STSong-Light` CJK
+font so no font file has to ship with the platform, and references no external
+resources.

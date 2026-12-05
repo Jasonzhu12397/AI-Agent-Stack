@@ -813,6 +813,10 @@ pub fn router(state: AppState) -> Router {
                 get(crate::billing_api::get_invoice_html),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/billing/orders/{order_id}/invoice.pdf",
+                get(crate::billing_api::get_invoice_pdf),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/billing/orders/{order_id}/close/",
                 axum::routing::post(crate::billing_api::close_order),
             )

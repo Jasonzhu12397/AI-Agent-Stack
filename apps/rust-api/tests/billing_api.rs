@@ -870,6 +870,62 @@ async fn renders_a_printable_invoice_page() {
 }
 
 #[tokio::test]
+async fn serves_a_self_contained_invoice_pdf() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO core_order (id, tenant_id, plan_id, status, amount_cents, refunded_cents, \
+         currency, channel, provider_trade_no, payment_instruction, paid_at, idempotency_key, \
+         subtotal_cents, tax_cents, tax_rate_bps, tax_label, invoice_legal_name, \
+         invoice_tax_id, invoice_country, created_at, updated_at) \
+         VALUES ('order-pdf-1', ?, 'plan-1', 'paid', 10600, 0, 'CNY', 'alipay', 'trade-pdf-1', \
+         '{}', datetime('now'), 'idem-pdf-1', 10000, 600, 600, 'VAT 6%', '上海云有限公司', \
+         '91310000', 'CN', datetime('now'), datetime('now'))",
+    )
+    .bind(TENANT)
+    .execute(pool)
+    .await
+    .unwrap();
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/tenants/{TENANT}/billing/orders/order-pdf-1/invoice.pdf"
+        ))
+        .header(
+            "cookie",
+            format!("sessionid={SESSION}; csrftoken=0123456789abcdef0123456789abcdef"),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/pdf",
+        "PDF must be served as application/pdf"
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.4"));
+    assert!(bytes.ends_with(b"%%EOF\n"));
+    let path = std::env::temp_dir().join(format!(
+        "invoice-{}.pdf",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    if let Ok(output) = std::process::Command::new("pdfinfo").arg(&path).output() {
+        let info = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            info.contains("Pages:           1") || info.contains("Pages: 1"),
+            "pdfinfo could not read the invoice: {info} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn paying_a_renewal_order_recovers_a_past_due_subscription() {
     let state = state().await;
     let pool = state.identity_pool.as_ref().unwrap();

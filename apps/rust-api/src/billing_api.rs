@@ -539,6 +539,183 @@ pub async fn get_invoice_html(
         .into_response()
 }
 
+pub async fn get_invoice_pdf(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, order_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if !tenant_member(pool, &tenant_id, user.id)
+        .await
+        .unwrap_or(false)
+    {
+        return not_found();
+    }
+    let sql = order_select(&state, "AND CAST(order_row.id AS TEXT) = ? LIMIT 1");
+    let row = match sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
+        .bind(&tenant_id)
+        .bind(&order_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    let payload = order_payload(&row);
+    if payload["status"].as_str() != Some("paid") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": {"code": "INVOICE_ORDER_NOT_PAID", "message": "Only paid orders have an invoice.", "details": {}}})),
+        )
+            .into_response();
+    }
+    match render_invoice_pdf(&order_id, &payload, &seller_identity()) {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                ("content-type".to_string(), "application/pdf".to_string()),
+                (
+                    "content-disposition".to_string(),
+                    format!("inline; filename=\"INV-{order_id}.pdf\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(message) => database_error(message),
+    }
+}
+
+/// Encode text as a PDF Identity-H UTF-16BE hex string.
+fn pdf_text(text: &str) -> String {
+    let mut encoded = String::new();
+    for unit in text.encode_utf16() {
+        encoded.push_str(&format!("{unit:04X}"));
+    }
+    encoded
+}
+
+/// Minimal single-page invoice PDF using the standard CJK font STSong-Light.
+///
+/// The document is generated from the frozen order snapshot. It deliberately
+/// contains no external resources, so it remains self-contained and printable.
+fn render_invoice_pdf(order_id: &str, order: &Value, seller: &Value) -> Result<Vec<u8>, String> {
+    let number = format!("INV-{order_id}");
+    let currency = order["currency"].as_str().unwrap_or("");
+    let buyer = &order["invoice"];
+    let lines = vec![
+        ("Invoice".to_string(), 18),
+        (number.clone(), 13),
+        (
+            format!(
+                "Issued {}",
+                order["paid_at"].as_str().unwrap_or("")
+            ),
+            10,
+        ),
+        (String::new(), 10),
+        (
+            format!(
+                "Seller: {}  Tax ID: {}  {}",
+                seller["legal_name"].as_str().unwrap_or(""),
+                seller["tax_id"].as_str().unwrap_or(""),
+                seller["country"].as_str().unwrap_or("")
+            ),
+            10,
+        ),
+        (
+            format!(
+                "Buyer: {}  Tax ID: {}  {}",
+                buyer["legal_name"].as_str().unwrap_or(""),
+                buyer["tax_id"].as_str().unwrap_or(""),
+                buyer["country"].as_str().unwrap_or("")
+            ),
+            10,
+        ),
+        (String::new(), 10),
+        (
+            format!(
+                "{}    {} {}",
+                order["plan"].as_str().unwrap_or(""),
+                money(order["subtotal_cents"].as_i64().unwrap_or(0)),
+                currency
+            ),
+            11,
+        ),
+        (
+            format!(
+                "{}    {} {}",
+                order["tax_label"].as_str().unwrap_or("Tax"),
+                money(order["tax_cents"].as_i64().unwrap_or(0)),
+                currency
+            ),
+            11,
+        ),
+        (
+            format!(
+                "Total    {} {}",
+                money(order["amount_cents"].as_i64().unwrap_or(0)),
+                currency
+            ),
+            12,
+        ),
+        (
+            format!(
+                "Refunded    {} {}",
+                money(order["refunded_cents"].as_i64().unwrap_or(0)),
+                currency
+            ),
+            10,
+        ),
+    ];
+    let mut content = String::new();
+    let mut y = 800;
+    for (text, size) in lines {
+        if !text.is_empty() {
+            content.push_str(&format!(
+                "BT /F1 {size} Tf 1 0 0 1 50 {y} Tm <{}> Tj ET\n",
+                pdf_text(&text)
+            ));
+        }
+        y -= if size >= 13 { 26 } else { 18 };
+        if y < 50 {
+            return Err("Invoice content does not fit on one page.".into());
+        }
+    }
+    let content_length = content.len();
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {content_length} >>\nstream\n{content}endstream"),
+        "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /Identity-H /DescendantFonts [6 0 R] >>".to_string(),
+        "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>".to_string(),
+    ];
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for offset in &offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    Ok(pdf.into_bytes())
+}
+
 fn money(cents: i64) -> String {
     format!("{}.{:02}", cents / 100, (cents % 100).abs())
 }
