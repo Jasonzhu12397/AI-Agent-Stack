@@ -637,6 +637,8 @@ pub struct ConnectorAuth<'a> {
     /// The origin approved at installation time. A manifest may not redirect
     /// traffic to a different scheme, host or port after install.
     pub allowed_base_url: Option<&'a str>,
+    /// Tenant plugin egress policy. Empty means no additional host restriction.
+    pub egress_allowlist: Option<&'a [String]>,
 }
 
 impl ConnectorAuth<'_> {
@@ -652,6 +654,16 @@ impl ConnectorAuth<'_> {
     > {
         resolve_auth(self.state, self.pool, self.tenant_id, self.credential_ref).await
     }
+}
+
+/// Match a lowercase host against exact entries and leading `*.` suffixes.
+fn egress_host_allowed(host: &str, allowlist: &[String]) -> bool {
+    allowlist
+        .iter()
+        .any(|entry| match entry.strip_prefix("*.") {
+            Some(suffix) => host.len() > suffix.len() + 1 && host.ends_with(&format!(".{suffix}")),
+            None => host == entry,
+        })
 }
 
 /// Execute one operation from the plugin manifest.
@@ -707,6 +719,19 @@ pub async fn invoke_operation(
                 "CAPABILITY_EGRESS_DENIED",
                 "Connector operation targets an origin that was not approved at installation.",
             ));
+        }
+    }
+    if let Some(allowlist) = auth.egress_allowlist {
+        if !allowlist.is_empty() {
+            let host = endpoint_origin(&base_url)
+                .map(|(_, host, _)| host)
+                .unwrap_or_default();
+            if !egress_host_allowed(&host, allowlist) {
+                return Err(HttpFault::new(
+                    "CAPABILITY_EGRESS_DENIED",
+                    "Connector operation targets a host outside the tenant egress policy.",
+                ));
+            }
         }
     }
     let path = operation.get("path").and_then(Value::as_str).unwrap_or("");
@@ -1003,6 +1028,23 @@ mod tests {
     #[test]
     fn path_components_are_escaped() {
         assert_eq!(encode_component("a/b c"), "a%2Fb%20c");
+    }
+
+    #[test]
+    fn tenant_egress_policy_matches_exact_and_wildcard_hosts() {
+        let allow = vec![
+            "api.example.com".to_string(),
+            "*.tools.example.com".to_string(),
+        ];
+        assert!(egress_host_allowed("api.example.com", &allow));
+        assert!(!egress_host_allowed("evil.example.com", &allow));
+        assert!(egress_host_allowed("runner.tools.example.com", &allow));
+        assert!(!egress_host_allowed("tools.example.com", &allow));
+        assert!(!egress_host_allowed(
+            "x.tools.example.com.attacker.com",
+            &allow
+        ));
+        assert!(!egress_host_allowed("anything.example.com", &[]));
     }
 }
 

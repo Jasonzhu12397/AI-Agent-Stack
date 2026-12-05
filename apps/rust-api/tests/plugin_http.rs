@@ -72,6 +72,7 @@ async fn renders_an_operation_from_the_manifest() {
             credential_ref: "",
             auth_required: false,
             allowed_base_url: None,
+            egress_allowlist: None,
         },
         &manifest,
         "echo",
@@ -115,6 +116,7 @@ async fn rejects_oversized_connector_response_while_streaming() {
             credential_ref: "",
             auth_required: false,
             allowed_base_url: None,
+            egress_allowlist: None,
         },
         &manifest,
         "big",
@@ -124,6 +126,37 @@ async fn rejects_oversized_connector_response_while_streaming() {
     .await
     .unwrap_err();
     assert_eq!(error.code, "CAPABILITY_UPSTREAM_INVALID_RESPONSE");
+}
+
+#[tokio::test]
+async fn rejects_a_host_outside_the_tenant_egress_policy() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    let manifest = json!({
+        "http": {
+            "base_url": "https://api.example.com",
+            "operations": {"echo": {"method": "GET", "path": "/echo"}}
+        }
+    });
+    let allowlist = vec!["other.example.com".to_string()];
+    let error = invoke_operation(
+        ai_agent_stack_api::plugin_http::ConnectorAuth {
+            state: &state,
+            pool,
+            tenant_id: TENANT,
+            credential_ref: "",
+            auth_required: false,
+            allowed_base_url: Some("https://api.example.com"),
+            egress_allowlist: Some(allowlist.as_slice()),
+        },
+        &manifest,
+        "echo",
+        &json!({}),
+        30,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "CAPABILITY_EGRESS_DENIED");
 }
 
 #[tokio::test]
@@ -144,6 +177,7 @@ async fn rejects_a_manifest_that_switches_the_approved_origin() {
             credential_ref: "",
             auth_required: false,
             allowed_base_url: Some("https://approved.example.com"),
+            egress_allowlist: None,
         },
         &manifest,
         "read",

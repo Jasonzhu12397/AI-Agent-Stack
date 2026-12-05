@@ -83,7 +83,7 @@ Rules:
 
 ## 2. Settings sections (durable, server-side)
 
-`<section>` ∈ `general`, `notifications`, `work-mode`, `data-controls`, `privacy`.
+`<section>` ∈ `general`, `notifications`, `work-mode`, `data-controls`, `privacy`, `plugin-egress`.
 
 - `GET` returns `{"section": "...", "scope": "tenant|project", "values": {...}, "effective": {...},
   "defaults": {...}, "updated_at": "..."}`; `PATCH` accepts `{"values": {...}}` partial merge and returns the
@@ -91,6 +91,10 @@ Rules:
   with `details`.
 - Storage is one row per (tenant[, project], section) holding a JSON `values` object; server-side defaults are
   code constants and are returned in `defaults` so the UI never invents one.
+- `plugin-egress` holds `allowed_hosts` (0–50 lowercase host names, exact or a leading `*.` suffix).
+  An empty list leaves only the origin pinned at plugin installation; a non-empty list must also contain
+  the origin host or the capability call fails with `CAPABILITY_EGRESS_DENIED` before any request is sent.
+  The setting is tenant-scoped only and is read at invocation time, so tightening it applies immediately.
 - Precedence (documented and tested): `project` value overrides `tenant` value; `user-local` overrides both
   for appearance/keyboard/notification-delivery only. `effective` is the folded result; `GET` must expose the
   winning layer per key.

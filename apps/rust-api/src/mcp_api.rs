@@ -583,6 +583,7 @@ pub(crate) async fn invoke(
                 credential_ref: &credential_ref,
                 auth_required: row.try_get::<i64, _>("auth_required").unwrap_or(0) != 0,
                 allowed_base_url: Some(approved_endpoint.as_str()),
+                egress_allowlist: None,
             };
             match auth.resolve().await {
                 Ok((resolved, query, _token)) => {
@@ -728,6 +729,17 @@ pub(crate) async fn invoke(
         let credential_ref = row
             .try_get::<String, _>("credential_ref")
             .unwrap_or_default();
+        let egress_allowlist =
+            match crate::settings_api::plugin_egress_allowlist(pool, tenant).await {
+                Ok(allowlist) => allowlist,
+                Err(message) => {
+                    return Err(rpc_data(
+                        -32602,
+                        &message,
+                        json!({"code": "CAPABILITY_EGRESS_DENIED"}),
+                    ))
+                }
+            };
         let outcome = crate::plugin_http::invoke_operation(
             crate::plugin_http::ConnectorAuth {
                 state,
@@ -736,6 +748,7 @@ pub(crate) async fn invoke(
                 credential_ref: &credential_ref,
                 auth_required: row.try_get::<i64, _>("auth_required").unwrap_or(0) != 0,
                 allowed_base_url: Some(approved_endpoint.as_str()),
+                egress_allowlist: Some(egress_allowlist.as_slice()),
             },
             &manifest,
             capability,

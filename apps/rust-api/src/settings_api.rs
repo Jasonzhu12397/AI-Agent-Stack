@@ -13,12 +13,13 @@ use crate::context::{authenticate, AuthError};
 use crate::proxy::AppState;
 use crate::tenancy::is_postgres;
 
-const SECTIONS: [&str; 5] = [
+const SECTIONS: [&str; 6] = [
     "general",
     "notifications",
     "work-mode",
     "data-controls",
     "privacy",
+    "plugin-egress",
 ];
 
 struct Scope {
@@ -425,6 +426,9 @@ fn section_defaults(section: &str) -> Value {
         "data-controls" => {
             json!({"retention_days": 365, "allow_cloud_sync": false, "export_enabled": true})
         }
+        "plugin-egress" => {
+            json!({"allowed_hosts": Vec::<String>::new()})
+        }
         "privacy" => {
             json!({"profile_visible": false, "analytics_opt_out": false, "telemetry_enabled": true})
         }
@@ -564,6 +568,7 @@ fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value,
             ("data-controls", "allow_cloud_sync") | ("data-controls", "export_enabled") => {
                 boolean(value)
             }
+            ("plugin-egress", "allowed_hosts") => host_allowlist(value),
             ("privacy", "profile_visible")
             | ("privacy", "analytics_opt_out")
             | ("privacy", "telemetry_enabled") => boolean(value),
@@ -608,6 +613,70 @@ fn validate_section(section: &str, object: &Map<String, Value>) -> Result<Value,
         ));
     }
     Ok(Value::Object(cleaned))
+}
+
+fn host_allowlist(value: &Value) -> Option<String> {
+    let Some(entries) = value.as_array() else {
+        return Some("must be an array of host names".to_string());
+    };
+    if entries.len() > 50 {
+        return Some("must contain at most 50 host names".to_string());
+    }
+    for entry in entries {
+        let Some(host) = entry.as_str() else {
+            return Some("host names must be strings".to_string());
+        };
+        if !valid_egress_host(host) {
+            return Some(
+                "host names must be lowercase ASCII, optionally prefixed with '*.'".to_string(),
+            );
+        }
+    }
+    None
+}
+
+fn valid_egress_host(host: &str) -> bool {
+    let host = host.strip_prefix("*.").unwrap_or(host);
+    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label.chars().all(|character| {
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+            })
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    })
+}
+
+/// Tenant plugin egress policy. An empty list means only the origin pinned at
+/// installation is allowed; a non-empty list must also contain the origin host.
+pub async fn plugin_egress_allowlist(
+    pool: &AnyPool,
+    tenant_id: &str,
+) -> Result<Vec<String>, String> {
+    let scope = Scope {
+        tenant: tenant_id.to_string(),
+        project: None,
+    };
+    let values = read_values(pool, &scope, "plugin-egress")
+        .await
+        .map_err(|_| "plugin egress policy is unavailable".to_string())?;
+    Ok(values
+        .get("allowed_hosts")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|host| valid_egress_host(host))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 fn branch_name(value: &Value) -> Option<String> {
@@ -887,5 +956,32 @@ mod work_mode_tests {
         );
         assert_eq!(clamped.execution_timeout_seconds, 3600);
         assert_eq!(clamped.run_parallelism, 1);
+    }
+}
+
+#[cfg(test)]
+mod egress_policy_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_egress_hosts() {
+        assert!(valid_egress_host("api.example.com"));
+        assert!(valid_egress_host("*.tools.example.com"));
+        assert!(!valid_egress_host("https://api.example.com"));
+        assert!(!valid_egress_host("api.example.com:8443"));
+        assert!(!valid_egress_host("API.EXAMPLE.COM"));
+        assert!(!valid_egress_host("*.*.example.com"));
+        assert!(!valid_egress_host("api..example.com"));
+    }
+
+    #[test]
+    fn rejects_oversized_or_non_string_allowlists() {
+        let too_many = json!((0..51)
+            .map(|index| format!("h{index}.example.com"))
+            .collect::<Vec<_>>());
+        assert!(host_allowlist(&too_many).is_some());
+        assert!(host_allowlist(&json!(["ok.example.com", 7])).is_some());
+        assert!(host_allowlist(&json!("ok.example.com")).is_some());
+        assert!(host_allowlist(&json!(["ok.example.com"])).is_none());
     }
 }
