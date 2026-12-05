@@ -27,7 +27,15 @@ impl HttpFault {
     }
 }
 
+const MAX_INVOCATION_BODY_BYTES: usize = 512 * 1024;
+
 const ALLOWED_METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+fn invocation_body_within_limit(body: &Value) -> bool {
+    serde_json::to_vec(body)
+        .map(|bytes| bytes.len() <= MAX_INVOCATION_BODY_BYTES)
+        .unwrap_or(false)
+}
 
 fn form_pairs(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
     let Some(object) = body.as_object() else {
@@ -866,6 +874,14 @@ pub async fn invoke_operation(
         }
     }
     let body = body_param.and_then(|name| supplied.get(name)).cloned();
+    if let Some(body) = body.as_ref() {
+        if !invocation_body_within_limit(body) {
+            return Err(HttpFault::new(
+                "CAPABILITY_BODY_TOO_LARGE",
+                "Connector request body exceeds the 512 KiB limit.",
+            ));
+        }
+    }
     if method == "GET" && body.is_some() {
         return Err(HttpFault::new(
             "CAPABILITY_INVOCATION_FAILED",
@@ -1121,5 +1137,12 @@ mod credential_tests {
         );
         assert!(form_pairs(&serde_json::json!({"nested": {"a": 1}})).is_err());
         assert!(form_pairs(&serde_json::json!(["a"])).is_err());
+    }
+
+    #[test]
+    fn invocation_bodies_cap_at_half_a_megabyte() {
+        assert!(invocation_body_within_limit(&serde_json::json!({"text": "ok"})));
+        let oversized = serde_json::json!({"text": "x".repeat(600 * 1024)});
+        assert!(!invocation_body_within_limit(&oversized));
     }
 }
