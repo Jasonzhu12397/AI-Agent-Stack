@@ -10,8 +10,8 @@ from apps.target_agent import node_files
 def _bundle(tmp_path: Path) -> Path:
     bundle = tmp_path / "bundle"
     bundle.mkdir()
-    (bundle / "preinit.sh").write_text("echo pre >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
-    (bundle / "post.sh").write_text("echo post >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    (bundle / "preinit.sh").write_text('echo pre >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8")
+    (bundle / "post.sh").write_text('echo post >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8")
     return bundle
 
 
@@ -195,15 +195,17 @@ def test_rejects_a_phase_that_moves_backwards(tmp_path, monkeypatch):
 def test_manifest_scripts_receive_only_explicit_environment(tmp_path, monkeypatch):
     bundle = _bundle(tmp_path)
     (bundle / "preinit.sh").write_text(
-        "echo \"$NODE_NAME\" > \"$NODE_FILES_ROOT/name\"\n", encoding="utf-8"
+        'echo "$NODE_NAME" > "$NODE_FILES_ROOT/name"\n', encoding="utf-8"
     )
     monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
     monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
     monkeypatch.setenv("LEAKED_SECRET", "do-not-inherit")
     result = node_files.execute(
-        {**_payload(bundle), "env": {"NODE_NAME": "cp-01"}, "stages": [
-            {"phase": "preinit", "script": "preinit.sh"}
-        ]}
+        {
+            **_payload(bundle),
+            "env": {"NODE_NAME": "cp-01"},
+            "stages": [{"phase": "preinit", "script": "preinit.sh"}],
+        }
     )
     assert result["status"] == "succeeded", result
     assert (bundle / "name").read_text().strip() == "cp-01"
@@ -247,15 +249,15 @@ def _discoverable_bundle(tmp_path: Path) -> Path:
     (bundle / "init-only-scripts").mkdir(parents=True)
     (bundle / "postkubeadm").mkdir()
     (bundle / "repair").mkdir()
-    (bundle / "preinit.sh").write_text("echo pre >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    (bundle / "preinit.sh").write_text('echo pre >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8")
     (bundle / "init-only-scripts" / "prepare_cloud_init.sh").write_text(
-        "echo cloud >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+        'echo cloud >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8"
     )
     (bundle / "postkubeadm" / "configure_network.sh").write_text(
-        "echo net >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+        'echo net >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8"
     )
     (bundle / "finalize_postkubeadm.sh").write_text(
-        "echo done >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8"
+        'echo done >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8"
     )
     (bundle / "repair" / "postkubeadm_repair.sh").write_text("exit 1\n", encoding="utf-8")
     (bundle / "id_rsa.sh").write_text("exit 1\n", encoding="utf-8")
@@ -369,13 +371,13 @@ def test_matching_stage_digest_runs_normally(tmp_path, monkeypatch):
 def test_manifest_checksums_cover_scripts_outside_the_stage_list(tmp_path, monkeypatch):
     bundle = _bundle(tmp_path)
     helper = bundle / "common.sh"
-    helper.write_text("echo helper >> \"$NODE_FILES_ROOT/order\"\n", encoding="utf-8")
+    helper.write_text('echo helper >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8")
     (bundle / "manifest.yaml").write_text(
         "stages:\n"
         "  - phase: preinit\n"
         "    script: preinit.sh\n"
         "checksums:\n"
-        f"  common.sh: \"{'0' * 64}\"\n",
+        f'  common.sh: "{"0" * 64}"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
@@ -394,7 +396,7 @@ def test_manifest_checksum_paths_stay_inside_the_bundle(tmp_path, monkeypatch):
         "  - phase: preinit\n"
         "    script: preinit.sh\n"
         "checksums:\n"
-        f"  ../outside.sh: \"{'0' * 64}\"\n",
+        f'  ../outside.sh: "{"0" * 64}"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
@@ -410,7 +412,7 @@ def test_inspect_reports_manifest_integrity(tmp_path, monkeypatch):
         "  - phase: preinit\n"
         "    script: preinit.sh\n"
         "checksums:\n"
-        f"  preinit.sh: \"{_digest(bundle / 'preinit.sh')}\"\n",
+        f'  preinit.sh: "{_digest(bundle / "preinit.sh")}"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))

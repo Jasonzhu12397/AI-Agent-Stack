@@ -163,7 +163,9 @@ def _validate_checksums(bundle: Path, document: dict[str, Any]) -> dict[str, str
     return checksums
 
 
-def _verify_checksums(bundle: Path, stages: list[dict[str, Any]], checksums: dict[str, str]) -> dict[str, Any]:
+def _verify_checksums(
+    bundle: Path, stages: list[dict[str, Any]], checksums: dict[str, str]
+) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     mismatches: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -318,8 +320,12 @@ def _validate_rollback(value: Any, bundle: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(value, dict):
         raise NodeFilesError("NODE_FILES_ROLLBACK_INVALID")
-    entry = {"phase": "rollback", "script": value.get("script"), "args": value.get("args", []),
-             "timeout_seconds": value.get("timeout_seconds", 300)}
+    entry = {
+        "phase": "rollback",
+        "script": value.get("script"),
+        "args": value.get("args", []),
+        "timeout_seconds": value.get("timeout_seconds", 300),
+    }
     repairs = _validate_repairs([entry], bundle)
     return repairs[0]
 
@@ -820,9 +826,36 @@ def _sensitive(name: str) -> bool:
 
 
 DISCOVERY_PHASES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("preinit", ("preinit", "prepare_cloud_init", "disk_partition", "prepare_partition", "cloud_init")),
-    ("prekubeadm", ("prekubeadm", "pre_kubeadm", "etcd", "kube-apiserver", "kube-controller-manager", "kube-scheduler")),
-    ("postkubeadm", ("postkubeadm", "post_kubeadm", "configure_network", "configure_dns", "haproxy", "registry", "sys_tuning", "kernel", "kubelet", "kubeadm_config")),
+    (
+        "preinit",
+        ("preinit", "prepare_cloud_init", "disk_partition", "prepare_partition", "cloud_init"),
+    ),
+    (
+        "prekubeadm",
+        (
+            "prekubeadm",
+            "pre_kubeadm",
+            "etcd",
+            "kube-apiserver",
+            "kube-controller-manager",
+            "kube-scheduler",
+        ),
+    ),
+    (
+        "postkubeadm",
+        (
+            "postkubeadm",
+            "post_kubeadm",
+            "configure_network",
+            "configure_dns",
+            "haproxy",
+            "registry",
+            "sys_tuning",
+            "kernel",
+            "kubelet",
+            "kubeadm_config",
+        ),
+    ),
     ("finalize", ("finalize", "report_postkubeadm", "restart_cr", "cleanup")),
 )
 DISCOVERY_DIR_PHASES = {
@@ -836,7 +869,11 @@ DISCOVERY_DIR_PHASES = {
 def _discovery_phase(relative: str) -> str | None:
     lowered = relative.lower()
     name = lowered.rsplit("/", 1)[-1]
-    if name.endswith((".repair.sh", "_repair.sh")) or "/repair/" in lowered or "/rollback/" in lowered:
+    if (
+        name.endswith((".repair.sh", "_repair.sh"))
+        or "/repair/" in lowered
+        or "/rollback/" in lowered
+    ):
         return None
     if name.startswith(("finalize", "report_postkubeadm")):
         return "finalize"
@@ -866,7 +903,7 @@ def discover_stages(bundle: Path) -> dict[str, Any]:
         if _inside(resolved, bundle) and resolved.is_file():
             relative = resolved.relative_to(bundle).as_posix()
             candidates.append((relative.count("/"), relative, resolved))
-    for _, relative, resolved in sorted(candidates):
+    for _, relative, _resolved in sorted(candidates):
         if _sensitive(relative.rsplit("/", 1)[-1]):
             skipped.append({"script": relative, "reason": "sensitive name"})
             continue
