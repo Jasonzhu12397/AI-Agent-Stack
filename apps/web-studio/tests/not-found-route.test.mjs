@@ -38,6 +38,8 @@ test("integration and scheduler aliases redirect to the canonical routes", () =>
   assert.match(groups.INTEGRATION_ALIASES ?? "", /"\/plugins"/);
   assert.match(groups.SCHEDULER_ALIASES ?? "", /"\/schedules"/);
   assert.match(router, /path:\s*"\/integrations"/, "redirect target must be a real route");
+  assert.match(router, /path:\s*"\/organization"/, "governance entry is a tab redirect");
+  assert.match(router, /path:\s*"\/docs"/, "docs entry is a tab redirect");
   assert.match(router, /path:\s*"\/scheduled"/, "redirect target must be a real route");
   // A redirect must be registered before the catch-all so it wins.
   const catchAll = router.indexOf('"/:pathMatch(.*)*"');

@@ -9,7 +9,6 @@ import WorkspaceView from "../components/WorkspaceView.vue";
 import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
 import ManagementCenterView from "../components/ManagementCenterView.vue";
-import ExternalAiView from "../components/ExternalAiView.vue";
 import NotFoundView from "../components/NotFoundView.vue";
 import type { CurrentUser } from "../services/api";
 
@@ -39,7 +38,6 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/agents", section: "agents" },
   { path: "/teams", section: "teams" },
   { path: "/workflows", section: "workflows" },
-  { path: "/integrations", section: "integrations" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },
   { path: "/organization", section: "organization" },
@@ -104,20 +102,18 @@ const legacyRoutes: RouteRecordRaw[] = [
   { path: "/payments", redirect: { path: "/management", query: { tab: "payments" } } },
   { path: "/backend", redirect: { path: "/management", query: { tab: "backend" } } },
   { path: "/audit", redirect: { path: "/management", query: { tab: "audit" } } },
-  {
-    path: "/external-ai",
-    name: "external-ai",
-    component: ExternalAiView,
-    meta: { section: "external-ai", requiresAuth: true },
-  },
+  { path: "/external-ai", redirect: { path: "/management", query: { tab: "external-ai" } } },
+  { path: "/integrations", redirect: { path: "/management", query: { tab: "plugins" } } },
+  { path: "/organization", redirect: { path: "/management", query: { tab: "organization" } } },
+  { path: "/docs", redirect: { path: "/management", query: { tab: "docs" } } },
   // The sidebar names one surface "Plugins · Skills · Partners", so people
   // bookmark any of those words, and the previous build answered those URLs
   // with nothing. They all resolve to Integration Hub instead of the 404 page.
   ...INTEGRATION_ALIASES.map((path) => ({
     path,
     name: `alias-${path.slice(1)}`,
-    redirect: "/integrations",
-    meta: { section: "integrations", requiresAuth: true },
+    redirect: { path: "/management", query: { tab: "plugins" } },
+    meta: { section: "overview", requiresAuth: true },
   })),
   ...SCHEDULER_ALIASES.map((path) => ({
     path,

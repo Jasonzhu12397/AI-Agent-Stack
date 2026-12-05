@@ -14,10 +14,6 @@ const SURFACES = [
   "/models",
   "/marketplace",
   "/knowledge",
-  "/integrations",
-  "/external-ai",
-  "/organization",
-  "/docs",
   "/management",
 ];
 
@@ -32,7 +28,7 @@ test("every control-plane surface is a visible rail destination", () => {
 });
 
 test("management modules live in one center, with Metal3 sub-tabs", () => {
-  for (const path of ["/infrastructure", "/bmc", "/kubernetes", "/registry", "/governance", "/payments", "/backend", "/audit"]) {
+  for (const path of ["/integrations", "/external-ai", "/organization", "/docs", "/infrastructure", "/bmc", "/kubernetes", "/registry", "/governance", "/payments", "/backend", "/audit"]) {
     assert.doesNotMatch(rail, new RegExp(`to: "${path.replace("/", "\\/")}"`));
   }
   const view = readFileSync(
@@ -46,7 +42,7 @@ test("management modules live in one center, with Metal3 sub-tabs", () => {
     new URL("../src/components/ManagementCenterView.vue", import.meta.url),
     "utf8",
   );
-  for (const id of ["metal3", "governance", "payments", "backend", "audit"]) {
+  for (const id of ["plugins", "external-ai", "metal3", "governance", "payments", "backend", "audit", "organization", "docs"]) {
     assert.match(center, new RegExp(`id: "${id}"`));
   }
 });
@@ -57,7 +53,7 @@ test("the rail does not hide surfaces behind a More popover", () => {
 });
 
 test("rail groups stay readable and translated", () => {
-  for (const key of ["Create", "Build", "Connect", "Operate", "Govern"]) {
+  for (const key of ["Create", "Build", "Connect"]) {
     assert.match(rail, new RegExp(`label: t\\("${key}"\\)`), `group ${key} must use the locale engine`);
   }
 });

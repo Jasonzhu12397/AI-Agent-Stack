@@ -97,23 +97,7 @@ const navGroups = computed(() => [
     key: "connect",
     label: t("Connect"),
     items: [
-      { to: "/integrations", label: t("Plugins · Skills · Partners"), icon: "⧉" },
-      { to: "/external-ai", label: t("External AI"), icon: "⇄" },
-    ],
-  },
-  {
-    key: "operate",
-    label: t("Operate"),
-    items: [
-      { to: "/management", label: t("Plugin management center"), icon: "▣" },
-    ],
-  },
-  {
-    key: "govern",
-    label: t("Govern"),
-    items: [
-      { to: "/organization", label: t("Organization"), icon: "⚑" },
-      { to: "/docs", label: t("Docs and matrix"), icon: "▥" },
+      { to: "/management", label: t("Plugins · Skills · Partners"), icon: "⧉" },
     ],
   },
 ]);

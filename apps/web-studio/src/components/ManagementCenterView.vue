@@ -3,20 +3,37 @@ import { ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AuditView from "./AuditView.vue";
 import BackendConsoleView from "./BackendConsoleView.vue";
+import ExternalAiView from "./ExternalAiView.vue";
+import IntegrationHubView from "./IntegrationHubView.vue";
+import OrganizationView from "./OrganizationView.vue";
+import DocsAndMatrixView from "./DocsAndMatrixView.vue";
 import GovernanceView from "./GovernanceView.vue";
 import Metal3FleetView from "./Metal3FleetView.vue";
 import PaymentsView from "./PaymentsView.vue";
 import { t } from "../i18n";
 import { activeProjectId, activeTenantId } from "../state/workspace";
 
-type ManagementTab = "metal3" | "governance" | "payments" | "backend" | "audit";
+type ManagementTab =
+  | "plugins"
+  | "external-ai"
+  | "metal3"
+  | "governance"
+  | "payments"
+  | "backend"
+  | "audit"
+  | "organization"
+  | "docs";
 
 const tabs: { id: ManagementTab; label: string }[] = [
+  { id: "plugins", label: "Plugins · Skills · Partners" },
+  { id: "external-ai", label: "External AI" },
   { id: "metal3", label: "Metal3 fleet" },
   { id: "governance", label: "Governance" },
   { id: "payments", label: "Payments" },
   { id: "backend", label: "Backend & API" },
   { id: "audit", label: "Audit and activity" },
+  { id: "organization", label: "Organization" },
+  { id: "docs", label: "Docs and matrix" },
 ];
 
 const route = useRoute();
@@ -26,7 +43,7 @@ function tabFromRoute(): ManagementTab {
   const requested = route.query.tab;
   return typeof requested === "string" && tabs.some((tab) => tab.id === requested)
     ? (requested as ManagementTab)
-    : "metal3";
+    : "plugins";
 }
 
 const activeTab = ref<ManagementTab>(tabFromRoute());
@@ -60,7 +77,13 @@ function selectTab(tab: ManagementTab): void {
       </nav>
     </header>
 
-    <Metal3FleetView v-if="activeTab === 'metal3'" />
+    <IntegrationHubView
+      v-if="activeTab === 'plugins'"
+      :tenant-id="activeTenantId"
+      :project-id="activeProjectId"
+    />
+    <ExternalAiView v-else-if="activeTab === 'external-ai'" />
+    <Metal3FleetView v-else-if="activeTab === 'metal3'" />
     <GovernanceView
       v-else-if="activeTab === 'governance'"
       :tenant-id="activeTenantId"
@@ -73,6 +96,8 @@ function selectTab(tab: ManagementTab): void {
       :tenant-id="activeTenantId"
       :project-id="activeProjectId"
     />
+    <OrganizationView v-else-if="activeTab === 'organization'" :tenant-id="activeTenantId" />
+    <DocsAndMatrixView v-else-if="activeTab === 'docs'" />
   </section>
 </template>
 
