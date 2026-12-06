@@ -2,6 +2,8 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Digest copied. Pin this value on the node.": "摘要已复制，可在节点上按此值固定。",
+  "Copy digest": "复制摘要",
   "Choose lesson JSON": "选择经验 JSON 文件",
   "Import and review": "导入并提交审阅",
   "Import lessons": "导入经验",

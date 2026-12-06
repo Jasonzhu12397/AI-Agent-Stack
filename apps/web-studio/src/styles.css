@@ -1293,7 +1293,7 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 .memory-copy { margin: 0 0 12px; color: #65736f; font-size: 13px; }
 .memory-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .memory-controls .el-input { max-width: 260px; }
-.memory-status { display: block; margin-bottom: 8px; color: #7a8884; }
+.memory-status { display: block; margin-bottom: 8px; color: #54635e; }
 .memory-json { max-height: 220px; overflow: auto; background: #f6f9f8; border-radius: 8px; padding: 10px; font-size: 11px; }
 .memory-list { display: grid; gap: 8px; }
 .memory-list article { border: 1px solid #e1e9e6; border-radius: 8px; padding: 10px; display: grid; gap: 3px; }

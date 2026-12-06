@@ -36,6 +36,8 @@ const dispatchAction = ref("execute");
 const dispatchTicket = ref<NodeBundleTicket | null>(null);
 const recentCommands = ref<AgentCommand[]>([]);
 const commandBusy = ref("");
+const downloadBusy = ref("");
+const copyBusy = ref("");
 let commandTimer: number | undefined;
 
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
@@ -131,6 +133,33 @@ async function upload(): Promise<void> {
     error.value = cause instanceof Error ? cause.message : "Upload failed.";
   } finally {
     busy.value = "";
+  }
+}
+
+async function download(bundle: NodeBundle): Promise<void> {
+  downloadBusy.value = bundle.id;
+  try {
+    const ticket = await createNodeBundleTicket(props.tenantId, props.projectId, bundle.id);
+    const link = document.createElement("a");
+    link.href = ticket.download_url;
+    link.download = `${bundle.name}-${bundle.version}.tar.gz`;
+    link.click();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to issue a download ticket.";
+  } finally {
+    downloadBusy.value = "";
+  }
+}
+
+async function copyDigest(bundle: NodeBundle): Promise<void> {
+  copyBusy.value = bundle.id;
+  try {
+    await navigator.clipboard.writeText(bundle.sha256);
+    ElMessage.success(t("Digest copied. Pin this value on the node."));
+  } catch {
+    error.value = "Clipboard access is not available in this browser.";
+  } finally {
+    copyBusy.value = "";
   }
 }
 
@@ -261,8 +290,14 @@ function resultSummary(command: AgentCommand): string {
           <span>{{ bundle.created_at }}</span>
         </div>
         <div class="bundle-card-actions">
+          <el-button size="small" :loading="downloadBusy === bundle.id" @click="download(bundle)">
+            {{ t("Download") }}
+          </el-button>
           <el-button size="small" type="primary" plain @click="openDispatch(bundle)">
             {{ t("Dispatch") }}
+          </el-button>
+          <el-button size="small" text :loading="copyBusy === bundle.id" @click="copyDigest(bundle)">
+            {{ t("Copy digest") }}
           </el-button>
           <el-button size="small" text type="danger" :loading="busy === 'delete-' + bundle.id" @click="remove(bundle)">
             {{ t("Delete") }}

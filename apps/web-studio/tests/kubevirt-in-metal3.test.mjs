@@ -42,3 +42,11 @@ test("node bundle dispatch history is the real project command ledger", () => {
   assert.match(bundles, /await cancelAgentCommand\(command\.id\)/);
   assert.doesNotMatch(bundles, /mockCommand|sampleExecution/i);
 });
+
+test("operators can download a bundle through a fresh ticket and copy its digest", () => {
+  const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
+  assert.match(bundles, /async function download\(bundle: NodeBundle\)/);
+  assert.match(bundles, /createNodeBundleTicket\(props\.tenantId, props\.projectId, bundle\.id\)/);
+  assert.match(bundles, /link\.download = `\$\{bundle\.name\}-\$\{bundle\.version\}\.tar\.gz`/);
+  assert.match(bundles, /navigator\.clipboard\.writeText\(bundle\.sha256\)/);
+});
