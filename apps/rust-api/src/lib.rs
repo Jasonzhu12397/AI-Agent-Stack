@@ -64,6 +64,7 @@ pub mod plugin_api;
 pub mod plugin_catalog;
 pub mod plugin_host_guard;
 pub mod plugin_http;
+pub mod plugin_limit;
 pub mod plugin_oauth_api;
 pub mod plugin_protocols;
 pub mod plugin_studio_api;
