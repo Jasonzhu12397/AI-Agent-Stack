@@ -32,7 +32,7 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Resp
         if sqlx::query("SELECT 1").fetch_optional(pool).await.is_ok() {
             database = "ok";
         }
-        let sql = "SELECT version, status, applied_at FROM rust_schema_migrations ORDER BY version";
+        let sql = "SELECT version, status, CAST(applied_at AS TEXT) AS applied_at FROM rust_schema_migrations ORDER BY version";
         if let Ok(rows) = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
             .fetch_all(pool)
             .await
@@ -65,6 +65,11 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Resp
         "websocket": true,
         "server_sent_events": true,
         "mcp_protocol": crate::mcp_api::PROTOCOL_VERSION,
+        "key_custody": {
+            "source": state.config.platform_key_source(),
+            "configured": state.config.platform_secret_key.is_some(),
+            "kms_rotation": if state.config.platform_key_source() == "kms" { "online-kek" } else { "not-applicable" },
+        },
     }))
     .into_response()
 }

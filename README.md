@@ -21,6 +21,23 @@ and permissions; an execution target selects the runtime. External AI must not
 receive infrastructure-control tools by default. Do not treat UI templates as
 created Projects or a configured connector as a working integration.
 
+## Key custody and local KMS
+
+The platform master key that seals connector, payment and model credentials is
+resolved from exactly one source: a local KMS unwrap endpoint, a private file, an
+environment value or a systemd credential. KMS takes precedence; ambiguous
+sources are rejected.
+
+The optional `kms` Compose profile runs a Rust KMS with a 32-byte KEK and a
+wrapped 48-byte data key. The API receives only the unwrapped data key in memory.
+KEK rotation is online and transactional through the authenticated `rewrap`
+endpoint and the one-shot `kms-rotate` service; the data key value and the API
+process stay unchanged. Data-key rotation still requires re-sealing and an API
+restart. This is software key custody, not an HSM or a cloud KMS control plane.
+
+Read [docs/master-key-custody.md](docs/master-key-custody.md) and
+[deploy/kms/README.md](deploy/kms/README.md) before operating it.
+
 ## Current delivery status (2026-12-04)
 
 The authoritative current gap register and acceptance rules are in
@@ -57,6 +74,7 @@ runtime architecture.
 | Asynchronous execution | PostgreSQL-backed Worker claims, leases, heartbeats, retries and cancellation | Code baseline |
 | SaaS tenancy | Tenants, projects, `admin/editor/viewer` roles and server-side isolation | Code baseline |
 | Usage governance | Per-tenant token budget reservation, settlement and overspend protection | Pending validation under real concurrency |
+| Key custody | Source-selected platform master key, local Rust KMS, authenticated unwrap and online KEK rotation | Code baseline; software custody, no HSM/cloud KMS control plane |
 | Audit | Tenant and global chained-hash audit records with verification APIs | Code baseline |
 | Infrastructure delivery | Cloud Control, EPH and Target Agents for CAPI/Metal3/Ironic bare metal, plus KubeVirt VM workloads inside the target cluster; provider-backed remote VMs are out of scope | Pending real hardware validation |
 | Image supply chain | Central Container Image Registry: digest-only registration, scan and signature gates, staged promotion, digest-pinned pull plans for EPH and Target | Code baseline; registry is a mandatory capability, see [docs/container-image-registry.md](docs/container-image-registry.md) |

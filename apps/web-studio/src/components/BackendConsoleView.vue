@@ -53,6 +53,17 @@ onMounted(load);
         <strong>{{ overview.mcp_protocol }}</strong>
       </div>
       <div class="backend-card">
+        <span>{{ t("Key custody") }}</span>
+        <strong>{{ overview.key_custody?.source ?? "unknown" }}</strong>
+        <el-tag v-if="overview.key_custody?.configured" size="small" type="success">
+          {{ t("configured") }}
+        </el-tag>
+      </div>
+      <div class="backend-card">
+        <span>{{ t("KMS rotation") }}</span>
+        <strong>{{ overview.key_custody?.kms_rotation ?? "unknown" }}</strong>
+      </div>
+      <div class="backend-card">
         <span>{{ t("Streaming") }}</span>
         <strong>
           {{ overview.websocket ? "WebSocket" : "—" }} ·

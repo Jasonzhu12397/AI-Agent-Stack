@@ -8,6 +8,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- The backend console now loads its system-overview route and reports key
+  custody: the configured master-key source, whether a key is configured and
+  whether online KEK rotation applies. Migration timestamps are cast for the
+  SQLite Any driver so the migration ledger is no longer empty on SQLite.
 - High-risk connector calls are no longer an unconditional dead end. The first
   call creates a 15-minute approval bound to the requester, connector
   installation and canonical argument hash; a second tenant administrator

@@ -4099,6 +4099,11 @@ export type BackendOverview = {
   websocket: boolean;
   server_sent_events: boolean;
   mcp_protocol: string;
+  key_custody: {
+    source: string;
+    configured: boolean;
+    kms_rotation: string;
+  };
 };
 
 export function getBackendOverview(): Promise<BackendOverview> {

@@ -575,6 +575,8 @@ export const zhCN: Record<string, string> = {
     "粘贴站点专属的 network_profile JSON，请勿使用示例网卡名称。",
   "Password": "密码",
   "Pending command approvals": "待处理命令审批",
+  "Key custody": "密钥托管",
+  "KMS rotation": "KMS 轮换",
   "Pending capability approvals": "待处理能力审批",
   "High-risk capability approvals": "高风险能力审批",
   "REQUESTER-BOUND · 15 MIN": "绑定请求人 · 15 分钟",

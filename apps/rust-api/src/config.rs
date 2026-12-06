@@ -1,4 +1,5 @@
 use std::env;
+use std::path::Path;
 
 /// Runtime configuration for the Rust platform API.
 #[derive(Clone, Debug)]
@@ -225,6 +226,34 @@ impl Config {
         }
     }
 
+    /// Name the configured source without reading or exposing key material.
+    pub fn platform_key_source(&self) -> &'static str {
+        if self.platform_secret_key.is_none() {
+            return "none";
+        }
+        let present = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|value| !value.trim().is_empty())
+                .unwrap_or(false)
+        };
+        if present("PLATFORM_SECRET_KEY_KMS_URL") {
+            "kms"
+        } else if present("PLATFORM_SECRET_KEY") {
+            "environment"
+        } else if present("PLATFORM_SECRET_KEY_FILE") {
+            "file"
+        } else if std::env::var("CREDENTIALS_DIRECTORY")
+            .ok()
+            .map(|directory| Path::new(&directory).join("platform_secret_key").is_file())
+            .unwrap_or(false)
+        {
+            "systemd-credential"
+        } else {
+            "configured"
+        }
+    }
+
     pub fn from_env() -> Result<Self, String> {
         let listen = env::var("RUST_API_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
         let database_url = env::var("DATABASE_URL")
@@ -354,6 +383,18 @@ mod tests {
         let link = directory.join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read_secret_file(&link.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn key_source_is_reported_without_exposing_material() {
+        let missing = Config::for_test("127.0.0.1:0".into(), "sqlite::memory:".into(), None);
+        assert_eq!(missing.platform_key_source(), "none");
+        let configured = Config::for_test(
+            "127.0.0.1:0".into(),
+            "sqlite::memory:".into(),
+            Some("x".repeat(40)),
+        );
+        assert_ne!(configured.platform_key_source(), "none");
     }
 
     #[test]

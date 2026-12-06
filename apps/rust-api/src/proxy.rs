@@ -758,6 +758,10 @@ pub fn router(state: AppState) -> Router {
                 get(crate::audit_api::verify_global_events),
             )
             .route(
+                "/api/v1/system/overview/",
+                get(crate::system_api::overview),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/capability-approvals/",
                 get(crate::capability_approval::list_approvals),
             )
