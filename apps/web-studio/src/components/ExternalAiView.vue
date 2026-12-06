@@ -7,7 +7,9 @@ import {
   getExternalAgents,
   getExternalAgentTasks,
   testExternalAgent,
+  runExternalAgentPrompt,
   type ExternalAgent,
+  type ExternalAgentDelegation,
 } from "../services/api";
 import type { ExternalAgentTask } from "../services/api";
 import { activeProjectId, activeTenantId, loadWorkspace } from "../state/workspace";
@@ -36,6 +38,12 @@ const taskSummary = computed(() => {
   };
 });
 const taskDetail = ref<ExternalAgentTask | null>(null);
+const delegateOpen = ref(false);
+const delegateAgent = ref<ExternalAgent | null>(null);
+const delegatePrompt = ref("");
+const delegateBusy = ref(false);
+const delegateError = ref("");
+const delegation = ref<ExternalAgentDelegation | null>(null);
 const protocols = ref<string[]>([]);
 const loading = ref(false);
 const busy = ref<string | null>(null);
@@ -153,6 +161,36 @@ async function submit(): Promise<void> {
   }
 }
 
+function openDelegation(agent: ExternalAgent): void {
+  delegateAgent.value = agent;
+  delegatePrompt.value = "";
+  delegateError.value = "";
+  delegation.value = null;
+  delegateOpen.value = true;
+}
+
+async function runDelegation(): Promise<void> {
+  const agent = delegateAgent.value;
+  const prompt = delegatePrompt.value.trim();
+  if (!agent || !prompt || delegateBusy.value) return;
+  delegateBusy.value = true;
+  delegateError.value = "";
+  delegation.value = null;
+  try {
+    delegation.value = await runExternalAgentPrompt(
+      activeTenantId.value,
+      activeProjectId.value,
+      agent.id,
+      prompt,
+    );
+    await load();
+  } catch (cause) {
+    delegateError.value = explain(cause);
+  } finally {
+    delegateBusy.value = false;
+  }
+}
+
 async function probe(agent: ExternalAgent): Promise<void> {
   busy.value = `${agent.id}:test`;
   error.value = "";
@@ -161,7 +199,9 @@ async function probe(agent: ExternalAgent): Promise<void> {
     const result = await testExternalAgent(activeTenantId.value, activeProjectId.value, agent.id);
     message.value =
       result.status === "online"
-        ? tf("External agent {0} is reachable (HTTP {1}).", agent.name, String(result.http_status))
+        ? result.tools?.length
+          ? tf("External agent {0} is reachable with {1} MCP tools.", agent.name, String(result.tools.length))
+          : tf("External agent {0} is reachable (HTTP {1}).", agent.name, String(result.http_status))
         : tf("External agent {0}: {1} (HTTP {2}).", agent.name, result.code ?? result.status, String(result.http_status));
     await load();
   } catch (cause) {
@@ -316,10 +356,13 @@ watch([activeTenantId, activeProjectId], () => void load());
           </template>
         </el-table-column>
         <el-table-column prop="last_tested_at" :label="t('Last probe')" min-width="160" />
-        <el-table-column width="220">
+        <el-table-column width="320">
           <template #default="{ row }">
             <el-button size="small" :loading="busy === `${row.id}:test`" @click="probe(row)">
               {{ t("Test connection") }}
+            </el-button>
+            <el-button size="small" type="primary" plain @click="openDelegation(row)">
+              {{ t("Run prompt") }}
             </el-button>
             <el-button size="small" type="danger" plain :loading="busy === `${row.id}:delete`" @click="remove(row)">
               {{ t("Remove") }}
@@ -389,6 +432,29 @@ watch([activeTenantId, activeProjectId], () => void load());
       </el-drawer>
     </section>
   </section>
+
+    <el-dialog v-model="delegateOpen" :title="t('Run a delegation test')" width="640px">
+      <p class="hint">
+        {{ t("The prompt goes through the same gateway, SSRF guard, idempotency ledger and failover rules as a chat turn.") }}
+      </p>
+      <el-input v-model="delegatePrompt" type="textarea" :rows="5" maxlength="100000" :placeholder="t('Ask this agent to do something')" />
+      <el-alert v-if="delegateError" :title="delegateError" type="error" show-icon :closable="false" class="delegate-result" />
+      <section v-if="delegation" class="delegate-result">
+        <div class="task-summary">
+          <span><strong>{{ delegation.agent }}</strong></span>
+          <span>{{ t("Task") }} <code>{{ delegation.task_id.slice(0, 8) }}</code></span>
+          <span v-if="delegation.latency_ms !== undefined">{{ delegation.latency_ms }}ms</span>
+          <span v-if="delegation.attempts">{{ tf("Attempts: {0}", String(delegation.attempts)) }}</span>
+        </div>
+        <pre class="delegate-output">{{ delegation.output }}</pre>
+      </section>
+      <template #footer>
+        <el-button @click="delegateOpen = false">{{ t("Close") }}</el-button>
+        <el-button type="primary" :loading="delegateBusy" :disabled="!delegatePrompt.trim()" @click="runDelegation">
+          {{ t("Run prompt") }}
+        </el-button>
+      </template>
+    </el-dialog>
 </template>
 
 <style scoped>
@@ -486,5 +552,18 @@ watch([activeTenantId, activeProjectId], () => void load());
 .task-id {
   font-size: 11px;
   opacity: 0.75;
+}
+.delegate-result {
+  margin-top: 14px;
+}
+.delegate-output {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
 }
 </style>

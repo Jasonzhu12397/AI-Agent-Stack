@@ -45,3 +45,19 @@ test("timeline labels are translated", () => {
     assert.ok(zh.includes(`"${key}":`), `missing zh entry: ${key}`);
   }
 });
+
+test("an operator can run one prompt from the registry without leaving the page", () => {
+  assert.match(api, /export function runExternalAgentPrompt/);
+  assert.match(api, /delegate\/`/);
+  assert.match(view, /runExternalAgentPrompt/);
+  assert.match(view, /function openDelegation/);
+  assert.match(view, /<el-dialog v-model="delegateOpen"/);
+  assert.match(view, /delegation\.output/);
+});
+
+test("MCP registration exposes a pinned tool and probe reports discovered tools", () => {
+  assert.match(api, /tool_name\?: string/);
+  assert.match(api, /tools\?: string\[\]/);
+  assert.match(view, /form\.protocol === 'mcp'/);
+  assert.match(view, /result\.tools\?\.length/);
+});

@@ -370,6 +370,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::external_ai_api::test_connection),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/external-agents/{agent_id}/delegate/",
+                axum::routing::post(crate::external_ai_api::delegate_test),
+            )
+            .route(
                 "/api/v1/notifications/inbox/",
                 get(crate::inbox_api::list).post(crate::inbox_api::mark_all_read),
             )

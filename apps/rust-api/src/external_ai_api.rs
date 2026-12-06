@@ -772,6 +772,53 @@ pub async fn test_connection(
     .into_response()
 }
 
+
+/// Run one explicit prompt against a registered agent without leaving the
+/// registry. This is an operator smoke test: it uses the same gateway,
+/// idempotency ledger, SSRF policy, failover set (pinned to this agent) and
+/// untrusted-output handling as a chat turn.
+pub async fn delegate_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id, agent_id)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let user_id = match require_admin(&state, &headers, &tenant_id, &project_id).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    let prompt = field(&body, "prompt").unwrap_or_default();
+    if prompt.is_empty() {
+        return invalid("PROMPT_REQUIRED", "A prompt is required.", json!({}));
+    }
+    if prompt.len() > 100_000 {
+        return invalid("PROMPT_TOO_LARGE", "The prompt must be at most 100000 bytes.", json!({}));
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DATABASE_UNAVAILABLE",
+            "Database unavailable.",
+            json!({}),
+        );
+    };
+    let idempotency_key = format!("registry-test-{}", uuid::Uuid::new_v4().simple());
+    let thread_id = format!("registry:{}", &idempotency_key[..idempotency_key.len().min(100)]);
+    let request = crate::external_ai_gateway::DelegationRequest {
+        tenant_id: &tenant_id,
+        project_id: &project_id,
+        thread_id: &thread_id,
+        prompt: &prompt,
+        idempotency_key: &idempotency_key,
+        agent_id: Some(&agent_id),
+        user_id,
+    };
+    match crate::external_ai_gateway::delegate(&state, pool, &request).await {
+        Ok(result) => Json(result).into_response(),
+        Err(cause) => cause.response(),
+    }
+}
+
 async fn update_test_result(pool: &AnyPool, agent_id: &str, status: &str, code: &str) {
     let _ = sqlx::query(
         "UPDATE core_externalagent SET last_status = ?, last_error = ?, \

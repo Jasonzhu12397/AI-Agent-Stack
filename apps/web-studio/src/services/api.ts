@@ -3681,6 +3681,19 @@ export type ExternalAgentTestResult = {
   code: string | null;
   protocol: string;
   models: string[];
+  tools?: string[];
+  tool_name?: string;
+};
+
+export type ExternalAgentDelegation = {
+  task_id: string;
+  agent: string;
+  status: string;
+  output: string;
+  error: string;
+  latency_ms?: number;
+  attempts?: number;
+  failover?: boolean;
 };
 
 function externalAgentBase(tenantId: string, projectId: string): string {
@@ -3754,6 +3767,18 @@ export function testExternalAgent(
   return request(`${externalAgentBase(tenantId, projectId)}${agentId}/test/`, {
     method: "POST",
     body: JSON.stringify({}),
+  });
+}
+
+export function runExternalAgentPrompt(
+  tenantId: string,
+  projectId: string,
+  agentId: string,
+  prompt: string,
+): Promise<ExternalAgentDelegation> {
+  return request(`${externalAgentBase(tenantId, projectId)}${agentId}/delegate/`, {
+    method: "POST",
+    body: JSON.stringify({ prompt }),
   });
 }
 

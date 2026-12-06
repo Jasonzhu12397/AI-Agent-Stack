@@ -275,3 +275,30 @@ async fn rejects_private_oauth_token_endpoints() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["code"], "INVALID_OAUTH_TOKEN_URL");
 }
+
+#[tokio::test]
+async fn registry_delegation_requires_a_prompt_and_a_verified_agent() {
+    let state = state().await;
+    let (status, _) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "rest-agent",
+            "base_url": "https://93.184.216.34/",
+            "protocol": "rest"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = call(&state, "GET", BASE, None).await;
+    let id = listed["results"][0]["id"].as_str().unwrap().to_string();
+    let url = format!("{BASE}{id}/delegate/");
+    let (status, body) = call(&state, "POST", &url, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "PROMPT_REQUIRED");
+    // The agent was never probed, so it is not in the delegation candidate set.
+    let (status, body) = call(&state, "POST", &url, Some(json!({"prompt": "hello"}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "NO_EXTERNAL_AGENT");
+}
