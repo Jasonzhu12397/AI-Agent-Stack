@@ -129,6 +129,14 @@ onMounted(() => void refresh());
     <section class="operations-panel">
       <div class="operations-panel-heading"><h4>Infrastructure command approvals</h4><span>PLAN-HASH BOUND</span></div>
       <el-table :data="pendingCommands" size="small" class="task-table">
+        <el-table-column type="expand" width="40">
+          <template #default="scope">
+            <div class="payload-review">
+              <span>{{ t("Immutable command payload bound to the plan hash") }}</span>
+              <pre>{{ JSON.stringify(scope.row.payload, null, 2) }}</pre>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="command_type" label="Command" min-width="170" />
         <el-table-column label="Node" min-width="130">
           <template #default="scope">{{ nodes.find((node) => node.id === scope.row.node_id)?.name ?? scope.row.node_id.slice(0, 8) }}</template>
@@ -169,4 +177,7 @@ onMounted(() => void refresh());
 }
 .approval-note { color: #7a5b2e; font-size: 12px; line-height: 1.4; }
 .hash-copy { margin-left: 6px; padding: 0; }
+.payload-review { display: grid; gap: 4px; padding: 4px 12px 10px; }
+.payload-review span { color: #54635e; font-size: 12px; }
+.payload-review pre { margin: 0; padding: 10px; overflow: auto; background: #f6f8f7; color: #24332e; font-size: 12px; line-height: 1.45; }
 </style>

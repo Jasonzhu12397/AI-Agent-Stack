@@ -2,6 +2,7 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Immutable command payload bound to the plan hash": "与计划哈希绑定的不可变命令载荷",
   "Copy": "复制",
   "Review": "复核",
   "Command cancelled before an Agent could claim it.": "命令已在 Agent 认领前取消。",

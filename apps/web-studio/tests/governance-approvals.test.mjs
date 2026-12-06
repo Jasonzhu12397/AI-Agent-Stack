@@ -15,4 +15,6 @@ test("governance exposes approval, cancellation and hash handoff", () => {
   assert.match(view, /await navigator\.clipboard\.writeText\(command\.plan_hash\)/);
   assert.match(view, /A second tenant admin must approve this request/);
   assert.match(view, /needsSecondApprover\(scope\.row\)/);
+  assert.match(view, /type="expand"/);
+  assert.match(view, /JSON\.stringify\(scope\.row\.payload, null, 2\)/);
 });
