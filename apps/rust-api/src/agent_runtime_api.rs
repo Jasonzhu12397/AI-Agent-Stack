@@ -1177,6 +1177,24 @@ pub async fn approve_command(
     {
         return database_error(error.to_string());
     }
+    if let Some(requester) = requested_by {
+        if let Err(error) = crate::inbox_api::record(
+            pool,
+            crate::inbox_api::Notice {
+                tenant_id: &tenant_id,
+                project_id: project_id.as_deref(),
+                user_id: requester,
+                kind: "agent.command.approved",
+                title: "Command approved",
+                body: &command_type,
+                link: "/management?tab=governance",
+            },
+        )
+        .await
+        {
+            tracing::warn!(%error, requester, "command approval result notification failed");
+        }
+    }
     let attempts: i64 = row.try_get("attempts").unwrap_or(0);
     Json(json!({
         "id": command_id,
@@ -1723,6 +1741,9 @@ pub async fn create_node_command(
         {
             return database_error(error);
         }
+        if initial_status == "waiting_approval" {
+            notify_command_approvers(pool, &tenant_id, &project_id, &command_type, user.id).await;
+        }
         command_id
     };
     let created = !had_existing;
@@ -2132,6 +2153,49 @@ pub async fn list_project_commands(
         "results": rows.iter().map(command_json).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+async fn notify_command_approvers(
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    command_type: &str,
+    requested_by: i64,
+) {
+    let approvers = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(user_id AS BIGINT) FROM core_tenantmembership \
+         WHERE CAST(tenant_id AS TEXT) = ? AND role IN ('owner', 'admin') \
+         AND CAST(user_id AS BIGINT) <> ?",
+    )
+    .bind(tenant_id)
+    .bind(requested_by)
+    .fetch_all(pool)
+    .await;
+    let approvers = match approvers {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "could not resolve command approvers");
+            return;
+        }
+    };
+    for user_id in approvers {
+        if let Err(error) = crate::inbox_api::record(
+            pool,
+            crate::inbox_api::Notice {
+                tenant_id,
+                project_id: Some(project_id),
+                user_id,
+                kind: "agent.command.approval_requested",
+                title: "Command awaiting approval",
+                body: command_type,
+                link: "/management?tab=governance",
+            },
+        )
+        .await
+        {
+            tracing::warn!(%error, user_id, "command approval notification failed");
+        }
+    }
 }
 
 fn node_files_bundle_id(payload: &Value) -> Option<String> {

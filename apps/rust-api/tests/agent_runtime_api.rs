@@ -34,6 +34,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(64) NOT NULL, resource_type VARCHAR(64) NOT NULL, resource_id TEXT, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(39), user_agent TEXT NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64), event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, agent_node_id TEXT NOT NULL, vendor VARCHAR(256) NOT NULL, product_name VARCHAR(256) NOT NULL, system_uuid VARCHAR(128) NOT NULL, identity_material TEXT NOT NULL, identity_fingerprint VARCHAR(64) NOT NULL, identity_status VARCHAR(16) NOT NULL, identity_conflicts TEXT NOT NULL, hardware_inventory TEXT NOT NULL, inventory_source VARCHAR(48) NOT NULL, inventory_revision INTEGER NOT NULL, observed_at DATETIME, bmc_credential_ref VARCHAR(160) NOT NULL, bmc_endpoint VARCHAR(500) NOT NULL, bmc_trust_bundle_ref VARCHAR(160) NOT NULL, bmc_tls_verify BOOLEAN NOT NULL, bmc_configured_at DATETIME, bmc_identity_evidence TEXT NOT NULL, bmh_name VARCHAR(253) NOT NULL, capi_machine_name VARCHAR(253) NOT NULL, kubernetes_node_name VARCHAR(253) NOT NULL, lifecycle_state VARCHAR(32) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, cluster_name VARCHAR(63) NOT NULL, spec TEXT NOT NULL, plan_result TEXT, status VARCHAR(32) NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_inboxnotification (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT, user_id INTEGER NOT NULL, kind VARCHAR(40) NOT NULL, title VARCHAR(200) NOT NULL, body TEXT NOT NULL, link TEXT NOT NULL, read_at DATETIME, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_nodebundle (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL)",
         "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(64) NOT NULL, payload TEXT NOT NULL, status VARCHAR(24) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, lease_token VARCHAR(32), lease_expires_at DATETIME, result TEXT, error TEXT, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, plan_hash VARCHAR(64) NOT NULL, approved_plan_hash VARCHAR(64) NOT NULL, approved_at DATETIME, approved_by_id INTEGER, started_at DATETIME, finished_at DATETIME, deployment_id TEXT, node_id TEXT, tenant_id TEXT, project_id TEXT, requested_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
     ] {
@@ -389,6 +390,47 @@ async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
 }
 
 #[tokio::test]
+async fn notifies_the_other_administrators_when_approval_is_required() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap().clone();
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (9, 'owner-two', 'owner-two@example.com', 0, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m9', 'tenant', 9, 'admin', datetime('now'))")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/agent-nodes/{NODE}/commands/"))
+        .header(
+            "cookie",
+            "sessionid=approver-session; csrftoken=0123456789abcdef0123456789abcdef",
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json")
+        .header("Idempotency-Key", "approval-notice-1")
+        .body(Body::from(json!({
+            "command_type": "target.node_files.execute",
+            "payload": {"bundle_id": "88888888888888888888888888888888", "bundle_sha256": "a".repeat(64), "manifest_name": "manifest.yaml"}
+        }).to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let notice = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_inboxnotification WHERE user_id = 9 AND kind = 'agent.command.approval_requested'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notice, 1);
+}
+
+#[tokio::test]
 async fn approves_waiting_command_with_matching_plan_hash() {
     let state = state().await;
     let request = Request::builder()
@@ -408,7 +450,7 @@ async fn approves_waiting_command_with_matching_plan_hash() {
                 .to_string(),
         ))
         .unwrap();
-    let response = router(state).oneshot(request).await.unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 4096)
         .await
@@ -417,6 +459,13 @@ async fn approves_waiting_command_with_matching_plan_hash() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "queued");
     assert_eq!(body["approved_at"].as_str().unwrap().len(), 19);
+    let notice = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_inboxnotification WHERE user_id = 2 AND kind = 'agent.command.approved'",
+    )
+    .fetch_one(state.identity_pool.as_ref().unwrap())
+    .await
+    .unwrap();
+    assert_eq!(notice, 1);
 }
 
 #[tokio::test]
