@@ -17,4 +17,9 @@ test("governance exposes approval, cancellation and hash handoff", () => {
   assert.match(view, /needsSecondApprover\(scope\.row\)/);
   assert.match(view, /type="expand"/);
   assert.match(view, /JSON\.stringify\(scope\.row\.payload, null, 2\)/);
+  assert.match(view, /const visibleCommands = computed/);
+  assert.match(view, /scope\.value === "pending"/);
+  assert.match(view, /<el-table :data="visibleCommands"/);
+  assert.match(view, /scope\.row\.status === 'waiting_approval' \|\| scope\.row\.status === 'queued'/);
+  assert.match(view, /Awaiting Agent claim/);
 });

@@ -2,6 +2,10 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Resolved": "已结束",
+  "Awaiting Agent claim": "等待 Agent 认领",
+  "All commands": "全部命令",
+  "Pending": "待审批",
   "Immutable command payload bound to the plan hash": "与计划哈希绑定的不可变命令载荷",
   "Copy": "复制",
   "Review": "复核",

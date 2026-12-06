@@ -24,8 +24,10 @@ const loading = ref(false);
 const busyId = ref("");
 const error = ref("");
 const info = ref("");
+const scope = ref<"pending" | "all">("pending");
 
 const pendingCommands = computed(() => commands.value.filter((item) => item.status === "waiting_approval"));
+const visibleCommands = computed(() => (scope.value === "pending" ? pendingCommands.value : commands.value));
 const enabledPlugins = computed(() => plugins.value.filter((item) => item.enabled));
 const installedPlugins = computed(() => installations.value.filter((item) => item.status === "installed"));
 
@@ -127,8 +129,17 @@ onMounted(() => void refresh());
       <article><span>Installed connectors</span><strong>{{ installedPlugins.length }}</strong></article>
     </div>
     <section class="operations-panel">
-      <div class="operations-panel-heading"><h4>Infrastructure command approvals</h4><span>PLAN-HASH BOUND</span></div>
-      <el-table :data="pendingCommands" size="small" class="task-table">
+      <div class="operations-panel-heading">
+        <h4>Infrastructure command approvals</h4>
+        <div class="approval-scope">
+          <el-radio-group v-model="scope" size="small">
+            <el-radio-button value="pending">{{ t("Pending") }}</el-radio-button>
+            <el-radio-button value="all">{{ t("All commands") }}</el-radio-button>
+          </el-radio-group>
+          <span>PLAN-HASH BOUND</span>
+        </div>
+      </div>
+      <el-table :data="visibleCommands" size="small" class="task-table">
         <el-table-column type="expand" width="40">
           <template #default="scope">
             <div class="payload-review">
@@ -147,20 +158,27 @@ onMounted(() => void refresh());
             <el-button v-if="scope.row.plan_hash" text size="small" class="hash-copy" @click="copyPlanHash(scope.row)">{{ t("Copy") }}</el-button>
           </template>
         </el-table-column>
+        <el-table-column label="Status" width="130">
+          <template #default="scope"><el-tag size="small" :type="scope.row.status === 'succeeded' ? 'success' : scope.row.status === 'failed' ? 'danger' : scope.row.status === 'waiting_approval' ? 'warning' : 'info'">{{ scope.row.status }}</el-tag></template>
+        </el-table-column>
         <el-table-column label="Created" min-width="150">
           <template #default="scope">{{ new Date(scope.row.created_at).toLocaleString() }}</template>
         </el-table-column>
         <el-table-column label="Review" width="250" fixed="right">
           <template #default="scope">
-            <div class="approval-actions">
-              <el-button v-if="!needsSecondApprover(scope.row)" type="primary" size="small" :loading="busyId === scope.row.id" :disabled="!scope.row.plan_hash" @click="approveCommand(scope.row)">Approve</el-button>
-              <small v-else class="approval-note">{{ t("A second tenant admin must approve this request.") }}</small>
+            <div v-if="scope.row.status === 'waiting_approval' || scope.row.status === 'queued'" class="approval-actions">
+              <template v-if="scope.row.status === 'waiting_approval'">
+                <el-button v-if="!needsSecondApprover(scope.row)" type="primary" size="small" :loading="busyId === scope.row.id" :disabled="!scope.row.plan_hash" @click="approveCommand(scope.row)">Approve</el-button>
+                <small v-else class="approval-note">{{ t("A second tenant admin must approve this request.") }}</small>
+              </template>
+              <small v-else class="claim-note">{{ t("Awaiting Agent claim") }}</small>
               <el-button text type="danger" size="small" :loading="busyId === scope.row.id" @click="cancelCommand(scope.row)">Cancel</el-button>
             </div>
+            <span v-else class="claim-note">{{ t("Resolved") }}</span>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !pendingCommands.length" description="No infrastructure commands are waiting for approval" :image-size="60" />
+      <el-empty v-if="!loading && !visibleCommands.length" :description="scope === 'pending' ? 'No infrastructure commands are waiting for approval' : 'No infrastructure commands have been recorded yet'" :image-size="60" />
     </section>
     <p class="operations-note">Connector definitions and installations are read-only here; install, rotate and run them from Integration Hub. Command approvals stay plan-hash bound.</p>
   </section>
@@ -176,7 +194,10 @@ onMounted(() => void refresh());
   gap: 8px;
 }
 .approval-note { color: #7a5b2e; font-size: 12px; line-height: 1.4; }
+.claim-note { color: #54635e; font-size: 12px; }
 .hash-copy { margin-left: 6px; padding: 0; }
+.approval-scope { display: flex; align-items: center; gap: 14px; }
+.approval-scope > span { color: #54635e; font-size: 11px; letter-spacing: 0.08em; }
 .payload-review { display: grid; gap: 4px; padding: 4px 12px 10px; }
 .payload-review span { color: #54635e; font-size: 12px; }
 .payload-review pre { margin: 0; padding: 10px; overflow: auto; background: #f6f8f7; color: #24332e; font-size: 12px; line-height: 1.45; }
