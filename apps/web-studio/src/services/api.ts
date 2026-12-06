@@ -1499,6 +1499,7 @@ export type AgentCommand = {
     | "cancelled"
     | "expired";
   plan_hash: string;
+  requested_by_id?: number | null;
   approved_at: string | null;
   attempts: number;
   result: Record<string, unknown> | null;

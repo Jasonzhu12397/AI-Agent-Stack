@@ -39,6 +39,8 @@ test("node bundle dispatch history is the real project command ledger", () => {
   assert.match(bundles, /getProjectAgentCommands\(props\.tenantId, props\.projectId, \{ limit: 100 \}\)/);
   assert.match(bundles, /command\.command_type\.includes\("\.node_files\."\)/);
   assert.match(bundles, /await approveAgentCommand\(command\.id, command\.plan_hash\)/);
+  assert.match(bundles, /needsSecondApprover\(command\.id\)|needsSecondApprover\(command\)/);
+  assert.match(bundles, /A second tenant admin must approve this request/);
   assert.match(bundles, /await cancelAgentCommand\(command\.id\)/);
   assert.doesNotMatch(bundles, /mockCommand|sampleExecution/i);
 });

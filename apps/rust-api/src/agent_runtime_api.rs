@@ -1361,6 +1361,7 @@ fn command_json(row: &sqlx::any::AnyRow) -> Value {
             .unwrap_or_else(|| json!({})),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "plan_hash": row.try_get::<Option<String>, _>("plan_hash").ok().flatten(),
+        "requested_by_id": row.try_get::<Option<i64>, _>("requested_by").ok().flatten(),
         "approved_at": timestamp_value(row, "approved_at"),
         "attempts": row.try_get::<i64, _>("attempts").unwrap_or(0),
         "result": parse_optional_json(row, "result_text"),
@@ -2030,7 +2031,8 @@ pub async fn list_project_commands(
     let base = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(node_id AS TEXT) AS node_id, \
          CAST(deployment_id AS TEXT) AS deployment_id, command_type, CAST(payload AS TEXT) AS payload_text, \
-         status, plan_hash, CAST(attempts AS INTEGER) AS attempts, CAST(result AS TEXT) AS result_text, \
+         status, plan_hash, CAST(requested_by_id AS BIGINT) AS requested_by, \
+         CAST(attempts AS INTEGER) AS attempts, CAST(result AS TEXT) AS result_text, \
          CAST(error AS TEXT) AS error_text, {columns} \
          FROM core_agentcommand WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?"
     );

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { t } from "../i18n";
+import { currentUser } from "../router";
 import {
   approveAgentCommand,
   cancelAgentCommand,
@@ -256,6 +257,10 @@ async function cancel(command: AgentCommand): Promise<void> {
   }
 }
 
+function needsSecondApprover(command: AgentCommand): boolean {
+  return typeof command.requested_by_id === "number" && command.requested_by_id === currentUser.value?.id;
+}
+
 function resultSummary(command: AgentCommand): string {
   const result = command.result;
   if (!result) return "";
@@ -338,9 +343,10 @@ function resultSummary(command: AgentCommand): string {
         <p v-if="command.error" class="digest">{{ String(command.error.code ?? "Execution failed") }}</p>
         <small v-else-if="resultSummary(command)" class="execution-result">{{ resultSummary(command) }}</small>
         <div v-if="command.status === 'waiting_approval'" class="execution-actions">
-          <el-button size="small" type="warning" :loading="commandBusy === 'approve-' + command.id" @click="approve(command)">
+          <el-button v-if="!needsSecondApprover(command)" size="small" type="warning" :loading="commandBusy === 'approve-' + command.id" @click="approve(command)">
             {{ t("Approve plan hash") }}
           </el-button>
+          <span v-else class="approval-note">{{ t("A second tenant admin must approve this request.") }}</span>
           <el-button size="small" text type="danger" :loading="commandBusy === 'cancel-' + command.id" @click="cancel(command)">
             {{ t("Cancel") }}
           </el-button>
@@ -443,6 +449,7 @@ h2 { margin: 0; font-size: 26px; }
 .execution-row strong { display: block; font-size: 13px; }
 .execution-row small { display: block; color: #7a8884; font-size: 11px; }
 .execution-result { grid-column: 1 / -1; color: #385a50 !important; }
-.execution-actions { grid-column: 1 / -1; display: flex; gap: 6px; }
+.execution-actions { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; }
+.approval-note { color: #7a5b2e; font-size: 12px; }
 .dispatch-copy { margin: 0 0 12px; color: #4c5b57; }
 </style>
