@@ -94,3 +94,23 @@ def test_verify_reports_a_digest_directory_without_a_manifest(tmp_path):
     report = verify_root(tmp_path)
     assert report["count"] == 0
     assert report["invalid"] == ["a" * 64]
+
+
+def test_rejects_archive_members_that_escape_the_bundle(tmp_path):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        manifest = b"stages: []\n"
+        info = tarfile.TarInfo("manifest.yaml")
+        info.size = len(manifest)
+        archive.addfile(info, io.BytesIO(manifest))
+        evil = b"echo pwned\n"
+        info = tarfile.TarInfo("../evil.sh")
+        info.size = len(evil)
+        archive.addfile(info, io.BytesIO(evil))
+    archive_path = tmp_path / "evil.tar.gz"
+    archive_path.write_bytes(buffer.getvalue())
+    digest = hashlib.sha256(buffer.getvalue()).hexdigest()
+    with pytest.raises(NodeFilesError) as raised:
+        install_archive(tmp_path / "image", archive_path, digest)
+    assert raised.value.code == "NODE_IMAGE_ARCHIVE_INVALID"
+    assert not (tmp_path / "evil.sh").exists()
