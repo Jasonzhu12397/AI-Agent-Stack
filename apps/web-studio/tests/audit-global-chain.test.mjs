@@ -57,3 +57,10 @@ test("the global chain has its own text, outcome, date and page controls", () =>
   assert.match(view, /globalRange/);
   assert.match(view, /@current-change="changeGlobalPage"/);
 });
+
+test("global CSV export carries the active filters", () => {
+  assert.match(api, /exportGlobalAuditEvents\(\s*\n?\s*options/);
+  assert.match(view, /exportGlobalAuditEvents\(\{\s*\n?\s*q: globalSearch\.value/s);
+  assert.match(view, /outcome: globalOutcome\.value/);
+  assert.match(view, /from: globalRange\.value\?\.\[0\]/);
+});

@@ -275,7 +275,12 @@ async function exportGlobalAuditCsv(): Promise<void> {
   exportingGlobalAudit.value = true;
   globalAuditError.value = "";
   try {
-    const blob = await exportGlobalAuditEvents();
+    const blob = await exportGlobalAuditEvents({
+      q: globalSearch.value,
+      outcome: globalOutcome.value,
+      from: globalRange.value?.[0],
+      to: globalRange.value?.[1],
+    });
     downloadBlob(blob, "audit-events-global.csv");
   } catch (cause) {
     globalAuditError.value =

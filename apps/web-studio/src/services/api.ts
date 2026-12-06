@@ -2600,8 +2600,16 @@ async function downloadCsv(path: string): Promise<Blob> {
   return response.blob();
 }
 
-export function exportGlobalAuditEvents(): Promise<Blob> {
-  return downloadCsv("/api/v1/audit-events/global/export/");
+export function exportGlobalAuditEvents(
+  options: Omit<GlobalAuditEventQuery, "limit" | "offset"> = {},
+): Promise<Blob> {
+  const query = new URLSearchParams();
+  if (options.q?.trim()) query.set("q", options.q.trim());
+  if (options.outcome?.trim()) query.set("outcome", options.outcome.trim());
+  if (options.from) query.set("from", options.from);
+  if (options.to) query.set("to", options.to);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return downloadCsv("/api/v1/audit-events/global/export/" + suffix);
 }
 
 export async function exportAuditEvents(
