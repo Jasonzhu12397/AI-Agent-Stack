@@ -34,7 +34,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, eph_node_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, cluster_name VARCHAR(120) NOT NULL, kubernetes_version VARCHAR(40) NOT NULL, spec TEXT NOT NULL, plan_result TEXT NOT NULL, preflight_result TEXT NOT NULL, status VARCHAR(32) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, error TEXT NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, started_at DATETIME, finished_at DATETIME)",
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(64) NOT NULL, resource_type VARCHAR(64) NOT NULL, resource_id TEXT, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(39), user_agent TEXT NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64), event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
-        "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(80) NOT NULL, payload TEXT NOT NULL, status VARCHAR(16) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, plan_hash VARCHAR(64) NOT NULL, attempts INTEGER NOT NULL, result TEXT, error TEXT, started_at DATETIME, finished_at DATETIME, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, node_id TEXT, project_id TEXT NOT NULL, requested_by_id INTEGER, tenant_id TEXT NOT NULL, deployment_id TEXT)",
+        "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(80) NOT NULL, payload TEXT NOT NULL, status VARCHAR(16) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, plan_hash VARCHAR(64) NOT NULL, approved_plan_hash VARCHAR(64) NOT NULL, attempts INTEGER NOT NULL, result TEXT, error TEXT, started_at DATETIME, finished_at DATETIME, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, node_id TEXT, project_id TEXT NOT NULL, requested_by_id INTEGER, tenant_id TEXT NOT NULL, deployment_id TEXT)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -228,10 +228,10 @@ async fn queues_backup_with_derived_directories_and_protect_set() {
     let pool = state.identity_pool.as_ref().unwrap();
     sqlx::query(
         "INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, \
-         plan_hash, attempts, created_at, updated_at, project_id, tenant_id, deployment_id) \
+         plan_hash, approved_plan_hash, attempts, created_at, updated_at, project_id, tenant_id, deployment_id) \
          VALUES ('rollback-1', 'cluster.kubernetes.version.rollback', \
          '{\"snapshot_path\": \"/var/lib/etcd/backups/lab-cluster-20260101T010101Z.db\"}', \
-         'queued', 'rb-key', 'hash', 0, datetime('now'), datetime('now'), ?, ?, 'deploy-1')",
+         'queued', 'rb-key', 'hash', '', 0, datetime('now'), datetime('now'), ?, ?, 'deploy-1')",
     )
     .bind(PROJECT)
     .bind(TENANT)
