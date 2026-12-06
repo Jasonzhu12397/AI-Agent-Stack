@@ -71,7 +71,7 @@ runtime architecture.
 | Multi-Agent teams | Team definitions, specialists, coordinator synthesis, parallel fan-out and router dispatch | Code baseline; sequential, coordinator, parallel and router strategies |
 | Multi-step orchestration | Workflow nodes: `start`, `llm`, `agent`, `condition`, `knowledge_search`, `tool`, `approval`, `loop`, `end` | Parallel any/all joins, single-approver approval resume and bounded checkpointed loops implemented |
 | Model access | OpenAI-compatible model gateway, chat and embeddings | Code baseline; multi-provider routing/fallback pending |
-| Tools and integrations | HTTP, OpenAPI and MCP streamable-HTTP tools, review and permission grants | Code baseline; OAuth and stdio MCP pending |
+| Tools and integrations | HTTP, OpenAPI and MCP Streamable HTTP tools with session and SSE handling, OAuth refresh, review and permission grants | Code baseline; third-party stdio server namespace isolation and multi-server pooling pending |
 | Knowledge and RAG | One shared project vault across every agent; knowledge bases are storage shards; Qdrant collections versioned per embedding model and dimension | Shared vault API, MCP tools and external-agent grounding implemented; real Qdrant chain pending validation. See [docs/shared-knowledge-vault.zh-CN.md](docs/shared-knowledge-vault.zh-CN.md) |
 | Asynchronous execution | PostgreSQL-backed Worker claims, leases, heartbeats, retries and cancellation | Code baseline |
 | SaaS tenancy | Tenants, projects, `admin/editor/viewer` roles and server-side isolation | Code baseline |
@@ -84,7 +84,7 @@ runtime architecture.
 | Control workspace | Installation-scoped projects with versioned skills, referenced plugins, tasks, DAG workflows and leased work claimed by Agents | Code baseline; control plane stores manifests, Agents execute |
 | Software engineering agent | Static project understanding, approved multi-file patches, review, static and measured (cProfile) performance, tests, debugging, git, security, OpenAPI, docs, deployment drafts, schema-validated model planning and concurrent role collaboration | Code baseline; provider calls require explicit environment configuration |
 
-External subscription billing and plan management are **not implemented**. The platform currently provides the multi-tenant and usage-governance foundations above; it does not claim to be a production-complete commercial SaaS.
+Subscription billing and plan management are implemented: plans, orders, tax, invoices, refunds, renewal mode, dunning and grace-period expiry. Provider-side automatic charging with stored payment tokens is **not implemented**, so a lapsed auto-renewal becomes `past_due` and enters dunning instead of being charged silently. The platform does not claim to be a production-complete commercial SaaS.
 
 ## Multi-Agent architecture
 
