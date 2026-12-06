@@ -8,6 +8,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Capability approvals now notify the other tenant administrators when a
+  high-risk call is parked, and notify the requester when the call is approved
+  or rejected. Governance gained a Pending/History switch, a status column and
+  an expired badge for approvals whose 15-minute window closed before anyone
+  acted, so a parked call is neither silent nor endlessly "pending".
 - Capability approvals now retain the requested arguments sealed with the
   platform master key, so an approving administrator can review the exact
   target instead of only a hash. Token, secret, credential, password, API-key

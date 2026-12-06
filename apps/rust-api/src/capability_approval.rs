@@ -190,10 +190,11 @@ pub async fn authorize_high_risk(
                 data: json!({"code": "APPROVAL_STORE_UNAVAILABLE"}),
             }
         })?;
-        let (id, expires_at) = if let Some(row) = existing {
+        let (id, expires_at, created) = if let Some(row) = existing {
             (
                 row.try_get::<String, _>("id").unwrap_or_default(),
                 row.try_get::<String, _>("expires_at").unwrap_or_default(),
+                false,
             )
         } else {
             let id = uuid::Uuid::new_v4().to_string();
@@ -224,8 +225,11 @@ pub async fn authorize_high_risk(
                     data: json!({"code": "APPROVAL_STORE_UNAVAILABLE"}),
                 }
             })?;
-            (id, expires_at)
+            (id, expires_at, true)
         };
+        if created {
+            notify_approvers(pool, tenant, project, requester_id, capability).await;
+        }
         return Err(Denied {
             message: "This capability requires approval by a second tenant administrator."
                 .to_string(),
@@ -370,6 +374,15 @@ pub async fn list_approvals(
     let results: Vec<Value> = rows
         .into_iter()
         .map(|row| {
+            let stored_status = row.try_get::<String, _>("status").unwrap_or_default();
+            let expires_at = row.try_get::<Option<String>, _>("expires_at").ok().flatten();
+            let status = if stored_status == "pending"
+                && expires_at.as_deref().is_some_and(|value| value <= now_text().as_str())
+            {
+                "expired".to_string()
+            } else {
+                stored_status
+            };
             let arguments = row
                 .try_get::<String, _>("arguments_sealed")
                 .ok()
@@ -387,11 +400,11 @@ pub async fn list_approvals(
                 "installation_id": row.try_get::<Option<String>, _>("installation_id").ok().flatten(),
                 "arguments_hash": row.try_get::<String, _>("arguments_hash").unwrap_or_default(),
                 "arguments": arguments,
-                "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                "status": status,
                 "reason": row.try_get::<String, _>("reason").unwrap_or_default(),
                 "approved_by": row.try_get::<Option<i64>, _>("approved_by").ok().flatten(),
                 "created_at": row.try_get::<Option<String>, _>("created_at").ok().flatten(),
-                "expires_at": row.try_get::<Option<String>, _>("expires_at").ok().flatten(),
+                "expires_at": expires_at,
                 "approved_at": row.try_get::<Option<String>, _>("approved_at").ok().flatten(),
                 "consumed_at": row.try_get::<Option<String>, _>("consumed_at").ok().flatten(),
             })
@@ -495,6 +508,15 @@ async fn decide(
         Ok(_) => return conflict("This capability approval is no longer pending."),
         Err(error) => return database_error(error),
     }
+    notify_requester(
+        pool,
+        &tenant_id,
+        &approval_id,
+        row.try_get::<i64, _>("requester_id").unwrap_or_default(),
+        approve_request,
+        body.reason.trim(),
+    )
+    .await;
     if let Some(url) = state.config.database_url.as_deref() {
         let event = if approve_request {
             "capability.approval.approved"
@@ -524,6 +546,87 @@ async fn decide(
         }
     }
     Json(json!({"id": approval_id, "status": target_status})).into_response()
+}
+
+async fn notify_approvers(
+    pool: &AnyPool,
+    tenant_id: &str,
+    project_id: &str,
+    requester_id: i64,
+    capability: &str,
+) {
+    let approvers = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(user_id AS BIGINT) FROM core_tenantmembership \
+         WHERE CAST(tenant_id AS TEXT) = ? AND role IN ('owner', 'admin') \
+         AND CAST(user_id AS BIGINT) <> ?",
+    )
+    .bind(tenant_id)
+    .bind(requester_id)
+    .fetch_all(pool)
+    .await;
+    let approvers = match approvers {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "could not resolve capability approvers");
+            return;
+        }
+    };
+    for user_id in approvers {
+        if let Err(error) = crate::inbox_api::record(
+            pool,
+            crate::inbox_api::Notice {
+                tenant_id,
+                project_id: Some(project_id),
+                user_id,
+                kind: "capability.approval.requested",
+                title: "High-risk capability awaiting approval",
+                body: capability,
+                link: "/management?tab=governance",
+            },
+        )
+        .await
+        {
+            tracing::warn!(%error, user_id, "capability approval notification failed");
+        }
+    }
+}
+
+async fn notify_requester(
+    pool: &AnyPool,
+    tenant_id: &str,
+    approval_id: &str,
+    requester_id: i64,
+    approved: bool,
+    reason: &str,
+) {
+    if requester_id <= 0 {
+        return;
+    }
+    let (kind, title) = if approved {
+        ("capability.approval.approved", "Capability call approved")
+    } else {
+        ("capability.approval.rejected", "Capability call rejected")
+    };
+    if let Err(error) = crate::inbox_api::record(
+        pool,
+        crate::inbox_api::Notice {
+            tenant_id,
+            project_id: None,
+            user_id: requester_id,
+            kind,
+            title,
+            body: if reason.is_empty() {
+                approval_id
+            } else {
+                reason
+            },
+            link: "/management?tab=governance",
+        },
+    )
+    .await
+    {
+        tracing::warn!(%error, requester_id, "capability approval result notification failed");
+    }
 }
 
 fn bad_request(message: &str) -> Response {

@@ -34,10 +34,14 @@ const busyId = ref("");
 const error = ref("");
 const info = ref("");
 const scope = ref<"pending" | "all">("pending");
+const capabilityScope = ref<"pending" | "all">("pending");
 
 const pendingCommands = computed(() => commands.value.filter((item) => item.status === "waiting_approval"));
 const pendingCapabilityApprovals = computed(() =>
   capabilityApprovals.value.filter((item) => item.status === "pending"),
+);
+const visibleCapabilityApprovals = computed(() =>
+  capabilityScope.value === "pending" ? pendingCapabilityApprovals.value : capabilityApprovals.value,
 );
 const administratorCount = computed(() =>
   members.value.filter((member) => member.role === "owner" || member.role === "admin").length,
@@ -268,9 +272,15 @@ onUnmounted(() => {
     <section class="operations-panel">
       <div class="operations-panel-heading">
         <h4>High-risk capability approvals</h4>
-        <span class="claim-note">REQUESTER-BOUND · 15 MIN</span>
+        <div class="approval-scope">
+          <el-radio-group v-model="capabilityScope" size="small">
+            <el-radio-button label="pending">Pending</el-radio-button>
+            <el-radio-button label="all">History</el-radio-button>
+          </el-radio-group>
+          <span>REQUESTER-BOUND · 15 MIN</span>
+        </div>
       </div>
-      <el-table :data="pendingCapabilityApprovals" size="small" class="task-table">
+      <el-table :data="visibleCapabilityApprovals" size="small" class="task-table">
         <el-table-column type="expand" width="36">
           <template #default="scope">
             <div class="payload-review">
@@ -287,19 +297,25 @@ onUnmounted(() => {
         <el-table-column label="Argument hash" min-width="150">
           <template #default="scope"><code>{{ scope.row.arguments_hash.slice(0, 16) }}</code></template>
         </el-table-column>
+        <el-table-column label="Status" min-width="110">
+          <template #default="scope">
+            <el-tag size="small" :type="scope.row.status === 'pending' ? 'warning' : scope.row.status === 'approved' ? 'success' : scope.row.status === 'rejected' ? 'danger' : 'info'">{{ scope.row.status }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="Expires" min-width="150">
           <template #default="scope">{{ scope.row.expires_at ? new Date(scope.row.expires_at).toLocaleString() : "unknown" }}</template>
         </el-table-column>
         <el-table-column label="Review" width="190" fixed="right">
           <template #default="scope">
-            <div class="approval-actions">
+            <div v-if="scope.row.status === 'pending'" class="approval-actions">
               <el-button type="primary" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'approve')">Approve</el-button>
               <el-button text type="danger" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'reject')">Reject</el-button>
             </div>
+            <span v-else class="claim-note">Decided{{ scope.row.reason ? ": " + scope.row.reason : "" }}</span>
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !pendingCapabilityApprovals.length" description="No high-risk capability calls are waiting for approval" :image-size="60" />
+      <el-empty v-if="!loading && !visibleCapabilityApprovals.length" :description="capabilityScope === 'pending' ? 'No high-risk capability calls are waiting for approval' : 'No capability approvals recorded yet'" :image-size="60" />
     </section>
     <p class="operations-note">Connector definitions and installations are read-only here; install, rotate and run them from Integration Hub. Command approvals stay plan-hash bound.</p>
   </section>
