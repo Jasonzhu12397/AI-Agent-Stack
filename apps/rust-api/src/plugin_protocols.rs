@@ -65,7 +65,7 @@ async fn post_json(
     payload: &Value,
     timeout: u64,
     label: &str,
-) -> Result<(u16, Value), ProtocolFault> {
+) -> Result<(u16, Option<String>, Value), ProtocolFault> {
     let (endpoint, addresses) = if cfg!(debug_assertions) {
         (endpoint.to_string(), Vec::new())
     } else {
@@ -109,6 +109,19 @@ async fn post_json(
         }
     })?;
     let status = response.status().as_u16();
+    let session = response
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .map(str::to_string);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let bytes = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
         .await
         .map_err(|error| {
@@ -120,13 +133,43 @@ async fn post_json(
     if !(200..300).contains(&status) {
         return Err(status_fault(status, label));
     }
-    let payload = serde_json::from_slice(&bytes).map_err(|_| {
-        ProtocolFault::new(
-            "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
-            format!("{label} response is not JSON."),
-        )
-    })?;
-    Ok((status, payload))
+    if matches!(status, 202 | 204) || bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok((status, session, Value::Null));
+    }
+    let payload = if content_type.contains("text/event-stream") {
+        sse_payload(&bytes).ok_or_else(|| {
+            ProtocolFault::new(
+                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                format!("{label} returned an empty event stream."),
+            )
+        })?
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| {
+            ProtocolFault::new(
+                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                format!("{label} response is not JSON."),
+            )
+        })?
+    };
+    Ok((status, session, payload))
+}
+
+fn sse_payload(bytes: &[u8]) -> Option<Value> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut last = None;
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(data) {
+            last = Some(value);
+        }
+    }
+    last
 }
 
 fn content_text(content: &Value) -> Option<String> {
@@ -180,9 +223,34 @@ async fn rpc_call(
     method: &str,
     params: Value,
     timeout: u64,
-) -> Result<Value, ProtocolFault> {
+    session: Option<&str>,
+) -> Result<(Value, Option<String>), ProtocolFault> {
     let payload = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-    let (_, frame) = post_json(endpoint, headers, &payload, timeout, "MCP endpoint").await?;
+    let mut request_headers = headers.to_vec();
+    if !request_headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
+    {
+        request_headers.push((
+            "Accept".to_string(),
+            "application/json, text/event-stream".to_string(),
+        ));
+    }
+    if let Some(session) = session.filter(|value| {
+        !value.is_empty()
+            && value.len() <= 256
+            && value.chars().all(|character| character.is_ascii_graphic())
+    }) {
+        request_headers.push(("Mcp-Session-Id".to_string(), session.to_string()));
+    }
+    let (_, session, frame) = post_json(
+        endpoint,
+        &request_headers,
+        &payload,
+        timeout,
+        "MCP endpoint",
+    )
+    .await?;
     if let Some(error) = frame.get("error") {
         let message = error
             .get("message")
@@ -192,12 +260,13 @@ async fn rpc_call(
             message.chars().take(1000).collect::<String>(),
         ));
     }
-    frame.get("result").cloned().ok_or_else(|| {
+    let result = frame.get("result").cloned().ok_or_else(|| {
         ProtocolFault::new(
             "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
             "MCP response has no result.",
         )
-    })
+    })?;
+    Ok((result, session))
 }
 
 pub async fn invoke_mcp(
@@ -230,7 +299,7 @@ pub async fn invoke_mcp(
     // The streamable-HTTP transport requires an initialize round trip before
     // tools/call; a server that rejects the handshake must fail the invocation
     // instead of accepting an anonymous call.
-    let _ = rpc_call(
+    let (_, session) = rpc_call(
         endpoint,
         headers,
         "initialize",
@@ -240,22 +309,36 @@ pub async fn invoke_mcp(
             "clientInfo": {"name": "ai-agent-stack", "version": "1.0.0"}
         }),
         timeout,
+        None,
     )
     .await?;
+    let mut notification_headers = headers.to_vec();
+    notification_headers.push((
+        "Accept".to_string(),
+        "application/json, text/event-stream".to_string(),
+    ));
+    if let Some(session) = session.as_deref().filter(|value| {
+        !value.is_empty()
+            && value.len() <= 256
+            && value.chars().all(|character| character.is_ascii_graphic())
+    }) {
+        notification_headers.push(("Mcp-Session-Id".to_string(), session.to_string()));
+    }
     let _ = post_json(
         endpoint,
-        headers,
+        &notification_headers,
         &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         timeout,
         "MCP endpoint",
     )
     .await;
-    let result = rpc_call(
+    let (result, _) = rpc_call(
         endpoint,
         headers,
         "tools/call",
         json!({"name": remote_name, "arguments": arguments}),
         timeout,
+        session.as_deref(),
     )
     .await?;
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
@@ -336,7 +419,7 @@ pub async fn invoke_a2a(
     let block = manifest.get("a2a").cloned().unwrap_or(json!({}));
     let _ = block;
     let payload = a2a_payload(definition, text);
-    let (_, frame) = post_json(endpoint, headers, &payload, timeout, "A2A endpoint").await?;
+    let (_, _, frame) = post_json(endpoint, headers, &payload, timeout, "A2A endpoint").await?;
     if let Some(error) = frame.get("error") {
         let message = error
             .get("message")
@@ -442,7 +525,8 @@ pub async fn invoke_openai_compatible(
             }
         }
     }
-    let (_, payload) = post_json(&url, headers, &body, timeout, "Upstream chat completion").await?;
+    let (_, _, payload) =
+        post_json(&url, headers, &body, timeout, "Upstream chat completion").await?;
     let content = payload
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
@@ -471,6 +555,13 @@ mod tests {
     fn a2a_text_is_extracted_from_status_parts() {
         let result = json!({"status": {"message": {"parts": [{"kind": "text", "text": "hi"}]}}});
         assert_eq!(a2a_result_text(&result).as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn mcp_event_stream_keeps_the_last_json_event() {
+        let stream = b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"step\":1}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"step\":2}}\n\n";
+        assert_eq!(sse_payload(stream).unwrap()["result"]["step"], 2);
+        assert!(sse_payload(b"event: message\n\n").is_none());
     }
 
     #[test]

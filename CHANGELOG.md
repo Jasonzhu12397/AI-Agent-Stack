@@ -8,6 +8,13 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- HTTP MCP connectors now keep the session created by `initialize`: the
+  `Mcp-Session-Id` response header is validated and sent on the initialized
+  notification and on `tools/call`, so stateful Streamable HTTP servers no
+  longer reject the second request. The client advertises both JSON and
+  `text/event-stream`, extracts the final JSON-RPC event from an SSE response,
+  and accepts 202/204 notification acknowledgements without trying to parse an
+  empty body.
 - The local KMS exposes an authenticated `GET /v1/status` endpoint that reports
   the wrapped-key version plus truncated SHA-256 fingerprints of the active
   KEK and data key. It returns no key material, so an operator can confirm a
