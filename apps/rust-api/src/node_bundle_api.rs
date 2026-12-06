@@ -446,7 +446,7 @@ pub async fn download(
         return unavailable();
     };
     let row = match sqlx::query(
-        "SELECT storage_path, CAST(size_bytes AS INTEGER) AS size_bytes FROM core_nodebundle \
+        "SELECT name, version, storage_path, CAST(size_bytes AS INTEGER) AS size_bytes FROM core_nodebundle \
          WHERE CAST(id AS TEXT) = ? LIMIT 1",
     )
     .bind(&bundle_id)
@@ -476,11 +476,32 @@ pub async fn download(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/gzip"),
     );
+    let filename = archive_filename(
+        &row.try_get::<String, _>("name").unwrap_or_default(),
+        &row.try_get::<String, _>("version").unwrap_or_default(),
+    );
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        header::HeaderValue::from_static("attachment; filename=\"node-bundle.tar.gz\""),
+        header::HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .unwrap_or_else(|_| header::HeaderValue::from_static("attachment; filename=\"node-bundle.tar.gz\"")),
     );
     response
+}
+
+fn archive_filename(name: &str, version: &str) -> String {
+    let clean = |value: &str| {
+        value
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+            .collect::<String>()
+            .trim_matches('.')
+            .to_string()
+    };
+    let name = clean(name);
+    let version = clean(version);
+    let name = if name.is_empty() { "node-bundle".to_string() } else { name };
+    let version = if version.is_empty() { "archive".to_string() } else { version };
+    format!("{name}-{version}.tar.gz")
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

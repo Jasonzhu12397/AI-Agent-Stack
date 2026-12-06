@@ -139,6 +139,10 @@ async fn uploads_lists_and_serves_a_signed_bundle_ticket() {
         .unwrap();
     let response = router(state.clone()).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-disposition").unwrap(),
+        "attachment; filename=\"eph-node-files-1.0.0.tar.gz\""
+    );
     let downloaded = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
