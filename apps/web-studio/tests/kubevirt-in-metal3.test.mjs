@@ -50,3 +50,13 @@ test("operators can download a bundle through a fresh ticket and copy its digest
   assert.match(bundles, /link\.download = `\$\{bundle\.name\}-\$\{bundle\.version\}\.tar\.gz`/);
   assert.match(bundles, /navigator\.clipboard\.writeText\(bundle\.sha256\)/);
 });
+
+test("execute dispatches can opt into learned repair and declared rollback", () => {
+  const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
+  const runner = readFileSync(new URL("../../../packages/node_files_runner.py", import.meta.url), "utf8");
+  assert.match(bundles, /payload\.auto_repair = dispatchAutoRepair\.value/);
+  assert.match(bundles, /payload\.rollback_on_failure = dispatchRollback\.value/);
+  assert.match(bundles, /dispatchAction\.value === "execute"/);
+  assert.match(runner, /auto_repair = bool\(payload\.get\("auto_repair", False\)\)/);
+  assert.match(runner, /if rollback_on_failure:/);
+});

@@ -2,6 +2,8 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Roll back declared inverse scripts on unrecovered failure": "不可恢复的失败发生时执行声明的逆脚本回滚",
+  "Allow learned auto-repair during this bundle run": "本次节点包执行允许调用已学习的自动修复",
   "Digest copied. Pin this value on the node.": "摘要已复制，可在节点上按此值固定。",
   "Copy digest": "复制摘要",
   "Choose lesson JSON": "选择经验 JSON 文件",

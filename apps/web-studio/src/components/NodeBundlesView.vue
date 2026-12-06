@@ -34,6 +34,8 @@ const dispatchBundle = ref<NodeBundle | null>(null);
 const dispatchNodeId = ref("");
 const dispatchAction = ref("execute");
 const dispatchTicket = ref<NodeBundleTicket | null>(null);
+const dispatchAutoRepair = ref(false);
+const dispatchRollback = ref(false);
 const recentCommands = ref<AgentCommand[]>([]);
 const commandBusy = ref("");
 const downloadBusy = ref("");
@@ -189,6 +191,8 @@ async function openDispatch(bundle: NodeBundle): Promise<void> {
   dispatchAction.value = "execute";
   dispatchNodeId.value = onlineNodes.value[0]?.id ?? "";
   dispatchTicket.value = null;
+  dispatchAutoRepair.value = false;
+  dispatchRollback.value = false;
   dispatchOpen.value = true;
 }
 
@@ -205,11 +209,16 @@ async function dispatch(): Promise<void> {
     dispatchTicket.value = ticket;
     const prefix = node.node_type === "eph_node" ? "eph" : "target";
     const commandType = `${prefix}.node_files.${dispatchAction.value}`;
-    await createAgentCommand(node.id, commandType, {
+    const payload: Record<string, unknown> = {
       bundle_url: ticket.download_url,
       bundle_sha256: ticket.sha256,
       manifest_name: "manifest.yaml",
-    });
+    };
+    if (dispatchAction.value === "execute") {
+      payload.auto_repair = dispatchAutoRepair.value;
+      payload.rollback_on_failure = dispatchRollback.value;
+    }
+    await createAgentCommand(node.id, commandType, payload);
     ElMessage.success(t("Node bundle dispatched. The Agent will verify the digest again before running."));
     dispatchOpen.value = false;
     await loadCommands();
@@ -383,6 +392,14 @@ function resultSummary(command: AgentCommand): string {
             <el-option :label="t('Execute bundle')" value="execute" />
           </el-select>
         </el-form-item>
+        <template v-if="dispatchAction === 'execute'">
+          <el-checkbox v-model="dispatchAutoRepair">
+            {{ t("Allow learned auto-repair during this bundle run") }}
+          </el-checkbox>
+          <el-checkbox v-model="dispatchRollback">
+            {{ t("Roll back declared inverse scripts on unrecovered failure") }}
+          </el-checkbox>
+        </template>
         <el-alert
           v-if="dispatchTicket"
           :title="t('Ticket issued. The Agent will verify this digest before running.')"
