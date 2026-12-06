@@ -126,13 +126,42 @@ fn export_filters(query: &AuditExportQuery) -> Result<AuditFilters, Response> {
 }
 
 fn csv_field(value: &str) -> String {
+    // Spreadsheet formula injection is a real risk because actor names, user
+    // agents and resource ids can be attacker-controlled. A leading quote
+    // forces the cell to remain text in Excel, LibreOffice and Sheets.
+    let mut value = value.to_string();
+    if value
+        .chars()
+        .next()
+        .is_some_and(|ch| matches!(ch, '=' | '+' | '-' | '@' | '\t' | '\r'))
+    {
+        value.insert(0, '\'');
+    }
     if value
         .chars()
         .any(|ch| matches!(ch, ',' | '"' | '\n' | '\r'))
     {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
-        value.to_string()
+        value
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::csv_field;
+
+    #[test]
+    fn neutralises_spreadsheet_formulas_and_quotes_separators() {
+        assert_eq!(
+            csv_field("=HYPERLINK(\"https://x\")"),
+            "\"'=HYPERLINK(\"\"https://x\"\")\""
+        );
+        assert_eq!(csv_field("+cmd"), "'+cmd");
+        assert_eq!(csv_field("@SUM(1)"), "'@SUM(1)");
+        assert_eq!(csv_field("-2"), "'-2");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("normal"), "normal");
     }
 }
 
