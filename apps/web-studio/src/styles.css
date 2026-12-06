@@ -1287,3 +1287,21 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
+
+/* Agent memory and diagnosis panels inside the operations console. */
+.memory-panel { margin-top: 20px; border-top: 1px solid #e2e9e6; padding-top: 16px; }
+.memory-copy { margin: 0 0 12px; color: #65736f; font-size: 13px; }
+.memory-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.memory-controls .el-input { max-width: 260px; }
+.memory-status { display: block; margin-bottom: 8px; color: #7a8884; }
+.memory-json { max-height: 220px; overflow: auto; background: #f6f9f8; border-radius: 8px; padding: 10px; font-size: 11px; }
+.memory-list { display: grid; gap: 8px; }
+.memory-list article { border: 1px solid #e1e9e6; border-radius: 8px; padding: 10px; display: grid; gap: 3px; }
+.memory-list strong { font-size: 13px; }
+.memory-list span, .memory-list small { color: #61706c; font-size: 12px; }
+.memory-transfer { display: grid; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e2e9e6; }
+.memory-transfer .el-button { width: 100%; margin-left: 0; }
+.memory-import { display: flex; align-items: center; justify-content: center; min-height: 30px; border: 1px dashed #cbd9d4; border-radius: 6px; color: #4d635c; font-size: 12px; cursor: pointer; }
+.diagnosis-stderr { display: block; margin-bottom: 8px; font-size: 12px; color: #65736f; }
+.diagnosis-signature { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #56645f; }
+.diagnosis-signature code { color: #315e51; }

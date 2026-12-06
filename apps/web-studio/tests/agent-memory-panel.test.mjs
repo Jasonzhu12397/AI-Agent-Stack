@@ -38,3 +38,12 @@ test("the console can ask the Agent to rank learned repairs for a failure", () =
   assert.match(actions, /if action\.endswith\("\.node_files\.diagnose"\):/);
   assert.doesNotMatch(view, /sampleRepair|mockRepair/i);
 });
+
+test("lessons move between nodes without inventing repair data", () => {
+  assert.match(view, /function downloadLessons\(\)/);
+  assert.match(view, /JSON\.stringify\(memoryLessons\.value, null, 2\)/);
+  assert.match(view, /readLessonFile/);
+  assert.match(view, /`\$\{prefix\}\.memory\.import`/);
+  assert.match(view, /Submitted for approval/);
+  assert.doesNotMatch(view, /fakeLessons|sampleLessons/i);
+});

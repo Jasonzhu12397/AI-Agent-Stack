@@ -2,6 +2,10 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Choose lesson JSON": "选择经验 JSON 文件",
+  "Import and review": "导入并提交审阅",
+  "Import lessons": "导入经验",
+  "Download lessons": "下载经验",
   "Recent bundle executions": "最近的节点包执行",
   "Every dispatch is a real Agent command. Approve the plan hash before the node can execute a mutating bundle action.": "每次下发都是真实的 Agent 命令。变更类节点包操作需要先批准计划哈希，节点才会执行。",
   "recent": "条",

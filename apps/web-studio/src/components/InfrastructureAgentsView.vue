@@ -215,6 +215,10 @@ const memoryQuery = ref("");
 const memoryOutcome = ref("");
 const memoryStats = ref<Record<string, unknown> | null>(null);
 const memoryExperiences = ref<Array<Record<string, unknown>>>([]);
+const memoryLessons = ref<Record<string, unknown> | null>(null);
+const memoryImportText = ref("");
+const memoryImportFileName = ref("");
+const memoryImportBusy = ref(false);
 const memoryStatus = ref("");
 const diagnosisBusy = ref(false);
 const diagnosisScript = ref("pre.sh");
@@ -912,6 +916,7 @@ async function runMemory(action: "stats" | "recall" | "export"): Promise<void> {
             : [];
         } else {
           memoryExperiences.value = [];
+          memoryLessons.value = (command.result.lessons as Record<string, unknown>) ?? null;
           memoryStatus.value = `${Number(command.result.count ?? 0)} lessons exported`;
         }
         commands.value = response.results;
@@ -924,6 +929,70 @@ async function runMemory(action: "stats" | "recall" | "export"): Promise<void> {
     error.value = cause instanceof Error ? cause.message : "Unable to query Agent memory.";
   } finally {
     memoryBusy.value = false;
+  }
+}
+
+function downloadLessons(): void {
+  if (!memoryLessons.value) return;
+  const blob = new Blob([JSON.stringify(memoryLessons.value, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "agent-lessons.json";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function readLessonFile(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    memoryImportText.value = String(reader.result ?? "");
+    memoryImportFileName.value = file.name;
+    memoryStatus.value = "";
+  };
+  reader.readAsText(file);
+}
+
+async function importLessons(): Promise<void> {
+  const node = selectedNode.value;
+  if (!node) return;
+  let lessons: unknown;
+  try {
+    lessons = JSON.parse(memoryImportText.value);
+  } catch {
+    memoryStatus.value = "Lesson file is not valid JSON";
+    return;
+  }
+  if (
+    !lessons ||
+    typeof lessons !== "object" ||
+    !Array.isArray((lessons as Record<string, unknown>).fixes)
+  ) {
+    memoryStatus.value = "Lesson file must contain version and fixes";
+    return;
+  }
+  memoryImportBusy.value = true;
+  memoryStatus.value = "";
+  try {
+    const prefix = node.node_type === "eph_node" ? "eph" : "target";
+    const created = await createAgentCommand(node.id, `${prefix}.memory.import`, {
+      lessons,
+    });
+    memoryStatus.value =
+      created.status === "waiting_approval"
+        ? "Submitted for approval; approve it in Command history before the Agent imports it."
+        : "Import command queued; see Command history for the result.";
+    memoryImportText.value = "";
+    await loadCommands();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to import lessons.";
+  } finally {
+    memoryImportBusy.value = false;
   }
 }
 
@@ -1572,6 +1641,18 @@ onUnmounted(() => {
               description="Refresh to inspect the Agent's own memory"
               :image-size="56"
             />
+            <div class="memory-transfer">
+              <el-button size="small" :disabled="!memoryLessons" @click="downloadLessons">
+                {{ t("Download lessons") }}
+              </el-button>
+              <label class="memory-import">
+                <input type="file" accept=".json,application/json" style="display: none" @change="readLessonFile" />
+                <span>{{ memoryImportFileName || t("Choose lesson JSON") }}</span>
+              </label>
+              <el-button size="small" type="primary" plain :loading="memoryImportBusy" :disabled="!memoryImportText" @click="importLessons">
+                {{ t("Import and review") }}
+              </el-button>
+            </div>
           </div>
           <div class="memory-panel">
             <div class="infra-panel-heading">
@@ -1605,6 +1686,12 @@ onUnmounted(() => {
                     {{ Number((repair as Record<string, unknown>).failures ?? 0) }} failures ·
                     {{ (repair as Record<string, unknown>).trusted ? "trusted" : "unproven" }}
                   </span>
+                </article>
+              </div>
+              <div v-if="Array.isArray(diagnosisResult.recent_failures) && diagnosisResult.recent_failures.length" class="memory-list">
+                <article v-for="(failure, index) in diagnosisResult.recent_failures" :key="index">
+                  <strong>{{ (failure as Record<string, unknown>).script || "unknown script" }} · {{ (failure as Record<string, unknown>).phase || "any phase" }}</strong>
+                  <span>{{ (failure as Record<string, unknown>).outcome || "failed" }} · {{ (failure as Record<string, unknown>).failure_signature || "no signature" }}</span>
                 </article>
               </div>
               <el-empty v-else description="No learned repair matches this failure yet" :image-size="44" />
