@@ -61,6 +61,24 @@ The next gates remain:
 5. Run the upstream-style Libvirt + Ironic E2E suite and archive the result against the repository commit SHA.
 6. Only after the real Ironic test tier passes, consider enabling a narrowly scoped provisioning adapter.
 
+## Deep management-cluster preflight
+
+`tools/metal3_deploy.py verify --deep` extends the normal BMH and controller
+check with the gates that need extra API calls:
+
+- every required CRD serves at least one version, has exactly one storage
+  version and carries an `openAPIV3Schema` for each served version;
+- every served CRD API returns a non-empty OpenAPI v3 document from
+  `/openapi/v3/apis/<group>/<version>`;
+- every Metal3/CAPI validating and mutating webhook configuration has a
+  `caBundle` and its referenced service has a ready Endpoint address;
+- the Ironic API root responds, and `check_ironic_auth` still proves anonymous
+  reads are refused.
+
+All checks are pure judgements over live JSON, so a missing field is a failure,
+never a silent pass. They are automated tests with fake API documents; they do
+not replace a physical BMC, Ironic/IPA or CAPI pivot run.
+
 ## Sources
 
 - https://book.metal3.io/version_support

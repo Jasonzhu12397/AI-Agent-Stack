@@ -183,6 +183,190 @@ def check_replicasets(runner: Runner, kubeconfig: str | None = None) -> list[Fin
     return findings
 
 
+def check_crd_versions(runner: Runner, kubeconfig: str | None = None) -> list[Finding]:
+    """Require every management CRD to serve and store a structural schema.
+
+    A CRD that is present but has no served version, no storage version, more
+    than one storage version or no OpenAPI schema cannot validate the objects
+    the Target Agent applies. The version names are reported rather than
+    assumed, so a supported upstream upgrade is not rejected by a stale table.
+    """
+    document = _json_document(_kubectl(runner, ["get", "crds", "-o", "json"], kubeconfig))
+    if document is None:
+        return [Finding("management cluster CRD versions", False, "kubectl returned no JSON")]
+    items = {
+        item.get("metadata", {}).get("name"): item
+        for item in document.get("items", [])
+        if isinstance(item, dict)
+    }
+    findings: list[Finding] = []
+    for name in REQUIRED_CRDS:
+        item = items.get(name)
+        if item is None:
+            findings.append(Finding(f"CRD {name} versions", False, "CRD not installed"))
+            continue
+        versions = [
+            version
+            for version in item.get("spec", {}).get("versions", [])
+            if isinstance(version, dict)
+        ]
+        served = [version.get("name") for version in versions if version.get("served") is True]
+        storage = [version.get("name") for version in versions if version.get("storage") is True]
+        schemas = [
+            version.get("name")
+            for version in versions
+            if version.get("served") is True
+            and isinstance(version.get("schema", {}).get("openAPIV3Schema"), dict)
+        ]
+        ok = bool(served) and len(storage) == 1 and len(schemas) == len(served)
+        served_text = ",".join(str(value) for value in served)
+        storage_text = ",".join(str(value) for value in storage)
+        detail = f"served={served_text} storage={storage_text}"
+        if not schemas:
+            detail += " no OpenAPI schema"
+        findings.append(Finding(f"CRD {name} versions", ok, detail))
+    return findings
+
+
+def check_crd_openapi(runner: Runner, kubeconfig: str | None = None) -> list[Finding]:
+    """Ask the API server for the OpenAPI v3 document of every served CRD API."""
+    document = _json_document(_kubectl(runner, ["get", "crds", "-o", "json"], kubeconfig))
+    if document is None:
+        return [Finding("CRD OpenAPI documents", False, "kubectl returned no JSON")]
+    scopes: set[tuple[str, str]] = set()
+    for item in document.get("items", []):
+        if not isinstance(item, dict):
+            continue
+        name = item.get("metadata", {}).get("name")
+        if name not in REQUIRED_CRDS:
+            continue
+        group = item.get("spec", {}).get("group")
+        for version in item.get("spec", {}).get("versions", []):
+            if not isinstance(version, dict) or version.get("served") is not True:
+                continue
+            api_version = version.get("name")
+            if isinstance(group, str) and isinstance(api_version, str):
+                scopes.add((group, api_version))
+    findings: list[Finding] = []
+    for group, api_version in sorted(scopes):
+        path = f"/openapi/v3/apis/{group}/{api_version}"
+        result = _kubectl(runner, ["get", "--raw", path], kubeconfig)
+        if not result.get("available") or result.get("returncode") != 0:
+            findings.append(Finding(f"OpenAPI {group}/{api_version}", False, "endpoint failed"))
+            continue
+        try:
+            openapi = json.loads(result.get("stdout") or "")
+        except (TypeError, ValueError):
+            openapi = None
+        paths = openapi.get("paths") if isinstance(openapi, dict) else None
+        ok = isinstance(paths, dict) and bool(paths)
+        findings.append(
+            Finding(
+                f"OpenAPI {group}/{api_version}",
+                ok,
+                f"{len(paths)} path(s)" if ok else "no paths in document",
+            )
+        )
+    return findings
+
+
+def _relevant_webhook(name: str) -> bool:
+    lowered = name.lower()
+    return any(token in lowered for token in ("metal3", "capi", "cluster.x-k8s"))
+
+
+def check_webhooks(runner: Runner, kubeconfig: str | None = None) -> list[Finding]:
+    """Require the Metal3/CAPI admission webhooks to have live endpoints.
+
+    A served CRD is not enough: the validating and mutating webhooks reject or
+    admit the Target Agent's objects. This follows the service reference in
+    each relevant webhook configuration to its Endpoints and requires at least
+    one address. Namespaces, service names and ports come from the cluster.
+    """
+    findings: list[Finding] = []
+    checked: set[tuple[str, str]] = set()
+    for resource in ("validatingwebhookconfigurations", "mutatingwebhookconfigurations"):
+        document = _json_document(_kubectl(runner, ["get", resource, "-o", "json"], kubeconfig))
+        if document is None:
+            findings.append(Finding(f"{resource} inventory", False, "kubectl returned no JSON"))
+            continue
+        for configuration in document.get("items", []):
+            if not isinstance(configuration, dict):
+                continue
+            name = configuration.get("metadata", {}).get("name") or resource
+            if not _relevant_webhook(str(name)):
+                continue
+            for webhook in configuration.get("webhooks", []):
+                if not isinstance(webhook, dict):
+                    continue
+                client = webhook.get("clientConfig", {})
+                service = client.get("service") if isinstance(client, dict) else None
+                if not isinstance(service, dict):
+                    continue
+                namespace = service.get("namespace")
+                service_name = service.get("name")
+                if not isinstance(namespace, str) or not isinstance(service_name, str):
+                    continue
+                key = (namespace, service_name)
+                if key in checked:
+                    continue
+                checked.add(key)
+                label = f"webhook service {namespace}/{service_name}"
+                endpoints = _json_document(
+                    _kubectl(
+                        runner,
+                        ["get", "endpoints", service_name, "--namespace", namespace, "-o", "json"],
+                        kubeconfig,
+                    )
+                )
+                if endpoints is None:
+                    findings.append(Finding(label, False, "Endpoints not found"))
+                    continue
+                addresses = [
+                    address
+                    for subset in endpoints.get("subsets", [])
+                    if isinstance(subset, dict)
+                    for address in subset.get("addresses", [])
+                    if isinstance(address, dict)
+                ]
+                findings.append(
+                    Finding(label, bool(addresses), f"ready_addresses={len(addresses)}")
+                )
+            webhooks = configuration.get("webhooks", [])
+            ca_bundle = (
+                webhooks[0].get("clientConfig", {}).get("caBundle")
+                if webhooks and isinstance(webhooks[0], dict)
+                else None
+            )
+            findings.append(
+                Finding(
+                    f"webhook configuration {name} CA bundle",
+                    isinstance(ca_bundle, str) and bool(ca_bundle),
+                    "" if isinstance(ca_bundle, str) and ca_bundle else "caBundle is empty",
+                )
+            )
+    if not checked:
+        findings.append(
+            Finding(
+                "Metal3/CAPI admission webhooks",
+                False,
+                "no relevant webhook service found",
+            )
+        )
+    return findings
+
+
+def check_ironic_health(http_probe: Callable[[str], int | None], ironic_url: str) -> list[Finding]:
+    """The Ironic API root must answer; 401 still proves the service is up."""
+    endpoint = f"{ironic_url.rstrip('/')}/v1"
+    status = http_probe(endpoint)
+    if status is None:
+        return [Finding("Ironic API health", False, f"no response from {endpoint}")]
+    if status in (200, 401):
+        return [Finding("Ironic API health", True, f"HTTP {status}")]
+    return [Finding("Ironic API health", False, f"unexpected HTTP {status}")]
+
+
 def check_links(
     host_runner: Runner,
     required_links: tuple[str, ...],
@@ -242,15 +426,24 @@ def verify_management_cluster(
     ironic_url: str | None = None,
     emulated_bmc: bool = False,
     required_links: tuple[str, ...] = (),
+    deep: bool = False,
 ) -> list[Finding]:
-    """Collect every management-cluster judgement in one pass."""
+    """Collect every management-cluster judgement in one pass.
 
+    ``deep`` adds the gates that cost extra API calls: structural CRD version
+    and schema checks, OpenAPI documents and admission-webhook endpoints.
+    """
     findings: list[Finding] = []
     findings.extend(check_crds(runner, kubeconfig))
     findings.extend(check_deployments(runner, kubeconfig, emulated_bmc=emulated_bmc))
     findings.extend(check_replicasets(runner, kubeconfig))
+    if deep:
+        findings.extend(check_crd_versions(runner, kubeconfig))
+        findings.extend(check_crd_openapi(runner, kubeconfig))
+        findings.extend(check_webhooks(runner, kubeconfig))
     if host_runner is not None and required_links:
         findings.extend(check_links(host_runner, required_links))
     if http_probe is not None and ironic_url:
         findings.extend(check_ironic_auth(http_probe, ironic_url))
+        findings.extend(check_ironic_health(http_probe, ironic_url))
     return findings

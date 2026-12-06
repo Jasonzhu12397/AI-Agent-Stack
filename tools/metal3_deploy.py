@@ -436,6 +436,7 @@ def command_verify(args: argparse.Namespace) -> int:
             ironic_url=args.ironic_url,
             emulated_bmc=args.emulated_bmc,
             required_links=required_links,
+            deep=args.deep,
         )
         for finding in findings:
             print(finding.render())
@@ -823,6 +824,11 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--kubeconfig")
     verify.add_argument("--ironic-url", default=os.environ.get("IRONIC_URL"))
     verify.add_argument("--bmh-only", action="store_true", help="judge the BMHs and nothing else")
+    verify.add_argument(
+        "--deep",
+        action="store_true",
+        help="also validate CRD versions/OpenAPI documents and admission webhook endpoints",
+    )
     verify.add_argument(
         "--no-host-checks",
         action="store_true",
