@@ -271,6 +271,14 @@ onUnmounted(() => {
         <span class="claim-note">REQUESTER-BOUND · 15 MIN</span>
       </div>
       <el-table :data="pendingCapabilityApprovals" size="small" class="task-table">
+        <el-table-column type="expand" width="36">
+          <template #default="scope">
+            <div class="payload-review">
+              <span>Requested arguments (secrets redacted)</span>
+              <pre>{{ scope.row.arguments ? JSON.stringify(scope.row.arguments, null, 2) : "Arguments were not retained for this request." }}</pre>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="capability" label="Capability" min-width="170" />
         <el-table-column prop="plugin_key" label="Connector" min-width="150" />
         <el-table-column label="Requester" min-width="150">

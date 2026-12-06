@@ -303,6 +303,10 @@ impl AppState {
             version: "0030_capability_approvals",
             sql: include_str!("../migrations/0030_capability_approvals.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0031_capability_approval_arguments",
+            sql: include_str!("../migrations/0031_capability_approval_arguments.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

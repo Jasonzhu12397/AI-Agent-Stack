@@ -4212,6 +4212,7 @@ export type CapabilityApproval = {
   plugin_key: string;
   installation_id: string | null;
   arguments_hash: string;
+  arguments: Record<string, unknown> | null;
   status: "pending" | "approved" | "rejected" | "consumed" | "expired";
   reason: string;
   approved_by: number | null;

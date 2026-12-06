@@ -1,9 +1,13 @@
 use std::collections::BTreeMap;
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -25,6 +29,91 @@ pub fn arguments_hash(arguments: &Value) -> String {
     let canonical = canonical_value(arguments);
     let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
     hex::encode(Sha256::digest(bytes))
+}
+
+fn argument_key(secret: &str) -> [u8; 32] {
+    let digest = Sha256::digest(format!("capability-approval:{secret}").as_bytes());
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest[..32]);
+    key
+}
+
+fn seal_arguments(secret: Option<&str>, arguments: &Value) -> String {
+    let Some(secret) = secret.filter(|value| !value.trim().is_empty()) else {
+        return String::new();
+    };
+    let body = serde_json::to_vec(&canonical_value(arguments)).unwrap_or_default();
+    if body.len() > 16 * 1024 {
+        return String::new();
+    }
+    let key = argument_key(secret);
+    let Ok(cipher) = Aes256Gcm::new_from_slice(&key) else {
+        return String::new();
+    };
+    let nonce = uuid::Uuid::new_v4();
+    let nonce_bytes = &nonce.as_bytes()[..12];
+    let Ok(ciphertext) = cipher.encrypt(
+        Nonce::from_slice(nonce_bytes),
+        Payload {
+            msg: &body,
+            aad: b"capability-approval/v1",
+        },
+    ) else {
+        return String::new();
+    };
+    let mut sealed = Vec::with_capacity(12 + ciphertext.len());
+    sealed.extend_from_slice(nonce_bytes);
+    sealed.extend_from_slice(&ciphertext);
+    STANDARD.encode(sealed)
+}
+
+fn open_arguments(secret: Option<&str>, sealed: &str) -> Option<Value> {
+    let secret = secret.filter(|value| !value.trim().is_empty())?;
+    let bytes = STANDARD.decode(sealed).ok()?;
+    if bytes.len() < 12 {
+        return None;
+    }
+    let key = argument_key(secret);
+    let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&bytes[..12]),
+            Payload {
+                msg: &bytes[12..],
+                aad: b"capability-approval/v1",
+            },
+        )
+        .ok()?;
+    serde_json::from_slice(&plaintext).ok()
+}
+
+fn redact_arguments(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut map = Map::new();
+            for (key, item) in object {
+                let lowered = key.to_ascii_lowercase();
+                if [
+                    "token",
+                    "secret",
+                    "password",
+                    "credential",
+                    "api_key",
+                    "private_key",
+                ]
+                .iter()
+                .any(|needle| lowered.contains(needle))
+                {
+                    map.insert(key.clone(), Value::String("***".to_string()));
+                } else {
+                    map.insert(key.clone(), redact_arguments(item));
+                }
+            }
+            Value::Object(map)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(redact_arguments).collect()),
+        other => other.clone(),
+    }
 }
 
 fn canonical_value(value: &Value) -> Value {
@@ -74,6 +163,8 @@ pub async fn authorize_high_risk(
     plugin_key: &str,
     installation_id: &str,
     args_hash: &str,
+    arguments: &Value,
+    secret: Option<&str>,
     approval_id: &str,
 ) -> Result<(), Denied> {
     if approval_id.trim().is_empty() {
@@ -110,8 +201,8 @@ pub async fn authorize_high_risk(
             sqlx::query(
                 "INSERT INTO core_capabilityapproval \
                  (id, tenant_id, project_id, requester_id, capability, plugin_key, installation_id, \
-                  arguments_hash, status, created_at, expires_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                  arguments_hash, arguments_sealed, status, created_at, expires_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
             )
             .bind(&id)
             .bind(tenant)
@@ -121,6 +212,7 @@ pub async fn authorize_high_risk(
             .bind(plugin_key)
             .bind(installation_id)
             .bind(args_hash)
+            .bind(seal_arguments(secret, arguments))
             .bind(now_text())
             .bind(&expires_at)
             .execute(pool)
@@ -258,7 +350,7 @@ pub async fn list_approvals(
     let rows = sqlx::query(
         "SELECT CAST(a.id AS TEXT) AS id, CAST(a.tenant_id AS TEXT) AS tenant_id, \
          CAST(a.project_id AS TEXT) AS project_id, a.requester_id, u.username AS requester_username, \
-         a.capability, a.plugin_key, a.installation_id, a.arguments_hash, a.status, a.reason, \
+         a.capability, a.plugin_key, a.installation_id, a.arguments_hash, a.arguments_sealed, a.status, a.reason, \
          a.approved_by, CAST(a.created_at AS TEXT) AS created_at, CAST(a.expires_at AS TEXT) AS expires_at, \
          CAST(a.approved_at AS TEXT) AS approved_at, CAST(a.consumed_at AS TEXT) AS consumed_at \
          FROM core_capabilityapproval a LEFT JOIN platform_users u ON u.id = a.requester_id \
@@ -274,9 +366,16 @@ pub async fn list_approvals(
         Ok(rows) => rows,
         Err(error) => return database_error(error),
     };
+    let secret = state.config.platform_secret_key.as_deref();
     let results: Vec<Value> = rows
         .into_iter()
         .map(|row| {
+            let arguments = row
+                .try_get::<String, _>("arguments_sealed")
+                .ok()
+                .filter(|sealed| !sealed.is_empty())
+                .and_then(|sealed| open_arguments(secret, &sealed))
+                .map(|value| redact_arguments(&value));
             json!({
                 "id": row.try_get::<String, _>("id").unwrap_or_default(),
                 "tenant_id": row.try_get::<String, _>("tenant_id").unwrap_or_default(),
@@ -287,6 +386,7 @@ pub async fn list_approvals(
                 "plugin_key": row.try_get::<String, _>("plugin_key").unwrap_or_default(),
                 "installation_id": row.try_get::<Option<String>, _>("installation_id").ok().flatten(),
                 "arguments_hash": row.try_get::<String, _>("arguments_hash").unwrap_or_default(),
+                "arguments": arguments,
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "reason": row.try_get::<String, _>("reason").unwrap_or_default(),
                 "approved_by": row.try_get::<Option<i64>, _>("approved_by").ok().flatten(),
@@ -480,12 +580,25 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "CREATE TABLE core_capabilityapproval (id VARCHAR(64) PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, project_id VARCHAR(64) NOT NULL, requester_id BIGINT NOT NULL, capability VARCHAR(120) NOT NULL, plugin_key VARCHAR(120) NOT NULL, installation_id VARCHAR(64), arguments_hash CHAR(64) NOT NULL, status VARCHAR(24) NOT NULL, reason TEXT NOT NULL DEFAULT '', approved_by BIGINT, created_at TIMESTAMP NOT NULL, expires_at TIMESTAMP NOT NULL, approved_at TIMESTAMP, consumed_at TIMESTAMP)",
+            "CREATE TABLE core_capabilityapproval (id VARCHAR(64) PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL, project_id VARCHAR(64) NOT NULL, requester_id BIGINT NOT NULL, capability VARCHAR(120) NOT NULL, plugin_key VARCHAR(120) NOT NULL, installation_id VARCHAR(64), arguments_hash CHAR(64) NOT NULL, arguments_sealed TEXT NOT NULL DEFAULT '', status VARCHAR(24) NOT NULL, reason TEXT NOT NULL DEFAULT '', approved_by BIGINT, created_at TIMESTAMP NOT NULL, expires_at TIMESTAMP NOT NULL, approved_at TIMESTAMP, consumed_at TIMESTAMP)",
         )
         .execute(&pool)
         .await
         .unwrap();
         pool
+    }
+
+    #[test]
+    fn approval_arguments_are_sealed_and_secret_fields_are_redacted() {
+        let arguments = json!({"target": "node-1", "api_token": "super-secret"});
+        let sealed = seal_arguments(Some("test-secret-key-0123456789abcdef"), &arguments);
+        assert!(!sealed.is_empty());
+        assert!(!sealed.contains("super-secret"));
+        let opened = open_arguments(Some("test-secret-key-0123456789abcdef"), &sealed).unwrap();
+        assert_eq!(opened["target"], "node-1");
+        assert_eq!(redact_arguments(&opened)["api_token"], "***");
+        assert!(open_arguments(Some("another-secret-key-0123456789"), &sealed).is_none());
+        assert!(seal_arguments(None, &arguments).is_empty());
     }
 
     #[tokio::test]
@@ -501,6 +614,8 @@ mod tests {
             "metal3",
             "install-1",
             &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
             "",
         )
         .await
@@ -525,6 +640,8 @@ mod tests {
             "metal3",
             "install-1",
             &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
             &id,
         )
         .await
@@ -538,6 +655,8 @@ mod tests {
             "metal3",
             "install-1",
             &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
             &id,
         )
         .await
@@ -553,6 +672,8 @@ mod tests {
             "metal3",
             "install-1",
             &arguments_hash(&json!({"target": "node-2"})),
+            &json!({"target": "node-2"}),
+            Some("test-secret-key-0123456789abcdef"),
             &id,
         )
         .await

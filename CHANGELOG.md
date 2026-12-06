@@ -8,6 +8,13 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Capability approvals now retain the requested arguments sealed with the
+  platform master key, so an approving administrator can review the exact
+  target instead of only a hash. Token, secret, credential, password, API-key
+  and private-key fields are redacted before the request is shown, the
+  encrypted payload is never returned to the requester, and payloads above
+  16 KiB are not retained. Migration `0031_capability_approval_arguments`
+  adds the column.
 - The backend console now loads its system-overview route and reports key
   custody: the configured master-key source, whether a key is configured and
   whether online KEK rotation applies. Migration timestamps are cast for the

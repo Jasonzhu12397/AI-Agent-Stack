@@ -562,6 +562,8 @@ pub(crate) async fn invoke(
             &plugin_key,
             &installation_id,
             &args_hash,
+            &invocation_args,
+            state.config.platform_secret_key.as_deref(),
             &approval_id,
         )
         .await
