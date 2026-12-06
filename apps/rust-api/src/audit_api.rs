@@ -30,6 +30,10 @@ pub struct AuditQuery {
     project_id: Option<String>,
     limit: Option<String>,
     offset: Option<String>,
+    q: Option<String>,
+    outcome: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
 }
 
 /// Native replacement for tenant and global audit list/verify endpoints.
@@ -64,6 +68,10 @@ pub async fn list_tenant_events(
         Ok(window) => window,
         Err(response) => return response,
     };
+    let filters = match audit_filters(&query) {
+        Ok(filters) => filters,
+        Err(response) => return response,
+    };
     let project_id = match query.project_id.as_deref() {
         Some(project_id) => {
             let exists = sqlx::query_scalar::<_, i64>(
@@ -87,6 +95,7 @@ pub async fn list_tenant_events(
         &state,
         Some(&tenant_id),
         project_id.as_deref(),
+        &filters,
         limit,
         offset,
     )
@@ -364,7 +373,11 @@ pub async fn list_global_events(
         Ok(window) => window,
         Err(response) => return response,
     };
-    list_events(pool, &state, None, None, limit, offset).await
+    let filters = match audit_filters(&query) {
+        Ok(filters) => filters,
+        Err(response) => return response,
+    };
+    list_events(pool, &state, None, None, &filters, limit, offset).await
 }
 
 pub async fn verify_global_events(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -393,29 +406,44 @@ async fn list_events(
     state: &AppState,
     tenant_id: Option<&str>,
     project_id: Option<&str>,
+    filters: &AuditFilters,
     limit: i64,
     offset: i64,
 ) -> Response {
     let postgres = is_postgres(state);
     let json_cast = if postgres { "::text" } else { "" };
-    let tenant_filter = if tenant_id.is_some() {
-        "CAST(e.tenant_id AS TEXT) = ?"
+    let mut clauses = vec![if tenant_id.is_some() {
+        "CAST(e.tenant_id AS TEXT) = ?".to_string()
     } else {
-        "e.tenant_id IS NULL"
-    };
-    let project_filter = if project_id.is_some() {
-        " AND CAST(e.project_id AS TEXT) = ?"
-    } else {
-        ""
-    };
-    let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
-    let count_sql = format!("SELECT COUNT(*) FROM {table} WHERE {tenant_filter}{project_filter}");
-    let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).to_string()));
-    if let Some(tenant_id) = tenant_id {
-        count = count.bind(tenant_id);
-    }
+        "e.tenant_id IS NULL".to_string()
+    }];
+    let mut params: Vec<String> = tenant_id.map(str::to_string).into_iter().collect();
     if let Some(project_id) = project_id {
-        count = count.bind(project_id);
+        clauses.push("CAST(e.project_id AS TEXT) = ?".to_string());
+        params.push(project_id.to_string());
+    }
+    if let Some(q) = filters.q.as_deref() {
+        clauses.push("(e.event_type || ' ' || e.resource_type || ' ' || e.resource_id || ' ' || COALESCE(u.username, '')) LIKE ? ESCAPE '\\'".to_string());
+        params.push(like_pattern(q));
+    }
+    if let Some(outcome) = filters.outcome.as_deref() {
+        clauses.push("e.outcome = ?".to_string());
+        params.push(outcome.to_string());
+    }
+    if let Some(from) = filters.from.as_deref() {
+        clauses.push("DATE(e.created_at) >= ?".to_string());
+        params.push(from.to_string());
+    }
+    if let Some(to) = filters.to.as_deref() {
+        clauses.push("DATE(e.created_at) <= ?".to_string());
+        params.push(to.to_string());
+    }
+    let where_clause = clauses.join(" AND ");
+    let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
+    let count_sql = format!("SELECT COUNT(*) FROM {table} WHERE {where_clause}");
+    let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).to_string()));
+    for param in &params {
+        count = count.bind(param);
     }
     let total = match count.fetch_one(pool).await {
         Ok(value) => value,
@@ -426,16 +454,13 @@ async fn list_events(
          CAST(e.project_id AS TEXT) AS project_id, e.actor_id, u.username AS actor_username, \
          e.event_type, e.resource_type, e.resource_id, e.outcome, e.request_id, e.remote_addr, \
          e.user_agent, e.metadata{json_cast} AS metadata_text, e.previous_hash, e.event_hash, \
-         {created} FROM {table} WHERE {tenant_filter}{project_filter} \
+         {created} FROM {table} WHERE {where_clause} \
          ORDER BY e.created_at DESC, e.id DESC LIMIT ? OFFSET ?",
         created = created_expr(postgres, "e"),
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe((sql).to_string()));
-    if let Some(tenant_id) = tenant_id {
-        query = query.bind(tenant_id);
-    }
-    if let Some(project_id) = project_id {
-        query = query.bind(project_id);
+    for param in &params {
+        query = query.bind(param);
     }
     let rows = match query.bind(limit).bind(offset).fetch_all(pool).await {
         Ok(rows) => rows,
@@ -657,6 +682,84 @@ fn format_python_timestamp(timestamp: NaiveDateTime, offset_seconds: i32) -> Str
     } else {
         format!("{base}.{micros:06}{offset}")
     }
+}
+
+#[derive(Default)]
+struct AuditFilters {
+    q: Option<String>,
+    outcome: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+fn like_pattern(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('%');
+    for character in value.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped.push('%');
+    escaped
+}
+
+fn audit_filters(query: &AuditQuery) -> Result<AuditFilters, Response> {
+    let q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Some(value) = q.as_deref() {
+        if value.chars().count() > 120 || value.chars().any(char::is_control) {
+            return Err(bad_request(
+                "q must be 1-120 characters without control characters.",
+            ));
+        }
+    }
+    let outcome = query
+        .outcome
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Some(value) = outcome.as_deref() {
+        if value.len() > 40
+            || !value.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+            })
+        {
+            return Err(bad_request("outcome contains unsupported characters."));
+        }
+    }
+    let from = query
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let to = query
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    for value in [from, to].into_iter().flatten() {
+        if chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_err() {
+            return Err(bad_request("from and to must use YYYY-MM-DD."));
+        }
+    }
+    if let (Some(from), Some(to)) = (from, to) {
+        if from > to {
+            return Err(bad_request("from must not be after to."));
+        }
+    }
+    Ok(AuditFilters {
+        q,
+        outcome,
+        from: from.map(str::to_string),
+        to: to.map(str::to_string),
+    })
 }
 
 fn audit_window(query: &AuditQuery) -> Result<(i64, i64), Response> {

@@ -2528,17 +2528,38 @@ export type AuditChainVerification = {
   head_hash?: string;
 };
 
+export type AuditEventQuery = {
+  projectId?: string;
+  q?: string;
+  outcome?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+};
+
 export function getAuditEvents(
   tenantId: string,
-  projectId?: string,
+  queryOrProject: string | AuditEventQuery = {},
 ): Promise<{
   count: number;
   limit: number;
   offset: number;
   results: AuditEvent[];
 }> {
-  const query = new URLSearchParams({ limit: "100", offset: "0" });
-  if (projectId) query.set("project_id", projectId);
+  const options: AuditEventQuery =
+    typeof queryOrProject === "string"
+      ? { projectId: queryOrProject }
+      : queryOrProject;
+  const query = new URLSearchParams({
+    limit: String(options.limit ?? 100),
+    offset: String(options.offset ?? 0),
+  });
+  if (options.projectId) query.set("project_id", options.projectId);
+  if (options.q?.trim()) query.set("q", options.q.trim());
+  if (options.outcome?.trim()) query.set("outcome", options.outcome.trim());
+  if (options.from) query.set("from", options.from);
+  if (options.to) query.set("to", options.to);
   return request(
     "/api/v1/tenants/" + tenantId + "/audit-events/?" + query.toString(),
   );

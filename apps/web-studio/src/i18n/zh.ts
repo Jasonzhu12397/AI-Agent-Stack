@@ -614,6 +614,9 @@ export const zhCN: Record<string, string> = {
   "SR-IOV Network Device Plugin": "SR-IOV 网络设备插件",
   "Search machine, cluster or agent version": "搜索机器、集群或智能体版本",
   "Security audit events": "安全审计事件",
+  "Search event, resource or actor": "搜索事件、资源或操作人",
+  "Reset": "重置",
+
   "Export CSV": "导出 CSV",
   "Unable to export audit events.": "无法导出审计事件。",
   "Select agent": "选择智能体",

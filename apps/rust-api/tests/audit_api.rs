@@ -249,3 +249,41 @@ async fn exports_the_global_authentication_chain_for_platform_staff_only() {
     assert_eq!(lines.len(), 2, "{csv}");
     assert!(lines[1].contains("auth.login.succeeded"));
 }
+
+#[tokio::test]
+async fn filters_audit_events_by_text_outcome_and_date() {
+    let (state, _path) = state().await;
+    let base = format!("/api/v1/tenants/{TENANT}/audit-events/");
+    let today = chrono::Utc::now().date_naive().to_string();
+
+    let (status, body) = get(&state, &format!("{base}?q=project"), OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1);
+    assert_eq!(body["results"][0]["event_type"], "project.created");
+
+    let (status, body) = get(&state, &format!("{base}?outcome=success"), OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 2);
+
+    let (status, body) = get(
+        &state,
+        &format!("{base}?from={today}&to={today}"),
+        OWNER_SESSION,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 2);
+
+    let (status, body) = get(&state, &format!("{base}?q=absent"), OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 0);
+
+    let (status, body) = get(
+        &state,
+        &format!("{base}?from=2026-12-08&to=2026-12-01"),
+        OWNER_SESSION,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["detail"].is_string());
+}

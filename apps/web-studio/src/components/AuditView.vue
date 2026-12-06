@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { t } from "../i18n";
 import {
   getAgentCommands,
   getAgentNodes,
@@ -35,6 +36,13 @@ const globalChainVerification = ref<AuditChainVerification | null>(null);
 const globalAuditAvailable = ref(false);
 const globalAuditError = ref("");
 const auditError = ref("");
+const auditSearch = ref("");
+const auditOutcome = ref("");
+const auditRange = ref<[string, string] | null>(null);
+const auditPage = ref(1);
+const auditPageSize = ref(25);
+const auditTotal = ref(0);
+const auditLoading = ref(false);
 const loading = ref(false);
 const error = ref("");
 
@@ -78,11 +86,12 @@ async function refresh(): Promise<void> {
     auditError.value = "";
     globalAuditError.value = "";
     try {
-      const [auditPage, verification] = await Promise.all([
-        getAuditEvents(props.tenantId, props.projectId),
+      const [page, verification] = await Promise.all([
+        fetchAuditPage(),
         verifyAuditChain(props.tenantId),
       ]);
-      auditEvents.value = auditPage.results;
+      auditEvents.value = page.results;
+      auditTotal.value = page.count;
       chainVerification.value = verification;
     } catch (cause) {
       auditEvents.value = [];
@@ -118,6 +127,53 @@ function tagType(value: string): "success" | "warning" | "danger" | "info" {
   if (["queued", "running", "waiting_approval", "preflight_queued", "provisioning"].includes(value)) return "warning";
   if (["failed", "revoked", "cancelled"].includes(value)) return "danger";
   return "info";
+}
+
+function fetchAuditPage() {
+  return getAuditEvents(props.tenantId, {
+    projectId: props.projectId,
+    q: auditSearch.value,
+    outcome: auditOutcome.value,
+    from: auditRange.value?.[0],
+    to: auditRange.value?.[1],
+    limit: auditPageSize.value,
+    offset: (auditPage.value - 1) * auditPageSize.value,
+  });
+}
+
+async function loadAudit(): Promise<void> {
+  auditLoading.value = true;
+  auditError.value = "";
+  try {
+    const page = await fetchAuditPage();
+    auditEvents.value = page.results;
+    auditTotal.value = page.count;
+  } catch (cause) {
+    auditEvents.value = [];
+    auditTotal.value = 0;
+    auditError.value =
+      cause instanceof Error ? cause.message : "Audit access is unavailable.";
+  } finally {
+    auditLoading.value = false;
+  }
+}
+
+function applyAuditFilters(): void {
+  auditPage.value = 1;
+  void loadAudit();
+}
+
+function resetAuditFilters(): void {
+  auditSearch.value = "";
+  auditOutcome.value = "";
+  auditRange.value = null;
+  auditPage.value = 1;
+  void loadAudit();
+}
+
+function changeAuditPage(page: number): void {
+  auditPage.value = page;
+  void loadAudit();
 }
 
 watch(() => [props.tenantId, props.projectId], () => void refresh());
@@ -182,7 +238,38 @@ onMounted(() => void refresh());
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="true" @close="error = ''" />
     <div class="operations-panel">
       <div class="operations-panel-heading"><h4>Security audit events</h4><span>APPEND-ONLY · HASH-CHAINED</span></div>
-      <el-table :data="auditEvents" size="small" class="task-table">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0">
+        <el-input
+          v-model="auditSearch"
+          clearable
+          style="width: 280px"
+          :placeholder="t('Search event, resource or actor')"
+          @keyup.enter="applyAuditFilters"
+          @clear="applyAuditFilters"
+        />
+        <el-select
+          v-model="auditOutcome"
+          clearable
+          style="width: 150px"
+          :placeholder="t('Outcome')"
+          @change="applyAuditFilters"
+        >
+          <el-option value="success" label="success" />
+          <el-option value="denied" label="denied" />
+          <el-option value="failure" label="failure" />
+        </el-select>
+        <el-date-picker
+          v-model="auditRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          :start-placeholder="t('From')"
+          :end-placeholder="t('To')"
+          @change="applyAuditFilters"
+        />
+        <el-button plain @click="applyAuditFilters">{{ t("Apply") }}</el-button>
+        <el-button text @click="resetAuditFilters">{{ t("Reset") }}</el-button>
+      </div>
+      <el-table v-loading="auditLoading" :data="auditEvents" size="small" class="task-table">
         <el-table-column label="Time" min-width="165">
           <template #default="scope">{{ new Date(scope.row.created_at).toLocaleString() }}</template>
         </el-table-column>
@@ -196,7 +283,15 @@ onMounted(() => void refresh());
           <template #default="scope"><code>{{ scope.row.event_hash.slice(0, 16) }}</code></template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !auditEvents.length && !auditError" description="No security audit events recorded yet" :image-size="56" />
+      <el-empty v-if="!auditLoading && !auditEvents.length && !auditError" :description="t('No security audit events recorded yet')" :image-size="56" />
+      <el-pagination
+        v-if="auditTotal > auditPageSize"
+        layout="total, prev, pager, next"
+        :total="auditTotal"
+        :page-size="auditPageSize"
+        :current-page="auditPage"
+        @current-change="changeAuditPage"
+      />
       <p class="operations-note">The per-tenant hash chain detects event alteration or removal within the retained chain. Current event coverage includes tenant member changes, Agent node enrollment/revocation, command queue/approval, connector approval/installation/status changes and cluster deployment create/cancel/handoff. A hash chain detects alteration and middle-of-chain deletion; deletion of the latest tail requires an externally anchored head hash. Backup, retention and external WORM export are still required for production-grade immutability.</p>
     </div>
     <div v-if="globalAuditAvailable" class="operations-panel">

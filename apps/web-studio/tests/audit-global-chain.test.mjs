@@ -19,3 +19,16 @@ test("audit view renders the global chain only after an authorised fetch", () =>
   assert.match(view, /Platform authentication chain/);
   assert.match(view, /cause instanceof ApiError && cause.status === 403/);
 });
+
+test("tenant audit client sends text, outcome, date and pagination filters", () => {
+  assert.match(api, /export type AuditEventQuery/);
+  assert.match(api, /query\.set\("q", options\.q\.trim\(\)\)/);
+  assert.match(api, /query\.set\("outcome", options\.outcome\.trim\(\)\)/);
+  assert.match(api, /query\.set\("from", options\.from\)/);
+  assert.match(api, /query\.set\("to", options\.to\)/);
+  assert.match(view, /fetchAuditPage\(\)/);
+  assert.match(view, /auditSearch/);
+  assert.match(view, /auditOutcome/);
+  assert.match(view, /auditRange/);
+  assert.match(view, /el-pagination/);
+});
