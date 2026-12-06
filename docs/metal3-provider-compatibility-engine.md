@@ -77,7 +77,11 @@ check with the gates that need extra API calls:
 - with `--bmc-checks`, every BareMetalHost BMC address accepts a TCP connection.
   The port follows the address scheme (80 for HTTP, 623 for IPMI, 443 otherwise),
   and the result is explicitly reachability only: credential exchange and
-  Redfish/IPMI protocol behaviour still belong to the hardware run.
+  Redfish/IPMI protocol behaviour still belong to the hardware run;
+- with `--ipa-kernel-url` / `--ipa-initramfs-url`, the build streams each IPA
+  asset once, caps it at 512 MiB and compares the SHA-256 against the optional
+  pinned value. A pin mismatch fails; no pin is reported as `unpinned`, never
+  as verified.
 
 All checks are pure judgements over live JSON, so a missing field is a failure,
 never a silent pass. They are automated tests with fake API documents; they do

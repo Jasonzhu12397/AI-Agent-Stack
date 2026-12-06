@@ -377,6 +377,72 @@ def _bmc_port(scheme: str) -> int:
     return 443
 
 
+AssetProbe = Callable[[str], dict[str, Any] | None]
+
+
+def _ipa_asset_finding(
+    label: str,
+    url: str,
+    expected_sha256: str | None,
+    probe: AssetProbe,
+) -> Finding:
+    result = probe(url)
+    if result is None:
+        return Finding(label, False, f"no response from {url}")
+    status = result.get("status")
+    if status != 200:
+        return Finding(label, False, f"HTTP {status}")
+    digest = result.get("sha256")
+    size = result.get("size_bytes")
+    if not isinstance(digest, str) or len(digest) != 64:
+        return Finding(label, False, "response did not yield a sha256")
+    if expected_sha256:
+        if digest.lower() != expected_sha256.strip().lower():
+            return Finding(
+                label,
+                False,
+                f"expected {expected_sha256.strip().lower()} got {digest.lower()}",
+            )
+        return Finding(
+            label,
+            True,
+            f"sha256 matched, size={size}" if isinstance(size, int) else "sha256 matched",
+        )
+    return Finding(
+        label,
+        True,
+        f"unpinned sha256={digest.lower()}"
+        + (f", size={size}" if isinstance(size, int) else ""),
+    )
+
+
+def check_ipa_assets(
+    probe: AssetProbe,
+    *,
+    kernel_url: str | None = None,
+    kernel_sha256: str | None = None,
+    initramfs_url: str | None = None,
+    initramfs_sha256: str | None = None,
+) -> list[Finding]:
+    """Download Ironic IPA assets and match their published checksums.
+
+    The caller's probe streams each asset once and returns its HTTP status,
+    size and SHA-256. A URL must answer 200 and, when an operator pins a
+    checksum, the observed digest must match it. An unpinned asset is reported
+    as unpinned rather than as verified.
+    """
+    findings: list[Finding] = []
+    if kernel_url:
+        findings.append(_ipa_asset_finding("IPA kernel", kernel_url, kernel_sha256, probe))
+    if initramfs_url:
+        findings.append(
+            _ipa_asset_finding("IPA initramfs", initramfs_url, initramfs_sha256, probe)
+        )
+    if not findings:
+        findings.append(Finding("IPA assets", False, "no IPA asset URL configured"))
+    return findings
+
+
 def check_bmc_reachability(
     runner: Runner,
     kubeconfig: str | None = None,

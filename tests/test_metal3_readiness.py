@@ -232,3 +232,50 @@ def test_bmc_reachability_fails_when_no_host_exists():
     })
     findings = metal3_readiness.check_bmc_reachability(runner, probe=lambda _host, _port: True)
     assert not findings[0].ok
+
+
+
+def test_ipa_assets_match_pinned_checksums():
+    digest = "a" * 64
+    assets = {
+        "https://ironic.example.test/ipa.kernel": {
+            "status": 200,
+            "size_bytes": 12,
+            "sha256": digest,
+        },
+        "https://ironic.example.test/ipa.initramfs": {
+            "status": 200,
+            "size_bytes": 34,
+            "sha256": "b" * 64,
+        },
+    }
+    findings = metal3_readiness.check_ipa_assets(
+        lambda url: assets[url],
+        kernel_url="https://ironic.example.test/ipa.kernel",
+        kernel_sha256=digest,
+        initramfs_url="https://ironic.example.test/ipa.initramfs",
+        initramfs_sha256="b" * 64,
+    )
+    assert len(findings) == 2
+    assert all(finding.ok for finding in findings)
+    assert "sha256 matched" in findings[0].detail
+
+
+def test_ipa_assets_report_a_checksum_mismatch_and_an_unpinned_asset():
+    digest = "a" * 64
+    findings = metal3_readiness.check_ipa_assets(
+        lambda _url: {"status": 200, "size_bytes": 1, "sha256": digest},
+        kernel_url="https://ironic.example.test/ipa.kernel",
+        kernel_sha256="c" * 64,
+        initramfs_url="https://ironic.example.test/ipa.initramfs",
+    )
+    assert not findings[0].ok and "expected" in findings[0].detail
+    assert findings[1].ok and "unpinned" in findings[1].detail
+
+
+def test_ipa_assets_fail_on_http_errors_and_missing_configuration():
+    assert not metal3_readiness.check_ipa_assets(
+        lambda _url: {"status": 404, "size_bytes": 0, "sha256": ""},
+        kernel_url="https://ironic.example.test/ipa.kernel",
+    )[0].ok
+    assert not metal3_readiness.check_ipa_assets(lambda _url: None)[0].ok

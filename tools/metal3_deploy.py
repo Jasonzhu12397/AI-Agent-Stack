@@ -167,6 +167,43 @@ def http_status_probe(url: str) -> int | None:
         return None
 
 
+MAX_IPA_ASSET_BYTES = 512 * 1024 * 1024
+
+
+def http_asset_probe(url: str) -> dict[str, Any] | None:
+    """Stream one IPA asset once and return its status, size and SHA-256."""
+    import hashlib
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=60, context=context) as response:
+            digest = hashlib.sha256()
+            size = 0
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_IPA_ASSET_BYTES:
+                    return None
+                digest.update(chunk)
+            return {
+                "status": int(response.status),
+                "size_bytes": size,
+                "sha256": digest.hexdigest(),
+            }
+    except urllib.error.HTTPError as exc:
+        return {"status": int(exc.code), "size_bytes": 0, "sha256": ""}
+    except (OSError, ValueError):
+        return None
+
+
 def tcp_status_probe(host: str, port: int) -> bool:
     """Return whether a TCP connection to the BMC management address succeeds."""
     import socket
@@ -451,6 +488,16 @@ def command_verify(args: argparse.Namespace) -> int:
             bmc_probe=tcp_status_probe if args.bmc_checks else None,
             bmh_namespace=args.namespace,
         )
+        if args.ipa_kernel_url or args.ipa_initramfs_url:
+            findings.extend(
+                metal3_readiness.check_ipa_assets(
+                    http_asset_probe,
+                    kernel_url=args.ipa_kernel_url,
+                    kernel_sha256=args.ipa_kernel_sha256,
+                    initramfs_url=args.ipa_initramfs_url,
+                    initramfs_sha256=args.ipa_initramfs_sha256,
+                )
+            )
         for finding in findings:
             print(finding.render())
             if not finding.ok:
@@ -846,6 +893,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--bmc-checks",
         action="store_true",
         help="probe every BareMetalHost BMC address over TCP",
+    )
+    verify.add_argument("--ipa-kernel-url", default=os.environ.get("IPA_KERNEL_URL"))
+    verify.add_argument("--ipa-kernel-sha256", default=os.environ.get("IPA_KERNEL_SHA256"))
+    verify.add_argument("--ipa-initramfs-url", default=os.environ.get("IPA_INITRAMFS_URL"))
+    verify.add_argument(
+        "--ipa-initramfs-sha256", default=os.environ.get("IPA_INITRAMFS_SHA256")
     )
     verify.add_argument(
         "--no-host-checks",
