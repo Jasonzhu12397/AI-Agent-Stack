@@ -107,6 +107,22 @@ const AUDIT_EXPORT_LIMIT: i64 = 100_000;
 #[derive(Deserialize, Default)]
 pub struct AuditExportQuery {
     project_id: Option<String>,
+    q: Option<String>,
+    outcome: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+fn export_filters(query: &AuditExportQuery) -> Result<AuditFilters, Response> {
+    audit_filters(&AuditQuery {
+        project_id: query.project_id.clone(),
+        limit: None,
+        offset: None,
+        q: query.q.clone(),
+        outcome: query.outcome.clone(),
+        from: query.from.clone(),
+        to: query.to.clone(),
+    })
 }
 
 fn csv_field(value: &str) -> String {
@@ -129,27 +145,21 @@ async fn export_events_csv(
     state: &AppState,
     tenant_id: Option<&str>,
     project_id: Option<&str>,
+    filters: &AuditFilters,
     filename: &str,
 ) -> Response {
     let postgres = is_postgres(state);
     let json_cast = if postgres { "::text" } else { "" };
-    let scope = if tenant_id.is_some() {
-        "CAST(e.tenant_id AS TEXT) = ?"
-    } else {
-        "e.tenant_id IS NULL"
-    };
-    let project_filter = if project_id.is_some() {
-        " AND CAST(e.project_id AS TEXT) = ?"
-    } else {
-        ""
-    };
-    let count_sql = format!("SELECT COUNT(*) FROM core_auditevent e WHERE {scope}{project_filter}");
+    let mut params = Vec::new();
+    let clauses = audit_scope_clauses(tenant_id, project_id, filters, &mut params);
+    let where_clause = clauses.join(" AND ");
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM core_auditevent e \
+         LEFT JOIN platform_users u ON u.id = e.actor_id WHERE {where_clause}"
+    );
     let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
-    if let Some(tenant_id) = tenant_id {
-        count = count.bind(tenant_id);
-    }
-    if let Some(project_id) = project_id {
-        count = count.bind(project_id);
+    for param in &params {
+        count = count.bind(param);
     }
     let total = match count.fetch_one(pool).await {
         Ok(value) => value,
@@ -173,16 +183,13 @@ async fn export_events_csv(
          e.user_agent, e.metadata{json_cast} AS metadata_text, e.previous_hash, e.event_hash, \
          {created} AS created_text FROM core_auditevent e \
          LEFT JOIN platform_users u ON u.id = e.actor_id \
-         WHERE {scope}{project_filter} \
+         WHERE {where_clause} \
          ORDER BY e.created_at ASC, e.id ASC LIMIT ?",
         created = created_expr(postgres, "e"),
     );
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
-    if let Some(tenant_id) = tenant_id {
-        statement = statement.bind(tenant_id);
-    }
-    if let Some(project_id) = project_id {
-        statement = statement.bind(project_id);
+    for param in &params {
+        statement = statement.bind(param);
     }
     let rows = match statement.bind(AUDIT_EXPORT_LIMIT).fetch_all(pool).await {
         Ok(rows) => rows,
@@ -291,11 +298,16 @@ pub async fn export_tenant_events(
             Err(error) => return database_error(error),
         }
     }
+    let filters = match export_filters(&query) {
+        Ok(filters) => filters,
+        Err(response) => return response,
+    };
     export_events_csv(
         pool,
         &state,
         Some(&tenant_id),
         query.project_id.as_deref(),
+        &filters,
         &format!("audit-events-{tenant_id}.csv"),
     )
     .await
@@ -317,7 +329,15 @@ pub async fn export_global_events(State(state): State<AppState>, headers: Header
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
-    export_events_csv(pool, &state, None, None, "audit-events-global.csv").await
+    export_events_csv(
+        pool,
+        &state,
+        None,
+        None,
+        &AuditFilters::default(),
+        "audit-events-global.csv",
+    )
+    .await
 }
 
 pub async fn verify_tenant_events(
@@ -401,23 +421,20 @@ pub async fn verify_global_events(State(state): State<AppState>, headers: Header
     }
 }
 
-async fn list_events(
-    pool: &AnyPool,
-    state: &AppState,
+fn audit_scope_clauses(
     tenant_id: Option<&str>,
     project_id: Option<&str>,
     filters: &AuditFilters,
-    limit: i64,
-    offset: i64,
-) -> Response {
-    let postgres = is_postgres(state);
-    let json_cast = if postgres { "::text" } else { "" };
+    params: &mut Vec<String>,
+) -> Vec<String> {
     let mut clauses = vec![if tenant_id.is_some() {
         "CAST(e.tenant_id AS TEXT) = ?".to_string()
     } else {
         "e.tenant_id IS NULL".to_string()
     }];
-    let mut params: Vec<String> = tenant_id.map(str::to_string).into_iter().collect();
+    if let Some(tenant_id) = tenant_id {
+        params.push(tenant_id.to_string());
+    }
     if let Some(project_id) = project_id {
         clauses.push("CAST(e.project_id AS TEXT) = ?".to_string());
         params.push(project_id.to_string());
@@ -438,6 +455,22 @@ async fn list_events(
         clauses.push("DATE(e.created_at) <= ?".to_string());
         params.push(to.to_string());
     }
+    clauses
+}
+
+async fn list_events(
+    pool: &AnyPool,
+    state: &AppState,
+    tenant_id: Option<&str>,
+    project_id: Option<&str>,
+    filters: &AuditFilters,
+    limit: i64,
+    offset: i64,
+) -> Response {
+    let postgres = is_postgres(state);
+    let json_cast = if postgres { "::text" } else { "" };
+    let mut params = Vec::new();
+    let clauses = audit_scope_clauses(tenant_id, project_id, filters, &mut params);
     let where_clause = clauses.join(" AND ");
     let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
     let count_sql = format!("SELECT COUNT(*) FROM {table} WHERE {where_clause}");

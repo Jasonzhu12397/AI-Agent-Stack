@@ -2606,10 +2606,18 @@ export function exportGlobalAuditEvents(): Promise<Blob> {
 
 export async function exportAuditEvents(
   tenantId: string,
-  projectId?: string,
+  queryOrProject: string | AuditEventQuery = {},
 ): Promise<Blob> {
+  const options: AuditEventQuery =
+    typeof queryOrProject === "string"
+      ? { projectId: queryOrProject }
+      : queryOrProject;
   const query = new URLSearchParams();
-  if (projectId) query.set("project_id", projectId);
+  if (options.projectId) query.set("project_id", options.projectId);
+  if (options.q?.trim()) query.set("q", options.q.trim());
+  if (options.outcome?.trim()) query.set("outcome", options.outcome.trim());
+  if (options.from) query.set("from", options.from);
+  if (options.to) query.set("to", options.to);
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return downloadCsv(
     `/api/v1/tenants/${tenantId}/audit-events/export/${suffix}`,

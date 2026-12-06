@@ -39,3 +39,11 @@ test("audit rows open an inspection drawer with hashes and metadata", () => {
   assert.match(view, /JSON.stringify\(auditDetail\?\.metadata/);
   assert.match(view, /auditDetail\.event_hash/);
 });
+
+test("the CSV export reuses the tenant audit filters", () => {
+  assert.match(api, /export async function exportAuditEvents/);
+  assert.match(api, /options\.q\.trim\(\)/);
+  assert.match(api, /options\.outcome\.trim\(\)/);
+  assert.match(view, /exportAuditEvents\(props\.tenantId, \{/);
+  assert.match(view, /q: auditSearch\.value/);
+});

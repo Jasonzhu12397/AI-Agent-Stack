@@ -228,6 +228,13 @@ async fn exports_the_tenant_audit_chain_as_escaped_csv() {
     assert!(lines[2].contains("project.created"));
     assert!(lines[1].contains(r#""{""name"":""Acme"","#));
 
+    let (status, _content_type, bytes) =
+        get_bytes(&state, &format!("{uri}?q=project"), OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    let csv = String::from_utf8(bytes).unwrap();
+    assert_eq!(csv.lines().count(), 2, "{csv}");
+    assert!(csv.contains("project.created"));
+
     let (status, content_type, bytes) = get_bytes(&state, &uri, MEMBER_SESSION).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(content_type.starts_with("application/json"));

@@ -198,7 +198,13 @@ async function exportAuditCsv(): Promise<void> {
   exportingAudit.value = true;
   auditError.value = "";
   try {
-    const blob = await exportAuditEvents(props.tenantId, props.projectId);
+    const blob = await exportAuditEvents(props.tenantId, {
+      projectId: props.projectId,
+      q: auditSearch.value,
+      outcome: auditOutcome.value,
+      from: auditRange.value?.[0],
+      to: auditRange.value?.[1],
+    });
     downloadBlob(blob, `audit-events-${props.projectId}.csv`);
   } catch (cause) {
     auditError.value =
