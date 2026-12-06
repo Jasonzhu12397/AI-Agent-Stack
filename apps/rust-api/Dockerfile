@@ -24,6 +24,7 @@ RUN apt-get update \
 COPY --from=build /src/target/release/ai-agent-stack-api /usr/local/bin/rust-api
 COPY --from=build /src/target/release/sandbox_runner /usr/local/bin/sandbox_runner
 COPY --from=build /src/target/release/mcp_stdio_bridge /usr/local/bin/mcp_stdio_bridge
+COPY --from=build /src/target/release/local_kms /usr/local/bin/local-kms
 ENV RUST_LOG=info RUST_API_LISTEN=0.0.0.0:8080
 EXPOSE 8080
 # The readiness probe now queries the database, so allow the first migration to

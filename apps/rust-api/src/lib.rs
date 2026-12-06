@@ -24,6 +24,7 @@ pub mod cluster_create_api;
 pub mod cluster_sync_api;
 pub mod command_contracts;
 pub mod config;
+pub mod local_kms;
 pub mod context;
 pub mod cron_schedule;
 pub mod data_export_api;

@@ -10,54 +10,52 @@ SCRIPT = ROOT / "deploy" / "kms" / "bootstrap.sh"
 COMPOSE = ROOT / "deploy" / "docker-compose.kms.yml"
 
 
-def test_compose_profile_provisions_a_read_only_secret_file():
+def test_compose_profile_runs_a_local_kms_and_never_mounts_the_raw_key():
     document = yaml.safe_load(COMPOSE.read_text())
     services = document["services"]
-    assert services["vault"]["profiles"] == ["kms"]
     assert services["kms-init"]["profiles"] == ["kms"]
-    assert services["kms-init"]["volumes"][1] == "platform_secret:/run/secrets"
+    assert services["kms"]["profiles"] == ["kms"]
+    assert services["kms"]["entrypoint"] == ["/usr/local/bin/local-kms"]
+    assert "kms_secrets:/run/kms:ro" in services["kms"]["volumes"]
+    assert "kms_data:/var/lib/ai-agent-kms" in services["kms"]["volumes"]
     api_env = services["api"]["environment"]
-    assert api_env["PLATFORM_SECRET_KEY_FILE"] == "/run/secrets/platform_master_key"
-    assert api_env["PLATFORM_SECRET_KEY"] == ""
-    assert "platform_secret:/run/secrets:ro" in services["api"]["volumes"]
-    assert document["volumes"] == {"platform_secret": None}
-
-
-def test_bootstrap_stages_a_private_file_atomically(tmp_path):
-    vault = tmp_path / "vault"
-    vault.write_text(
-        """#!/bin/sh
-set -eu
-case "$1" in
-  status) exit 0 ;;
-  secrets) exit 0 ;;
-  kv)
-    if [ "$2" = "get" ] && [ "$3" = "-field=value" ]; then
-      printf '%s\\n' 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk' 
-      exit 0
-    fi
-    exit 0 ;;
-esac
-exit 0
-"""
+    assert api_env["PLATFORM_SECRET_KEY_KMS_URL"] == "http://kms:8100"
+    assert (
+        api_env["PLATFORM_SECRET_KEY_KMS_TOKEN_FILE"] == "/run/kms/token"
     )
-    vault.chmod(0o755)
-    target = tmp_path / "secrets" / "platform_master_key"
+    assert api_env["PLATFORM_SECRET_KEY"] == ""
+    assert api_env["PLATFORM_SECRET_KEY_FILE"] == ""
+    assert "kms_secrets:/run/kms:ro" in services["api"]["volumes"]
+    assert "platform_secret" not in document["volumes"]
+
+
+def test_bootstrap_generates_private_hex_credentials_and_is_idempotent(tmp_path):
     environment = {
         **os.environ,
-        "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        "VAULT_ADDR": "http://vault:8200",
-        "VAULT_TOKEN": "test-token",
-        "PLATFORM_KEY_FILE": str(target),
+        "KMS_SECRET_DIR": str(tmp_path),
     }
-    result = subprocess.run(
+    first = subprocess.run(
         ["/bin/sh", str(SCRIPT)],
         env=environment,
         text=True,
         capture_output=True,
         check=False,
     )
-    assert result.returncode == 0, result.stderr
-    assert target.read_text().rstrip("\n") == "k" * 48
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert list(target.parent.glob(".platform-master-key.*")) == []
+    assert first.returncode == 0, first.stderr
+    kek = (tmp_path / "kek").read_text().strip()
+    token = (tmp_path / "token").read_text().strip()
+    assert len(kek) == 64 and all(ch in "0123456789abcdef" for ch in kek)
+    assert len(token) == 96 and all(ch in "0123456789abcdef" for ch in token)
+    assert stat.S_IMODE((tmp_path / "kek").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "token").stat().st_mode) == 0o600
+
+    second = subprocess.run(
+        ["/bin/sh", str(SCRIPT)],
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert second.returncode == 0, second.stderr
+    assert (tmp_path / "kek").read_text().strip() == kek
+    assert (tmp_path / "token").read_text().strip() == token

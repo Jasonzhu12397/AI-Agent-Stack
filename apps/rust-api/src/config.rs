@@ -21,7 +21,10 @@ const SECRET_FILE_LIMIT: u64 = 4096;
 /// Load the platform master key without echoing it. Secret managers and KMS
 /// sidecars typically mount a short-lived file, so a file source is supported
 /// next to the environment variable; setting both is ambiguous and rejected.
-fn load_platform_secret_key(environment: &Option<String>) -> Result<Option<String>, String> {
+fn load_platform_secret_key(
+    environment: &Option<String>,
+    production: bool,
+) -> Result<Option<String>, String> {
     // Compose files often carry an empty placeholder for an unset variable.
     // Treat blank values as absent before deciding whether both sources are set.
     let environment = environment
@@ -29,14 +32,32 @@ fn load_platform_secret_key(environment: &Option<String>) -> Result<Option<Strin
         .map(str::trim)
         .filter(|key| !key.is_empty());
     let file = env::var("PLATFORM_SECRET_KEY_FILE").ok();
-    if environment.is_some() && file.as_ref().is_some_and(|path| !path.trim().is_empty()) {
+    let kms_url = env::var("PLATFORM_SECRET_KEY_KMS_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let file_set = file.as_ref().is_some_and(|path| !path.trim().is_empty());
+    if environment.is_some() && file_set {
         return Err("set only one of PLATFORM_SECRET_KEY and PLATFORM_SECRET_KEY_FILE".to_string());
+    }
+    if environment.is_some() && kms_url.is_some() {
+        return Err(
+            "set only one of PLATFORM_SECRET_KEY and PLATFORM_SECRET_KEY_KMS_URL".to_string(),
+        );
+    }
+    if file_set && kms_url.is_some() {
+        return Err(
+            "set only one of PLATFORM_SECRET_KEY_FILE and PLATFORM_SECRET_KEY_KMS_URL".to_string(),
+        );
     }
     if let Some(key) = environment {
         return Ok(Some(key.to_string()));
     }
     if let Some(path) = file.as_ref().filter(|path| !path.trim().is_empty()) {
         return read_secret_file(path).map(Some);
+    }
+    if let Some(url) = kms_url {
+        return fetch_kms_key(&url, production).map(Some);
     }
     // systemd `LoadCredential=platform_secret_key:` exposes the same kind of
     // short-lived file without an extra configuration knob.
@@ -47,6 +68,112 @@ fn load_platform_secret_key(environment: &Option<String>) -> Result<Option<Strin
         }
     }
     Ok(None)
+}
+
+/// Fetch the platform master key from a local KMS over a short-lived request.
+///
+/// The KMS holds a KEK and a wrapped DEK; it returns the unwrapped data key only
+/// to a caller that presents the token file. The request runs on a dedicated
+/// thread so `reqwest::blocking` never tries to drive a runtime inside Axum's
+/// Tokio runtime.
+fn fetch_kms_key(url: &str, production: bool) -> Result<String, String> {
+    let url = url.to_string();
+    std::thread::spawn(move || fetch_kms_key_blocking(&url, production))
+        .join()
+        .map_err(|_| "PLATFORM_SECRET_KEY_KMS_URL request thread panicked".to_string())?
+}
+
+fn kms_url_allowed(url: &str, production: bool, allow_http: bool) -> Result<(), String> {
+    let parsed = url::Url::parse(url)
+        .map_err(|_| "PLATFORM_SECRET_KEY_KMS_URL must be an absolute URL".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("PLATFORM_SECRET_KEY_KMS_URL must not embed credentials".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("PLATFORM_SECRET_KEY_KMS_URL must not contain a query or fragment".to_string());
+    }
+    let scheme_ok = match parsed.scheme() {
+        "https" => true,
+        "http" => !production && allow_http,
+        _ => false,
+    };
+    if !scheme_ok {
+        return Err(
+            "PLATFORM_SECRET_KEY_KMS_URL must use https; http is only allowed outside production \
+             with KMS_ALLOW_INSECURE_HTTP=true"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn fetch_kms_key_blocking(url: &str, production: bool) -> Result<String, String> {
+    use std::io::Read;
+
+    let allow_http = env::var("KMS_ALLOW_INSECURE_HTTP").is_ok_and(|value| value == "true");
+    kms_url_allowed(url, production, allow_http)?;
+    let token_path = env::var("PLATFORM_SECRET_KEY_KMS_TOKEN_FILE")
+        .map_err(|_| "PLATFORM_SECRET_KEY_KMS_TOKEN_FILE is required".to_string())?;
+    let token = read_secret_file(&token_path)?;
+    if token.len() < 32 {
+        return Err(
+            "PLATFORM_SECRET_KEY_KMS_TOKEN_FILE must contain at least 32 characters".to_string(),
+        );
+    }
+    let endpoint = format!(
+        "{}/v1/keys/platform-master-key/unwrap",
+        url.trim_end_matches('/')
+    );
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|_| "KMS HTTP client cannot be built".to_string())?;
+    let response = client
+        .post(endpoint)
+        .bearer_auth(token)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .map_err(|_| "KMS request failed".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "KMS rejected the master key request with HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > 4096)
+    {
+        return Err("KMS response is too large".to_string());
+    }
+    let mut body = Vec::new();
+    response
+        .take(4097)
+        .read_to_end(&mut body)
+        .map_err(|_| "KMS response cannot be read".to_string())?;
+    if body.len() > 4096 {
+        return Err("KMS response is too large".to_string());
+    }
+    let payload: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|_| "KMS response is not valid JSON".to_string())?;
+    if payload.get("key_id").and_then(|value| value.as_str()) != Some("platform-master-key") {
+        return Err("KMS response has an unexpected key id".to_string());
+    }
+    let key = payload
+        .get("key")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "KMS response does not contain a key".to_string())?;
+    let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, key)
+        .map_err(|_| "KMS returned a key that is not base64".to_string())?;
+    if decoded.len() != 48 {
+        return Err("KMS returned a key with an unexpected length".to_string());
+    }
+    if key.len() < 32 {
+        return Err("KMS returned a key that is too short".to_string());
+    }
+    Ok(key.to_string())
 }
 
 fn read_secret_file(path: &str) -> Result<String, String> {
@@ -117,7 +244,8 @@ impl Config {
             return Err("RUST_API_EXTERNAL_SCHEME must be http or https".into());
         }
 
-        let platform_secret_key = load_platform_secret_key(&env::var("PLATFORM_SECRET_KEY").ok())?;
+        let platform_secret_key =
+            load_platform_secret_key(&env::var("PLATFORM_SECRET_KEY").ok(), production)?;
         if platform_secret_key
             .as_ref()
             .is_some_and(|key| key.len() < 32)
@@ -234,7 +362,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let path = secret_file(&directory, &"f".repeat(40), 0o600);
         std::env::set_var("PLATFORM_SECRET_KEY_FILE", &path);
-        let result = load_platform_secret_key(&Some("  ".to_string()));
+        let result = load_platform_secret_key(&Some("  ".to_string()), false);
         std::env::remove_var("PLATFORM_SECRET_KEY_FILE");
         assert_eq!(result.unwrap().as_deref(), Some("f".repeat(40).as_str()));
     }
@@ -243,9 +371,62 @@ mod tests {
     fn rejects_ambiguous_environment_and_file_sources() {
         // Both source variables set at once is rejected before any read.
         std::env::set_var("PLATFORM_SECRET_KEY_FILE", "/tmp/does-not-matter");
-        let result = load_platform_secret_key(&Some("x".repeat(40)));
+        let result = load_platform_secret_key(&Some("x".repeat(40)), false);
         std::env::remove_var("PLATFORM_SECRET_KEY_FILE");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn fetches_the_master_key_from_a_local_kms() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let key = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [9u8; 48]);
+        let expected = key.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = format!(
+                r#"{{"schema":"ai-agent-stack-kms-unwrap/v1","key_id":"platform-master-key","version":1,"key":"{key}"}}"#
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let directory = std::env::temp_dir().join(format!("kms-fetch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let token = directory.join("token");
+        std::fs::write(&token, "t".repeat(48)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        std::env::set_var("PLATFORM_SECRET_KEY_KMS_TOKEN_FILE", &token);
+        std::env::set_var("KMS_ALLOW_INSECURE_HTTP", "true");
+        let fetched = fetch_kms_key_blocking(&format!("http://{address}"), false);
+        std::env::remove_var("PLATFORM_SECRET_KEY_KMS_TOKEN_FILE");
+        std::env::remove_var("KMS_ALLOW_INSECURE_HTTP");
+        server.join().unwrap();
+        assert_eq!(fetched.unwrap(), expected);
+    }
+
+    #[test]
+    fn kms_urls_require_https_outside_development() {
+        assert!(kms_url_allowed("https://kms.example/v1", true, false).is_ok());
+        assert!(kms_url_allowed("http://kms:8100", false, true).is_ok());
+        assert!(kms_url_allowed("http://kms:8100", false, false).is_err());
+        assert!(kms_url_allowed("http://kms:8100", true, true).is_err());
+        assert!(kms_url_allowed("ftp://kms:8100", false, true).is_err());
+        assert!(kms_url_allowed("https://user:pass@kms.example", false, false).is_err());
+        assert!(kms_url_allowed("https://kms.example/?a=1", false, false).is_err());
     }
 
     #[test]

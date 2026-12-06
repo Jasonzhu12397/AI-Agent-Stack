@@ -2,10 +2,9 @@ COMPOSE=docker compose --env-file .env -f deploy/docker-compose.yml
 
 .PHONY: dev dev-kms down logs test lint verify verify-rust rust-test version release-notes
 
-# Local-only Vault key-custody profile. The development Vault server is not a
-# production KMS; see deploy/kms/README.md.
+# Local-only software KMS profile. It is not an HSM or a cloud KMS control
+# plane; see deploy/kms/README.md.
 dev-kms:
-	VAULT_DEV_ROOT_TOKEN_ID=$${VAULT_DEV_ROOT_TOKEN_ID:-$$(openssl rand -hex 16)} \
 	docker compose --env-file .env \
 	  -f deploy/docker-compose.yml \
 	  -f deploy/docker-compose.kms.yml \

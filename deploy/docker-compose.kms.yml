@@ -1,49 +1,65 @@
-# Optional local key-custody profile.
+# Optional local KMS profile.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.kms.yml \
 #     --profile kms up --build
 #
-# Vault is a local secret store here, not a replacement for a production KMS.
-# The API still reads PLATFORM_SECRET_KEY_FILE and needs a restart after the
-# key changes.
+# The KMS container holds a KEK and a wrapped data-encryption key. The API asks
+# it to unwrap the platform master key at startup; no raw master key is mounted
+# or placed in an environment variable. This is software key custody for local
+# deployments, not an HSM or a cloud KMS control plane.
 services:
-  vault:
-    profiles: ["kms"]
-    image: hashicorp/vault:1.18
-    environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
-      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
-    cap_add: [IPC_LOCK]
-    ports: ["127.0.0.1:8200:8200"]
-    healthcheck:
-      test: ["CMD", "vault", "status"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   kms-init:
     profiles: ["kms"]
-    image: hashicorp/vault:1.18
+    image: alpine:3.20
     environment:
-      VAULT_ADDR: http://vault:8200
-      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
-      PLATFORM_KEY_FILE: /run/secrets/platform_master_key
+      KMS_SECRET_DIR: /run/kms
     entrypoint: ["/bin/sh", "/bootstrap.sh"]
     volumes:
       - ./kms/bootstrap.sh:/bootstrap.sh:ro
-      - platform_secret:/run/secrets
+      - kms_secrets:/run/kms
+
+  kms:
+    profiles: ["kms"]
+    build:
+      context: ..
+      dockerfile: apps/rust-api/Dockerfile
+    image: ${AI_AGENT_API_IMAGE:-ai-agent-api:local}
+    entrypoint: ["/usr/local/bin/local-kms"]
+    environment:
+      KMS_LISTEN: 0.0.0.0:8100
+      KMS_KEK_FILE: /run/kms/kek
+      KMS_TOKEN_FILE: /run/kms/token
+      KMS_DATA_DIR: /var/lib/ai-agent-kms
+    volumes:
+      - kms_secrets:/run/kms:ro
+      - kms_data:/var/lib/ai-agent-kms
     depends_on:
-      vault: {condition: service_healthy}
+      kms-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8100/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
 
   api:
     environment:
       PLATFORM_SECRET_KEY: ""
-      PLATFORM_SECRET_KEY_FILE: /run/secrets/platform_master_key
+      PLATFORM_SECRET_KEY_FILE: ""
+      PLATFORM_SECRET_KEY_KMS_URL: http://kms:8100
+      PLATFORM_SECRET_KEY_KMS_TOKEN_FILE: /run/kms/token
+      KMS_ALLOW_INSECURE_HTTP: "true"
     volumes:
-      - platform_secret:/run/secrets:ro
+      - kms_secrets:/run/kms:ro
     depends_on:
-      kms-init: {condition: service_completed_successfully}
+      kms: {condition: service_healthy}
 
 volumes:
-  platform_secret:
+  kms_secrets:
+  kms_data:

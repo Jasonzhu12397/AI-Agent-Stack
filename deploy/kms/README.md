@@ -1,22 +1,21 @@
-# Local Vault key custody
+# Local KMS profile
 
-This profile is for local and integration testing, not production KMS.
+This profile is for local and integration testing, not an HSM.
 
 ```sh
-export VAULT_DEV_ROOT_TOKEN_ID="$(openssl rand -hex 16)"
 docker compose -f docker-compose.yml -f docker-compose.kms.yml --profile kms up --build
 ```
 
 What happens:
 
-1. `vault` starts a development server on `127.0.0.1:8200`.
-2. `kms-init` waits for Vault, creates `secret/platform-master-key` if absent,
-   and writes the value atomically to `/run/secrets/platform_master_key` with
-   mode `0600`.
-3. `api` mounts the `platform_secret` volume read-only and reads
-   `PLATFORM_SECRET_KEY_FILE`.
+1. `kms-init` generates a 32-byte KEK and a 48-byte bearer token in the
+   `kms_secrets` volume with mode `0600`.
+2. `kms` creates a 48-byte platform data key, wraps it with AES-256-GCM and
+   stores only the wrapped record in `kms_data`.
+3. `api` calls the KMS unwrap endpoint with the token file and receives the
+   data key in memory. It does not mount the raw key.
 
-The development server keeps data in memory and uses a root token. Use a
-sealed, persistent Vault or a real KMS/HSM in production and mount a short-lived
-file there. Rotating the master key requires a planned re-seal and an API
-restart; live rotation is not implemented.
+The service is plaintext inside the Compose network. Put TLS in front of it or
+use a real KMS/HSM over HTTPS in production. Back up `kms_secrets` and
+`kms_data`; losing either makes sealed values unrecoverable. Changing the key
+requires a planned re-seal and an API restart.
