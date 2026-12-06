@@ -2628,9 +2628,13 @@ export type GlobalAuditEvent = Omit<AuditEvent, "tenant_id"> & {
   tenant_id: null;
 };
 
+export type GlobalAuditEventQuery = Omit<
+  AuditEventQuery,
+  "projectId" | "limit" | "offset"
+> & { limit?: number; offset?: number };
+
 export function getGlobalAuditEvents(
-  limit = 100,
-  offset = 0,
+  options: GlobalAuditEventQuery = {},
 ): Promise<{
   count: number;
   limit: number;
@@ -2638,9 +2642,13 @@ export function getGlobalAuditEvents(
   results: GlobalAuditEvent[];
 }> {
   const query = new URLSearchParams({
-    limit: String(limit),
-    offset: String(offset),
+    limit: String(options.limit ?? 100),
+    offset: String(options.offset ?? 0),
   });
+  if (options.q?.trim()) query.set("q", options.q.trim());
+  if (options.outcome?.trim()) query.set("outcome", options.outcome.trim());
+  if (options.from) query.set("from", options.from);
+  if (options.to) query.set("to", options.to);
   return request("/api/v1/audit-events/global/?" + query.toString());
 }
 

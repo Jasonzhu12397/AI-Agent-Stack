@@ -35,6 +35,13 @@ const globalAuditEvents = ref<GlobalAuditEvent[]>([]);
 const globalChainVerification = ref<AuditChainVerification | null>(null);
 const globalAuditAvailable = ref(false);
 const globalAuditError = ref("");
+const globalSearch = ref("");
+const globalOutcome = ref("");
+const globalRange = ref<[string, string] | null>(null);
+const globalPage = ref(1);
+const globalPageSize = ref(25);
+const globalTotal = ref(0);
+const globalLoading = ref(false);
 const auditError = ref("");
 const auditSearch = ref("");
 const auditOutcome = ref("");
@@ -43,7 +50,7 @@ const auditPage = ref(1);
 const auditPageSize = ref(25);
 const auditTotal = ref(0);
 const auditLoading = ref(false);
-const auditDetail = ref<AuditEvent | null>(null);
+const auditDetail = ref<AuditEvent | GlobalAuditEvent | null>(null);
 const auditDetailOpen = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -105,10 +112,11 @@ async function refresh(): Promise<void> {
     globalChainVerification.value = null;
     try {
       const [globalPage, globalVerification] = await Promise.all([
-        getGlobalAuditEvents(),
+        fetchGlobalAuditPage(),
         verifyGlobalAuditChain(),
       ]);
       globalAuditEvents.value = globalPage.results;
+      globalTotal.value = globalPage.count;
       globalChainVerification.value = globalVerification;
       globalAuditAvailable.value = true;
     } catch (cause) {
@@ -178,9 +186,58 @@ function changeAuditPage(page: number): void {
   void loadAudit();
 }
 
-function showAuditEvent(row: AuditEvent): void {
+function showAuditEvent(row: AuditEvent | GlobalAuditEvent): void {
   auditDetail.value = row;
   auditDetailOpen.value = true;
+}
+
+function fetchGlobalAuditPage() {
+  return getGlobalAuditEvents({
+    q: globalSearch.value,
+    outcome: globalOutcome.value,
+    from: globalRange.value?.[0],
+    to: globalRange.value?.[1],
+    limit: globalPageSize.value,
+    offset: (globalPage.value - 1) * globalPageSize.value,
+  });
+}
+
+async function loadGlobalAudit(): Promise<void> {
+  globalLoading.value = true;
+  globalAuditError.value = "";
+  try {
+    const page = await fetchGlobalAuditPage();
+    globalAuditEvents.value = page.results;
+    globalTotal.value = page.count;
+    globalAuditAvailable.value = true;
+  } catch (cause) {
+    globalAuditEvents.value = [];
+    globalTotal.value = 0;
+    if (!(cause instanceof ApiError && cause.status === 403)) {
+      globalAuditError.value =
+        cause instanceof Error ? cause.message : "Global audit access is unavailable.";
+    }
+  } finally {
+    globalLoading.value = false;
+  }
+}
+
+function applyGlobalFilters(): void {
+  globalPage.value = 1;
+  void loadGlobalAudit();
+}
+
+function resetGlobalFilters(): void {
+  globalSearch.value = "";
+  globalOutcome.value = "";
+  globalRange.value = null;
+  globalPage.value = 1;
+  void loadGlobalAudit();
+}
+
+function changeGlobalPage(page: number): void {
+  globalPage.value = page;
+  void loadGlobalAudit();
 }
 
 watch(() => [props.tenantId, props.projectId], () => void refresh());
@@ -326,9 +383,40 @@ onMounted(() => void refresh());
       <div class="operations-panel-heading"><h4>Platform authentication chain</h4><span>PLATFORM ADMIN · GLOBAL</span>
         <el-button plain :loading="exportingGlobalAudit" @click="exportGlobalAuditCsv">Export CSV</el-button>
       </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0">
+        <el-input
+          v-model="globalSearch"
+          clearable
+          style="width: 280px"
+          :placeholder="t('Search event, resource or actor')"
+          @keyup.enter="applyGlobalFilters"
+          @clear="applyGlobalFilters"
+        />
+        <el-select
+          v-model="globalOutcome"
+          clearable
+          style="width: 150px"
+          :placeholder="t('Outcome')"
+          @change="applyGlobalFilters"
+        >
+          <el-option value="success" label="success" />
+          <el-option value="denied" label="denied" />
+          <el-option value="failure" label="failure" />
+        </el-select>
+        <el-date-picker
+          v-model="globalRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          :start-placeholder="t('From')"
+          :end-placeholder="t('To')"
+          @change="applyGlobalFilters"
+        />
+        <el-button plain @click="applyGlobalFilters">{{ t("Apply") }}</el-button>
+        <el-button text @click="resetGlobalFilters">{{ t("Reset") }}</el-button>
+      </div>
       <el-alert v-if="globalChainVerification?.valid" type="success" :closable="false" show-icon :title="'Global authentication chain verified: ' + globalChainVerification.verified_count + ' events.'" />
       <el-alert v-else-if="globalChainVerification && !globalChainVerification.valid" type="error" :closable="false" show-icon :title="'Global authentication chain integrity failure at event ' + globalChainVerification.invalid_event_id" />
-      <el-table :data="globalAuditEvents" size="small" class="task-table">
+      <el-table v-loading="globalLoading" :data="globalAuditEvents" size="small" class="task-table" @row-click="showAuditEvent">
         <el-table-column label="Time" min-width="165">
           <template #default="scope">{{ new Date(scope.row.created_at).toLocaleString() }}</template>
         </el-table-column>
@@ -342,7 +430,15 @@ onMounted(() => void refresh());
           <template #default="scope"><code>{{ scope.row.event_hash.slice(0, 16) }}</code></template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !globalAuditEvents.length" description="No global authentication events recorded yet" :image-size="56" />
+      <el-empty v-if="!globalLoading && !globalAuditEvents.length" :description="t('No global authentication events recorded yet')" :image-size="56" />
+      <el-pagination
+        v-if="globalTotal > globalPageSize"
+        layout="total, prev, pager, next"
+        :total="globalTotal"
+        :page-size="globalPageSize"
+        :current-page="globalPage"
+        @current-change="changeGlobalPage"
+      />
       <p class="operations-note">Authentication success, failure and sign-out events are recorded before a tenant is known, so they live in a separate global hash chain. This chain is read-only and visible only to platform administrators.</p>
     </div>
     <el-alert v-if="globalAuditError" :title="globalAuditError" type="warning" show-icon :closable="true" @close="globalAuditError = ''" />

@@ -13,7 +13,8 @@ test("global audit client uses the platform-admin endpoints", () => {
 });
 
 test("audit view renders the global chain only after an authorised fetch", () => {
-  assert.match(view, /getGlobalAuditEvents\(\)/);
+  assert.match(view, /fetchGlobalAuditPage\(\)/);
+  assert.match(view, /getGlobalAuditEvents\(\{/);
   assert.match(view, /verifyGlobalAuditChain\(\)/);
   assert.match(view, /globalAuditAvailable/);
   assert.match(view, /Platform authentication chain/);
@@ -46,4 +47,13 @@ test("the CSV export reuses the tenant audit filters", () => {
   assert.match(api, /options\.outcome\.trim\(\)/);
   assert.match(view, /exportAuditEvents\(props\.tenantId, \{/);
   assert.match(view, /q: auditSearch\.value/);
+});
+
+test("the global chain has its own text, outcome, date and page controls", () => {
+  assert.match(api, /export type GlobalAuditEventQuery/);
+  assert.match(api, /query\.set\("q", options\.q\.trim\(\)\)/);
+  assert.match(view, /globalSearch/);
+  assert.match(view, /globalOutcome/);
+  assert.match(view, /globalRange/);
+  assert.match(view, /@current-change="changeGlobalPage"/);
 });
