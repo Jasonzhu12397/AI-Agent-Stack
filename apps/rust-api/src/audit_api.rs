@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::NaiveDateTime;
+use futures_util::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -102,8 +104,6 @@ pub async fn list_tenant_events(
     .await
 }
 
-const AUDIT_EXPORT_LIMIT: i64 = 100_000;
-
 #[derive(Deserialize, Default)]
 pub struct AuditExportQuery {
     project_id: Option<String>,
@@ -136,10 +136,54 @@ fn csv_field(value: &str) -> String {
     }
 }
 
+fn audit_csv_line(row: &sqlx::any::AnyRow) -> String {
+    let fields = [
+        row.try_get::<Option<String>, _>("created_text")
+            .ok()
+            .flatten()
+            .map(|value| normalize_timestamp(&value))
+            .unwrap_or_default(),
+        row.try_get::<String, _>("id").unwrap_or_default(),
+        row.try_get::<Option<i64>, _>("actor_id")
+            .ok()
+            .flatten()
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        row.try_get::<Option<String>, _>("actor_username")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        row.try_get::<String, _>("event_type").unwrap_or_default(),
+        row.try_get::<String, _>("resource_type")
+            .unwrap_or_default(),
+        row.try_get::<String, _>("resource_id").unwrap_or_default(),
+        row.try_get::<String, _>("outcome").unwrap_or_default(),
+        row.try_get::<String, _>("request_id").unwrap_or_default(),
+        row.try_get::<Option<String>, _>("remote_addr")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        row.try_get::<String, _>("user_agent").unwrap_or_default(),
+        row.try_get::<Option<String>, _>("metadata_text")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".to_string()),
+        row.try_get::<String, _>("previous_hash")
+            .unwrap_or_default(),
+        row.try_get::<String, _>("event_hash").unwrap_or_default(),
+    ];
+    fields
+        .iter()
+        .map(|field| csv_field(field))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Stream one audit chain as CSV in hash-chain order.
 ///
 /// `tenant_id = None` selects the tenant-less global authentication chain.
-/// The export is capped so a single request cannot exhaust memory.
+/// Rows are converted and yielded one at a time, so export memory stays bounded
+/// by a single CSV row instead of the whole chain.
 async fn export_events_csv(
     pool: &AnyPool,
     state: &AppState,
@@ -153,30 +197,6 @@ async fn export_events_csv(
     let mut params = Vec::new();
     let clauses = audit_scope_clauses(tenant_id, project_id, filters, &mut params);
     let where_clause = clauses.join(" AND ");
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM core_auditevent e \
-         LEFT JOIN platform_users u ON u.id = e.actor_id WHERE {where_clause}"
-    );
-    let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
-    for param in &params {
-        count = count.bind(param);
-    }
-    let total = match count.fetch_one(pool).await {
-        Ok(value) => value,
-        Err(error) => return database_error(error),
-    };
-    if total > AUDIT_EXPORT_LIMIT {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({
-                "error": {
-                    "code": "AUDIT_EXPORT_TOO_LARGE",
-                    "message": format!("Audit export is limited to {AUDIT_EXPORT_LIMIT} events.")
-                }
-            })),
-        )
-            .into_response();
-    }
     let sql = format!(
         "SELECT CAST(e.id AS TEXT) AS id, e.actor_id, u.username AS actor_username, \
          e.event_type, e.resource_type, e.resource_id, e.outcome, e.request_id, e.remote_addr, \
@@ -184,66 +204,23 @@ async fn export_events_csv(
          {created} AS created_text FROM core_auditevent e \
          LEFT JOIN platform_users u ON u.id = e.actor_id \
          WHERE {where_clause} \
-         ORDER BY e.created_at ASC, e.id ASC LIMIT ?",
+         ORDER BY e.created_at ASC, e.id ASC",
         created = created_expr(postgres, "e"),
     );
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
     for param in &params {
         statement = statement.bind(param);
     }
-    let rows = match statement.bind(AUDIT_EXPORT_LIMIT).fetch_all(pool).await {
-        Ok(rows) => rows,
-        Err(error) => return database_error(error),
-    };
-    let mut csv = String::from(
-        "created_at,id,actor_id,actor_username,event_type,resource_type,resource_id,outcome,request_id,remote_addr,user_agent,metadata,previous_hash,event_hash\r\n",
-    );
-    for row in rows {
-        let fields = [
-            row.try_get::<Option<String>, _>("created_text")
-                .ok()
-                .flatten()
-                .map(|value| normalize_timestamp(&value))
-                .unwrap_or_default(),
-            row.try_get::<String, _>("id").unwrap_or_default(),
-            row.try_get::<Option<i64>, _>("actor_id")
-                .ok()
-                .flatten()
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            row.try_get::<Option<String>, _>("actor_username")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            row.try_get::<String, _>("event_type").unwrap_or_default(),
-            row.try_get::<String, _>("resource_type")
-                .unwrap_or_default(),
-            row.try_get::<String, _>("resource_id").unwrap_or_default(),
-            row.try_get::<String, _>("outcome").unwrap_or_default(),
-            row.try_get::<String, _>("request_id").unwrap_or_default(),
-            row.try_get::<Option<String>, _>("remote_addr")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            row.try_get::<String, _>("user_agent").unwrap_or_default(),
-            row.try_get::<Option<String>, _>("metadata_text")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "{}".to_string()),
-            row.try_get::<String, _>("previous_hash")
-                .unwrap_or_default(),
-            row.try_get::<String, _>("event_hash").unwrap_or_default(),
-        ];
-        csv.push_str(
-            &fields
-                .iter()
-                .map(|field| csv_field(field))
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-        csv.push_str("\r\n");
-    }
-    let mut response = (StatusCode::OK, csv).into_response();
+    let rows = statement
+        .fetch(pool)
+        .map_ok(|row| Bytes::from(audit_csv_line(&row) + "\r\n"));
+    let header_chunk = futures_util::stream::once(async {
+        Ok::<Bytes, sqlx::Error>(Bytes::from_static(
+            b"created_at,id,actor_id,actor_username,event_type,resource_type,resource_id,outcome,request_id,remote_addr,user_agent,metadata,previous_hash,event_hash\r\n",
+        ))
+    });
+    let body = Body::from_stream(header_chunk.chain(rows));
+    let mut response = (StatusCode::OK, body).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/csv; charset=utf-8"),
