@@ -24,11 +24,14 @@ is only accepted outside production when `KMS_ALLOW_INSECURE_HTTP=true`.
 LoadCredential=platform_secret_key:/run/secrets/platform-secret-key
 ```
 
-The built-in KMS path calls the unwrap endpoint once at startup. Key rotation
-while the process is running is not claimed: restart the API after the key
-changes. Values sealed with a previous key require the previous key to remain
-available during a planned re-seal. A cloud KMS/HSM endpoint must be reachable
-over HTTPS; the Compose profile is a local software KMS behind plaintext.
+The built-in KMS path calls the unwrap endpoint once at startup. Rotating the
+KEK does not change the data key, so it is applied online: after the operator
+replaces `KMS_KEK_FILE`, `POST /v1/keys/platform-master-key/rewrap` decrypts the
+record with the active KEK, wraps it with the replacement and swaps both atomically.
+The API keeps using the data key it fetched at startup. Rotating the data key
+itself still requires re-sealing every stored value and restarting the API; that
+is not automatic. A cloud KMS/HSM endpoint must be reachable over HTTPS; the
+Compose profile is a local software KMS behind plaintext.
 
 ## Local KMS profile
 
@@ -52,5 +55,16 @@ The local service is software key custody, not an HSM or a cloud KMS control
 plane. It listens over plaintext inside the Compose network; production must
 put TLS in front of it or use a real KMS/HSM endpoint over HTTPS. Losing both
 `kms_secrets` and `kms_data` makes previously sealed values unrecoverable.
-Replacing the KEK or data key requires a planned re-seal and an API restart;
-live rotation is not implemented.
+KEK rotation is transactional and online:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.kms.yml \
+  --profile kms --profile kms-rotate run --rm kms-rotate
+```
+
+`kms-rotate` writes a fresh 32-byte KEK into the shared volume, calls the
+authenticated rewrap endpoint, and restores the previous KEK if the request
+fails. The KMS re-wraps the existing data key under the new KEK, so the API
+needs no restart and the unwrapped key value is unchanged. Data-key rotation
+remains a planned re-seal: every value sealed by the API must be re-encrypted,
+then the API restarted.

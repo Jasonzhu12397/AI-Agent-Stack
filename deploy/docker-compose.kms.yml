@@ -48,6 +48,19 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  kms-rotate:
+    profiles: ["kms-rotate"]
+    image: alpine:3.20
+    environment:
+      KMS_SECRET_DIR: /run/kms
+      KMS_URL: http://kms:8100
+    entrypoint: ["/bin/sh", "/rotate.sh"]
+    volumes:
+      - ./kms/rotate.sh:/rotate.sh:ro
+      - kms_secrets:/run/kms
+    depends_on:
+      kms: {condition: service_healthy}
+
   api:
     environment:
       PLATFORM_SECRET_KEY: ""

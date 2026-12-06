@@ -25,8 +25,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   a KEK and a wrapped 48-byte data key, and the API receives the unwrapped key
   over an authenticated request instead of mounting it. Empty environment
   placeholders no longer conflict with a file or KMS source. This is software
-  key custody, not an HSM or cloud KMS control plane; live rotation still needs
-  an API restart.
+  key custody, not an HSM or cloud KMS control plane. The authenticated
+  `rewrap` endpoint and one-shot `kms-rotate` Compose profile rotate the KEK
+  online: the data key is re-wrapped without changing its value, so the API
+  keeps running. Data-key rotation still needs re-sealing and an API restart.
 - Plugin `max_concurrency` is enforced as admission control, and audit chains
   can be anchored with signed external checkpoints via `tools/audit_anchor.py`.
 - Bare-metal nodes now follow one explicit time and offline contract. EPH and
