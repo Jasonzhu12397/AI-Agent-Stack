@@ -43,7 +43,7 @@ async fn state() -> AppState {
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)")
         .execute(&pool).await.unwrap();
     let hash = hex::encode(Sha256::digest(TOKEN.as_bytes()));
-    sqlx::query("INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, capabilities, credential_hash, status, tenant_id, project_id, created_at, updated_at) VALUES (?, 'node-a', 'target_cluster', 'lab', '1.0.0', '[\"exec\"]', ?, 'online', 'tenant', 'project', datetime('now'), datetime('now'))")
+    sqlx::query("INSERT INTO core_agentnode (id, name, node_type, cluster_name, agent_version, capabilities, credential_hash, status, tenant_id, project_id, created_at, updated_at) VALUES (?, 'node-a', 'target_cluster', 'lab', '1.0.0', '[\"exec\",\"observe\"]', ?, 'online', 'tenant', 'project', datetime('now'), datetime('now'))")
         .bind(NODE).bind(hash).execute(&pool).await.unwrap();
     sqlx::query(r#"INSERT INTO core_agentmachine (id, tenant_id, project_id, agent_node_id, vendor, product_name, system_uuid, identity_material, identity_fingerprint, identity_status, identity_conflicts, hardware_inventory, inventory_source, inventory_revision, bmc_credential_ref, bmc_endpoint, bmc_trust_bundle_ref, bmc_tls_verify, bmc_identity_evidence, bmh_name, capi_machine_name, kubernetes_node_name, lifecycle_state, created_at, updated_at) VALUES ('machine-1', 'tenant', 'project', ?, 'Dell', 'R750', 'uuid-1', '{}', '', 'verified', '[]', '{"cpu": 2}', 'agent_report', 3, 'bmc-cred', 'https://bmc.example.com', '', 1, '{}', 'bmh-1', '', '', 'commissioned', datetime('now'), datetime('now'))"#)
         .bind(NODE).execute(&pool).await.unwrap();
@@ -1073,4 +1073,32 @@ async fn tenant_members_outside_the_project_cannot_list_its_commands() {
         .unwrap();
     let response = router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+
+#[tokio::test]
+async fn poll_skips_commands_outside_the_declared_capabilities() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    sqlx::query("UPDATE core_agentnode SET capabilities = '[\"cluster.scale\"]' WHERE id = ?")
+        .bind(NODE)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = post(
+        &state,
+        "/api/v1/agent-runtime/commands/poll/",
+        json!({"node_id": NODE, "capabilities": ["cluster.scale"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["command"].is_null(), "{body}");
+    let queued: String = sqlx::query_scalar(
+        "SELECT status FROM core_agentcommand WHERE id = '44444444444444444444444444444444'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, "queued");
 }

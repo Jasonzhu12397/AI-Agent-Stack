@@ -791,6 +791,20 @@ pub(crate) fn approval_required(command_type: &str) -> bool {
     APPROVAL_REQUIRED_COMMANDS.contains(&command_type) || MUTATING_COMMANDS.contains(&command_type)
 }
 
+// Legacy agents announce short capability names such as "exec" or "observe"
+// while newer ones announce the full command id. Accept both spellings, and
+// keep "exec" as the historical generic execution capability.
+fn declares_command(declared: &[String], command_type: &str) -> bool {
+    declared.iter().any(|capability| {
+        capability == command_type
+            || capability == "exec"
+            || command_type
+                .rsplit('.')
+                .next()
+                .is_some_and(|tail| tail == capability)
+    })
+}
+
 pub async fn poll_commands(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -813,6 +827,21 @@ pub async fn poll_commands(
         "local_runner" => LOCAL_COMMANDS,
         _ => TARGET_COMMANDS,
     };
+    // An agent that declared capabilities gets only work it can actually
+    // execute. An empty declaration keeps the historical role-wide surface
+    // for already deployed agents; skipping leaves the command queued for a
+    // capable agent instead of consuming it with a guaranteed failure.
+    let declared: Vec<String> = node
+        .capabilities
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let now = timestamp();
     let postgres = is_postgres(&state);
     let lease_time = if postgres {
@@ -855,6 +884,9 @@ pub async fn poll_commands(
                 &state,
             )
             .await;
+            continue;
+        }
+        if !declared.is_empty() && !declares_command(&declared, &command_type) {
             continue;
         }
         let status: String = row.try_get("status").unwrap_or_default();
