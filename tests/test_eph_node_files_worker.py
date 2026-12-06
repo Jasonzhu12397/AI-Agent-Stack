@@ -1,4 +1,5 @@
 from __future__ import annotations
+import shutil
 
 from apps.eph_agent import runtime_worker
 from packages import agent_memory, node_files_runner
@@ -28,4 +29,35 @@ def test_reports_an_unknown_action_instead_of_executing_it(tmp_path, monkeypatch
     result = runtime_worker.execute("eph.ironic.provision", {"host": "x"})
     assert result["status"] == "failed"
     assert result["error_code"] == "COMMAND_NOT_SUPPORTED_BY_NODE_FILES_WORKER"
+    assert result["side_effects"] is False
+
+
+def test_prefers_the_bundle_baked_into_the_node_image(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path, monkeypatch)
+    digest = "a" * 64
+    image_root = tmp_path / "image-node-files"
+    shutil.copytree(bundle, image_root / digest)
+    result = runtime_worker.execute(
+        "eph.node_files.inspect",
+        {"bundle_sha256": digest, "bundle_url": "https://console.example.com/never-used"},
+        str(image_root),
+    )
+    assert result["status"] == "succeeded", result
+    assert result["bundle_dir"] == str((image_root / digest).resolve())
+
+
+def test_refuses_to_download_when_the_image_lacks_the_bundle(tmp_path, monkeypatch):
+    _bundle(tmp_path, monkeypatch)
+    image_root = tmp_path / "image-node-files"
+    image_root.mkdir()
+    result = runtime_worker.execute(
+        "eph.node_files.inspect",
+        {
+            "bundle_sha256": "b" * 64,
+            "bundle_url": "https://console.example.com/should-not-be-fetched",
+        },
+        str(image_root),
+    )
+    assert result["status"] == "failed"
+    assert result["error_code"] == "NODE_FILES_BUNDLE_NOT_PROVISIONED"
     assert result["side_effects"] is False

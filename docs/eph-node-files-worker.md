@@ -12,8 +12,13 @@ bootstrap, while this worker owns the node-files and memory command surface.
 - Declares only `eph.node_files.*` and `eph.memory.*`. The runtime API skips
   any queued command outside a non-empty declaration, so a node-files worker
   never consumes cluster, network or bootstrap work.
-- Polls `POST /api/v1/agent-runtime/commands/poll/`, then downloads the
-  short-lived ticket attached to the claimed command.
+- Polls `POST /api/v1/agent-runtime/commands/poll/`. When
+  `NODE_FILES_BUNDLE_ROOT` is set, it resolves the command's `bundle_sha256`
+  to the reviewed directory already baked into the node image and ignores the
+  cloud ticket. It never downloads or extracts an archive at execution time.
+  A missing digest is a hard `NODE_FILES_BUNDLE_NOT_PROVISIONED` failure, so
+  an operator must rebuild or update the image instead of fetching code
+  dynamically.
 - Executes through `packages.node_files_runner` with `agent="eph"` and reports
   to `POST /api/v1/agent-runtime/commands/{id}/result/` with `X-Agent-Lease`.
   A successful report omits `error`; the API rejects `error: null` because the
@@ -28,20 +33,30 @@ From the repository root:
 ```bash
 export NODE_FILES_STATE_DIR=/var/lib/ai-agent-stack/eph-node-files
 export NODE_FILES_ALLOWED_ROOTS="$NODE_FILES_STATE_DIR"
-export NODE_FILES_BUNDLE_ORIGINS=https://console.example.com
+export NODE_FILES_BUNDLE_ROOT=/opt/ai-agent-stack/node-files
+export NODE_FILES_ALLOWED_ROOTS=/opt/ai-agent-stack/node-files
 export AGENT_MEMORY_DIR=/var/lib/ai-agent-stack/eph-memory
 python3 -m apps.eph_agent.runtime_worker \
   --base-url https://console.example.com \
   --node-id <agent-node-id> \
-  --token-file /etc/ai-agent-stack/eph-node.token
+  --token-file /etc/ai-agent-stack/eph-node.token \
+  --bundle-root /opt/ai-agent-stack/node-files
 ```
+
+The node image, not the running host, owns the scripts. The image build places
+each reviewed bundle at `/opt/ai-agent-stack/node-files/<sha256>/` with its
+manifest; the worker only reads that directory. This keeps the appliance
+reproducible, removes network and archive handling from the booted node, and
+matches the physical Metal3/Ironic requirement that the installed image is the
+source of truth. The local resolver is unit-tested for a provisioned digest and
+for refusing a missing digest even when a download URL is present.
 
 `--once` handles at most one poll cycle, which is useful for a systemd timer
 or a smoke test. `--poll-seconds` defaults to five seconds.
 
 ## Verification boundary
 
-A local EPH worker executed an uploaded two-stage bundle end to end and the
+A local EPH worker executed a two-stage bundle end to end and the
 command persisted `succeeded` with `exit_code: 0` and the script stdout. This
 proves enrollment, capability filtering, ticket download, archive
 verification, runner execution, lease-bound reporting and idempotent replay.

@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from packages.agent_memory_actions import handle as handle_agent_memory
-from packages.node_files_runner import NodeFilesError
+from packages.node_files_runner import MANIFEST_NAMES, NodeFilesError
 from packages.node_files_runner import execute as execute_node_files
 from packages.node_files_runner import inspect_bundle as inspect_node_files
 from packages.node_files_runner import preflight as preflight_node_files
@@ -60,11 +60,46 @@ class WorkerError(RuntimeError):
     pass
 
 
-def execute(action: str, payload: dict[str, Any]) -> dict[str, Any]:
+def local_bundle_payload(payload: dict[str, Any], bundle_root: str) -> dict[str, Any]:
+    """Resolve a command to the bundle baked into the host or appliance image.
+
+    Cloud still dispatches a command and keeps approval and audit, but the
+    host never downloads or extracts an archive at claim time. Operators
+    provision the reviewed bundle directory under the image's node-files root
+    keyed by its SHA-256 digest.
+    """
+    if not bundle_root:
+        return payload
+    root = os.path.realpath(bundle_root)
+    digest = payload.get("bundle_sha256")
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise NodeFilesError("NODE_FILES_BUNDLE_DIGEST_REQUIRED")
+    bundle = os.path.realpath(os.path.join(root, digest))
+    if not bundle.startswith(root + os.sep):
+        raise NodeFilesError("NODE_FILES_BUNDLE_OUTSIDE_IMAGE_ROOT")
+    if not os.path.isdir(bundle):
+        raise NodeFilesError(
+            "NODE_FILES_BUNDLE_NOT_PROVISIONED",
+            f"{digest} is not installed under {root}; rebuild or update the node image",
+        )
+    if not any(os.path.isfile(os.path.join(bundle, name)) for name in MANIFEST_NAMES):
+        raise NodeFilesError("NODE_FILES_MANIFEST_REQUIRED")
+    prepared = dict(payload)
+    prepared["bundle_dir"] = bundle
+    prepared.pop("bundle_url", None)
+    prepared.pop("bundle_ticket", None)
+    return prepared
+
+
+def execute(
+    action: str, payload: dict[str, Any], bundle_root: str = ""
+) -> dict[str, Any]:
     """Run one supported action and return the Agent result envelope."""
     if not isinstance(payload, dict):
         return _failed("PAYLOAD_INVALID", "payload must be a JSON object")
     try:
+        if action.startswith("eph.node_files."):
+            payload = local_bundle_payload(payload, bundle_root)
         if action == "eph.node_files.inspect":
             return inspect_node_files(payload)
         if action == "eph.node_files.preflight":
@@ -171,7 +206,7 @@ class RuntimeClient:
         )
 
 
-def run_once(client: RuntimeClient) -> bool:
+def run_once(client: RuntimeClient, bundle_root: str = "") -> bool:
     client.heartbeat()
     command = client.poll()
     if command is None:
@@ -180,7 +215,9 @@ def run_once(client: RuntimeClient) -> bool:
     action = str(command.get("action") or command.get("command_type") or "")
     payload = command.get("payload")
     LOG.info("executing %s (%s)", action, command.get("id"))
-    outcome = execute(action, payload if isinstance(payload, dict) else {})
+    outcome = execute(
+        action, payload if isinstance(payload, dict) else {}, bundle_root
+    )
     elapsed = (datetime.now(UTC) - started).total_seconds()
     outcome["duration_seconds"] = round(elapsed, 3)
     client.report(command, outcome)
@@ -193,6 +230,11 @@ def main() -> int:
     parser.add_argument("--node-id", default=os.environ.get("AGENT_NODE_ID", ""))
     parser.add_argument("--token-file", default=os.environ.get("AGENT_NODE_TOKEN_FILE", ""))
     parser.add_argument("--poll-seconds", type=float, default=2.0)
+    parser.add_argument(
+        "--bundle-root",
+        default=os.environ.get("NODE_FILES_BUNDLE_ROOT", ""),
+        help="Directory of reviewed bundles baked into the node image, keyed by sha256.",
+    )
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     token = os.environ.get("AGENT_NODE_TOKEN", "")
@@ -214,7 +256,7 @@ def main() -> int:
     signal.signal(signal.SIGINT, stop)
     while not stopped:
         try:
-            worked = run_once(client)
+            worked = run_once(client, args.bundle_root)
             if args.once:
                 return 0 if worked else 1
         except (WorkerError, KeyError, TypeError, ValueError) as exc:
