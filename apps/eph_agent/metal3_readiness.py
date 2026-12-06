@@ -16,6 +16,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 # The CRDs the EPH live-OS management cluster must carry before a target cluster
 # can be rendered at all.
@@ -367,6 +368,71 @@ def check_ironic_health(http_probe: Callable[[str], int | None], ironic_url: str
     return [Finding("Ironic API health", False, f"unexpected HTTP {status}")]
 
 
+def _bmc_port(scheme: str) -> int:
+    lowered = scheme.lower()
+    if lowered == "http" or lowered.endswith("+http"):
+        return 80
+    if lowered in ("ipmi", "ipmi+udp"):
+        return 623
+    return 443
+
+
+def check_bmc_reachability(
+    runner: Runner,
+    kubeconfig: str | None = None,
+    *,
+    namespace: str = "metal3",
+    probe: Callable[[str, int], bool | None] | None = None,
+) -> list[Finding]:
+    """Check that every BareMetalHost BMC address accepts a TCP connection.
+
+    Reachability is deliberately separate from authentication and protocol:
+    a successful TCP connect only proves the management path is open. The BMC
+    credential and Redfish/IPMI exchange remain part of the hardware run.
+    """
+    if probe is None:
+        return []
+    result = _kubectl(
+        runner,
+        ["get", "baremetalhosts", "--namespace", namespace, "-o", "json"],
+        kubeconfig,
+    )
+    document = _json_document(result)
+    if document is None:
+        return [Finding("BMC inventory", False, "kubectl returned no JSON")]
+    findings: list[Finding] = []
+    for host in document.get("items", []):
+        if not isinstance(host, dict):
+            continue
+        name = host.get("metadata", {}).get("name") or "unknown"
+        address = host.get("spec", {}).get("bmc", {}).get("address")
+        label = f"BMC {name}"
+        if not isinstance(address, str):
+            findings.append(Finding(label, False, "spec.bmc.address is missing"))
+            continue
+        parsed = urlsplit(address)
+        if not parsed.hostname:
+            findings.append(Finding(label, False, f"cannot parse BMC address {address}"))
+            continue
+        try:
+            port = parsed.port or _bmc_port(parsed.scheme)
+        except ValueError:
+            findings.append(Finding(label, False, f"invalid BMC port in {address}"))
+            continue
+        reachable = probe(parsed.hostname, port)
+        findings.append(
+            Finding(
+                label,
+                reachable is True,
+                f"{parsed.hostname}:{port} "
+                + ("TCP reachable" if reachable is True else "TCP unreachable"),
+            )
+        )
+    if not findings:
+        findings.append(Finding("BMC inventory", False, "no BareMetalHost found"))
+    return findings
+
+
 def check_links(
     host_runner: Runner,
     required_links: tuple[str, ...],
@@ -427,6 +493,8 @@ def verify_management_cluster(
     emulated_bmc: bool = False,
     required_links: tuple[str, ...] = (),
     deep: bool = False,
+    bmc_probe: Callable[[str, int], bool | None] | None = None,
+    bmh_namespace: str = "metal3",
 ) -> list[Finding]:
     """Collect every management-cluster judgement in one pass.
 
@@ -441,6 +509,15 @@ def verify_management_cluster(
         findings.extend(check_crd_versions(runner, kubeconfig))
         findings.extend(check_crd_openapi(runner, kubeconfig))
         findings.extend(check_webhooks(runner, kubeconfig))
+    if bmc_probe is not None:
+        findings.extend(
+            check_bmc_reachability(
+                runner,
+                kubeconfig,
+                namespace=bmh_namespace,
+                probe=bmc_probe,
+            )
+        )
     if host_runner is not None and required_links:
         findings.extend(check_links(host_runner, required_links))
     if http_probe is not None and ironic_url:

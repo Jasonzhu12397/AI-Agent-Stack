@@ -188,3 +188,47 @@ def test_ironic_health_accepts_a_reachable_authenticated_api():
             lambda _url, status=status: status, "https://ironic.example.test"
         )
         assert findings[0].ok is ok
+
+
+
+def test_bmc_reachability_uses_the_address_scheme_port():
+    hosts = {
+        "items": [
+            {
+                "metadata": {"name": "control-1"},
+                "spec": {"bmc": {"address": "redfish-virtualmedia+https://10.0.0.9/redfish/v1/Systems/1"}},
+            },
+            {
+                "metadata": {"name": "control-2"},
+                "spec": {"bmc": {"address": "ipmi://10.0.0.10"}},
+            },
+            {
+                "metadata": {"name": "control-3"},
+                "spec": {"bmc": {}},
+            },
+        ]
+    }
+    runner = _runner({
+        ("get", "baremetalhosts", "--namespace", "metal3", "-o", "json"): _ok(hosts)
+    })
+    seen = []
+
+    def probe(host, port):
+        seen.append((host, port))
+        return host == "10.0.0.9" and port == 443
+
+    findings = metal3_readiness.check_bmc_reachability(runner, probe=probe)
+    assert len(findings) == 3
+    assert findings[0].ok and "TCP reachable" in findings[0].detail
+    assert not findings[1].ok and "10.0.0.10:623" in findings[1].detail
+    assert not findings[2].ok and "missing" in findings[2].detail
+    assert ("10.0.0.9", 443) in seen
+    assert ("10.0.0.10", 623) in seen
+
+
+def test_bmc_reachability_fails_when_no_host_exists():
+    runner = _runner({
+        ("get", "baremetalhosts", "--namespace", "metal3", "-o", "json"): _ok({"items": []})
+    })
+    findings = metal3_readiness.check_bmc_reachability(runner, probe=lambda _host, _port: True)
+    assert not findings[0].ok

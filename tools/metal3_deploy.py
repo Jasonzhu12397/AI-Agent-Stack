@@ -167,6 +167,17 @@ def http_status_probe(url: str) -> int | None:
         return None
 
 
+def tcp_status_probe(host: str, port: int) -> bool:
+    """Return whether a TCP connection to the BMC management address succeeds."""
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=5):
+            return True
+    except OSError:
+        return False
+
+
 # ----------------------------------------------------------------------------- plan
 
 
@@ -437,6 +448,8 @@ def command_verify(args: argparse.Namespace) -> int:
             emulated_bmc=args.emulated_bmc,
             required_links=required_links,
             deep=args.deep,
+            bmc_probe=tcp_status_probe if args.bmc_checks else None,
+            bmh_namespace=args.namespace,
         )
         for finding in findings:
             print(finding.render())
@@ -828,6 +841,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--deep",
         action="store_true",
         help="also validate CRD versions/OpenAPI documents and admission webhook endpoints",
+    )
+    verify.add_argument(
+        "--bmc-checks",
+        action="store_true",
+        help="probe every BareMetalHost BMC address over TCP",
     )
     verify.add_argument(
         "--no-host-checks",

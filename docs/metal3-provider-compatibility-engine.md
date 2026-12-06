@@ -73,7 +73,11 @@ check with the gates that need extra API calls:
 - every Metal3/CAPI validating and mutating webhook configuration has a
   `caBundle` and its referenced service has a ready Endpoint address;
 - the Ironic API root responds, and `check_ironic_auth` still proves anonymous
-  reads are refused.
+  reads are refused;
+- with `--bmc-checks`, every BareMetalHost BMC address accepts a TCP connection.
+  The port follows the address scheme (80 for HTTP, 623 for IPMI, 443 otherwise),
+  and the result is explicitly reachability only: credential exchange and
+  Redfish/IPMI protocol behaviour still belong to the hardware run.
 
 All checks are pure judgements over live JSON, so a missing field is a failure,
 never a silent pass. They are automated tests with fake API documents; they do
