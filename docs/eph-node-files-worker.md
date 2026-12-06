@@ -56,9 +56,10 @@ or a smoke test. `--poll-seconds` defaults to five seconds.
 
 ## Verification boundary
 
-A local EPH worker executed a two-stage bundle end to end and the
-command persisted `succeeded` with `exit_code: 0` and the script stdout. This
-proves enrollment, capability filtering, ticket download, archive
-verification, runner execution, lease-bound reporting and idempotent replay.
-It does not prove a Metal3/Ironic/BMC hardware boot, and the bundle used in
-that run contained only a harmless preflight echo.
+A local EPH worker resolved a digest from a provisioned image directory
+without a network download, executed the script and the command persisted
+`succeeded` with `exit_code: 0` and stdout `user` / `image-baked-preflight-v3`.
+This proves enrollment, capability filtering, local image resolution, runner
+execution, lease-bound reporting and idempotent replay. It does not prove a
+Metal3/Ironic/BMC hardware boot, and the bundle used in that run contained
+only a harmless preflight echo.
