@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { t, tf } from "../i18n";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { ElMessageBox } from "element-plus";
 import {
   approveAgentCommand,
   cancelAgentCommand,
@@ -8,10 +9,12 @@ import {
   getAgentPluginDefinitions,
   getAgentPluginInstallations,
   getProjectAgentCommands,
+  getTenantMembers,
   type AgentCommand,
   type AgentNode,
   type AgentPluginDefinition,
   type AgentPluginInstallation,
+  type TenantMember,
 } from "../services/api";
 import { currentUser } from "../router";
 
@@ -20,6 +23,7 @@ const nodes = ref<AgentNode[]>([]);
 const commands = ref<AgentCommand[]>([]);
 const plugins = ref<AgentPluginDefinition[]>([]);
 const installations = ref<AgentPluginInstallation[]>([]);
+const members = ref<TenantMember[]>([]);
 const loading = ref(false);
 const busyId = ref("");
 const error = ref("");
@@ -27,6 +31,10 @@ const info = ref("");
 const scope = ref<"pending" | "all">("pending");
 
 const pendingCommands = computed(() => commands.value.filter((item) => item.status === "waiting_approval"));
+const administratorCount = computed(() =>
+  members.value.filter((member) => member.role === "owner" || member.role === "admin").length,
+);
+const needsSecondAdministrator = computed(() => administratorCount.value < 2);
 const visibleCommands = computed(() => (scope.value === "pending" ? pendingCommands.value : commands.value));
 const enabledPlugins = computed(() => plugins.value.filter((item) => item.enabled));
 const installedPlugins = computed(() => installations.value.filter((item) => item.status === "installed"));
@@ -37,20 +45,23 @@ async function refresh(): Promise<void> {
     commands.value = [];
     plugins.value = [];
     installations.value = [];
+    members.value = [];
     return;
   }
   loading.value = true;
   error.value = "";
   try {
-    const [nodePage, definitions, installed, commandPage] = await Promise.all([
+    const [nodePage, definitions, installed, commandPage, tenantMembers] = await Promise.all([
       getAgentNodes(props.tenantId, props.projectId),
       getAgentPluginDefinitions(props.tenantId),
       getAgentPluginInstallations(props.tenantId, props.projectId),
       getProjectAgentCommands(props.tenantId, props.projectId, { limit: 200 }),
+      getTenantMembers(props.tenantId),
     ]);
     nodes.value = nodePage.results;
     plugins.value = definitions;
     installations.value = installed;
+    members.value = tenantMembers;
     commands.value = commandPage.results
       .slice()
       .sort((left, right) => right.created_at.localeCompare(left.created_at));
@@ -95,6 +106,15 @@ async function approveCommand(command: AgentCommand): Promise<void> {
     error.value = t("Approval refused: command has no plan hash.");
     return;
   }
+  try {
+    await ElMessageBox.confirm(
+      `${command.command_type}\n${command.plan_hash}`,
+      t("Approve this immutable command?"),
+      { confirmButtonText: t("Approve"), cancelButtonText: t("Cancel"), type: "warning" },
+    );
+  } catch {
+    return;
+  }
   busyId.value = command.id;
   error.value = "";
   info.value = "";
@@ -109,8 +129,17 @@ async function approveCommand(command: AgentCommand): Promise<void> {
   }
 }
 
+let refreshTimer: number | undefined;
 watch(() => [props.tenantId, props.projectId], () => void refresh());
-onMounted(() => void refresh());
+onMounted(() => {
+  void refresh();
+  refreshTimer = window.setInterval(() => {
+    if (!loading.value) void refresh();
+  }, 15000);
+});
+onUnmounted(() => {
+  if (refreshTimer !== undefined) window.clearInterval(refreshTimer);
+});
 </script>
 
 <template>
@@ -123,6 +152,15 @@ onMounted(() => void refresh());
     </header>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="true" @close="error = ''" />
     <el-alert v-if="info" :title="info" type="success" show-icon :closable="true" @close="info = ''" />
+    <el-alert
+      v-if="needsSecondAdministrator && pendingCommands.length"
+      :title="t('Only one tenant administrator can approve. Add a second administrator before relying on the approval gate.')"
+      type="warning"
+      show-icon
+      :closable="false"
+    >
+      <router-link class="organization-link" to="/management?tab=organization">{{ t("Open Organization") }}</router-link>
+    </el-alert>
     <div class="operations-metrics">
       <article><span>Pending command approvals</span><strong>{{ pendingCommands.length }}</strong></article>
       <article><span>Connector definitions</span><strong>{{ enabledPlugins.length }}</strong></article>
@@ -198,6 +236,7 @@ onMounted(() => void refresh());
 .hash-copy { margin-left: 6px; padding: 0; }
 .approval-scope { display: flex; align-items: center; gap: 14px; }
 .approval-scope > span { color: #54635e; font-size: 11px; letter-spacing: 0.08em; }
+.organization-link { color: #0a7f58; font-size: 12px; font-weight: 600; text-decoration: none; }
 .payload-review { display: grid; gap: 4px; padding: 4px 12px 10px; }
 .payload-review span { color: #54635e; font-size: 12px; }
 .payload-review pre { margin: 0; padding: 10px; overflow: auto; background: #f6f8f7; color: #24332e; font-size: 12px; line-height: 1.45; }

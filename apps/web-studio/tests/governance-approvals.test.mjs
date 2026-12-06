@@ -22,4 +22,8 @@ test("governance exposes approval, cancellation and hash handoff", () => {
   assert.match(view, /<el-table :data="visibleCommands"/);
   assert.match(view, /scope\.row\.status === 'waiting_approval' \|\| scope\.row\.status === 'queued'/);
   assert.match(view, /Awaiting Agent claim/);
+  assert.match(view, /getTenantMembers\(props\.tenantId\)/);
+  assert.match(view, /needsSecondAdministrator/);
+  assert.match(view, /Approve this immutable command\?/);
+  assert.match(view, /window\.setInterval\(/);
 });

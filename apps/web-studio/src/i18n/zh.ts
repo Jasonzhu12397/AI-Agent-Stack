@@ -2,6 +2,9 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Open Organization": "打开组织管理",
+  "Only one tenant administrator can approve. Add a second administrator before relying on the approval gate.": "当前只有一位租户管理员，无法自行批准。请先添加第二位管理员，审批门才能真正生效。",
+  "Approve this immutable command?": "批准这条不可变命令吗？",
   "Resolved": "已结束",
   "Awaiting Agent claim": "等待 Agent 认领",
   "All commands": "全部命令",
