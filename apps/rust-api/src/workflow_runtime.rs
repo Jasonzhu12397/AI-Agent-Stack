@@ -698,13 +698,22 @@ async fn execute_marketplace_agent(
     let resource_id: String = version_row
         .try_get("agent_id")
         .unwrap_or_else(|_| String::new());
+    let approval_id = node
+        .config
+        .get("approval_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let result = crate::mcp_api::invoke(
         ctx.state,
         &run.tenant_id,
         &run.project_id,
-        &json!({"capability": capability, "arguments": arguments}),
+        &json!({
+            "capability": capability,
+            "arguments": arguments,
+            "approval_id": approval_id,
+        }),
         Some(&plugin_id),
-        None,
+        Some(ctx.user_id),
     )
     .await;
     let outcome = match &result {
@@ -767,16 +776,31 @@ async fn execute_marketplace_agent(
             }))
         }
         Err(error) => {
-            let code = error
-                .pointer("/error/data/code")
-                .and_then(Value::as_str)
-                .unwrap_or("CAPABILITY_INVOCATION_FAILED");
             let message = error
                 .pointer("/error/message")
                 .and_then(Value::as_str)
-                .unwrap_or("Marketplace capability invocation failed.");
-            Err(format!("{code}: {message}"))
+                .unwrap_or("Marketplace capability invocation failed.")
+                .to_string();
+            Err(workflow_capability_error(error, &message))
         }
+    }
+}
+
+fn workflow_capability_error(error: Value, fallback: &str) -> String {
+    let code = error
+        .pointer("/error/data/code")
+        .and_then(Value::as_str)
+        .unwrap_or("CAPABILITY_INVOCATION_FAILED");
+    let message = error
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback);
+    match error
+        .pointer("/error/data/approval_id")
+        .and_then(Value::as_str)
+    {
+        Some(id) => format!("{code}: {message} approval_id={id}"),
+        None => format!("{code}: {message}"),
     }
 }
 
@@ -1287,22 +1311,25 @@ async fn execute_node_inner(
                     "Tool arguments_from must reference a node that returned an object.".to_string()
                 })?;
             }
+            let approval_id = node
+                .config
+                .get("approval_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             crate::mcp_api::invoke(
                 ctx.state,
                 &run.tenant_id,
                 &run.project_id,
-                &json!({"capability": capability, "arguments": arguments}),
+                &json!({
+                    "capability": capability,
+                    "arguments": arguments,
+                    "approval_id": approval_id,
+                }),
                 None,
-                None,
+                Some(ctx.user_id),
             )
             .await
-            .map_err(|error| {
-                error
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Workflow tool invocation failed.")
-                    .to_string()
-            })
+            .map_err(|error| workflow_capability_error(error, "Workflow tool invocation failed."))
         }
         "agent" => {
             let source = step_input(node, run_state);
@@ -2526,6 +2553,20 @@ mod parallel_batch_tests {
             },
         );
         assert!(parallel_agent_batch(&graph, &steps).is_none());
+    }
+
+    #[test]
+    fn capability_errors_surface_the_approval_id() {
+        let error = json!({"error": {"message": "approval needed", "data": {"code": "APPROVAL_REQUIRED", "approval_id": "abc"}}});
+        assert_eq!(
+            workflow_capability_error(error, "fallback"),
+            "APPROVAL_REQUIRED: approval needed approval_id=abc"
+        );
+        let error = json!({"error": {"message": "boom"}});
+        assert_eq!(
+            workflow_capability_error(error, "fallback"),
+            "CAPABILITY_INVOCATION_FAILED: boom"
+        );
     }
 
     #[test]

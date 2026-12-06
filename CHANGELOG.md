@@ -8,6 +8,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Workflow `tool` and marketplace-agent nodes no longer dead-end on a
+  high-risk capability. They invoke as the run creator, surface the 15-minute
+  `approval_id` in the node error, and accept `config.approval_id` on a later
+  run once a second tenant administrator approves the exact argument hash. The
+  agent-node LLM tool-call loop still passes no requester and remains
+  fail-closed.
 - The backend console now probes the authenticated KMS status route when the
   master key comes from KMS. It reports reachability, the wrapped-key version
   and the truncated KEK/data-key fingerprints, never key material, so the
