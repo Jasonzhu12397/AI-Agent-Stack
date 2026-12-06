@@ -40,7 +40,7 @@ test("every visible boundary explains its execution responsibility", () => {
   for (const key of VISIBLE_EXECUTION_TARGETS) {
     assert.ok(targetDescription(key).length > 50);
   }
-  assert.match(targetDescription("external_ai"), /A2A, MCP, and OpenAPI adapters are not enabled yet/);
+  assert.match(targetDescription("external_ai"), /OpenAPI adapters are not enabled yet/);
   assert.match(targetDescription("eph"), /Redfish, Ironic, and BMH/);
   assert.match(targetDescription("target"), /Multi-CNI/);
 });

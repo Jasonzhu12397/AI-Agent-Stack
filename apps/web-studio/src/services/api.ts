@@ -3657,6 +3657,7 @@ export type ExternalAgent = {
   name: string;
   base_url: string;
   protocol: string;
+  tool_name: string;
   auth_type: string;
   capabilities: Record<string, unknown>;
   enabled: boolean;
@@ -3721,6 +3722,7 @@ export function createExternalAgent(
     name: string;
     base_url: string;
     protocol: string;
+    tool_name?: string;
     auth_type: string;
     priority?: number;
     api_key?: string;

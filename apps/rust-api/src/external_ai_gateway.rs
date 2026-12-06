@@ -89,6 +89,7 @@ struct AgentTarget {
     name: String,
     base_url: String,
     protocol: String,
+    tool_name: String,
     auth_type: String,
     sealed: String,
 }
@@ -103,7 +104,7 @@ async fn pick_agents(
     let enabled = crate::sqldialect::boolean(postgres, true);
     // Only an agent whose connectivity probe passed may receive work: an
     // enabled row that was never verified would fail mid-turn.
-    let columns = "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, auth_type, \
+    let columns = "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, tool_name, auth_type, \
                    sealed_secret FROM core_externalagent";
     let requested = requested.map(str::trim).filter(|value| !value.is_empty());
     let sql = match requested {
@@ -136,6 +137,7 @@ async fn pick_agents(
             name: row.try_get("name").unwrap_or_default(),
             base_url: row.try_get("base_url").unwrap_or_default(),
             protocol: row.try_get("protocol").unwrap_or_default(),
+            tool_name: row.try_get("tool_name").unwrap_or_default(),
             auth_type: row.try_get("auth_type").unwrap_or_default(),
             sealed: row.try_get("sealed_secret").unwrap_or_default(),
         })
@@ -538,6 +540,30 @@ pub async fn delegate(
                 continue;
             }
         };
+        if agent.protocol == "mcp" {
+            match crate::external_ai_mcp::delegate(
+                &client,
+                target.clone(),
+                auth_key.as_deref(),
+                &agent.tool_name,
+                &prompt,
+            )
+            .await
+            {
+                Ok(output) => {
+                    let latency_ms = started.elapsed().as_millis() as u64;
+                    return Ok(finish_task(pool, &task_id, agent, output, latency_ms, index).await);
+                }
+                Err(cause) => {
+                    last_failure = Some(AttemptFailure {
+                        code: cause.code.to_string(),
+                        message: "The MCP tool could not complete the delegation.",
+                        detail: cause.detail,
+                    });
+                    continue;
+                }
+            }
+        }
         let mut outbound = client.post(target.clone()).json(&body);
         if let Some(key) = auth_key.as_deref() {
             outbound = outbound.bearer_auth(key);
@@ -627,28 +653,7 @@ pub async fn delegate(
             });
             continue;
         };
-        let completed = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
-        let _ = sqlx::query(
-            "UPDATE core_externalagenttask SET status = 'succeeded', response = ?, updated_at = ?, \
-             completed_at = ? WHERE CAST(id AS TEXT) = ?",
-        )
-        .bind(&output)
-        .bind(&completed)
-        .bind(&completed)
-        .bind(&task_id)
-        .execute(pool)
-        .await;
-        return Ok(json!({
-            "task_id": task_id,
-            "agent": agent.name,
-            "status": "succeeded",
-            "output": output,
-            "error": "",
-            "latency_ms": latency_ms,
-            "reused": false,
-            "attempts": index + 1,
-            "failover": index > 0,
-        }));
+        return Ok(finish_task(pool, &task_id, agent, output, latency_ms, index).await);
     }
 
     let failure = last_failure.unwrap_or(AttemptFailure {
@@ -660,6 +665,38 @@ pub async fn delegate(
     let mut error = DelegateError::new(StatusCode::BAD_GATEWAY, failure.code, failure.message);
     error.task_id = Some(task_id);
     Err(error)
+}
+
+async fn finish_task(
+    pool: &AnyPool,
+    task_id: &str,
+    agent: &AgentTarget,
+    output: String,
+    latency_ms: u64,
+    index: usize,
+) -> Value {
+    let completed = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    let _ = sqlx::query(
+        "UPDATE core_externalagenttask SET status = 'succeeded', response = ?, updated_at = ?, \
+         completed_at = ? WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(&output)
+    .bind(&completed)
+    .bind(&completed)
+    .bind(task_id)
+    .execute(pool)
+    .await;
+    json!({
+        "task_id": task_id,
+        "agent": agent.name,
+        "status": "succeeded",
+        "output": output,
+        "error": "",
+        "latency_ms": latency_ms,
+        "reused": false,
+        "attempts": index + 1,
+        "failover": index > 0,
+    })
 }
 
 fn truncate(bytes: &[u8]) -> String {

@@ -22,7 +22,7 @@ use sqlx::{AnyPool, Row};
 use crate::proxy::AppState;
 
 const SCOPE: &str = "external-agent";
-const PROTOCOLS: [&str; 3] = ["openai_compatible", "a2a", "rest"];
+const PROTOCOLS: [&str; 4] = ["openai_compatible", "a2a", "mcp", "rest"];
 const AUTH_TYPES: [&str; 3] = ["none", "api_key", "oauth_client_credentials"];
 const OAUTH_TOKEN_MAX_BYTES: usize = 65_536;
 pub(crate) const MAX_RESPONSE_BYTES: u64 = 65_536;
@@ -253,6 +253,7 @@ fn agent_json(row: &sqlx::any::AnyRow) -> Value {
         "name": text(row, "name"),
         "base_url": text(row, "base_url"),
         "protocol": text(row, "protocol"),
+        "tool_name": text(row, "tool_name"),
         "auth_type": text(row, "auth_type"),
         "capabilities": serde_json::from_str::<Value>(&text(row, "capabilities")).unwrap_or_else(|_| json!({})),
         "enabled": row.try_get::<i64, _>("enabled").map(|value| value != 0).unwrap_or(false),
@@ -283,7 +284,7 @@ pub async fn list(
     };
     let rows = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, \
-         CAST(project_id AS TEXT) AS project_id, name, base_url, protocol, auth_type, \
+         CAST(project_id AS TEXT) AS project_id, name, base_url, protocol, tool_name, auth_type, \
          capabilities, enabled, priority, last_status, last_error, CAST(last_tested_at AS TEXT) AS last_tested_at, \
          CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at \
          FROM core_externalagent WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC",
@@ -344,8 +345,16 @@ pub async fn create(
     if !PROTOCOLS.contains(&protocol.as_str()) {
         return invalid(
             "INVALID_PROTOCOL",
-            "Unsupported protocol. Choose openai_compatible, a2a or rest.",
+            "Unsupported protocol. Choose openai_compatible, a2a, mcp or rest.",
             json!({"protocols": PROTOCOLS}),
+        );
+    }
+    let tool_name = field(&body, "tool_name").unwrap_or_default();
+    if tool_name.chars().count() > 120 {
+        return invalid(
+            "INVALID_TOOL_NAME",
+            "tool_name must be at most 120 characters.",
+            json!({}),
         );
     }
     let auth_type = field(&body, "auth_type").unwrap_or_else(|| "none".into());
@@ -441,9 +450,9 @@ pub async fn create(
     };
     let result = sqlx::query(
         "INSERT INTO core_externalagent \
-         (id, tenant_id, project_id, name, base_url, protocol, auth_type, sealed_secret, capabilities, \
+         (id, tenant_id, project_id, name, base_url, protocol, tool_name, auth_type, sealed_secret, capabilities, \
           enabled, priority, last_status, last_error, last_tested_at, created_at, updated_at, created_by_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'untested', '', NULL, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'untested', '', NULL, ?, ?, ?)",
     )
     .bind(uuid::Uuid::new_v4().simple().to_string())
     .bind(&tenant_id)
@@ -451,6 +460,7 @@ pub async fn create(
     .bind(&name)
     .bind(&base_url)
     .bind(&protocol)
+    .bind(&tool_name)
     .bind(&auth_type)
     .bind(&sealed)
     .bind(json!({}).to_string())
@@ -541,7 +551,7 @@ pub async fn test_connection(
         );
     };
     let row = sqlx::query(
-        "SELECT base_url, protocol, auth_type, sealed_secret FROM core_externalagent \
+        "SELECT base_url, protocol, tool_name, auth_type, sealed_secret FROM core_externalagent \
          WHERE CAST(id AS TEXT) = ? AND tenant_id = ? AND project_id = ? LIMIT 1",
     )
     .bind(&agent_id)
@@ -570,6 +580,7 @@ pub async fn test_connection(
     };
     let base_url = text(&row, "base_url");
     let protocol = text(&row, "protocol");
+    let tool_name = text(&row, "tool_name");
     let auth_type = text(&row, "auth_type");
     let sealed = text(&row, "sealed_secret");
     let url = format!(
@@ -589,7 +600,7 @@ pub async fn test_connection(
         }
     };
     let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .build()
@@ -605,6 +616,51 @@ pub async fn test_connection(
             );
         }
     };
+    if protocol == "mcp" {
+        let token = match agent_bearer_token(
+            &client,
+            &auth_type,
+            &sealed,
+            state.config.platform_secret_key.as_deref(),
+        )
+        .await
+        {
+            Ok(token) => token,
+            Err(code) => {
+                update_test_result(pool, &agent_id, "unauthorized", code).await;
+                return error(
+                    StatusCode::BAD_GATEWAY,
+                    code,
+                    "The external agent credential could not be resolved.",
+                    json!({}),
+                );
+            }
+        };
+        return match crate::external_ai_mcp::probe(&client, target.clone(), token.as_deref()).await {
+            Ok(tools) => {
+                update_test_result(pool, &agent_id, "online", "").await;
+                Json(json!({
+                    "status": "online",
+                    "http_status": 200,
+                    "code": Value::Null,
+                    "protocol": protocol,
+                    "models": [],
+                    "tools": tools,
+                    "tool_name": tool_name,
+                }))
+                .into_response()
+            }
+            Err(cause) => {
+                let label = if cause.code == "EXTERNAL_AGENT_AUTH_REJECTED" {
+                    "unauthorized"
+                } else {
+                    "failed"
+                };
+                update_test_result(pool, &agent_id, label, cause.code).await;
+                error(StatusCode::BAD_GATEWAY, cause.code, &cause.detail, json!({}))
+            }
+        };
+    }
     let mut builder = client.get(target.clone());
     match agent_bearer_token(
         &client,

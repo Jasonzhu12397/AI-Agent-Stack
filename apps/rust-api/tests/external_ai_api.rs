@@ -175,36 +175,49 @@ async fn registers_lists_and_deletes_an_agent() {
 }
 
 #[tokio::test]
-async fn refuses_protocols_that_are_not_implemented() {
+async fn registers_mcp_with_a_pinned_tool_and_exposes_it() {
     let state = state().await;
     let (status, body) = call(
         &state,
         "POST",
         BASE,
         Some(json!({
-            "name": "a2a-agent",
-            "base_url": "https://93.184.216.34/",
-            "protocol": "a2a"
+            "name": "mcp-agent",
+            "base_url": "https://93.184.216.34/mcp",
+            "protocol": "mcp",
+            "tool_name": "ask_agent"
         })),
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, "GET", BASE, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["created"], true);
-    for protocol in ["mcp"] {
-        let (status, body) = call(
-            &state,
-            "POST",
-            BASE,
-            Some(json!({
-                "name": format!("{protocol}-agent"),
-                "base_url": "https://93.184.216.34/",
-                "protocol": protocol
-            })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["error"]["code"], "INVALID_PROTOCOL");
-    }
+    assert!(body["protocols"].as_array().unwrap().contains(&json!("mcp")));
+    let agent = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "mcp-agent")
+        .unwrap();
+    assert_eq!(agent["tool_name"], "ask_agent");
+}
+
+#[tokio::test]
+async fn rejects_unknown_protocols() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "openapi-agent",
+            "base_url": "https://93.184.216.34/",
+            "protocol": "openapi"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "INVALID_PROTOCOL");
 }
 
 #[tokio::test]

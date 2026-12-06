@@ -289,6 +289,10 @@ impl AppState {
             version: "0027_gate_mutating_commands",
             sql: include_str!("../migrations/0027_gate_mutating_commands.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0028_external_agent_mcp",
+            sql: include_str!("../migrations/0028_external_agent_mcp.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

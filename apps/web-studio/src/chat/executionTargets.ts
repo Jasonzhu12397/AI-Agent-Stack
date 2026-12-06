@@ -27,7 +27,7 @@ const TARGET_TITLES: Record<ExecutionTarget, string> = {
 
 const TARGET_DESCRIPTIONS: Record<ExecutionTarget, string> = {
   external_ai:
-    "Connect third-party AI agents through the currently supported REST or OpenAI-compatible adapters. A2A, MCP, and OpenAPI adapters are not enabled yet.",
+    "Connect third-party AI agents through REST, OpenAI-compatible, A2A or MCP Streamable HTTP adapters. OpenAPI adapters are not enabled yet.",
   cloud:
     "Isolated cloud execution for general AI chat and coding, or coordinating EPH/Target-Agent tasks.",
   eph:

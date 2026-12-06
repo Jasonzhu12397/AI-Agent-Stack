@@ -33,6 +33,7 @@ pub mod etcd_api;
 pub mod execution_targets;
 pub mod external_ai_api;
 pub mod external_ai_gateway;
+pub mod external_ai_mcp;
 pub mod fleet_api;
 pub mod fleet_boot;
 pub mod fleet_machine_api;

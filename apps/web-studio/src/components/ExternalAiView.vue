@@ -45,6 +45,7 @@ const form = ref({
   name: "",
   base_url: "",
   protocol: "rest",
+  tool_name: "",
   auth_type: "none",
   priority: 0,
   api_key: "",
@@ -125,6 +126,7 @@ async function submit(): Promise<void> {
       name: form.value.name.trim(),
       base_url: form.value.base_url.trim(),
       protocol: form.value.protocol,
+      tool_name: form.value.protocol === "mcp" ? form.value.tool_name.trim() || undefined : undefined,
       auth_type: form.value.auth_type,
       priority: form.value.priority,
       api_key: form.value.api_key.trim() || undefined,
@@ -136,6 +138,7 @@ async function submit(): Promise<void> {
     message.value = tf("External agent {0} registered.", form.value.name.trim());
     form.value.name = "";
     form.value.base_url = "";
+    form.value.tool_name = "";
     form.value.priority = 0;
     form.value.api_key = "";
     form.value.oauth_token_url = "";
@@ -218,7 +221,7 @@ watch([activeTenantId, activeProjectId], () => void load());
       <div class="card-head">
         <h2>{{ t("Register an agent") }}</h2>
         <span class="hint">
-          {{ t("REST, OpenAI-compatible and A2A endpoints are executable today. MCP delegation is not implemented yet.") }}
+          {{ t("REST, OpenAI-compatible, A2A and MCP Streamable HTTP endpoints are executable today.") }}
         </span>
       </div>
       <div class="form-grid">
@@ -246,6 +249,11 @@ watch([activeTenantId, activeProjectId], () => void load());
               :value="protocol"
             />
           </el-select>
+        </label>
+        <label v-if="form.protocol === 'mcp'" class="wide">
+          <span>{{ t("MCP tool name (optional)") }}</span>
+          <el-input v-model="form.tool_name" maxlength="120" :placeholder="'ask_agent'" />
+          <small>{{ t("Leave empty when the endpoint exposes exactly one prompt tool. A pinned tool must accept prompt, message, query, input, text or content.") }}</small>
         </label>
         <label>
           <span>{{ t("Authentication") }}</span>
@@ -294,7 +302,12 @@ watch([activeTenantId, activeProjectId], () => void load());
       <el-table :data="agents" empty-text="—">
         <el-table-column prop="name" :label="t('Name')" min-width="180" />
         <el-table-column prop="priority" :label="t('Routing priority')" width="130" />
-        <el-table-column prop="protocol" :label="t('Protocol')" width="150" />
+        <el-table-column :label="t('Protocol')" width="170">
+          <template #default="{ row }">
+            <span>{{ row.protocol }}</span>
+            <small v-if="row.tool_name" class="error-code">{{ row.tool_name }}</small>
+          </template>
+        </el-table-column>
         <el-table-column prop="auth_type" :label="t('Authentication')" width="140" />
         <el-table-column :label="t('Status')" width="150">
           <template #default="{ row }">
