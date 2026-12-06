@@ -206,6 +206,23 @@ async fn detects_tampering_and_protects_the_global_chain() {
     let (status, body) = get(&state, "/api/v1/audit-events/global/", STAFF_SESSION).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 1);
+
+    let (status, body) = get(
+        &state,
+        "/api/v1/audit-events/global/?q=login&outcome=success",
+        STAFF_SESSION,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1);
+    let (status, body) = get(
+        &state,
+        "/api/v1/audit-events/global/?q=login&outcome=denied",
+        STAFF_SESSION,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 0);
     let (status, _) = get(&state, "/api/v1/audit-events/global/", OWNER_SESSION).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = get(&state, "/api/v1/audit-events/global/verify/", STAFF_SESSION).await;
@@ -255,6 +272,21 @@ async fn exports_the_global_authentication_chain_for_platform_staff_only() {
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines.len(), 2, "{csv}");
     assert!(lines[1].contains("auth.login.succeeded"));
+
+    let (status, _content_type, bytes) =
+        get_bytes(&state, &format!("{uri}?q=project"), STAFF_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    let csv = String::from_utf8(bytes).unwrap();
+    assert_eq!(csv.lines().count(), 1, "{csv}");
+
+    let (status, body) = get(
+        &state,
+        "/api/v1/audit-events/global/?from=2099-01-01&to=2099-01-02",
+        STAFF_SESSION,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 0);
 }
 
 #[tokio::test]

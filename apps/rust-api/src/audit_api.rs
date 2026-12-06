@@ -314,7 +314,11 @@ pub async fn export_tenant_events(
 }
 
 /// Export the tenant-less global authentication chain for platform staff.
-pub async fn export_global_events(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn export_global_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AuditExportQuery>,
+) -> Response {
     let user = match require_user(&state, &headers).await {
         Ok(user) => user,
         Err(response) => return response,
@@ -329,12 +333,16 @@ pub async fn export_global_events(State(state): State<AppState>, headers: Header
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
     };
+    let filters = match export_filters(&query) {
+        Ok(filters) => filters,
+        Err(response) => return response,
+    };
     export_events_csv(
         pool,
         &state,
         None,
         None,
-        &AuditFilters::default(),
+        &filters,
         "audit-events-global.csv",
     )
     .await
