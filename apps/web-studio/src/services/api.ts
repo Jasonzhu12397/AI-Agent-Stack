@@ -1054,6 +1054,7 @@ export type AgentNode = {
   cluster_name: string;
   agent_version: string;
   capabilities: string[];
+  bundle_digests: string[];
   labels: Record<string, string>;
   status: "offline" | "online" | "revoked";
   last_seen_at: string | null;

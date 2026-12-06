@@ -11,6 +11,11 @@ bootstrap, while this worker owns the node-files and memory command surface.
 
 - Enrolls with the one-time `AgentNode` token through
   `POST /api/v1/agent-runtime/heartbeat/`; no mTLS client certificate is used.
+- Reports `bundle_digests` in every heartbeat by scanning the image root for
+  `<sha256>/manifest.yaml`. The control plane stores that inventory and
+  rejects a `node_files` dispatch when the digest is not in a non-empty
+  reported set (`NODE_BUNDLE_NOT_INSTALLED_ON_HOST`). An agent that has not
+  reported yet is allowed through, so rollout does not deadlock.
 - Declares only `eph.node_files.*` and `eph.memory.*`. The runtime API skips
   any queued command outside a non-empty declaration, so a node-files worker
   never consumes cluster, network or bootstrap work.

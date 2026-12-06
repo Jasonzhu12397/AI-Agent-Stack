@@ -293,6 +293,10 @@ impl AppState {
             version: "0028_external_agent_mcp",
             sql: include_str!("../migrations/0028_external_agent_mcp.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0029_agent_node_bundle_digests",
+            sql: include_str!("../migrations/0029_agent_node_bundle_digests.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

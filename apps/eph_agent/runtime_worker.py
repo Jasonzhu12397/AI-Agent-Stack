@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from packages.agent_memory_actions import handle as handle_agent_memory
-from packages.node_files_runner import NodeFilesError, resolve_image_bundle
+from packages.node_files_runner import MANIFEST_NAMES, NodeFilesError, resolve_image_bundle
 from packages.node_files_runner import execute as execute_node_files
 from packages.node_files_runner import inspect_bundle as inspect_node_files
 from packages.node_files_runner import preflight as preflight_node_files
@@ -58,6 +58,28 @@ MEMORY_ACTIONS = frozenset(
 
 class WorkerError(RuntimeError):
     pass
+
+
+def installed_bundle_digests(bundle_root: str) -> list[str]:
+    """List the reviewed bundles the node image actually carries."""
+    if not bundle_root:
+        return []
+    digests: list[str] = []
+    try:
+        entries = os.scandir(bundle_root)
+    except OSError:
+        return digests
+    with entries:
+        for entry in entries:
+            name = entry.name.lower()
+            if len(name) != 64 or any(ch not in "0123456789abcdef" for ch in name):
+                continue
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            bundle = os.path.join(entry.path, "")
+            if any(os.path.isfile(os.path.join(bundle, manifest)) for manifest in MANIFEST_NAMES):
+                digests.append(name)
+    return sorted(digests)
 
 
 def local_bundle_payload(payload: dict[str, Any], bundle_root: str) -> dict[str, Any]:
@@ -111,13 +133,21 @@ def _failed(code: str, detail: str) -> dict[str, Any]:
 
 
 class RuntimeClient:
-    def __init__(self, base_url: str, node_id: str, token: str, timeout: float = 30) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        node_id: str,
+        token: str,
+        bundle_root: str = "",
+        timeout: float = 30,
+    ) -> None:
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise WorkerError("base URL must be absolute HTTP(S)")
         self.base_url = base_url.rstrip("/")
         self.node_id = node_id
         self.token = token
+        self.bundle_root = bundle_root
         self.timeout = timeout
 
     def post(self, path: str, body: dict[str, Any], lease: str | None = None) -> dict[str, Any]:
@@ -143,14 +173,14 @@ class RuntimeClient:
         return document
 
     def heartbeat(self) -> None:
-        self.post(
-            "/api/v1/agent-runtime/heartbeat/",
-            {
-                "node_id": self.node_id,
-                "agent_version": "eph-node-files-1.0.0",
-                "capabilities": CAPABILITIES,
-            },
-        )
+        body = {
+            "node_id": self.node_id,
+            "agent_version": "eph-node-files-1.0.0",
+            "capabilities": CAPABILITIES,
+        }
+        if self.bundle_root:
+            body["bundle_digests"] = installed_bundle_digests(self.bundle_root)
+        self.post("/api/v1/agent-runtime/heartbeat/", body)
 
     def poll(self) -> dict[str, Any] | None:
         document = self.post(
@@ -226,7 +256,9 @@ def main() -> int:
         parser.error("--base-url, --node-id and a token are required")
     if args.poll_seconds <= 0 or args.poll_seconds > 300:
         parser.error("--poll-seconds must be in (0, 300]")
-    client = RuntimeClient(args.base_url, args.node_id, token)
+    client = RuntimeClient(
+        args.base_url, args.node_id, token, bundle_root=args.bundle_root
+    )
     stopped = False
 
     def stop(_signum: int, _frame: Any) -> None:

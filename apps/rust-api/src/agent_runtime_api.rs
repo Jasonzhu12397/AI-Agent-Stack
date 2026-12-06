@@ -58,6 +58,41 @@ pub async fn heartbeat(
             "capabilities must contain at most 64 unique identifier strings of 1-96 characters.",
         ),
     };
+    let bundle_digests = match payload.get("bundle_digests") {
+        None => node.bundle_digests,
+        Some(Value::Array(items)) => {
+            if items.len() > 128 {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "bundle_digests must contain at most 128 lowercase SHA-256 digests.",
+                );
+            }
+            let mut unique = HashSet::new();
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "bundle_digests must contain at most 128 lowercase SHA-256 digests.",
+                    );
+                };
+                let lower = text.to_ascii_lowercase();
+                if lower.len() != 64 || !lower.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "bundle_digests must contain at most 128 lowercase SHA-256 digests.",
+                    );
+                }
+                unique.insert(lower);
+            }
+            json!(unique.into_iter().collect::<Vec<_>>())
+        }
+        Some(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "bundle_digests must contain at most 128 lowercase SHA-256 digests.",
+            )
+        }
+    };
     let agent_version = match payload.get("agent_version") {
         None => node.agent_version,
         Some(Value::String(value))
@@ -75,17 +110,18 @@ pub async fn heartbeat(
     let now = timestamp();
     let remote = client_ip(&headers);
     let sql_update = if is_postgres(&state) {
-        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?, cluster_name = ?, \
-         status = 'online', last_seen_at = NOW(), last_seen_ip = ?, updated_at = NOW() \
+        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?, node_bundle_digests = ?, \
+         cluster_name = ?, status = 'online', last_seen_at = NOW(), last_seen_ip = ?, updated_at = NOW() \
          WHERE CAST(id AS TEXT) = ?"
     } else {
-        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?, cluster_name = ?, \
-         status = 'online', last_seen_at = ?, last_seen_ip = ?, updated_at = ? \
+        "UPDATE core_agentnode SET agent_version = ?, capabilities = ?, node_bundle_digests = ?, \
+         cluster_name = ?, status = 'online', last_seen_at = ?, last_seen_ip = ?, updated_at = ? \
          WHERE CAST(id AS TEXT) = ?"
     };
     let mut query = sqlx::query(sql_update)
         .bind(&agent_version)
         .bind(serde_json::to_string(&capabilities).unwrap_or_else(|_| "[]".to_string()))
+        .bind(serde_json::to_string(&bundle_digests).unwrap_or_else(|_| "[]".to_string()))
         .bind(&cluster_name)
         .bind(now.as_str());
     if is_postgres(&state) {
@@ -487,6 +523,7 @@ struct Node {
     id: String,
     node_type: String,
     capabilities: Value,
+    bundle_digests: Value,
     agent_version: String,
     cluster_name: String,
     tenant_id: String,
@@ -515,7 +552,7 @@ async fn authenticate_node(
             "Invalid or revoked node credential.",
         ));
     };
-    let sql = "SELECT CAST(id AS TEXT) AS id, node_type, CAST(capabilities AS TEXT) AS capabilities, agent_version, cluster_name, credential_hash, status, CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, CASE WHEN client_certificate_revoked_at IS NULL THEN 0 ELSE 1 END AS certificate_revoked, client_certificate_fingerprint FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1";
+    let sql = "SELECT CAST(id AS TEXT) AS id, node_type, CAST(capabilities AS TEXT) AS capabilities, CAST(node_bundle_digests AS TEXT) AS bundle_digests_text, agent_version, cluster_name, credential_hash, status, CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, CASE WHEN client_certificate_revoked_at IS NULL THEN 0 ELSE 1 END AS certificate_revoked, client_certificate_fingerprint FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1";
     let row = match sqlx::query(sql).bind(node_id).fetch_optional(pool).await {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -563,6 +600,12 @@ async fn authenticate_node(
         node_type: row.try_get("node_type").unwrap_or_default(),
         capabilities: row
             .try_get::<Option<String>, _>("capabilities")
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_else(|| json!([])),
+        bundle_digests: row
+            .try_get::<Option<String>, _>("bundle_digests_text")
             .ok()
             .flatten()
             .and_then(|value| serde_json::from_str(&value).ok())
@@ -1546,7 +1589,8 @@ pub async fn create_node_command(
     }
     let node = match sqlx::query(
         "SELECT CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, \
-         node_type, cluster_name, status FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1",
+         node_type, cluster_name, status, CAST(node_bundle_digests AS TEXT) AS bundle_digests_text \
+         FROM core_agentnode WHERE CAST(id AS TEXT) = ? LIMIT 1",
     )
     .bind(&node_id)
     .fetch_optional(pool)
@@ -1561,6 +1605,12 @@ pub async fn create_node_command(
     let node_type: String = node.try_get("node_type").unwrap_or_default();
     let cluster_name: String = node.try_get("cluster_name").unwrap_or_default();
     let status: String = node.try_get("status").unwrap_or_default();
+    let installed_digests: Vec<String> = node
+        .try_get::<Option<String>, _>("bundle_digests_text")
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+        .unwrap_or_default();
     if !crate::billing_api::tenant_member(pool, &tenant_id, user.id)
         .await
         .unwrap_or(false)
@@ -1611,6 +1661,20 @@ pub async fn create_node_command(
     let mut command_payload = payload.get("payload").cloned().unwrap_or_else(|| json!({}));
     if let Some(message) = validate_command_payload(&command_payload) {
         return error(StatusCode::BAD_REQUEST, message);
+    }
+    if command_type.contains(".node_files.") {
+        if let Some(digest) = command_payload
+            .get("bundle_sha256")
+            .and_then(Value::as_str)
+            .map(|value| value.to_ascii_lowercase())
+        {
+            if !installed_digests.is_empty() && !installed_digests.contains(&digest) {
+                return error(
+                    StatusCode::CONFLICT,
+                    "NODE_BUNDLE_NOT_INSTALLED_ON_HOST: the node image does not contain this bundle digest.",
+                );
+            }
+        }
     }
     let deployment = if node_type == "target_cluster" && !cluster_name.is_empty() {
         sqlx::query(
@@ -2056,7 +2120,8 @@ async fn load_nodes(
     let select = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, \
          CAST(project_id AS TEXT) AS project_id, name, node_type, cluster_name, agent_version, \
-         CAST(capabilities AS TEXT) AS capabilities_text, CAST(labels AS TEXT) AS labels_text, status, \
+         CAST(capabilities AS TEXT) AS capabilities_text, CAST(node_bundle_digests AS TEXT) AS bundle_digests_text, \
+         CAST(labels AS TEXT) AS labels_text, status, \
          client_certificate_fingerprint, last_seen_ip, {columns} \
          FROM core_agentnode WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
          ORDER BY created_at DESC"
@@ -2267,6 +2332,7 @@ fn node_json(row: &sqlx::any::AnyRow) -> Value {
         "cluster_name": row.try_get::<String, _>("cluster_name").unwrap_or_default(),
         "agent_version": row.try_get::<String, _>("agent_version").unwrap_or_default(),
         "capabilities": parse_optional_json(row, "capabilities_text"),
+        "bundle_digests": parse_optional_json(row, "bundle_digests_text"),
         "labels": parse_optional_json(row, "labels_text"),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "client_certificate": {
@@ -2299,7 +2365,8 @@ fn node_select(state: &AppState) -> String {
     format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, \
          CAST(project_id AS TEXT) AS project_id, name, node_type, cluster_name, agent_version, \
-         CAST(capabilities AS TEXT) AS capabilities_text, CAST(labels AS TEXT) AS labels_text, status, \
+         CAST(capabilities AS TEXT) AS capabilities_text, CAST(node_bundle_digests AS TEXT) AS bundle_digests_text, \
+         CAST(labels AS TEXT) AS labels_text, status, \
          client_certificate_fingerprint, last_seen_ip, {columns} FROM core_agentnode \
          WHERE CAST(id AS TEXT) = ? LIMIT 1"
     )

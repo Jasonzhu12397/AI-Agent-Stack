@@ -47,6 +47,16 @@ const bundleCommands = computed(() =>
   recentCommands.value.filter((command) => command.command_type.includes(".node_files.")),
 );
 const selectedNode = computed(() => nodes.value.find((node) => node.id === dispatchNodeId.value) ?? null);
+const selectedNodeHasBundle = computed(() => {
+  const node = selectedNode.value;
+  const bundle = dispatchBundle.value;
+  if (!node || !bundle || !node.bundle_digests?.length) return null;
+  return node.bundle_digests.includes(bundle.sha256);
+});
+const dispatchBlocked = computed(() => selectedNodeHasBundle.value === false);
+function imageNodeCount(bundle: NodeBundle): number {
+  return onlineNodes.value.filter((node) => node.bundle_digests?.includes(bundle.sha256)).length;
+}
 
 function formatSize(value: number): string {
   if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MiB";
@@ -202,6 +212,10 @@ async function dispatch(): Promise<void> {
     ElMessage.warning(t("Choose an online node first."));
     return;
   }
+  if (dispatchBlocked.value) {
+    ElMessage.error(t("The selected node image does not contain this bundle digest."));
+    return;
+  }
   busy.value = "dispatch";
   try {
     const prefix = node.node_type === "eph_node" ? "eph" : "target";
@@ -302,6 +316,9 @@ function resultSummary(command: AgentCommand): string {
         <div class="bundle-meta">
           <span>{{ formatSize(bundle.size_bytes) }}</span>
           <span>{{ bundle.created_at }}</span>
+          <span v-if="imageNodeCount(bundle) > 0" class="image-count">
+            {{ imageNodeCount(bundle) }} {{ t("node image(s)") }}
+          </span>
         </div>
         <div class="bundle-card-actions">
           <el-button size="small" :loading="downloadBusy === bundle.id" @click="download(bundle)">
@@ -407,14 +424,27 @@ function resultSummary(command: AgentCommand): string {
           </el-checkbox>
         </template>
         <el-alert
-          :title="t('The node image must already contain this bundle digest. The command never downloads or extracts an archive at runtime.')"
+          v-if="dispatchBlocked"
+          :title="t('The selected node image does not contain this bundle digest. Rebuild or update the image before dispatching.')"
+          type="error"
+          :closable="false"
+        />
+        <el-alert
+          v-else-if="selectedNodeHasBundle"
+          :title="t('This node image contains the bundle digest. The host executes the installed copy without downloading.')"
+          type="success"
+          :closable="false"
+        />
+        <el-alert
+          v-else
+          :title="t('This node has not reported its installed bundles yet. The command will not download an archive at runtime.')"
           type="info"
           :closable="false"
         />
       </el-form>
       <template #footer>
         <el-button @click="dispatchOpen = false">{{ t("Cancel") }}</el-button>
-        <el-button type="primary" :loading="busy === 'dispatch'" @click="dispatch">
+        <el-button type="primary" :disabled="dispatchBlocked" :loading="busy === 'dispatch'" @click="dispatch">
           {{ t("Enqueue command") }}
         </el-button>
       </template>

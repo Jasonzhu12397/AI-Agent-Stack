@@ -61,3 +61,17 @@ def test_refuses_to_download_when_the_image_lacks_the_bundle(tmp_path, monkeypat
     assert result["status"] == "failed"
     assert result["error_code"] == "NODE_FILES_BUNDLE_NOT_PROVISIONED"
     assert result["side_effects"] is False
+
+
+def test_reports_only_valid_bundles_installed_in_the_image(tmp_path):
+    from pathlib import Path
+
+    digest = "d" * 64
+    (tmp_path / digest).mkdir()
+    (tmp_path / digest / "manifest.yaml").write_text("stages: []\n", encoding="utf-8")
+    (tmp_path / "not-a-digest").mkdir()
+    (tmp_path / ("e" * 64)).mkdir()
+    (tmp_path / ("f" * 64)).write_text("file, not a directory", encoding="utf-8")
+    linked = tmp_path / ("a" * 64)
+    linked.symlink_to(tmp_path / digest)
+    assert runtime_worker.installed_bundle_digests(str(tmp_path)) == [digest]

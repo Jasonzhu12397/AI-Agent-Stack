@@ -27,7 +27,7 @@ async fn state() -> AppState {
 
         "CREATE TABLE rust_sessions (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL, revoked_at DATETIME)",
         "CREATE TABLE platform_session_activity (token_hash CHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL, created_at DATETIME NOT NULL, last_activity DATETIME NOT NULL, revoked_at DATETIME)",
-        "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, node_type VARCHAR(24) NOT NULL, cluster_name VARCHAR(120) NOT NULL, agent_version VARCHAR(40) NOT NULL, capabilities TEXT NOT NULL, labels TEXT, credential_hash VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL, last_seen_at DATETIME, last_seen_ip VARCHAR(39), revoked_at DATETIME, client_certificate_fingerprint TEXT, client_certificate_bound_at DATETIME, client_certificate_revoked_at DATETIME, tenant_id TEXT, project_id TEXT, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, name VARCHAR(120) NOT NULL, node_type VARCHAR(24) NOT NULL, cluster_name VARCHAR(120) NOT NULL, agent_version VARCHAR(40) NOT NULL, capabilities TEXT NOT NULL, node_bundle_digests TEXT NOT NULL DEFAULT '[]', labels TEXT, credential_hash VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL, last_seen_at DATETIME, last_seen_ip VARCHAR(39), revoked_at DATETIME, client_certificate_fingerprint TEXT, client_certificate_bound_at DATETIME, client_certificate_revoked_at DATETIME, tenant_id TEXT, project_id TEXT, created_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL)",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_tenantmembership (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
@@ -1101,4 +1101,104 @@ async fn poll_skips_commands_outside_the_declared_capabilities() {
     .await
     .unwrap();
     assert_eq!(queued, "queued");
+}
+
+#[tokio::test]
+async fn heartbeat_records_the_bundle_digests_baked_into_the_image() {
+    let state = state().await;
+    let (status, body) = post(
+        &state,
+        "/api/v1/agent-runtime/heartbeat/",
+        json!({
+            "node_id": NODE,
+            "agent_version": "eph-node-files-1.0.0",
+            "capabilities": ["eph.node_files.execute"],
+            "bundle_digests": ["a".repeat(64), "a".repeat(64)]
+        }),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored: String = sqlx::query_scalar(
+        "SELECT node_bundle_digests FROM core_agentnode WHERE id = ?",
+    )
+    .bind(NODE)
+    .fetch_one(state.identity_pool.as_ref().unwrap())
+    .await
+    .unwrap();
+    assert_eq!(stored, json!(["a".repeat(64)]).to_string());
+}
+
+#[tokio::test]
+async fn refuses_a_bundle_digest_that_the_node_image_does_not_carry() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap().clone();
+    sqlx::query("UPDATE core_agentnode SET node_bundle_digests = ? WHERE id = ?")
+        .bind(json!(["b".repeat(64)]).to_string())
+        .bind(NODE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/agent-nodes/{NODE}/commands/"))
+        .header(
+            "cookie",
+            "sessionid=approver-session; csrftoken=0123456789abcdef0123456789abcdef",
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json")
+        .header("Idempotency-Key", "image-bundle-guard-1")
+        .body(Body::from(json!({
+            "command_type": "target.node_files.execute",
+            "payload": {
+                "bundle_id": "88888888888888888888888888888888",
+                "bundle_sha256": "a".repeat(64),
+                "manifest_name": "manifest.yaml"
+            }
+        }).to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let text = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&text).contains("NODE_BUNDLE_NOT_INSTALLED_ON_HOST"));
+}
+
+#[tokio::test]
+async fn accepts_a_bundle_digest_reported_by_the_node_image() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap().clone();
+    sqlx::query("UPDATE core_agentnode SET node_bundle_digests = ? WHERE id = ?")
+        .bind(json!(["a".repeat(64)]).to_string())
+        .bind(NODE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/agent-nodes/{NODE}/commands/"))
+        .header(
+            "cookie",
+            "sessionid=approver-session; csrftoken=0123456789abcdef0123456789abcdef",
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .header("content-type", "application/json")
+        .header("Idempotency-Key", "image-bundle-guard-2")
+        .body(Body::from(json!({
+            "command_type": "target.node_files.execute",
+            "payload": {
+                "bundle_id": "88888888888888888888888888888888",
+                "bundle_sha256": "a".repeat(64),
+                "manifest_name": "manifest.yaml"
+            }
+        }).to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
 }
