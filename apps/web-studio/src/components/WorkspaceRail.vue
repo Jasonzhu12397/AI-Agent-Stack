@@ -23,6 +23,7 @@ const router = useRouter();
 
 const projectsOpen = ref(true);
 const RAIL_GROUPS_KEY = "agent-stack:rail-collapsed-groups";
+const RAIL_MORE_KEY = "agent-stack:rail-expanded-more";
 const collapsedGroups = ref<string[]>(
   (() => {
     try {
@@ -34,6 +35,35 @@ const collapsedGroups = ref<string[]>(
     }
   })(),
 );
+
+const expandedMoreGroups = ref<string[]>(
+  (() => {
+    try {
+      const raw = localStorage.getItem(RAIL_MORE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  })(),
+);
+
+function moreOpen(group: { key: string; primaryCount: number; items: { to: string }[] }): boolean {
+  if (expandedMoreGroups.value.includes(group.key)) return true;
+  return group.items.slice(group.primaryCount).some((item) => isActive(item.to));
+}
+
+function toggleMore(key: string): void {
+  const next = expandedMoreGroups.value.includes(key)
+    ? expandedMoreGroups.value.filter((item) => item !== key)
+    : [...expandedMoreGroups.value, key];
+  expandedMoreGroups.value = next;
+  try {
+    localStorage.setItem(RAIL_MORE_KEY, JSON.stringify(next));
+  } catch {
+    // A blocked storage write must not break navigation.
+  }
+}
 
 function groupOpen(key: string): boolean {
   if (collapsedGroups.value.includes(key)) return false;
@@ -62,10 +92,9 @@ const openGroups = computed(() => {
   return open;
 });
 
-// Every surface the control plane exposes is reachable from the rail itself.
-// Earlier builds hid eleven of them behind a "More" popover, which made the
-// product look like it had lost whole workbenches; the groups below keep the
-// full inventory visible while staying scannable.
+// Each group exposes its two primary destinations inline. Secondary surfaces
+// expand in place under "More"; they stay in the rail and never live in a
+// detached popover. The group that owns the current route expands automatically.
 const quickActions = computed(() => [
   { key: "newTask", label: t("New task"), icon: "✎", action: "new-task" as const },
   { key: "newChat", label: t("New conversation"), icon: "＋", action: "new-chat" as const },
@@ -75,6 +104,7 @@ const navGroups = computed(() => [
   {
     key: "create",
     label: t("Create"),
+    primaryCount: 2,
     items: [
       { to: "/", label: t("Workbench"), icon: "▦" },
       { to: "/chat", label: t("Control Agent"), icon: "✧" },
@@ -84,6 +114,7 @@ const navGroups = computed(() => [
   {
     key: "build",
     label: t("Build"),
+    primaryCount: 0,
     items: [
       { to: "/agents", label: t("Agent Studio"), icon: "◈" },
       { to: "/teams", label: t("Agent teams"), icon: "◉" },
@@ -96,6 +127,7 @@ const navGroups = computed(() => [
   {
     key: "connect",
     label: t("Connect"),
+    primaryCount: 1,
     items: [
       { to: "/management?tab=plugins", label: t("Plugins · Skills · Partners"), icon: "⧉" },
     ],
@@ -172,7 +204,7 @@ onMounted(() => {
           </button>
           <template v-if="openGroups.has(group.key)">
             <router-link
-              v-for="item in group.items"
+              v-for="item in group.items.slice(0, group.primaryCount)"
               :key="item.to"
               :to="item.to"
               class="rail-item"
@@ -181,6 +213,27 @@ onMounted(() => {
               <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
               <span>{{ item.label }}</span>
             </router-link>
+            <router-link
+              v-for="item in moreOpen(group) ? group.items.slice(group.primaryCount) : []"
+              :key="item.to"
+              :to="item.to"
+              class="rail-item"
+              :class="{ active: isActive(item.to) }"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
+              <span>{{ item.label }}</span>
+            </router-link>
+            <button
+              v-if="group.items.length > group.primaryCount"
+              class="rail-item rail-more"
+              type="button"
+              :aria-expanded="moreOpen(group)"
+              :aria-controls="'rail-more-' + group.key"
+              @click="toggleMore(group.key)"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ moreOpen(group) ? "−" : "＋" }}</span>
+              <span>{{ moreOpen(group) ? t("Less") : t("More") }}</span>
+            </button>
           </template>
         </div>
       </nav>
@@ -303,6 +356,8 @@ onMounted(() => {
 .rail-group-chevron { font-size: 9px; transition: transform 0.18s ease; }
 .rail-group-chevron.open { transform: rotate(90deg); }
 .rail-item { text-decoration: none; }
+.rail-more { color: #54635e; font-size: 12px; }
+.rail-more:hover { color: #0a7f58; }
 .rail-scope { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); display: grid; gap: 8px; }
 .rail-scope-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
 .rail-mini { border: none; background: none; color: #0a7f58; font: inherit; font-size: 10px; cursor: pointer; padding: 0; }

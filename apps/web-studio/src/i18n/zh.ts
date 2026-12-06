@@ -1244,6 +1244,7 @@ export const zhCN: Record<string, string> = {
   "Plugins · Skills · Partners": "插件 · 技能 · 伙伴",
   "Knowledge": "资料库",
   "More": "更多",
+  "Less": "收起",
   "Projects and recent chats": "项目与最近会话",
   "Hide": "收起",
   "Show": "展开",

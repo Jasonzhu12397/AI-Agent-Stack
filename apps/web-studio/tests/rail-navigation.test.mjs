@@ -46,9 +46,14 @@ test("management modules live in one center, with Metal3 sub-tabs", () => {
   }
 });
 
-test("the rail does not hide surfaces behind a More popover", () => {
-  assert.doesNotMatch(rail, /el-popover/, "a popover hid eleven workbenches once; keep them in the list");
-  assert.doesNotMatch(rail, /moreItems/, "secondary destinations must stay first-class");
+test("secondary surfaces expand inline under More instead of a popover", () => {
+  assert.doesNotMatch(rail, /el-popover/, "secondary destinations must expand inside the rail");
+  assert.match(rail, /function moreOpen\(group:/);
+  assert.match(rail, /function toggleMore\(key: string\)/);
+  assert.match(rail, /group\.items\.slice\(0, group\.primaryCount\)/);
+  assert.match(rail, /group\.items\.slice\(group\.primaryCount\)/);
+  const build = rail.slice(rail.indexOf('key: "build"'), rail.indexOf('key: "connect"'));
+  assert.match(build, /primaryCount: 0/, "Build reveals its workbenches only through More");
 });
 
 test("rail groups stay readable and translated", () => {
