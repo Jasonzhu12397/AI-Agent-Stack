@@ -32,3 +32,10 @@ test("tenant audit client sends text, outcome, date and pagination filters", () 
   assert.match(view, /auditRange/);
   assert.match(view, /el-pagination/);
 });
+
+test("audit rows open an inspection drawer with hashes and metadata", () => {
+  assert.match(view, /@row-click="showAuditEvent"/);
+  assert.match(view, /auditDetailOpen/);
+  assert.match(view, /JSON.stringify\(auditDetail\?\.metadata/);
+  assert.match(view, /auditDetail\.event_hash/);
+});

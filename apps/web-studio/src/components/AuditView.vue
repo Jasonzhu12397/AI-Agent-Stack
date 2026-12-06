@@ -43,6 +43,8 @@ const auditPage = ref(1);
 const auditPageSize = ref(25);
 const auditTotal = ref(0);
 const auditLoading = ref(false);
+const auditDetail = ref<AuditEvent | null>(null);
+const auditDetailOpen = ref(false);
 const loading = ref(false);
 const error = ref("");
 
@@ -176,6 +178,11 @@ function changeAuditPage(page: number): void {
   void loadAudit();
 }
 
+function showAuditEvent(row: AuditEvent): void {
+  auditDetail.value = row;
+  auditDetailOpen.value = true;
+}
+
 watch(() => [props.tenantId, props.projectId], () => void refresh());
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -269,7 +276,7 @@ onMounted(() => void refresh());
         <el-button plain @click="applyAuditFilters">{{ t("Apply") }}</el-button>
         <el-button text @click="resetAuditFilters">{{ t("Reset") }}</el-button>
       </div>
-      <el-table v-loading="auditLoading" :data="auditEvents" size="small" class="task-table">
+      <el-table v-loading="auditLoading" :data="auditEvents" size="small" class="task-table" @row-click="showAuditEvent">
         <el-table-column label="Time" min-width="165">
           <template #default="scope">{{ new Date(scope.row.created_at).toLocaleString() }}</template>
         </el-table-column>
@@ -292,6 +299,21 @@ onMounted(() => void refresh());
         :current-page="auditPage"
         @current-change="changeAuditPage"
       />
+      <el-drawer v-model="auditDetailOpen" size="520px" :title="t('Audit event detail')">
+        <el-descriptions v-if="auditDetail" :column="1" border size="small">
+          <el-descriptions-item :label="t('Event')">{{ auditDetail.event_type }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Actor')">{{ auditDetail.actor_username || "—" }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Resource')">{{ auditDetail.resource_type }} / {{ auditDetail.resource_id }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Outcome')">{{ auditDetail.outcome }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Request ID')">{{ auditDetail.request_id || "—" }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Remote address')">{{ auditDetail.remote_addr || "—" }}</el-descriptions-item>
+          <el-descriptions-item :label="t('User agent')">{{ auditDetail.user_agent || "—" }}</el-descriptions-item>
+          <el-descriptions-item :label="t('Previous hash')"><code>{{ auditDetail.previous_hash || "—" }}</code></el-descriptions-item>
+          <el-descriptions-item :label="t('Event hash')"><code>{{ auditDetail.event_hash }}</code></el-descriptions-item>
+        </el-descriptions>
+        <p class="eyebrow" style="margin-top: 16px">{{ t("Metadata") }}</p>
+        <pre style="white-space: pre-wrap; word-break: break-word">{{ JSON.stringify(auditDetail?.metadata ?? {}, null, 2) }}</pre>
+      </el-drawer>
       <p class="operations-note">The per-tenant hash chain detects event alteration or removal within the retained chain. Current event coverage includes tenant member changes, Agent node enrollment/revocation, command queue/approval, connector approval/installation/status changes and cluster deployment create/cancel/handoff. A hash chain detects alteration and middle-of-chain deletion; deletion of the latest tail requires an externally anchored head hash. Backup, retention and external WORM export are still required for production-grade immutability.</p>
     </div>
     <div v-if="globalAuditAvailable" class="operations-panel">
