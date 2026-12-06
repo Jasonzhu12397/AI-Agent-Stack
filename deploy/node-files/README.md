@@ -3,6 +3,11 @@
 This directory holds the reviewed node bootstrap manifest. The scripts live in
 the target OS image under `/node_files`; they are not duplicated here.
 
+The image build installs reviewed archives into the digest layout with
+`python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files
+install --lockfile node-files.lock.json`; the booted node resolves that same
+digest locally and never downloads. See `docs/eph-node-files-worker.md`.
+
 Both Agents execute the same shared runner. EPH uses
 `eph.node_files.execute` for the live-OS bundle; Target uses
 `target.node_files.execute` for the installed node bundle. Payload:

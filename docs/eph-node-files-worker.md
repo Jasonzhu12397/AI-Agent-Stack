@@ -33,6 +33,37 @@ bootstrap, while this worker owns the node-files and memory command surface.
 - Mutating actions (`execute`, memory import/forget) still require a second
   administrator to approve the plan hash before the worker can claim them.
 
+## Building the node image
+
+The image build installs reviewed archives through the same digest layout the
+worker scans, so a booted node never needs the registry or a download ticket.
+
+```json
+{
+  "bundles": [
+    {
+      "name": "node-files",
+      "version": "1.0.2",
+      "sha256": "1ac28948552a8139b0d102bda33a0d61d06cc802c596dcd8131db024d17a6f03",
+      "archive": "node-files-1.0.2.tar.gz"
+    }
+  ]
+}
+```
+
+```bash
+python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files \
+  install --lockfile node-files.lock.json
+python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files verify
+```
+
+Install verifies the archive SHA-256 before extraction, refuses absolute or
+traversal members and special files, requires a manifest, and writes
+`<digest>/` atomically. Reinstalling the same digest is idempotent, and
+`bundle.meta.json` preserves the registry name/version for later inspection.
+`verify` fails if a digest directory has no manifest, so a broken build is
+caught before the image ships.
+
 ## Running
 
 From the repository root:
