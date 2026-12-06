@@ -732,6 +732,10 @@ pub fn router(state: AppState) -> Router {
                 get(crate::audit_api::list_tenant_events),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/audit-events/export/",
+                get(crate::audit_api::export_tenant_events),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/audit-events/verify/",
                 get(crate::audit_api::verify_tenant_events),
             )
@@ -1390,7 +1394,6 @@ mod sqlite_boot_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-
 
 #[cfg(test)]
 mod connector_rate_tests {

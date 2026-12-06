@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::NaiveDateTime;
@@ -91,6 +91,187 @@ pub async fn list_tenant_events(
         offset,
     )
     .await
+}
+
+const AUDIT_EXPORT_LIMIT: i64 = 100_000;
+
+#[derive(Deserialize, Default)]
+pub struct AuditExportQuery {
+    project_id: Option<String>,
+}
+
+fn csv_field(value: &str) -> String {
+    if value
+        .chars()
+        .any(|ch| matches!(ch, ',' | '"' | '\n' | '\r'))
+    {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// Export one tenant's audit chain as CSV in chain order.
+///
+/// The export is capped so a single request cannot exhaust memory. Callers
+/// that need an unbounded archive must page or archive the database itself.
+pub async fn export_tenant_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    Query(query): Query<AuditExportQuery>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let role = match tenant_role(pool, &tenant_id, user.id).await {
+        Ok(Some(role)) => role,
+        Ok(None) => return not_found("Not found."),
+        Err(error) => return database_error_message(error),
+    };
+    if role != "owner" && role != "admin" {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Tenant administrator permission required to export audit events."})),
+        )
+            .into_response();
+    }
+    if let Some(project_id) = query.project_id.as_deref() {
+        let exists = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_project \
+             WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+        )
+        .bind(project_id)
+        .bind(&tenant_id)
+        .fetch_one(pool)
+        .await;
+        match exists {
+            Ok(0) => return not_found("Project not found."),
+            Ok(_) => {}
+            Err(error) => return database_error(error),
+        }
+    }
+    let project_filter = if query.project_id.is_some() {
+        " AND CAST(e.project_id AS TEXT) = ?"
+    } else {
+        ""
+    };
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM core_auditevent e \
+         WHERE CAST(e.tenant_id AS TEXT) = ?{project_filter}"
+    );
+    let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
+    count = count.bind(&tenant_id);
+    if let Some(project_id) = query.project_id.as_deref() {
+        count = count.bind(project_id);
+    }
+    let total = match count.fetch_one(pool).await {
+        Ok(value) => value,
+        Err(error) => return database_error(error),
+    };
+    if total > AUDIT_EXPORT_LIMIT {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "error": {
+                    "code": "AUDIT_EXPORT_TOO_LARGE",
+                    "message": format!("Audit export is limited to {AUDIT_EXPORT_LIMIT} events.")
+                }
+            })),
+        )
+            .into_response();
+    }
+    let postgres = is_postgres(&state);
+    let json_cast = if postgres { "::text" } else { "" };
+    let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
+    let project_filter = if query.project_id.is_some() {
+        " AND CAST(e.project_id AS TEXT) = ?"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT CAST(e.id AS TEXT) AS id, e.actor_id, u.username AS actor_username, \
+         e.event_type, e.resource_type, e.resource_id, e.outcome, e.request_id, e.remote_addr, \
+         e.user_agent, e.metadata{json_cast} AS metadata_text, e.previous_hash, e.event_hash, \
+         {created} AS created_text FROM {table} \
+         WHERE CAST(e.tenant_id AS TEXT) = ?{project_filter} \
+         ORDER BY e.created_at ASC, e.id ASC LIMIT ?",
+        created = created_expr(postgres, "e"),
+    );
+    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    statement = statement.bind(&tenant_id);
+    if let Some(project_id) = query.project_id.as_deref() {
+        statement = statement.bind(project_id);
+    }
+    let rows = match statement.bind(AUDIT_EXPORT_LIMIT).fetch_all(pool).await {
+        Ok(rows) => rows,
+        Err(error) => return database_error(error),
+    };
+    let header_line = "created_at,id,actor_id,actor_username,event_type,resource_type,resource_id,outcome,request_id,remote_addr,user_agent,metadata,previous_hash,event_hash";
+    let mut csv = String::from(header_line);
+    csv.push_str("\r\n");
+    for row in rows {
+        let fields = [
+            row.try_get::<Option<String>, _>("created_text")
+                .ok()
+                .flatten()
+                .map(|value| normalize_timestamp(&value))
+                .unwrap_or_default(),
+            row.try_get::<String, _>("id").unwrap_or_default(),
+            row.try_get::<Option<i64>, _>("actor_id")
+                .ok()
+                .flatten()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            row.try_get::<Option<String>, _>("actor_username")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            row.try_get::<String, _>("event_type").unwrap_or_default(),
+            row.try_get::<String, _>("resource_type")
+                .unwrap_or_default(),
+            row.try_get::<String, _>("resource_id").unwrap_or_default(),
+            row.try_get::<String, _>("outcome").unwrap_or_default(),
+            row.try_get::<String, _>("request_id").unwrap_or_default(),
+            row.try_get::<Option<String>, _>("remote_addr")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            row.try_get::<String, _>("user_agent").unwrap_or_default(),
+            row.try_get::<Option<String>, _>("metadata_text")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "{}".to_string()),
+            row.try_get::<String, _>("previous_hash")
+                .unwrap_or_default(),
+            row.try_get::<String, _>("event_hash").unwrap_or_default(),
+        ];
+        csv.push_str(
+            &fields
+                .iter()
+                .map(|field| csv_field(field))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push_str("\r\n");
+    }
+    let mut response = (StatusCode::OK, csv).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"audit-events-{tenant_id}.csv\""
+        ))
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"audit-events.csv\"")),
+    );
+    response
 }
 
 pub async fn verify_tenant_events(

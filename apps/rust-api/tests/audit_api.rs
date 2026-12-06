@@ -116,6 +116,31 @@ async fn state() -> (AppState, String) {
     (AppState::new(config).unwrap(), path.display().to_string())
 }
 
+async fn get_bytes(state: &AppState, uri: &str, session: &str) -> (StatusCode, String, Vec<u8>) {
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("cookie", format!("sessionid={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec();
+    (status, content_type, bytes)
+}
+
 async fn get(state: &AppState, uri: &str, session: &str) -> (StatusCode, Value) {
     let response = router(state.clone())
         .oneshot(
@@ -186,4 +211,25 @@ async fn detects_tampering_and_protects_the_global_chain() {
     let (status, body) = get(&state, "/api/v1/audit-events/global/verify/", STAFF_SESSION).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["valid"], true);
+}
+
+#[tokio::test]
+async fn exports_the_tenant_audit_chain_as_escaped_csv() {
+    let (state, _path) = state().await;
+    let uri = format!("/api/v1/tenants/{TENANT}/audit-events/export/");
+    let (status, content_type, bytes) = get_bytes(&state, &uri, OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type.starts_with("text/csv"));
+    let csv = String::from_utf8(bytes).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 3, "{csv}");
+    assert!(lines[0].starts_with("created_at,id,actor_id,actor_username,event_type"));
+    assert!(lines[1].contains("tenant.created"));
+    assert!(lines[2].contains("project.created"));
+    assert!(lines[1].contains(r#""{""name"":""Acme"","#));
+
+    let (status, content_type, bytes) = get_bytes(&state, &uri, MEMBER_SESSION).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(content_type.starts_with("application/json"));
+    assert!(String::from_utf8(bytes).unwrap().contains("audit events"));
 }

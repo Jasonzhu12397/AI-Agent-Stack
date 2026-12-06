@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import {
   getAgentCommands,
   getAgentNodes,
+  exportAuditEvents,
   getAuditEvents,
   verifyAuditChain,
   getGlobalAuditEvents,
@@ -26,6 +27,7 @@ const deployments = ref<ClusterDeployment[]>([]);
 const tasks = ref<Task[]>([]);
 const auditEvents = ref<AuditEvent[]>([]);
 const chainVerification = ref<AuditChainVerification | null>(null);
+const exportingAudit = ref(false);
 const globalAuditEvents = ref<GlobalAuditEvent[]>([]);
 const globalChainVerification = ref<AuditChainVerification | null>(null);
 const globalAuditAvailable = ref(false);
@@ -117,6 +119,25 @@ function tagType(value: string): "success" | "warning" | "danger" | "info" {
 }
 
 watch(() => [props.tenantId, props.projectId], () => void refresh());
+async function exportAuditCsv(): Promise<void> {
+  exportingAudit.value = true;
+  auditError.value = "";
+  try {
+    const blob = await exportAuditEvents(props.tenantId, props.projectId);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `audit-events-${props.projectId}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (cause) {
+    auditError.value =
+      cause instanceof Error ? cause.message : "Unable to export audit events.";
+  } finally {
+    exportingAudit.value = false;
+  }
+}
+
 onMounted(() => void refresh());
 </script>
 
@@ -126,7 +147,12 @@ onMounted(() => void refresh());
       <div><p class="eyebrow">EXECUTION TRACE</p><h3>Audit & Activity</h3>
         <p>Timeline assembled from persisted tasks, agent commands and cluster deployment records.</p>
       </div>
-      <el-button plain :loading="loading" @click="refresh">Refresh</el-button>
+      <div class="operations-heading-actions">
+        <el-button plain :loading="exportingAudit" @click="exportAuditCsv">
+          Export CSV
+        </el-button>
+        <el-button plain :loading="loading" @click="refresh">Refresh</el-button>
+      </div>
     </header>
     <el-alert v-if="chainVerification?.valid" type="success" :closable="false" show-icon :title="'Audit hash chain verified: ' + chainVerification.verified_count + ' events.'">
     </el-alert>

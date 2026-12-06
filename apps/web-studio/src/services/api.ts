@@ -2550,6 +2550,42 @@ export function verifyAuditChain(
   return request("/api/v1/tenants/" + tenantId + "/audit-events/verify/");
 }
 
+/**
+ * Download the tamper-evident audit chain as CSV.
+ *
+ * The response is streamed as a Blob rather than JSON so the browser can
+ * preserve the header row and quoting produced by the API.
+ */
+export async function exportAuditEvents(
+  tenantId: string,
+  projectId?: string,
+): Promise<Blob> {
+  const query = new URLSearchParams();
+  if (projectId) query.set("project_id", projectId);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const headers = new Headers();
+  const sessionToken = storedSessionToken();
+  if (sessionToken) headers.set("X-Session-Token", sessionToken);
+  const response = await fetch(
+    `${apiBase}/api/v1/tenants/${tenantId}/audit-events/export/${suffix}`,
+    { headers, credentials: "include" },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    const error = body.error as { message?: string } | undefined;
+    throw new ApiError(
+      error?.message ??
+        `Audit export failed with HTTP ${response.status}.`,
+      body,
+      response.status,
+    );
+  }
+  return response.blob();
+}
+
 export type GlobalAuditEvent = Omit<AuditEvent, "tenant_id"> & {
   tenant_id: null;
 };
