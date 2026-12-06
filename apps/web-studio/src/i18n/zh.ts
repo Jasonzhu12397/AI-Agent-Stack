@@ -69,6 +69,8 @@ export const zhCN: Record<string, string> = {
   "Node bundles": "节点包",
   "Reviewed node-files archives, pinned by digest and handed to EPH or Target Agents through short-lived tickets.": "经过审核的 node-files 归档，按摘要固定，并通过短期票据下发给 EPH 或 Target Agent。",
   "Upload bundle": "上传节点包",
+  "Download build lock": "下载镜像构建锁",
+  "Build lock downloaded. Feed it to tools/node_image_bundles.py.": "镜像构建锁已下载，可直接传给 tools/node_image_bundles.py。",
   "Dispatch": "下发",
   "Upload and pin digest": "上传并固定摘要",
   // Navigation and shell

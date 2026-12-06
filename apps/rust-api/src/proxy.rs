@@ -604,6 +604,10 @@ pub fn router(state: AppState) -> Router {
                     .post(crate::node_bundle_api::upload),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/lock/",
+                axum::routing::get(crate::node_bundle_api::lockfile),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/{bundle_id}/",
                 axum::routing::delete(crate::node_bundle_api::delete),
             )

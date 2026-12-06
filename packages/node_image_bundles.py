@@ -15,6 +15,9 @@ import os
 import shutil
 import tarfile
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -127,8 +130,68 @@ def _record(bundle: Path, digest: str, installed: bool) -> dict[str, Any]:
     }
 
 
-def install_lockfile(root: Path | str, lockfile: Path | str) -> list[dict[str, Any]]:
-    """Install every archive named by an image build lockfile."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so a signed URL cannot be bounced to another origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        raise urllib.error.HTTPError(req.full_url, code, "redirects are refused", headers, fp)
+
+
+def download_archive(url: str, expected_sha256: str, timeout: float = 30) -> bytes:
+    """Fetch a reviewed archive, bounding size and refusing redirects."""
+    digest = expected_sha256.strip().lower()
+    if not _valid_digest(digest):
+        raise NodeFilesError("NODE_IMAGE_DIGEST_INVALID")
+    parsed = urllib.parse.urlsplit(url)
+    loopback = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    if parsed.username or parsed.password:
+        raise NodeFilesError("NODE_IMAGE_ARCHIVE_URL_INVALID", "credentials are not allowed")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
+        raise NodeFilesError(
+            "NODE_IMAGE_ARCHIVE_URL_INVALID",
+            "archive URLs must be HTTPS, or HTTP only on loopback for a local build",
+        )
+    opener = urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(url, headers={"Accept": "application/gzip"})
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_ARCHIVE_BYTES:
+                    raise NodeFilesError("NODE_IMAGE_ARCHIVE_TOO_LARGE")
+                chunks.append(chunk)
+    except urllib.error.HTTPError as exc:
+        raise NodeFilesError(
+            "NODE_IMAGE_ARCHIVE_DOWNLOAD_FAILED", f"HTTP {exc.code} from {parsed.netloc}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise NodeFilesError("NODE_IMAGE_ARCHIVE_DOWNLOAD_FAILED", str(exc.reason)) from exc
+    except OSError as exc:
+        raise NodeFilesError("NODE_IMAGE_ARCHIVE_DOWNLOAD_FAILED", str(exc)) from exc
+    data = b"".join(chunks)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != digest:
+        raise NodeFilesError(
+            "NODE_IMAGE_DIGEST_MISMATCH", f"expected {digest}, got {actual}"
+        )
+    return data
+
+
+def install_lockfile(
+    root: Path | str, lockfile: Path | str, timeout: float = 30
+) -> list[dict[str, Any]]:
+    """Install every archive named by an image build lockfile.
+
+    A local ``archive`` is used when it exists next to the lockfile. An entry
+    exported by the registry instead carries ``download_url``; that archive is
+    fetched, digest-verified and installed in the same way, so the image build
+    never trusts a filename or a moving registry listing.
+    """
     lock_path = Path(lockfile).resolve()
     document = json.loads(lock_path.read_text(encoding="utf-8"))
     entries = document.get("bundles")
@@ -140,10 +203,30 @@ def install_lockfile(root: Path | str, lockfile: Path | str) -> list[dict[str, A
             raise NodeFilesError("NODE_IMAGE_LOCKFILE_INVALID")
         archive = entry.get("archive")
         digest = entry.get("sha256")
-        if not isinstance(archive, str) or not isinstance(digest, str):
+        download_url = entry.get("download_url")
+        if not isinstance(digest, str):
             raise NodeFilesError("NODE_IMAGE_LOCKFILE_INVALID")
-        archive_path = (lock_path.parent / archive).resolve()
-        record = install_archive(root, archive_path, digest)
+        if not isinstance(archive, str):
+            archive = ""
+        local = (lock_path.parent / archive).resolve() if archive else None
+        temporary: Path | None = None
+        try:
+            if local is not None and local.is_file():
+                archive_path = local
+            elif isinstance(download_url, str) and download_url:
+                data = download_archive(download_url, digest, timeout=timeout)
+                temporary = Path(tempfile.mkdtemp(prefix=".node-bundle-"))
+                archive_path = temporary / (archive or "bundle.tar.gz")
+                archive_path.write_bytes(data)
+            else:
+                raise NodeFilesError(
+                    "NODE_IMAGE_ARCHIVE_MISSING",
+                    f"no local archive or download_url for {digest}",
+                )
+            record = install_archive(root, archive_path, digest)
+        finally:
+            if temporary is not None:
+                shutil.rmtree(temporary, ignore_errors=True)
         metadata = {
             "name": entry.get("name") or record["name"],
             "version": entry.get("version") or "",

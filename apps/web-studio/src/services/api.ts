@@ -1583,6 +1583,37 @@ export function createNodeBundleTicket(
   );
 }
 
+export type NodeBundleLockEntry = {
+  id: string;
+  name: string;
+  version: string;
+  sha256: string;
+  archive: string;
+  download_url: string;
+  expires_at: number;
+};
+
+export type NodeBundleLock = {
+  format: string;
+  tenant_id: string;
+  project_id: string;
+  generated_at: string;
+  bundles: NodeBundleLockEntry[];
+};
+
+export function getNodeBundleLock(
+  tenantId: string,
+  projectId: string,
+): Promise<NodeBundleLock> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/node-bundles/lock/",
+  );
+}
+
 export function getAgentNodes(
   tenantId: string,
   projectId: string,

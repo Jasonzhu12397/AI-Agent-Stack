@@ -10,6 +10,7 @@ import {
   createNodeBundleTicket,
   deleteNodeBundle,
   getAgentNodes,
+  getNodeBundleLock,
   getProjectAgentCommands,
   listNodeBundles,
   uploadNodeBundle,
@@ -40,6 +41,7 @@ const recentCommands = ref<AgentCommand[]>([]);
 const commandBusy = ref("");
 const downloadBusy = ref("");
 const copyBusy = ref("");
+const lockBusy = ref(false);
 let commandTimer: number | undefined;
 
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
@@ -160,6 +162,25 @@ async function download(bundle: NodeBundle): Promise<void> {
     error.value = cause instanceof Error ? cause.message : "Unable to issue a download ticket.";
   } finally {
     downloadBusy.value = "";
+  }
+}
+
+async function downloadBuildLock(): Promise<void> {
+  lockBusy.value = true;
+  try {
+    const lock = await getNodeBundleLock(props.tenantId, props.projectId);
+    const blob = new Blob([JSON.stringify(lock, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `node-files-lock-${props.projectId}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    ElMessage.success(t("Build lock downloaded. Feed it to tools/node_image_bundles.py."));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to export the build lock.";
+  } finally {
+    lockBusy.value = false;
   }
 }
 
@@ -293,6 +314,9 @@ function resultSummary(command: AgentCommand): string {
       </div>
       <div class="bundle-actions">
         <el-button plain :loading="loading" @click="load">{{ t("Refresh") }}</el-button>
+        <el-button plain :loading="lockBusy" @click="downloadBuildLock">
+          {{ t("Download build lock") }}
+        </el-button>
         <el-button type="primary" plain @click="uploadOpen = true">
           + {{ t("Upload bundle") }}
         </el-button>

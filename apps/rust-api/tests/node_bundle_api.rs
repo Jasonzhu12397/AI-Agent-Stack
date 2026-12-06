@@ -120,6 +120,33 @@ async fn uploads_lists_and_serves_a_signed_bundle_ticket() {
 
     let request = auth(
         Request::builder()
+            .method("GET")
+            .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/lock/")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    let (status, lock) = body(router(state.clone()).oneshot(request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{lock}");
+    assert_eq!(lock["format"], "ai-agent-stack-node-image-lock/v1");
+    assert_eq!(lock["bundles"].as_array().unwrap().len(), 1);
+    assert_eq!(lock["bundles"][0]["sha256"], digest);
+    assert_eq!(lock["bundles"][0]["archive"], "eph-node-files-1.0.0.tar.gz");
+    let lock_url = lock["bundles"][0]["download_url"].as_str().unwrap();
+    let lock_path = lock_url.strip_prefix("http://127.0.0.1:18080").unwrap();
+    let request = Request::builder()
+        .method("GET")
+        .uri(lock_path)
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let locked = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(locked.as_ref(), bytes.as_slice());
+
+    let request = auth(
+        Request::builder()
             .method("POST")
             .uri(format!(
                 "/api/v1/tenants/tenant-1/projects/project-1/node-bundles/{id}/ticket/"

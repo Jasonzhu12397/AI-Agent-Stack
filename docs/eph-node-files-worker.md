@@ -51,13 +51,20 @@ worker scans, so a booted node never needs the registry or a download ticket.
 }
 ```
 
+The console exports the same lockfile from the reviewed registry with
+**Download build lock**. It contains every bundle plus a ten-minute signed
+archive URL, so the build does not need to assemble the file by hand.
+
 ```bash
 python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files \
   install --lockfile node-files.lock.json
 python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files verify
 ```
 
-Install verifies the archive SHA-256 before extraction, refuses absolute or
+For a registry-exported lockfile the installer downloads each archive from
+`download_url`, refuses redirects, caps the transfer at 32 MiB, re-verifies the
+digest and only then extracts. Plain HTTP is accepted only on loopback for a
+local build; remote downloads must use HTTPS. Install verifies the archive SHA-256 before extraction, refuses absolute or
 traversal members and special files, requires a manifest, and writes
 `<digest>/` atomically. Reinstalling the same digest is idempotent, and
 `bundle.meta.json` preserves the registry name/version for later inspection.

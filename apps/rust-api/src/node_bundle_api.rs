@@ -139,6 +139,71 @@ pub async fn list(
     Json(json!({"count": results.len(), "results": results})).into_response()
 }
 
+/// Export a digest-pinned image build lockfile.
+///
+/// The image builder must not trust a moving registry listing: this response
+/// names every reviewed bundle, its SHA-256 and a short-lived signed archive
+/// URL. The build verifies each digest again before installing it.
+pub async fn lockfile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    if !safe_segment(&tenant_id) || !safe_segment(&project_id) {
+        return fail(StatusCode::BAD_REQUEST, "INVALID_SCOPE", "Invalid project scope.");
+    }
+    let pool = match editor(&state, &headers, &tenant_id, &project_id).await {
+        Ok((pool, _)) => pool,
+        Err(response) => return response,
+    };
+    let Some(secret) = state.config.platform_secret_key.as_deref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SIGNING_KEY_MISSING",
+            "The platform signing key is not configured.",
+        );
+    };
+    let rows = match sqlx::query(
+        "SELECT CAST(id AS TEXT) AS id, name, version, sha256          FROM core_nodebundle WHERE tenant_id = ? AND project_id = ? ORDER BY created_at ASC",
+    )
+    .bind(&tenant_id)
+    .bind(&project_id)
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            return fail(StatusCode::SERVICE_UNAVAILABLE, "DATABASE_ERROR", &error.to_string())
+        }
+    };
+    let bundles: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let id = row.try_get::<String, _>("id").unwrap_or_default();
+            let name = row.try_get::<String, _>("name").unwrap_or_default();
+            let version = row.try_get::<String, _>("version").unwrap_or_default();
+            let (url, expires) = issue_download_ticket(secret, &id);
+            json!({
+                "id": id,
+                "name": name,
+                "version": version,
+                "sha256": row.try_get::<String, _>("sha256").unwrap_or_default(),
+                "archive": archive_filename(&name, &version),
+                "download_url": url,
+                "expires_at": expires,
+            })
+        })
+        .collect();
+    Json(json!({
+        "format": "ai-agent-stack-node-image-lock/v1",
+        "tenant_id": tenant_id,
+        "project_id": project_id,
+        "generated_at": Utc::now().to_rfc3339(),
+        "bundles": bundles,
+    }))
+    .into_response()
+}
+
 #[derive(Deserialize)]
 pub struct UploadBody {
     name: String,
