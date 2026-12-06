@@ -32,8 +32,10 @@ The optional `kms` Compose profile runs a Rust KMS with a 32-byte KEK and a
 wrapped 48-byte data key. The API receives only the unwrapped data key in memory.
 KEK rotation is online and transactional through the authenticated `rewrap`
 endpoint and the one-shot `kms-rotate` service; the data key value and the API
-process stay unchanged. Data-key rotation still requires re-sealing and an API
-restart. This is software key custody, not an HSM or a cloud KMS control plane.
+process stay unchanged. The backend overview probes the authenticated KMS status
+route and shows whether it is reachable plus the truncated KEK fingerprint, so
+an operator can confirm a rotation without reading a key. Data-key rotation still
+requires re-sealing and an API restart. This is software key custody, not an HSM or a cloud KMS control plane.
 
 Read [docs/master-key-custody.md](docs/master-key-custody.md) and
 [deploy/kms/README.md](deploy/kms/README.md) before operating it.

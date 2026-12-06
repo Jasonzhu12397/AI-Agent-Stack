@@ -53,6 +53,11 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Resp
         .iter()
         .filter(|item| item["status"].as_str() != Some("success"))
         .count();
+    let kms = if state.config.platform_key_source() == "kms" {
+        Some(kms_status().await)
+    } else {
+        None
+    };
     Json(json!({
         "service": "rust-api",
         "version": env!("CARGO_PKG_VERSION"),
@@ -69,7 +74,58 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Resp
             "source": state.config.platform_key_source(),
             "configured": state.config.platform_secret_key.is_some(),
             "kms_rotation": if state.config.platform_key_source() == "kms" { "online-kek" } else { "not-applicable" },
+            "kms": kms,
         },
     }))
     .into_response()
+}
+
+async fn kms_status() -> serde_json::Value {
+    let url = match std::env::var("PLATFORM_SECRET_KEY_KMS_URL") {
+        Ok(value) if value.starts_with("http://") || value.starts_with("https://") => {
+            value.trim_end_matches('/').to_string()
+        }
+        _ => return json!({"reachable": false}),
+    };
+    let token_file = match std::env::var("PLATFORM_SECRET_KEY_KMS_TOKEN_FILE") {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => return json!({"reachable": false}),
+    };
+    let token = match std::fs::read_to_string(&token_file) {
+        Ok(value) => value.trim().to_string(),
+        Err(_) => return json!({"reachable": false}),
+    };
+    if token.len() < 32 {
+        return json!({"reachable": false});
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .no_proxy()
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => return json!({"reachable": false}),
+    };
+    let response = match client
+        .get(format!("{url}/v1/status"))
+        .bearer_auth(token)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => return json!({"reachable": false}),
+    };
+    if !response.status().is_success() {
+        return json!({"reachable": false});
+    }
+    match response.json::<serde_json::Value>().await {
+        Ok(value) => json!({
+            "reachable": true,
+            "key_id": value.get("key_id").cloned().unwrap_or(json!("unknown")),
+            "wrapped_version": value.get("wrapped_version").cloned().unwrap_or(json!(0)),
+            "kek_fingerprint": value.get("kek_fingerprint").cloned().unwrap_or(json!("")),
+            "data_key_fingerprint": value.get("data_key_fingerprint").cloned().unwrap_or(json!("")),
+        }),
+        Err(_) => json!({"reachable": false}),
+    }
 }

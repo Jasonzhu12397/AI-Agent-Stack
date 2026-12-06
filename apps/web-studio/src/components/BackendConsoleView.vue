@@ -63,6 +63,13 @@ onMounted(load);
         <span>{{ t("KMS rotation") }}</span>
         <strong>{{ overview.key_custody?.kms_rotation ?? "unknown" }}</strong>
       </div>
+      <div v-if="overview.key_custody?.kms" class="backend-card">
+        <span>{{ t("KMS status") }}</span>
+        <strong>{{ overview.key_custody.kms.reachable ? t("reachable") : t("unreachable") }}</strong>
+        <small v-if="overview.key_custody.kms.reachable" class="kms-fingerprint">
+          {{ t("KEK fingerprint") }} {{ overview.key_custody.kms.kek_fingerprint }}
+        </small>
+      </div>
       <div class="backend-card">
         <span>{{ t("Streaming") }}</span>
         <strong>
@@ -83,6 +90,7 @@ onMounted(load);
 
 <style scoped>
 .backend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 14px 0 22px; }
+.kms-fingerprint { color: #54635e; font-family: monospace; font-size: 10px; overflow-wrap: anywhere; }
 .backend-card { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .backend-card span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
 .backend-card strong { font-size: 13px; color: var(--text-strong); font-family: monospace; }

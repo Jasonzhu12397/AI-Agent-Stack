@@ -4103,6 +4103,13 @@ export type BackendOverview = {
     source: string;
     configured: boolean;
     kms_rotation: string;
+    kms?: {
+      reachable: boolean;
+      key_id?: string;
+      wrapped_version?: number;
+      kek_fingerprint?: string;
+      data_key_fingerprint?: string;
+    } | null;
   };
 };
 

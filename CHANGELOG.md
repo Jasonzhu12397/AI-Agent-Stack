@@ -8,6 +8,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- The backend console now probes the authenticated KMS status route when the
+  master key comes from KMS. It reports reachability, the wrapped-key version
+  and the truncated KEK/data-key fingerprints, never key material, so the
+  Key custody card can confirm a rotation from the running API.
 - HTTP MCP connectors now keep the session created by `initialize`: the
   `Mcp-Session-Id` response header is validated and sent on the initialized
   notification and on `tools/call`, so stateful Streamable HTTP servers no
