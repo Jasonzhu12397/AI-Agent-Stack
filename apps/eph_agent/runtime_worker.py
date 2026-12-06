@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from packages.agent_memory_actions import handle as handle_agent_memory
-from packages.node_files_runner import MANIFEST_NAMES, NodeFilesError
+from packages.node_files_runner import NodeFilesError, resolve_image_bundle
 from packages.node_files_runner import execute as execute_node_files
 from packages.node_files_runner import inspect_bundle as inspect_node_files
 from packages.node_files_runner import preflight as preflight_node_files
@@ -61,31 +61,12 @@ class WorkerError(RuntimeError):
 
 
 def local_bundle_payload(payload: dict[str, Any], bundle_root: str) -> dict[str, Any]:
-    """Resolve a command to the bundle baked into the host or appliance image.
-
-    Cloud still dispatches a command and keeps approval and audit, but the
-    host never downloads or extracts an archive at claim time. Operators
-    provision the reviewed bundle directory under the image's node-files root
-    keyed by its SHA-256 digest.
-    """
+    """Resolve a command to the bundle baked into the host or appliance image."""
     if not bundle_root:
         return payload
-    root = os.path.realpath(bundle_root)
-    digest = payload.get("bundle_sha256")
-    if not isinstance(digest, str) or len(digest) != 64:
-        raise NodeFilesError("NODE_FILES_BUNDLE_DIGEST_REQUIRED")
-    bundle = os.path.realpath(os.path.join(root, digest))
-    if not bundle.startswith(root + os.sep):
-        raise NodeFilesError("NODE_FILES_BUNDLE_OUTSIDE_IMAGE_ROOT")
-    if not os.path.isdir(bundle):
-        raise NodeFilesError(
-            "NODE_FILES_BUNDLE_NOT_PROVISIONED",
-            f"{digest} is not installed under {root}; rebuild or update the node image",
-        )
-    if not any(os.path.isfile(os.path.join(bundle, name)) for name in MANIFEST_NAMES):
-        raise NodeFilesError("NODE_FILES_MANIFEST_REQUIRED")
+    bundle = resolve_image_bundle(payload, bundle_root)
     prepared = dict(payload)
-    prepared["bundle_dir"] = bundle
+    prepared["bundle_dir"] = str(bundle)
     prepared.pop("bundle_url", None)
     prepared.pop("bundle_ticket", None)
     return prepared

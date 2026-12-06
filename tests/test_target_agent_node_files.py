@@ -7,6 +7,11 @@ import pytest
 from apps.target_agent import node_files
 
 
+@pytest.fixture(autouse=True)
+def _isolated_agent_state(tmp_path, monkeypatch):
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+
+
 def _bundle(tmp_path: Path) -> Path:
     bundle = tmp_path / "bundle"
     bundle.mkdir()
@@ -419,3 +424,48 @@ def test_inspect_reports_manifest_integrity(tmp_path, monkeypatch):
     result = node_files.inspect_bundle({"bundle_dir": str(bundle)})
     assert result["checksum_count"] == 1
     assert result["checksum_ok"] is True
+
+
+def test_target_agent_runs_a_bundle_installed_in_the_node_image(tmp_path, monkeypatch):
+    import hashlib
+
+    bundle = _bundle(tmp_path)
+    digest = hashlib.sha256(b"image").hexdigest()
+    image_root = tmp_path / "image-node-files"
+    image_root.mkdir()
+    (image_root / digest).mkdir()
+    (image_root / digest / "preinit.sh").write_text(
+        'echo image >> "$NODE_FILES_ROOT/order"\n', encoding="utf-8"
+    )
+    (image_root / digest / "manifest.yaml").write_text(
+        "stages:\n  - phase: preinit\n    script: preinit.sh\n", encoding="utf-8"
+    )
+    monkeypatch.setenv(node_files.ROOTS_ENV, f"{image_root}:{tmp_path}")
+    monkeypatch.setenv(node_files.STATE_ENV, str(tmp_path / "state"))
+    monkeypatch.setenv(node_files.IMAGE_ROOT_ENV, str(image_root))
+    result = node_files.execute(
+        {
+            "bundle_sha256": digest,
+            "bundle_url": "https://console.example.com/not-fetched",
+            "stages": [{"phase": "preinit", "script": "preinit.sh"}],
+        }
+    )
+    assert result["status"] == "succeeded", result
+    assert result["side_effects"] is True
+    assert (image_root / digest / "order").read_text().split() == ["image"]
+
+
+def test_target_agent_never_downloads_when_the_image_lacks_the_digest(tmp_path, monkeypatch):
+    bundle = _bundle(tmp_path)
+    monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
+    monkeypatch.setenv(node_files.IMAGE_ROOT_ENV, str(tmp_path / "image-empty"))
+    (tmp_path / "image-empty").mkdir()
+    with pytest.raises(node_files.NodeFilesError) as raised:
+        node_files.execute(
+            {
+                "bundle_sha256": "c" * 64,
+                "bundle_url": "https://console.example.com/not-fetched",
+                "stages": [{"phase": "preinit", "script": "preinit.sh"}],
+            }
+        )
+    assert raised.value.code == "NODE_FILES_BUNDLE_NOT_PROVISIONED"

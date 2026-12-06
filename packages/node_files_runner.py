@@ -49,6 +49,7 @@ MAX_PREFLIGHT_ITEMS = 32
 COMMAND_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 STATE_ENV = "NODE_FILES_STATE_DIR"
 ROOTS_ENV = "NODE_FILES_ALLOWED_ROOTS"
+IMAGE_ROOT_ENV = "NODE_FILES_BUNDLE_ROOT"
 
 
 class NodeFilesError(Exception):
@@ -233,11 +234,44 @@ def _materialize_bundle(payload: dict[str, Any]) -> Path:
     return cache
 
 
+def resolve_image_bundle(
+    payload: dict[str, Any], bundle_root: str | None = None
+) -> Path | None:
+    """Return the reviewed bundle already installed by the node image.
+
+    When an image root is configured the host is appliance-like: the bundle
+    must exist locally and a missing digest is a hard failure. No runtime
+    download is attempted, so the installed image stays the single source of
+    truth for OS-level scripts.
+    """
+    root_value = bundle_root if bundle_root is not None else os.environ.get(IMAGE_ROOT_ENV, "")
+    if not root_value:
+        return None
+    root = Path(root_value).resolve()
+    digest = payload.get("bundle_sha256")
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise NodeFilesError("NODE_FILES_BUNDLE_DIGEST_REQUIRED")
+    bundle = (root / digest).resolve()
+    if not _inside(bundle, root) or bundle == root:
+        raise NodeFilesError("NODE_FILES_BUNDLE_OUTSIDE_IMAGE_ROOT")
+    if not bundle.is_dir():
+        raise NodeFilesError(
+            "NODE_FILES_BUNDLE_NOT_PROVISIONED",
+            f"{digest} is not installed under {root}; rebuild or update the node image",
+        )
+    if not any((bundle / name).is_file() for name in MANIFEST_NAMES):
+        raise NodeFilesError("NODE_FILES_MANIFEST_REQUIRED")
+    return bundle
+
+
 def _resolve_bundle(payload: dict[str, Any]) -> Path:
     value = payload.get("bundle_dir")
     if isinstance(value, str) and value.strip():
         bundle, _ = _validate_bundle(value)
         return bundle
+    installed = resolve_image_bundle(payload)
+    if installed is not None:
+        return _validate_bundle(str(installed))[0]
     return _validate_bundle(str(_materialize_bundle(payload)))[0]
 
 

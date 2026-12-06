@@ -1,7 +1,9 @@
 # EPH node-files runtime worker
 
-`apps/eph_agent/runtime_worker.py` is the host-side process that turns a
-reviewed node bundle into an executed command. It is deliberately separate
+The shared resolver in `packages/node_files_runner.py` applies to both EPH and
+Target Agents, so a Target Agent whose image already carries the bundle also
+executes the installed copy. `apps/eph_agent/runtime_worker.py` is the
+host-side process that turns a reviewed node bundle into an executed command. It is deliberately separate
 from the long-running EPH control loop: the control loop owns Kubernetes
 bootstrap, while this worker owns the node-files and memory command surface.
 
@@ -43,6 +45,8 @@ python3 -m apps.eph_agent.runtime_worker \
   --bundle-root /opt/ai-agent-stack/node-files
 ```
 
+The same rule applies to the Target Agent: setting `NODE_FILES_BUNDLE_ROOT`
+makes `apps/target_agent/node_files.py` resolve by digest and never download.
 The node image, not the running host, owns the scripts. The image build places
 each reviewed bundle at `/opt/ai-agent-stack/node-files/<sha256>/` with its
 manifest; the worker only reads that directory. This keeps the appliance

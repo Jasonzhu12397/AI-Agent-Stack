@@ -2,6 +2,7 @@
 
 from packages.node_files_runner import (  # noqa: F401
     DEFAULT_BUNDLE_ROOTS,
+    IMAGE_ROOT_ENV,
     PHASES,
     ROOTS_ENV,
     STATE_ENV,
