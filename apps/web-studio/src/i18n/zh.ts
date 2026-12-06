@@ -2,6 +2,7 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Execution is waiting for plan-hash approval in the ledger below.": "执行已进入审批，请在下方执行记录中批准计划哈希。",
   "Roll back declared inverse scripts on unrecovered failure": "不可恢复的失败发生时执行声明的逆脚本回滚",
   "Allow learned auto-repair during this bundle run": "本次节点包执行允许调用已学习的自动修复",
   "Digest copied. Pin this value on the node.": "摘要已复制，可在节点上按此值固定。",

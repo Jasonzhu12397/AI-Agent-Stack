@@ -218,8 +218,12 @@ async function dispatch(): Promise<void> {
       payload.auto_repair = dispatchAutoRepair.value;
       payload.rollback_on_failure = dispatchRollback.value;
     }
-    await createAgentCommand(node.id, commandType, payload);
-    ElMessage.success(t("Node bundle dispatched. The Agent will verify the digest again before running."));
+    const created = await createAgentCommand(node.id, commandType, payload);
+    if (created.status === "waiting_approval") {
+      ElMessage.warning(t("Execution is waiting for plan-hash approval in the ledger below."));
+    } else {
+      ElMessage.success(t("Node bundle dispatched. The Agent will verify the digest again before running."));
+    }
     dispatchOpen.value = false;
     await loadCommands();
   } catch (cause) {
