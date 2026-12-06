@@ -34,7 +34,6 @@ const dispatchOpen = ref(false);
 const dispatchBundle = ref<NodeBundle | null>(null);
 const dispatchNodeId = ref("");
 const dispatchAction = ref("execute");
-const dispatchTicket = ref<NodeBundleTicket | null>(null);
 const dispatchAutoRepair = ref(false);
 const dispatchRollback = ref(false);
 const recentCommands = ref<AgentCommand[]>([]);
@@ -191,7 +190,6 @@ async function openDispatch(bundle: NodeBundle): Promise<void> {
   dispatchBundle.value = bundle;
   dispatchAction.value = "execute";
   dispatchNodeId.value = onlineNodes.value[0]?.id ?? "";
-  dispatchTicket.value = null;
   dispatchAutoRepair.value = false;
   dispatchRollback.value = false;
   dispatchOpen.value = true;
@@ -206,14 +204,11 @@ async function dispatch(): Promise<void> {
   }
   busy.value = "dispatch";
   try {
-    const ticket = await createNodeBundleTicket(props.tenantId, props.projectId, bundle.id);
-    dispatchTicket.value = ticket;
     const prefix = node.node_type === "eph_node" ? "eph" : "target";
     const commandType = `${prefix}.node_files.${dispatchAction.value}`;
     const payload: Record<string, unknown> = {
       bundle_id: bundle.id,
-      bundle_url: ticket.download_url,
-      bundle_sha256: ticket.sha256,
+      bundle_sha256: bundle.sha256,
       manifest_name: "manifest.yaml",
     };
     if (dispatchAction.value === "execute") {
@@ -224,7 +219,7 @@ async function dispatch(): Promise<void> {
     if (created.status === "waiting_approval") {
       ElMessage.warning(t("Execution is waiting for plan-hash approval in the ledger below."));
     } else {
-      ElMessage.success(t("Node bundle dispatched. The Agent will verify the digest again before running."));
+      ElMessage.success(t("Command enqueued. The host runs the bundle already installed in its image for this digest."));
     }
     dispatchOpen.value = false;
     await loadCommands();
@@ -279,7 +274,7 @@ function resultSummary(command: AgentCommand): string {
         <p class="eyebrow">{{ t("NODE SUPPLY CHAIN") }}</p>
         <h2>{{ t("Node bundles") }}</h2>
         <p class="bundle-sub">
-          {{ t("Reviewed node-files archives, pinned by digest and handed to EPH or Target Agents through short-lived tickets.") }}
+          {{ t("Reviewed node-files bundles pinned by digest. Node images install them; hosts execute the installed copy without downloading at runtime.") }}
         </p>
       </div>
       <div class="bundle-actions">
@@ -412,16 +407,15 @@ function resultSummary(command: AgentCommand): string {
           </el-checkbox>
         </template>
         <el-alert
-          v-if="dispatchTicket"
-          :title="t('Ticket issued. The Agent will verify this digest before running.')"
-          type="success"
+          :title="t('The node image must already contain this bundle digest. The command never downloads or extracts an archive at runtime.')"
+          type="info"
           :closable="false"
         />
       </el-form>
       <template #footer>
         <el-button @click="dispatchOpen = false">{{ t("Cancel") }}</el-button>
         <el-button type="primary" :loading="busy === 'dispatch'" @click="dispatch">
-          {{ t("Issue ticket and enqueue") }}
+          {{ t("Enqueue command") }}
         </el-button>
       </template>
     </el-dialog>
