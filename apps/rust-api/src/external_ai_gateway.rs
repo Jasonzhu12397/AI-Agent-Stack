@@ -1030,7 +1030,7 @@ mod routing_tests {
         sqlx::query(
             "CREATE TABLE core_externalagent (\
              id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, name TEXT, base_url TEXT, \
-             protocol TEXT, auth_type TEXT, sealed_secret TEXT, enabled INTEGER, \
+             protocol TEXT, tool_name TEXT, auth_type TEXT, sealed_secret TEXT, enabled INTEGER, \
              priority INTEGER, last_status TEXT, created_at TIMESTAMP)",
         )
         .execute(&pool)
@@ -1042,7 +1042,7 @@ mod routing_tests {
     async fn insert(pool: &AnyPool, id: &str, name: &str, priority: i64, created: &str) {
         sqlx::query(
             "INSERT INTO core_externalagent VALUES (?, 't', 'p', ?, 'https://a.example', 'rest', \
-             'none', '', 1, ?, 'online', ?)",
+             '', 'none', '', 1, ?, 'online', ?)",
         )
         .bind(id)
         .bind(name)
