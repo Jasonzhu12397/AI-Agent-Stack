@@ -4216,6 +4216,7 @@ export type CapabilityApproval = {
   status: "pending" | "approved" | "rejected" | "consumed" | "expired";
   reason: string;
   approved_by: number | null;
+  decided_by_username: string | null;
   created_at: string | null;
   expires_at: string | null;
   approved_at: string | null;

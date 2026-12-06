@@ -373,6 +373,8 @@ export const zhCN: Record<string, string> = {
   "Approved connectors": "已批准连接器",
   "Arguments (secrets redacted)": "参数（密钥已脱敏）",
   "Requested arguments (secrets redacted)": "请求参数（密钥已脱敏）",
+  "Decided": "已决策",
+  "Decided by ": "决策人：",
   "Arguments were not retained for this request.": "本次请求未保留参数。",
   "No capability approvals recorded yet": "暂无能力审批记录",
   "Attempts": "尝试次数",

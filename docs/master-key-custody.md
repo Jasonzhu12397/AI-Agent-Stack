@@ -64,7 +64,9 @@ docker compose -f docker-compose.yml -f docker-compose.kms.yml \
 
 `kms-rotate` writes a fresh 32-byte KEK into the shared volume, calls the
 authenticated rewrap endpoint, and restores the previous KEK if the request
-fails. The KMS re-wraps the existing data key under the new KEK, so the API
+fails. `GET /v1/status` reports only the wrapped-key version and 128-bit
+fingerprints of the active KEK and data key, so a rotation can be verified
+without exposing either key. The KMS re-wraps the existing data key under the new KEK, so the API
 needs no restart and the unwrapped key value is unchanged. Data-key rotation
 remains a planned re-seal: every value sealed by the API must be re-encrypted,
 then the API restarted.

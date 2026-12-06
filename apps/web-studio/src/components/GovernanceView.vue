@@ -311,7 +311,7 @@ onUnmounted(() => {
               <el-button type="primary" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'approve')">Approve</el-button>
               <el-button text type="danger" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'reject')">Reject</el-button>
             </div>
-            <span v-else class="claim-note">Decided{{ scope.row.reason ? ": " + scope.row.reason : "" }}</span>
+            <span v-else class="claim-note">{{ scope.row.decided_by_username ? "Decided by " + scope.row.decided_by_username : "Decided" }}{{ scope.row.reason ? ": " + scope.row.reason : "" }}</span>
           </template>
         </el-table-column>
       </el-table>

@@ -8,6 +8,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- The local KMS exposes an authenticated `GET /v1/status` endpoint that reports
+  the wrapped-key version plus truncated SHA-256 fingerprints of the active
+  KEK and data key. It returns no key material, so an operator can confirm a
+  rotation or compare replicas without reading secrets.
 - Capability approvals now notify the other tenant administrators when a
   high-risk call is parked, and notify the requester when the call is approved
   or rejected. Governance gained a Pending/History switch, a status column and

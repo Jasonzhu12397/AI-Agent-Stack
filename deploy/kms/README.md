@@ -37,3 +37,7 @@ Endpoints:
 - `GET /health/ready`
 - `POST /v1/keys/platform-master-key/unwrap` with `Authorization: Bearer <token>`
 - `POST /v1/keys/platform-master-key/rewrap` with the same token and an empty body
+- `GET /v1/status` with the same token: returns the wrapped-key version and
+  truncated SHA-256 fingerprints of the active KEK and data key. It never
+  returns key material, so an operator can compare a rotation without reading
+  either key.

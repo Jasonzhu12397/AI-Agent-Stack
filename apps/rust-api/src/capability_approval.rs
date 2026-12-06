@@ -355,9 +355,10 @@ pub async fn list_approvals(
         "SELECT CAST(a.id AS TEXT) AS id, CAST(a.tenant_id AS TEXT) AS tenant_id, \
          CAST(a.project_id AS TEXT) AS project_id, a.requester_id, u.username AS requester_username, \
          a.capability, a.plugin_key, a.installation_id, a.arguments_hash, a.arguments_sealed, a.status, a.reason, \
-         a.approved_by, CAST(a.created_at AS TEXT) AS created_at, CAST(a.expires_at AS TEXT) AS expires_at, \
+         a.approved_by, d.username AS decided_by_username, CAST(a.created_at AS TEXT) AS created_at, CAST(a.expires_at AS TEXT) AS expires_at, \
          CAST(a.approved_at AS TEXT) AS approved_at, CAST(a.consumed_at AS TEXT) AS consumed_at \
          FROM core_capabilityapproval a LEFT JOIN platform_users u ON u.id = a.requester_id \
+         LEFT JOIN platform_users d ON d.id = a.approved_by \
          WHERE CAST(a.tenant_id AS TEXT) = ? AND (? IS NULL OR a.status = ?) \
          ORDER BY a.created_at DESC LIMIT 200",
     )
@@ -403,6 +404,7 @@ pub async fn list_approvals(
                 "status": status,
                 "reason": row.try_get::<String, _>("reason").unwrap_or_default(),
                 "approved_by": row.try_get::<Option<i64>, _>("approved_by").ok().flatten(),
+                "decided_by_username": row.try_get::<Option<String>, _>("decided_by_username").ok().flatten(),
                 "created_at": row.try_get::<Option<String>, _>("created_at").ok().flatten(),
                 "expires_at": expires_at,
                 "approved_at": row.try_get::<Option<String>, _>("approved_at").ok().flatten(),

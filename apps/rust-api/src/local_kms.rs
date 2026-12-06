@@ -15,6 +15,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const KEY_ID: &str = "platform-master-key";
 const KEY_BYTES: usize = 48;
@@ -216,6 +217,7 @@ pub fn router(state: KmsState) -> Router {
         .route("/health/ready", get(health))
         .route("/v1/keys/{key_id}/unwrap", post(unwrap))
         .route("/v1/keys/{key_id}/rewrap", post(rewrap))
+        .route("/v1/status", get(status))
         .layer(DefaultBodyLimit::max(1024))
         .with_state(state)
 }
@@ -229,6 +231,64 @@ async fn health(State(state): State<KmsState>) -> Response {
         )
             .into_response(),
     }
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    hex::encode(&digest[..16])
+}
+
+async fn status(State(state): State<KmsState>, headers: HeaderMap) -> Response {
+    if !state.authorised(&headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))],
+            Json(json!({"error": {"code": "KMS_UNAUTHORIZED", "message": "A bearer token is required."}})),
+        )
+            .into_response();
+    }
+    let record = match state.read_record() {
+        Ok(record) => record,
+        Err(error) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": {"code": "KMS_KEY_UNAVAILABLE", "message": error}})),
+            )
+                .into_response();
+        }
+    };
+    let wrapped = match state.unwrap_key().and_then(|value| {
+        STANDARD
+            .decode(value)
+            .map_err(|_| "KMS data key is malformed".to_string())
+    }) {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": {"code": "KMS_KEY_UNAVAILABLE", "message": error}})),
+            )
+                .into_response();
+        }
+    };
+    let kek = match state.active_kek() {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": {"code": "KMS_KEY_UNAVAILABLE", "message": error}})),
+            )
+                .into_response();
+        }
+    };
+    Json(json!({
+        "schema": "ai-agent-stack-kms-status/v1",
+        "key_id": KEY_ID,
+        "wrapped_version": record.version,
+        "kek_fingerprint": fingerprint(&kek),
+        "data_key_fingerprint": fingerprint(&wrapped),
+    }))
+    .into_response()
 }
 
 async fn unwrap(
@@ -551,6 +611,53 @@ mod tests {
             &directory.join("data").to_string_lossy(),
         );
         assert!(old.is_err());
+    }
+
+    #[tokio::test]
+    async fn http_status_reports_fingerprints_only_with_the_token() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let directory = std::env::temp_dir().join(format!("kms-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let state = make_state(&directory);
+        let app = router(state);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/status")
+                    .header(header::AUTHORIZATION, format!("Bearer {}", "t".repeat(48)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["schema"], "ai-agent-stack-kms-status/v1");
+        assert_eq!(payload["key_id"], KEY_ID);
+        assert_eq!(payload["wrapped_version"], 1);
+        assert_eq!(payload["kek_fingerprint"].as_str().unwrap().len(), 32);
+        assert_eq!(payload["data_key_fingerprint"].as_str().unwrap().len(), 32);
+        assert!(!payload.to_string().contains("key\":"));
     }
 
     #[tokio::test]
