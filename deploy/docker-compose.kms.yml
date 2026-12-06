@@ -1,0 +1,49 @@
+# Optional local key-custody profile.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.kms.yml \
+#     --profile kms up --build
+#
+# Vault is a local secret store here, not a replacement for a production KMS.
+# The API still reads PLATFORM_SECRET_KEY_FILE and needs a restart after the
+# key changes.
+services:
+  vault:
+    profiles: ["kms"]
+    image: hashicorp/vault:1.18
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    cap_add: [IPC_LOCK]
+    ports: ["127.0.0.1:8200:8200"]
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kms-init:
+    profiles: ["kms"]
+    image: hashicorp/vault:1.18
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:?set VAULT_DEV_ROOT_TOKEN_ID}
+      PLATFORM_KEY_FILE: /run/secrets/platform_master_key
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
+    volumes:
+      - ./kms/bootstrap.sh:/bootstrap.sh:ro
+      - platform_secret:/run/secrets
+    depends_on:
+      vault: {condition: service_healthy}
+
+  api:
+    environment:
+      PLATFORM_SECRET_KEY: ""
+      PLATFORM_SECRET_KEY_FILE: /run/secrets/platform_master_key
+    volumes:
+      - platform_secret:/run/secrets:ro
+    depends_on:
+      kms-init: {condition: service_completed_successfully}
+
+volumes:
+  platform_secret:

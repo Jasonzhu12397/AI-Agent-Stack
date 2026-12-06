@@ -22,12 +22,18 @@ const SECRET_FILE_LIMIT: u64 = 4096;
 /// sidecars typically mount a short-lived file, so a file source is supported
 /// next to the environment variable; setting both is ambiguous and rejected.
 fn load_platform_secret_key(environment: &Option<String>) -> Result<Option<String>, String> {
+    // Compose files often carry an empty placeholder for an unset variable.
+    // Treat blank values as absent before deciding whether both sources are set.
+    let environment = environment
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
     let file = env::var("PLATFORM_SECRET_KEY_FILE").ok();
     if environment.is_some() && file.as_ref().is_some_and(|path| !path.trim().is_empty()) {
         return Err("set only one of PLATFORM_SECRET_KEY and PLATFORM_SECRET_KEY_FILE".to_string());
     }
-    if let Some(key) = environment.as_ref().filter(|key| !key.trim().is_empty()) {
-        return Ok(Some(key.trim().to_string()));
+    if let Some(key) = environment {
+        return Ok(Some(key.to_string()));
     }
     if let Some(path) = file.as_ref().filter(|path| !path.trim().is_empty()) {
         return read_secret_file(path).map(Some);
@@ -220,6 +226,17 @@ mod tests {
         let link = directory.join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read_secret_file(&link.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn blank_environment_value_does_not_block_a_secret_file() {
+        let directory = std::env::temp_dir().join(format!("secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = secret_file(&directory, &"f".repeat(40), 0o600);
+        std::env::set_var("PLATFORM_SECRET_KEY_FILE", &path);
+        let result = load_platform_secret_key(&Some("  ".to_string()));
+        std::env::remove_var("PLATFORM_SECRET_KEY_FILE");
+        assert_eq!(result.unwrap().as_deref(), Some("f".repeat(40).as_str()));
     }
 
     #[test]
