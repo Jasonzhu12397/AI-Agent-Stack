@@ -4,6 +4,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
   approveAgentCommand,
+  approveCapabilityApproval,
+  getCapabilityApprovals,
+  rejectCapabilityApproval,
+  type CapabilityApproval,
   cancelAgentCommand,
   getAgentNodes,
   getAgentPluginDefinitions,
@@ -21,6 +25,7 @@ import { currentUser } from "../router";
 const props = defineProps<{ tenantId: string; projectId: string }>();
 const nodes = ref<AgentNode[]>([]);
 const commands = ref<AgentCommand[]>([]);
+const capabilityApprovals = ref<CapabilityApproval[]>([]);
 const plugins = ref<AgentPluginDefinition[]>([]);
 const installations = ref<AgentPluginInstallation[]>([]);
 const members = ref<TenantMember[]>([]);
@@ -31,6 +36,9 @@ const info = ref("");
 const scope = ref<"pending" | "all">("pending");
 
 const pendingCommands = computed(() => commands.value.filter((item) => item.status === "waiting_approval"));
+const pendingCapabilityApprovals = computed(() =>
+  capabilityApprovals.value.filter((item) => item.status === "pending"),
+);
 const administratorCount = computed(() =>
   members.value.filter((member) => member.role === "owner" || member.role === "admin").length,
 );
@@ -43,6 +51,7 @@ async function refresh(): Promise<void> {
   if (!props.tenantId || !props.projectId) {
     nodes.value = [];
     commands.value = [];
+    capabilityApprovals.value = [];
     plugins.value = [];
     installations.value = [];
     members.value = [];
@@ -51,17 +60,19 @@ async function refresh(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const [nodePage, definitions, installed, commandPage, tenantMembers] = await Promise.all([
+    const [nodePage, definitions, installed, commandPage, tenantMembers, approvals] = await Promise.all([
       getAgentNodes(props.tenantId, props.projectId),
       getAgentPluginDefinitions(props.tenantId),
       getAgentPluginInstallations(props.tenantId, props.projectId),
       getProjectAgentCommands(props.tenantId, props.projectId, { limit: 200 }),
       getTenantMembers(props.tenantId),
+      getCapabilityApprovals(props.tenantId),
     ]);
     nodes.value = nodePage.results;
     plugins.value = definitions;
     installations.value = installed;
     members.value = tenantMembers;
+    capabilityApprovals.value = approvals.results;
     commands.value = commandPage.results
       .slice()
       .sort((left, right) => right.created_at.localeCompare(left.created_at));
@@ -83,6 +94,41 @@ async function copyPlanHash(command: AgentCommand): Promise<void> {
     info.value = t("Plan hash copied for the reviewing administrator.");
   } catch {
     error.value = t("Clipboard access was refused.");
+  }
+}
+
+async function decideCapabilityApproval(
+  approval: CapabilityApproval,
+  decision: "approve" | "reject",
+): Promise<void> {
+  try {
+    const result = await ElMessageBox.prompt(
+      `${approval.capability}\n${approval.plugin_key}\nSHA-256 ${approval.arguments_hash}`,
+      decision === "approve" ? t("Approve this capability call?") : t("Reject this capability call?"),
+      {
+        confirmButtonText: decision === "approve" ? t("Approve") : t("Reject"),
+        cancelButtonText: t("Cancel"),
+        inputPlaceholder: t("Optional reason"),
+        inputValue: "",
+        type: "warning",
+      },
+    );
+    busyId.value = approval.id;
+    error.value = "";
+    info.value = "";
+    if (decision === "approve") {
+      await approveCapabilityApproval(props.tenantId, approval.id, result.value ?? "");
+      info.value = t("Capability approval recorded. The caller can retry once with the approval id.");
+    } else {
+      await rejectCapabilityApproval(props.tenantId, approval.id, result.value ?? "");
+      info.value = t("Capability call rejected.");
+    }
+    await refresh();
+  } catch (cause) {
+    if (cause === "cancel" || cause === "close") return;
+    error.value = cause instanceof Error ? cause.message : "Capability approval failed.";
+  } finally {
+    busyId.value = "";
   }
 }
 
@@ -153,7 +199,7 @@ onUnmounted(() => {
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="true" @close="error = ''" />
     <el-alert v-if="info" :title="info" type="success" show-icon :closable="true" @close="info = ''" />
     <el-alert
-      v-if="needsSecondAdministrator && pendingCommands.length"
+      v-if="needsSecondAdministrator && (pendingCommands.length || pendingCapabilityApprovals.length)"
       :title="t('Only one tenant administrator can approve. Add a second administrator before relying on the approval gate.')"
       type="warning"
       show-icon
@@ -163,6 +209,7 @@ onUnmounted(() => {
     </el-alert>
     <div class="operations-metrics">
       <article><span>Pending command approvals</span><strong>{{ pendingCommands.length }}</strong></article>
+      <article><span>Pending capability approvals</span><strong>{{ pendingCapabilityApprovals.length }}</strong></article>
       <article><span>Connector definitions</span><strong>{{ enabledPlugins.length }}</strong></article>
       <article><span>Installed connectors</span><strong>{{ installedPlugins.length }}</strong></article>
     </div>
@@ -217,6 +264,34 @@ onUnmounted(() => {
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !visibleCommands.length" :description="scope === 'pending' ? 'No infrastructure commands are waiting for approval' : 'No infrastructure commands have been recorded yet'" :image-size="60" />
+    </section>
+    <section class="operations-panel">
+      <div class="operations-panel-heading">
+        <h4>High-risk capability approvals</h4>
+        <span class="claim-note">REQUESTER-BOUND · 15 MIN</span>
+      </div>
+      <el-table :data="pendingCapabilityApprovals" size="small" class="task-table">
+        <el-table-column prop="capability" label="Capability" min-width="170" />
+        <el-table-column prop="plugin_key" label="Connector" min-width="150" />
+        <el-table-column label="Requester" min-width="150">
+          <template #default="scope">{{ scope.row.requester_username ?? scope.row.requester_id ?? "unknown" }}</template>
+        </el-table-column>
+        <el-table-column label="Argument hash" min-width="150">
+          <template #default="scope"><code>{{ scope.row.arguments_hash.slice(0, 16) }}</code></template>
+        </el-table-column>
+        <el-table-column label="Expires" min-width="150">
+          <template #default="scope">{{ scope.row.expires_at ? new Date(scope.row.expires_at).toLocaleString() : "unknown" }}</template>
+        </el-table-column>
+        <el-table-column label="Review" width="190" fixed="right">
+          <template #default="scope">
+            <div class="approval-actions">
+              <el-button type="primary" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'approve')">Approve</el-button>
+              <el-button text type="danger" size="small" :loading="busyId === scope.row.id" @click="decideCapabilityApproval(scope.row, 'reject')">Reject</el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!loading && !pendingCapabilityApprovals.length" description="No high-risk capability calls are waiting for approval" :image-size="60" />
     </section>
     <p class="operations-note">Connector definitions and installations are read-only here; install, rotate and run them from Integration Hub. Command approvals stay plan-hash bound.</p>
   </section>

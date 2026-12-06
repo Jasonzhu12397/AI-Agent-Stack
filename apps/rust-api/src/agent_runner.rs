@@ -338,6 +338,7 @@ pub async fn execute(
                     project_id,
                     &json!({"capability": tool.capability, "arguments": arguments}),
                     Some(&tool.plugin_id),
+                    None,
                 )
                 .await
                 {

@@ -8,6 +8,14 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- High-risk connector calls are no longer an unconditional dead end. The first
+  call creates a 15-minute approval bound to the requester, connector
+  installation and canonical argument hash; a second tenant administrator
+  approves or rejects it from Governance, and the original caller retries once
+  with `approval_id`. Consumption is atomic, so an approval cannot be replayed
+  against a different argument body. REST and MCP callers use the same gate;
+  workflow and agent-runner calls stay fail-closed until they can carry an
+  approval id.
 - Audit CSV exports are now streamed row by row instead of buffered behind a
   100,000-event rejection cap, and spreadsheet formula prefixes (`=`, `+`,
   `-`, `@`, tab and carriage return) are neutralised. The audit console and the

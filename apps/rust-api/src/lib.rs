@@ -23,6 +23,7 @@ pub mod cluster_api;
 pub mod cluster_create_api;
 pub mod cluster_sync_api;
 pub mod command_contracts;
+pub mod capability_approval;
 pub mod config;
 pub mod local_kms;
 pub mod context;

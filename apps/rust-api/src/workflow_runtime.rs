@@ -704,6 +704,7 @@ async fn execute_marketplace_agent(
         &run.project_id,
         &json!({"capability": capability, "arguments": arguments}),
         Some(&plugin_id),
+        None,
     )
     .await;
     let outcome = match &result {
@@ -1292,6 +1293,7 @@ async fn execute_node_inner(
                 &run.project_id,
                 &json!({"capability": capability, "arguments": arguments}),
                 None,
+                None,
             )
             .await
             .map_err(|error| {
@@ -1551,6 +1553,7 @@ async fn execute_node_inner(
                             &run.project_id,
                             &json!({"capability": tool.capability, "arguments": arguments}),
                             Some(&tool.plugin_id),
+                            None,
                         )
                         .await
                         {

@@ -4196,3 +4196,64 @@ export function deleteWorkloadPoolDefinition(
     { method: "DELETE" },
   );
 }
+
+export type CapabilityApproval = {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  requester_id: number | null;
+  requester_username: string | null;
+  capability: string;
+  plugin_key: string;
+  installation_id: string | null;
+  arguments_hash: string;
+  status: "pending" | "approved" | "rejected" | "consumed" | "expired";
+  reason: string;
+  approved_by: number | null;
+  created_at: string | null;
+  expires_at: string | null;
+  approved_at: string | null;
+  consumed_at: string | null;
+};
+
+export function getCapabilityApprovals(
+  tenantId: string,
+  status?: string,
+): Promise<{ count: number; results: CapabilityApproval[] }> {
+  const query = new URLSearchParams();
+  if (status) query.set("status", status);
+  const suffix = query.toString() ? "?" + query.toString() : "";
+  return request(
+    "/api/v1/tenants/" + tenantId + "/capability-approvals/" + suffix,
+  );
+}
+
+export function approveCapabilityApproval(
+  tenantId: string,
+  approvalId: string,
+  reason = "",
+): Promise<{ id: string; status: string }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/capability-approvals/" +
+      approvalId +
+      "/approve/",
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+export function rejectCapabilityApproval(
+  tenantId: string,
+  approvalId: string,
+  reason = "",
+): Promise<{ id: string; status: string }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/capability-approvals/" +
+      approvalId +
+      "/reject/",
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}

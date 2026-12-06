@@ -299,6 +299,10 @@ impl AppState {
             version: "0029_agent_node_bundle_digests",
             sql: include_str!("../migrations/0029_agent_node_bundle_digests.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0030_capability_approvals",
+            sql: include_str!("../migrations/0030_capability_approvals.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -752,6 +756,18 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/audit-events/global/verify/",
                 get(crate::audit_api::verify_global_events),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/capability-approvals/",
+                get(crate::capability_approval::list_approvals),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/capability-approvals/{approval_id}/approve/",
+                post(crate::capability_approval::approve),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/capability-approvals/{approval_id}/reject/",
+                post(crate::capability_approval::reject),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/token-budget/",

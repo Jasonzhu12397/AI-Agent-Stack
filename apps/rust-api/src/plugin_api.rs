@@ -2568,8 +2568,25 @@ pub async fn invoke_project_capability(
             .into_response();
     }
     let arguments = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let request = json!({"capability": capability, "arguments": arguments});
-    match crate::mcp_api::invoke(&state, &tenant_id, &project_id, &request, Some(&plugin_id)).await
+    let approval_id = body
+        .get("approval_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let request = json!({
+        "capability": capability,
+        "arguments": arguments,
+        "approval_id": approval_id,
+    });
+    match crate::mcp_api::invoke(
+        &state,
+        &tenant_id,
+        &project_id,
+        &request,
+        Some(&plugin_id),
+        Some(user.id),
+    )
+    .await
     {
         Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(error) => {
