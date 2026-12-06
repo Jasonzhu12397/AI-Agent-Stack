@@ -112,24 +112,17 @@ const navGroups = computed(() => [
     ],
   },
   {
-    key: "build",
-    label: t("Build"),
-    primaryCount: 0,
+    key: "plugins",
+    label: t("Plugins & skills"),
+    primaryCount: 1,
     items: [
+      { to: "/management?tab=plugins", label: t("Plugins · Skills · Partners"), icon: "⧉" },
       { to: "/agents", label: t("Agent Studio"), icon: "◈" },
       { to: "/teams", label: t("Agent teams"), icon: "◉" },
       { to: "/workflows", label: t("Workflow canvas"), icon: "⌗" },
       { to: "/models", label: t("Model Manager"), icon: "◎" },
       { to: "/marketplace", label: t("Agent marketplace"), icon: "◍" },
       { to: "/knowledge", label: t("Knowledge"), icon: "▤" },
-    ],
-  },
-  {
-    key: "connect",
-    label: t("Connect"),
-    primaryCount: 1,
-    items: [
-      { to: "/management?tab=plugins", label: t("Plugins · Skills · Partners"), icon: "⧉" },
     ],
   },
 ]);

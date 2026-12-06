@@ -52,12 +52,14 @@ test("secondary surfaces expand inline under More instead of a popover", () => {
   assert.match(rail, /function toggleMore\(key: string\)/);
   assert.match(rail, /group\.items\.slice\(0, group\.primaryCount\)/);
   assert.match(rail, /group\.items\.slice\(group\.primaryCount\)/);
-  const build = rail.slice(rail.indexOf('key: "build"'), rail.indexOf('key: "connect"'));
-  assert.match(build, /primaryCount: 0/, "Build reveals its workbenches only through More");
+  assert.doesNotMatch(rail, /label: t\("Build"\)/, "the invented Build group is gone");
+  const plugins = rail.slice(rail.indexOf('key: "plugins"'), rail.indexOf(']);', rail.indexOf('key: "plugins"')));
+  assert.match(plugins, /primaryCount: 1/, "only the plugin center stays pinned in that group");
+  assert.match(plugins, /to: "\/agents"/, "plugin and skill workbenches stay in the rail behind More");
 });
 
 test("rail groups stay readable and translated", () => {
-  for (const key of ["Create", "Build", "Connect"]) {
+  for (const key of ["Create", "Plugins & skills"]) {
     assert.match(rail, new RegExp(`label: t\\("${key}"\\)`), `group ${key} must use the locale engine`);
   }
 });

@@ -1242,6 +1242,7 @@ export const zhCN: Record<string, string> = {
   "Allow installed connector capabilities (optional)": "允许已安装的连接器能力（可选）",
   "plugins": "个插件",
   "Plugins · Skills · Partners": "插件 · 技能 · 伙伴",
+  "Plugins & skills": "插件与技能",
   "Knowledge": "资料库",
   "More": "更多",
   "Less": "收起",
