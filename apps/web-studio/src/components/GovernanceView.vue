@@ -3,15 +3,17 @@ import { t, tf } from "../i18n";
 import { computed, onMounted, ref, watch } from "vue";
 import {
   approveAgentCommand,
-  getAgentCommands,
+  cancelAgentCommand,
   getAgentNodes,
   getAgentPluginDefinitions,
   getAgentPluginInstallations,
+  getProjectAgentCommands,
   type AgentCommand,
   type AgentNode,
   type AgentPluginDefinition,
   type AgentPluginInstallation,
 } from "../services/api";
+import { currentUser } from "../router";
 
 const props = defineProps<{ tenantId: string; projectId: string }>();
 const nodes = ref<AgentNode[]>([]);
@@ -38,24 +40,51 @@ async function refresh(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const [nodePage, definitions, installed] = await Promise.all([
+    const [nodePage, definitions, installed, commandPage] = await Promise.all([
       getAgentNodes(props.tenantId, props.projectId),
       getAgentPluginDefinitions(props.tenantId),
       getAgentPluginInstallations(props.tenantId, props.projectId),
+      getProjectAgentCommands(props.tenantId, props.projectId, { limit: 200 }),
     ]);
     nodes.value = nodePage.results;
     plugins.value = definitions;
     installations.value = installed;
-    const commandPages = await Promise.all(
-      nodes.value.map((node) => getAgentCommands(node.id)),
-    );
-    commands.value = commandPages
-      .flatMap((page) => page.results)
+    commands.value = commandPage.results
+      .slice()
       .sort((left, right) => right.created_at.localeCompare(left.created_at));
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load governance data.";
   } finally {
     loading.value = false;
+  }
+}
+
+function needsSecondApprover(command: AgentCommand): boolean {
+  return typeof command.requested_by_id === "number" && command.requested_by_id === currentUser.value?.id;
+}
+
+async function copyPlanHash(command: AgentCommand): Promise<void> {
+  if (!command.plan_hash) return;
+  try {
+    await navigator.clipboard.writeText(command.plan_hash);
+    info.value = t("Plan hash copied for the reviewing administrator.");
+  } catch {
+    error.value = t("Clipboard access was refused.");
+  }
+}
+
+async function cancelCommand(command: AgentCommand): Promise<void> {
+  busyId.value = command.id;
+  error.value = "";
+  info.value = "";
+  try {
+    await cancelAgentCommand(command.id);
+    info.value = t("Command cancelled before an Agent could claim it.");
+    await refresh();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Command cancellation failed.";
+  } finally {
+    busyId.value = "";
   }
 }
 
@@ -105,14 +134,21 @@ onMounted(() => void refresh());
           <template #default="scope">{{ nodes.find((node) => node.id === scope.row.node_id)?.name ?? scope.row.node_id.slice(0, 8) }}</template>
         </el-table-column>
         <el-table-column label="Plan hash" min-width="150">
-          <template #default="scope"><code>{{ scope.row.plan_hash ? scope.row.plan_hash.slice(0, 16) : "missing" }}</code></template>
+          <template #default="scope">
+            <code>{{ scope.row.plan_hash ? scope.row.plan_hash.slice(0, 16) : "missing" }}</code>
+            <el-button v-if="scope.row.plan_hash" text size="small" class="hash-copy" @click="copyPlanHash(scope.row)">{{ t("Copy") }}</el-button>
+          </template>
         </el-table-column>
         <el-table-column label="Created" min-width="150">
           <template #default="scope">{{ new Date(scope.row.created_at).toLocaleString() }}</template>
         </el-table-column>
-        <el-table-column label="Action" width="120" fixed="right">
+        <el-table-column label="Review" width="250" fixed="right">
           <template #default="scope">
-            <el-button type="primary" size="small" :loading="busyId === scope.row.id" :disabled="!scope.row.plan_hash" @click="approveCommand(scope.row)">Approve</el-button>
+            <div class="approval-actions">
+              <el-button v-if="!needsSecondApprover(scope.row)" type="primary" size="small" :loading="busyId === scope.row.id" :disabled="!scope.row.plan_hash" @click="approveCommand(scope.row)">Approve</el-button>
+              <small v-else class="approval-note">{{ t("A second tenant admin must approve this request.") }}</small>
+              <el-button text type="danger" size="small" :loading="busyId === scope.row.id" @click="cancelCommand(scope.row)">Cancel</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -131,4 +167,6 @@ onMounted(() => void refresh());
   align-items: stretch;
   gap: 8px;
 }
+.approval-note { color: #7a5b2e; font-size: 12px; line-height: 1.4; }
+.hash-copy { margin-left: 6px; padding: 0; }
 </style>

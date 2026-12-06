@@ -2,6 +2,11 @@ import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
   ...settingsMessages,
+  "Copy": "复制",
+  "Review": "复核",
+  "Command cancelled before an Agent could claim it.": "命令已在 Agent 认领前取消。",
+  "Clipboard access was refused.": "剪贴板访问被拒绝。",
+  "Plan hash copied for the reviewing administrator.": "计划哈希已复制，可交给复核管理员。",
   "A second tenant admin must approve this request.": "需要另一位租户管理员批准该请求。",
   "Execution is waiting for plan-hash approval in the ledger below.": "执行已进入审批，请在下方执行记录中批准计划哈希。",
   "Roll back declared inverse scripts on unrecovered failure": "不可恢复的失败发生时执行声明的逆脚本回滚",
