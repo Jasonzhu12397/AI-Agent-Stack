@@ -36,13 +36,33 @@ The application model rejects ordinary updates and deletes. Actor, project and t
 
 The tenant endpoints require an authenticated tenant owner or administrator. The list and export endpoints optionally accept `project_id`. The verifier walks the tenant chain from its beginning and returns the first invalid event, if any. The export streams RFC 4180-style CSV in chain order (`created_at, id`), quotes fields containing commas, quotes or line breaks and returns `413 AUDIT_EXPORT_TOO_LARGE` above 100,000 events so one request cannot exhaust memory. CSV that leaves the API is an export, not a WORM archive.
 
+## External head checkpoints
+
+`tools/audit_anchor.py` captures a signed checkpoint outside the database and later proves the captured prefix still holds its position:
+
+```bash
+tools/audit_anchor.py capture \
+  --base-url https://console.example.com \
+  --scope tenant --tenant-id "$TENANT_ID" \
+  --session-token-file /run/secrets/audit-session-token \
+  --key-file /run/secrets/audit-anchor-key \
+  --output /var/lib/audit-anchors/tenant-checkpoint.json
+
+tools/audit_anchor.py check \
+  --checkpoint /var/lib/audit-anchors/tenant-checkpoint.json \
+  --session-token-file /run/secrets/audit-session-token \
+  --key-file /run/secrets/audit-anchor-key
+```
+
+The checkpoint schema is `ai-agent-stack-audit-checkpoint/v1`. It stores the base URL, scope, tenant, verified event count, head hash, capture time and an optional HMAC-SHA256 over canonical JSON. `check` returns `UNCHANGED`, `ADVANCED`, or exit code `2` with one of `TRUNCATED`, `REWRITTEN`, `PREFIX_MISMATCH`, `CHECKPOINT_TAMPERED`, `SIGNING_KEY_REQUIRED`, `CHECKPOINT_UNSIGNED` or `INVALID_CHAIN`. For an advanced chain it looks up the event at the checkpoint's original position and compares hashes, so a rewrite that merely appends events is still detected. Run the check from an independent host or cron job and ship the alert elsewhere; a checkpoint stored only beside the database does not close the trust gap.
+
 ## Limitations and production requirements
 
 This is tamper-evident application-level logging, not an external immutable archive. A database administrator able to rewrite every row and recompute the chain can defeat an unanchored hash chain. Deleting the latest tail events is not detectable unless the latest hash is anchored outside the database.
 
 Before production use, add:
 
-1. External periodic head-hash anchoring or signed checkpoints.
+1. External periodic head-hash anchoring or signed checkpoints: implemented as `tools/audit_anchor.py`; production still needs a scheduler, off-host storage and alert routing.
 2. Independent WORM/object-lock export and retention policy; the CSV export alone does not prevent later rewriting.
 3. Coverage for denied operations, authentication events, model/Agent/workflow publishing, connector connection changes and administrative settings.
 4. Pagination and verification limits suitable for large tenants.
