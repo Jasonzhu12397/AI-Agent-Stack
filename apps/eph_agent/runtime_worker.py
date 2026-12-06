@@ -140,6 +140,8 @@ class RuntimeClient:
         token: str,
         bundle_root: str = "",
         timeout: float = 30,
+        capabilities: list[str] | None = None,
+        agent_version: str = "eph-node-files-1.0.0",
     ) -> None:
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -149,6 +151,8 @@ class RuntimeClient:
         self.token = token
         self.bundle_root = bundle_root
         self.timeout = timeout
+        self.capabilities = list(capabilities) if capabilities is not None else CAPABILITIES
+        self.agent_version = agent_version
 
     def post(self, path: str, body: dict[str, Any], lease: str | None = None) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
@@ -175,8 +179,8 @@ class RuntimeClient:
     def heartbeat(self) -> None:
         body = {
             "node_id": self.node_id,
-            "agent_version": "eph-node-files-1.0.0",
-            "capabilities": CAPABILITIES,
+            "agent_version": self.agent_version,
+            "capabilities": self.capabilities,
         }
         if self.bundle_root:
             body["bundle_digests"] = installed_bundle_digests(self.bundle_root)
@@ -185,7 +189,7 @@ class RuntimeClient:
     def poll(self) -> dict[str, Any] | None:
         document = self.post(
             "/api/v1/agent-runtime/commands/poll/",
-            {"node_id": self.node_id, "capabilities": CAPABILITIES},
+            {"node_id": self.node_id, "capabilities": self.capabilities},
         )
         command = document.get("command")
         if command is None:

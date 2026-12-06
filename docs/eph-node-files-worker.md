@@ -64,6 +64,24 @@ traversal members and special files, requires a manifest, and writes
 `verify` fails if a digest directory has no manifest, so a broken build is
 caught before the image ships.
 
+## Target appliance worker
+
+The Target Agent has the same constrained runtime worker for hosts that boot
+from the node image and should not receive the wider Metal3 command surface:
+
+```bash
+python -m apps.target_agent.node_files_worker \
+  --base-url https://console.example.com \
+  --node-id <uuid> \
+  --token-file /var/lib/ai-agent-stack/target.token \
+  --bundle-root /opt/ai-agent-stack/node-files
+```
+
+It advertises only `target.node_files.*` and `target.memory.*`, reports the
+same `bundle_digests` inventory, and executes the installed copy with
+`agent="target"` so experience memory stays host-specific. The full Target
+Agent remains the path for Metal3, CAPI, NTP and network commands.
+
 ## Running
 
 From the repository root:
