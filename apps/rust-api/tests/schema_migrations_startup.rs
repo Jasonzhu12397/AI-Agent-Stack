@@ -68,6 +68,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0024_invoice_snapshot",
             "0025_refund_tax_split",
             "0026_node_bundles",
+            "0027_gate_mutating_commands",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

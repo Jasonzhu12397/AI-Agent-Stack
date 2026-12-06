@@ -285,6 +285,10 @@ impl AppState {
             version: "0026_node_bundles",
             sql: include_str!("../migrations/0026_node_bundles.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0027_gate_mutating_commands",
+            sql: include_str!("../migrations/0027_gate_mutating_commands.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
