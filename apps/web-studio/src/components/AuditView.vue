@@ -4,6 +4,7 @@ import {
   getAgentCommands,
   getAgentNodes,
   exportAuditEvents,
+  exportGlobalAuditEvents,
   getAuditEvents,
   verifyAuditChain,
   getGlobalAuditEvents,
@@ -28,6 +29,7 @@ const tasks = ref<Task[]>([]);
 const auditEvents = ref<AuditEvent[]>([]);
 const chainVerification = ref<AuditChainVerification | null>(null);
 const exportingAudit = ref(false);
+const exportingGlobalAudit = ref(false);
 const globalAuditEvents = ref<GlobalAuditEvent[]>([]);
 const globalChainVerification = ref<AuditChainVerification | null>(null);
 const globalAuditAvailable = ref(false);
@@ -119,22 +121,41 @@ function tagType(value: string): "success" | "warning" | "danger" | "info" {
 }
 
 watch(() => [props.tenantId, props.projectId], () => void refresh());
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function exportAuditCsv(): Promise<void> {
   exportingAudit.value = true;
   auditError.value = "";
   try {
     const blob = await exportAuditEvents(props.tenantId, props.projectId);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `audit-events-${props.projectId}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `audit-events-${props.projectId}.csv`);
   } catch (cause) {
     auditError.value =
       cause instanceof Error ? cause.message : "Unable to export audit events.";
   } finally {
     exportingAudit.value = false;
+  }
+}
+
+async function exportGlobalAuditCsv(): Promise<void> {
+  exportingGlobalAudit.value = true;
+  globalAuditError.value = "";
+  try {
+    const blob = await exportGlobalAuditEvents();
+    downloadBlob(blob, "audit-events-global.csv");
+  } catch (cause) {
+    globalAuditError.value =
+      cause instanceof Error ? cause.message : "Unable to export audit events.";
+  } finally {
+    exportingGlobalAudit.value = false;
   }
 }
 
@@ -179,7 +200,9 @@ onMounted(() => void refresh());
       <p class="operations-note">The per-tenant hash chain detects event alteration or removal within the retained chain. Current event coverage includes tenant member changes, Agent node enrollment/revocation, command queue/approval, connector approval/installation/status changes and cluster deployment create/cancel/handoff. A hash chain detects alteration and middle-of-chain deletion; deletion of the latest tail requires an externally anchored head hash. Backup, retention and external WORM export are still required for production-grade immutability.</p>
     </div>
     <div v-if="globalAuditAvailable" class="operations-panel">
-      <div class="operations-panel-heading"><h4>Platform authentication chain</h4><span>PLATFORM ADMIN · GLOBAL</span></div>
+      <div class="operations-panel-heading"><h4>Platform authentication chain</h4><span>PLATFORM ADMIN · GLOBAL</span>
+        <el-button plain :loading="exportingGlobalAudit" @click="exportGlobalAuditCsv">Export CSV</el-button>
+      </div>
       <el-alert v-if="globalChainVerification?.valid" type="success" :closable="false" show-icon :title="'Global authentication chain verified: ' + globalChainVerification.verified_count + ' events.'" />
       <el-alert v-else-if="globalChainVerification && !globalChainVerification.valid" type="error" :closable="false" show-icon :title="'Global authentication chain integrity failure at event ' + globalChainVerification.invalid_event_id" />
       <el-table :data="globalAuditEvents" size="small" class="task-table">

@@ -233,3 +233,19 @@ async fn exports_the_tenant_audit_chain_as_escaped_csv() {
     assert!(content_type.starts_with("application/json"));
     assert!(String::from_utf8(bytes).unwrap().contains("audit events"));
 }
+
+#[tokio::test]
+async fn exports_the_global_authentication_chain_for_platform_staff_only() {
+    let (state, _path) = state().await;
+    let uri = "/api/v1/audit-events/global/export/";
+    let (status, _content_type, _bytes) = get_bytes(&state, uri, OWNER_SESSION).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, content_type, bytes) = get_bytes(&state, uri, STAFF_SESSION).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(content_type.starts_with("text/csv"));
+    let csv = String::from_utf8(bytes).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 2, "{csv}");
+    assert!(lines[1].contains("auth.login.succeeded"));
+}

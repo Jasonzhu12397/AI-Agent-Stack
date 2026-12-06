@@ -32,8 +32,9 @@ The application model rejects ordinary updates and deletes. Actor, project and t
 - `GET /api/v1/tenants/{tenant_id}/audit-events/?limit=100&offset=0`
 - `GET /api/v1/tenants/{tenant_id}/audit-events/verify/`
 - `GET /api/v1/tenants/{tenant_id}/audit-events/export/?project_id=...`
+- `GET /api/v1/audit-events/global/export/` (platform administrators, tenant-less authentication chain)
 
-All three endpoints require an authenticated tenant owner or administrator. The list and export endpoints optionally accept `project_id`. The verifier walks the tenant chain from its beginning and returns the first invalid event, if any. The export streams RFC 4180-style CSV in chain order (`created_at, id`), quotes fields containing commas, quotes or line breaks and returns `413 AUDIT_EXPORT_TOO_LARGE` above 100,000 events so one request cannot exhaust memory. CSV that leaves the API is an export, not a WORM archive.
+The tenant endpoints require an authenticated tenant owner or administrator. The list and export endpoints optionally accept `project_id`. The verifier walks the tenant chain from its beginning and returns the first invalid event, if any. The export streams RFC 4180-style CSV in chain order (`created_at, id`), quotes fields containing commas, quotes or line breaks and returns `413 AUDIT_EXPORT_TOO_LARGE` above 100,000 events so one request cannot exhaust memory. CSV that leaves the API is an export, not a WORM archive.
 
 ## Limitations and production requirements
 

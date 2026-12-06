@@ -2556,20 +2556,14 @@ export function verifyAuditChain(
  * The response is streamed as a Blob rather than JSON so the browser can
  * preserve the header row and quoting produced by the API.
  */
-export async function exportAuditEvents(
-  tenantId: string,
-  projectId?: string,
-): Promise<Blob> {
-  const query = new URLSearchParams();
-  if (projectId) query.set("project_id", projectId);
-  const suffix = query.toString() ? `?${query.toString()}` : "";
+async function downloadCsv(path: string): Promise<Blob> {
   const headers = new Headers();
   const sessionToken = storedSessionToken();
   if (sessionToken) headers.set("X-Session-Token", sessionToken);
-  const response = await fetch(
-    `${apiBase}/api/v1/tenants/${tenantId}/audit-events/export/${suffix}`,
-    { headers, credentials: "include" },
-  );
+  const response = await fetch(`${apiBase}${path}`, {
+    headers,
+    credentials: "include",
+  });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as Record<
       string,
@@ -2577,13 +2571,28 @@ export async function exportAuditEvents(
     >;
     const error = body.error as { message?: string } | undefined;
     throw new ApiError(
-      error?.message ??
-        `Audit export failed with HTTP ${response.status}.`,
+      error?.message ?? `Audit export failed with HTTP ${response.status}.`,
       body,
       response.status,
     );
   }
   return response.blob();
+}
+
+export function exportGlobalAuditEvents(): Promise<Blob> {
+  return downloadCsv("/api/v1/audit-events/global/export/");
+}
+
+export async function exportAuditEvents(
+  tenantId: string,
+  projectId?: string,
+): Promise<Blob> {
+  const query = new URLSearchParams();
+  if (projectId) query.set("project_id", projectId);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return downloadCsv(
+    `/api/v1/tenants/${tenantId}/audit-events/export/${suffix}`,
+  );
 }
 
 export type GlobalAuditEvent = Omit<AuditEvent, "tenant_id"> & {

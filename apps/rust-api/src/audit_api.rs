@@ -111,62 +111,35 @@ fn csv_field(value: &str) -> String {
     }
 }
 
-/// Export one tenant's audit chain as CSV in chain order.
+/// Stream one audit chain as CSV in hash-chain order.
 ///
-/// The export is capped so a single request cannot exhaust memory. Callers
-/// that need an unbounded archive must page or archive the database itself.
-pub async fn export_tenant_events(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(tenant_id): Path<String>,
-    Query(query): Query<AuditExportQuery>,
+/// `tenant_id = None` selects the tenant-less global authentication chain.
+/// The export is capped so a single request cannot exhaust memory.
+async fn export_events_csv(
+    pool: &AnyPool,
+    state: &AppState,
+    tenant_id: Option<&str>,
+    project_id: Option<&str>,
+    filename: &str,
 ) -> Response {
-    let user = match require_user(&state, &headers).await {
-        Ok(user) => user,
-        Err(response) => return response,
+    let postgres = is_postgres(state);
+    let json_cast = if postgres { "::text" } else { "" };
+    let scope = if tenant_id.is_some() {
+        "CAST(e.tenant_id AS TEXT) = ?"
+    } else {
+        "e.tenant_id IS NULL"
     };
-    let Some(pool) = state.identity_pool.as_ref() else {
-        return unavailable();
-    };
-    let role = match tenant_role(pool, &tenant_id, user.id).await {
-        Ok(Some(role)) => role,
-        Ok(None) => return not_found("Not found."),
-        Err(error) => return database_error_message(error),
-    };
-    if role != "owner" && role != "admin" {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"detail": "Tenant administrator permission required to export audit events."})),
-        )
-            .into_response();
-    }
-    if let Some(project_id) = query.project_id.as_deref() {
-        let exists = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM core_project \
-             WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
-        )
-        .bind(project_id)
-        .bind(&tenant_id)
-        .fetch_one(pool)
-        .await;
-        match exists {
-            Ok(0) => return not_found("Project not found."),
-            Ok(_) => {}
-            Err(error) => return database_error(error),
-        }
-    }
-    let project_filter = if query.project_id.is_some() {
+    let project_filter = if project_id.is_some() {
         " AND CAST(e.project_id AS TEXT) = ?"
     } else {
         ""
     };
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM core_auditevent e \
-         WHERE CAST(e.tenant_id AS TEXT) = ?{project_filter}"
-    );
+    let count_sql = format!("SELECT COUNT(*) FROM core_auditevent e WHERE {scope}{project_filter}");
     let mut count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
-    count = count.bind(&tenant_id);
-    if let Some(project_id) = query.project_id.as_deref() {
+    if let Some(tenant_id) = tenant_id {
+        count = count.bind(tenant_id);
+    }
+    if let Some(project_id) = project_id {
         count = count.bind(project_id);
     }
     let total = match count.fetch_one(pool).await {
@@ -185,35 +158,30 @@ pub async fn export_tenant_events(
         )
             .into_response();
     }
-    let postgres = is_postgres(&state);
-    let json_cast = if postgres { "::text" } else { "" };
-    let table = "core_auditevent e LEFT JOIN platform_users u ON u.id = e.actor_id";
-    let project_filter = if query.project_id.is_some() {
-        " AND CAST(e.project_id AS TEXT) = ?"
-    } else {
-        ""
-    };
     let sql = format!(
         "SELECT CAST(e.id AS TEXT) AS id, e.actor_id, u.username AS actor_username, \
          e.event_type, e.resource_type, e.resource_id, e.outcome, e.request_id, e.remote_addr, \
          e.user_agent, e.metadata{json_cast} AS metadata_text, e.previous_hash, e.event_hash, \
-         {created} AS created_text FROM {table} \
-         WHERE CAST(e.tenant_id AS TEXT) = ?{project_filter} \
+         {created} AS created_text FROM core_auditevent e \
+         LEFT JOIN platform_users u ON u.id = e.actor_id \
+         WHERE {scope}{project_filter} \
          ORDER BY e.created_at ASC, e.id ASC LIMIT ?",
         created = created_expr(postgres, "e"),
     );
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
-    statement = statement.bind(&tenant_id);
-    if let Some(project_id) = query.project_id.as_deref() {
+    if let Some(tenant_id) = tenant_id {
+        statement = statement.bind(tenant_id);
+    }
+    if let Some(project_id) = project_id {
         statement = statement.bind(project_id);
     }
     let rows = match statement.bind(AUDIT_EXPORT_LIMIT).fetch_all(pool).await {
         Ok(rows) => rows,
         Err(error) => return database_error(error),
     };
-    let header_line = "created_at,id,actor_id,actor_username,event_type,resource_type,resource_id,outcome,request_id,remote_addr,user_agent,metadata,previous_hash,event_hash";
-    let mut csv = String::from(header_line);
-    csv.push_str("\r\n");
+    let mut csv = String::from(
+        "created_at,id,actor_id,actor_username,event_type,resource_type,resource_id,outcome,request_id,remote_addr,user_agent,metadata,previous_hash,event_hash\r\n",
+    );
     for row in rows {
         let fields = [
             row.try_get::<Option<String>, _>("created_text")
@@ -266,12 +234,81 @@ pub async fn export_tenant_events(
     );
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!(
-            "attachment; filename=\"audit-events-{tenant_id}.csv\""
-        ))
-        .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"audit-events.csv\"")),
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")).unwrap_or_else(
+            |_| HeaderValue::from_static("attachment; filename=\"audit-events.csv\""),
+        ),
     );
     response
+}
+
+/// Export one tenant's audit chain as CSV in chain order.
+pub async fn export_tenant_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    Query(query): Query<AuditExportQuery>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let role = match tenant_role(pool, &tenant_id, user.id).await {
+        Ok(Some(role)) => role,
+        Ok(None) => return not_found("Not found."),
+        Err(error) => return database_error_message(error),
+    };
+    if role != "owner" && role != "admin" {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Tenant administrator permission required to export audit events."})),
+        )
+            .into_response();
+    }
+    if let Some(project_id) = query.project_id.as_deref() {
+        let exists = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_project \
+             WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+        )
+        .bind(project_id)
+        .bind(&tenant_id)
+        .fetch_one(pool)
+        .await;
+        match exists {
+            Ok(0) => return not_found("Project not found."),
+            Ok(_) => {}
+            Err(error) => return database_error(error),
+        }
+    }
+    export_events_csv(
+        pool,
+        &state,
+        Some(&tenant_id),
+        query.project_id.as_deref(),
+        &format!("audit-events-{tenant_id}.csv"),
+    )
+    .await
+}
+
+/// Export the tenant-less global authentication chain for platform staff.
+pub async fn export_global_events(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if !user.is_staff {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"detail": "Platform administrator permission required to export the global audit chain."})),
+        )
+            .into_response();
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    export_events_csv(pool, &state, None, None, "audit-events-global.csv").await
 }
 
 pub async fn verify_tenant_events(

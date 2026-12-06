@@ -744,6 +744,10 @@ pub fn router(state: AppState) -> Router {
                 get(crate::audit_api::list_global_events),
             )
             .route(
+                "/api/v1/audit-events/global/export/",
+                get(crate::audit_api::export_global_events),
+            )
+            .route(
                 "/api/v1/audit-events/global/verify/",
                 get(crate::audit_api::verify_global_events),
             )
