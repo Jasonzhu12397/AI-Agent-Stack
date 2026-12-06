@@ -34,6 +34,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_auditevent (id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, actor_id INTEGER, event_type VARCHAR(64) NOT NULL, resource_type VARCHAR(64) NOT NULL, resource_id TEXT, outcome VARCHAR(16) NOT NULL, request_id VARCHAR(64) NOT NULL, remote_addr VARCHAR(39), user_agent TEXT NOT NULL, metadata TEXT NOT NULL, previous_hash VARCHAR(64), event_hash VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentmachine (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, agent_node_id TEXT NOT NULL, vendor VARCHAR(256) NOT NULL, product_name VARCHAR(256) NOT NULL, system_uuid VARCHAR(128) NOT NULL, identity_material TEXT NOT NULL, identity_fingerprint VARCHAR(64) NOT NULL, identity_status VARCHAR(16) NOT NULL, identity_conflicts TEXT NOT NULL, hardware_inventory TEXT NOT NULL, inventory_source VARCHAR(48) NOT NULL, inventory_revision INTEGER NOT NULL, observed_at DATETIME, bmc_credential_ref VARCHAR(160) NOT NULL, bmc_endpoint VARCHAR(500) NOT NULL, bmc_trust_bundle_ref VARCHAR(160) NOT NULL, bmc_tls_verify BOOLEAN NOT NULL, bmc_configured_at DATETIME, bmc_identity_evidence TEXT NOT NULL, bmh_name VARCHAR(253) NOT NULL, capi_machine_name VARCHAR(253) NOT NULL, kubernetes_node_name VARCHAR(253) NOT NULL, lifecycle_state VARCHAR(32) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_clusterdeployment (id TEXT PRIMARY KEY, cluster_name VARCHAR(63) NOT NULL, spec TEXT NOT NULL, plan_result TEXT, status VARCHAR(32) NOT NULL, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, target_node_id TEXT, requested_by_id INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
+        "CREATE TABLE core_nodebundle (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL)",
         "CREATE TABLE core_agentcommand (id TEXT PRIMARY KEY, command_type VARCHAR(64) NOT NULL, payload TEXT NOT NULL, status VARCHAR(24) NOT NULL, idempotency_key VARCHAR(128) NOT NULL, lease_token VARCHAR(32), lease_expires_at DATETIME, result TEXT, error TEXT, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, plan_hash VARCHAR(64) NOT NULL, approved_plan_hash VARCHAR(64) NOT NULL, approved_at DATETIME, approved_by_id INTEGER, started_at DATETIME, finished_at DATETIME, deployment_id TEXT, node_id TEXT, tenant_id TEXT, project_id TEXT, requested_by_id INTEGER, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
@@ -353,6 +354,38 @@ async fn polls_queued_command_and_issues_lease() {
     assert_eq!(body["command"]["command_type"], "cluster.observe");
     assert_eq!(body["command"]["attempt"], 1);
     assert_eq!(body["command"]["lease_token"].as_str().unwrap().len(), 32);
+}
+
+#[tokio::test]
+async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
+    let state = state().await;
+    let pool = sqlx::AnyPool::connect(&state.config.database_url.clone().unwrap()).await.unwrap();
+    sqlx::query("INSERT INTO core_nodebundle (id, tenant_id, project_id) VALUES ('88888888888888888888888888888888', 'tenant', 'project')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stale = "http://127.0.0.1:18080/api/v1/node-bundles/88888888888888888888888888888888/download/?expires=1&signature=deadbeef";
+    sqlx::query("INSERT INTO core_agentcommand (id, command_type, payload, status, idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, created_at, updated_at, node_id, tenant_id, project_id, requested_by_id) VALUES ('77777777777777777777777777777777', 'target.node_files.inspect', ?, 'queued', 'key-bundle', '', '', 0, 3, datetime('now', '-2 minutes'), datetime('now'), ?, 'tenant', 'project', 1)")
+        .bind(json!({"bundle_id": "88888888888888888888888888888888", "bundle_url": stale, "bundle_sha256": "a".repeat(64), "manifest_name": "manifest.yaml"}).to_string())
+        .bind(NODE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let (status, body) = post(
+        &state,
+        "/api/v1/agent-runtime/commands/poll/",
+        json!({"node_id": NODE}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["command"]["id"], "77777777777777777777777777777777");
+    let url = body["command"]["payload"]["bundle_url"].as_str().unwrap();
+    assert_ne!(url, stale);
+    assert!(url.contains("/api/v1/node-bundles/88888888888888888888888888888888/download/"));
+    assert!(url.contains("expires="));
+    assert!(body["command"]["payload"]["bundle_ticket_expires_at"].as_i64().unwrap() > 1);
 }
 
 #[tokio::test]

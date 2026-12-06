@@ -906,7 +906,7 @@ pub async fn poll_commands(
     let deployment_id: Option<String> = row.try_get("deployment_id").ok().flatten();
     // The payload frozen at enqueue cannot know about a rollback created later,
     // so a backup recomputes its protect set from live command state here.
-    let payload_text = if matches!(
+    let mut payload_text = if matches!(
         command_type.as_str(),
         "cluster.kubernetes.backup.run" | "cluster.kubernetes.backup.status"
     ) {
@@ -931,6 +931,47 @@ pub async fn poll_commands(
     } else {
         payload_text
     };
+    // A bundle URL minted at enqueue can expire while the command waits for a
+    // second-administrator approval. Reissue a short-lived ticket at claim time
+    // from the immutable bundle id, leaving the approved plan hash untouched.
+    if command_type.contains(".node_files.") && !command_type.ends_with(".diagnose") {
+        let mut delivered_payload: Value =
+            serde_json::from_str(&payload_text).unwrap_or_else(|_| json!({}));
+        if let Some(bundle_id) = node_files_bundle_id(&delivered_payload) {
+            let exists = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM core_nodebundle WHERE CAST(id AS TEXT) = ? \
+                 AND CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?",
+            )
+            .bind(&bundle_id)
+            .bind(&node.tenant_id)
+            .bind(&node.project_id)
+            .fetch_one(pool)
+            .await;
+            match exists {
+                Ok(count) if count > 0 => {}
+                Ok(_) => {
+                    let _ = fail_command(
+                        pool,
+                        &row,
+                        "NODE_FILES_BUNDLE_MISSING",
+                        &now,
+                        &state,
+                    )
+                    .await;
+                    return Json(json!({"command": null})).into_response();
+                }
+                Err(error) => return database_error(error.to_string()),
+            }
+            let Some(secret) = state.config.platform_secret_key.as_deref() else {
+                return database_error("The platform signing key is not configured.".to_string());
+            };
+            let (url, expires) = crate::node_bundle_api::issue_download_ticket(secret, &bundle_id);
+            delivered_payload["bundle_url"] = json!(url);
+            delivered_payload["bundle_id"] = json!(bundle_id);
+            delivered_payload["bundle_ticket_expires_at"] = json!(expires);
+            payload_text = serde_json::to_string(&delivered_payload).unwrap_or(payload_text);
+        }
+    }
     let lease = uuid::Uuid::new_v4().simple().to_string();
     let expires_expr = sql_expression_after(&state, 90);
     let started_expr = if postgres {
@@ -2091,6 +2132,24 @@ pub async fn list_project_commands(
         "results": rows.iter().map(command_json).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+fn node_files_bundle_id(payload: &Value) -> Option<String> {
+    if let Some(value) = payload.get("bundle_id").and_then(Value::as_str) {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let url = payload.get("bundle_url").and_then(Value::as_str)?;
+    let marker = "/api/v1/node-bundles/";
+    let tail = url.split(marker).nth(1)?;
+    let id = tail.split(['/', '?']).next()?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
 }
 
 fn node_json(row: &sqlx::any::AnyRow) -> Value {

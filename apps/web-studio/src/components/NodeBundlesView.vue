@@ -211,6 +211,7 @@ async function dispatch(): Promise<void> {
     const prefix = node.node_type === "eph_node" ? "eph" : "target";
     const commandType = `${prefix}.node_files.${dispatchAction.value}`;
     const payload: Record<string, unknown> = {
+      bundle_id: bundle.id,
       bundle_url: ticket.download_url,
       bundle_sha256: ticket.sha256,
       manifest_name: "manifest.yaml",

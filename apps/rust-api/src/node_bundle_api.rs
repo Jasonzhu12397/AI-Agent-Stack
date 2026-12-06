@@ -349,6 +349,16 @@ pub async fn delete(
     Json(json!({"id": bundle_id, "deleted": true})).into_response()
 }
 
+pub fn issue_download_ticket(secret: &str, bundle_id: &str) -> (String, i64) {
+    let expires = Utc::now().timestamp() + TICKET_SECONDS;
+    let signature = ticket_signature(secret, bundle_id, expires);
+    let url = format!(
+        "{}/api/v1/node-bundles/{bundle_id}/download/?expires={expires}&signature={signature}",
+        public_base()
+    );
+    (url, expires)
+}
+
 fn public_base() -> String {
     std::env::var("PLATFORM_PUBLIC_URL")
         .ok()
@@ -394,12 +404,7 @@ pub async fn ticket(
             "The platform signing key is not configured.",
         );
     };
-    let expires = Utc::now().timestamp() + TICKET_SECONDS;
-    let signature = ticket_signature(secret, &bundle_id, expires);
-    let url = format!(
-        "{}/api/v1/node-bundles/{bundle_id}/download/?expires={expires}&signature={signature}",
-        public_base()
-    );
+    let (url, expires) = issue_download_ticket(secret, &bundle_id);
     Json(json!({
         "bundle_id": bundle_id,
         "name": row.try_get::<String, _>("name").unwrap_or_default(),
