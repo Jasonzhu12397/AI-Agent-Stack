@@ -788,7 +788,7 @@ pub(crate) fn command_surface(node_type: &str) -> &'static [&'static str] {
 }
 
 pub(crate) fn approval_required(command_type: &str) -> bool {
-    APPROVAL_REQUIRED_COMMANDS.contains(&command_type)
+    APPROVAL_REQUIRED_COMMANDS.contains(&command_type) || MUTATING_COMMANDS.contains(&command_type)
 }
 
 pub async fn poll_commands(
@@ -867,7 +867,7 @@ pub async fn poll_commands(
             let _ = fail_command(pool, row, "LEASE_EXPIRED", &now, &state).await;
             continue;
         }
-        if APPROVAL_REQUIRED_COMMANDS.contains(&command_type.as_str()) {
+        if approval_required(&command_type) {
             let approved: Option<String> = row.try_get("approved_text").ok().flatten();
             let approved_hash: String = row.try_get("approved_plan_hash").unwrap_or_default();
             let cutoff_text = cutoff(15);
@@ -1589,7 +1589,7 @@ pub async fn create_node_command(
         );
     }
     let plan_hash = payload_hash(&command_type, &command_payload);
-    let initial_status = if APPROVAL_REQUIRED_COMMANDS.contains(&command_type.as_str()) {
+    let initial_status = if approval_required(&command_type) {
         "waiting_approval"
     } else {
         "queued"
