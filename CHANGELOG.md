@@ -8,6 +8,18 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Audit CSV exports are now streamed row by row instead of buffered behind a
+  100,000-event rejection cap, and spreadsheet formula prefixes (`=`, `+`,
+  `-`, `@`, tab and carriage return) are neutralised. The audit console and the
+  global authentication chain both support text, outcome and date filters with
+  pagination, and export reuses the active filters.
+- `docker compose --profile kms` starts a local Vault key-custody sidecar,
+  stages a `0600` platform master key into a shared read-only volume and points
+  the API at `PLATFORM_SECRET_KEY_FILE`. Empty environment placeholders no
+  longer conflict with the file source. This is a local custody profile, not a
+  cloud KMS API integration; live rotation still needs an API restart.
+- Plugin `max_concurrency` is enforced as admission control, and audit chains
+  can be anchored with signed external checkpoints via `tools/audit_anchor.py`.
 - Bare-metal nodes now follow one explicit time and offline contract. EPH and
   target agents are labelled and configured as Pod runtime workloads. The EPH
   Live OS synchronizes only approved external NTP, control-plane nodes serve
