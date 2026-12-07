@@ -143,8 +143,12 @@ Validation failures raise `BootstrapError` with a stable code, including
 
 ## Manifests
 
-`bootstrap.py` reads `namespace.yaml`, `rbac.yaml` and `eph-agent.yaml`
-from `/usr/share/ai-agent-studio/eph-manifests`, which the ISO build installs
-from the control plane renderer output. The Deployment is applied only after
-the image placeholder has been replaced with the digest-pinned
-`agent_image` from `bootstrap.json`.
+`bootstrap.py` reads the tracked manifests in `eph-iso/manifests/`. The ISO
+image build must run `eph-iso/install-manifests.sh` with its root filesystem
+staging directory supplied as `DESTDIR`; the script installs the three files
+under `/usr/share/ai-agent-studio/eph-manifests`. The bootstrap creates the
+`eph-agent-config` ConfigMap from the validated NoCloud identity, creates the
+`eph-agent-mtls` Secret, and applies the Deployment only after replacing its
+single image placeholder with the digest-pinned `agent_image`. The Deployment
+and ServiceAccount live in `ai-agent-system`; the least-privilege Metal3 Role
+is bound to that ServiceAccount from the `metal3` namespace.
