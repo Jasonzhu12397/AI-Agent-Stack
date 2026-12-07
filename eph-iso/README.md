@@ -124,9 +124,11 @@ the isolated provisioning network; no public registry is required.
    waits for the node to report `Ready`.
 5. The three TLS files are copied into a temporary directory, verified locally,
    and stored as the `eph-agent-mtls` Secret in namespace `ai-agent-system`.
-6. `namespace.yaml`, `rbac.yaml` and the rendered `eph-agent.yaml` are
-   applied, then `rollout status deployment/eph-agent` and a Pod readiness
-   check confirm the Agent joined the control plane.
+6. The `namespace.yaml` and `rbac.yaml` manifests are applied; the bootstrap
+   creates `eph-agent-mtls` and the `eph-agent-config` ConfigMap from the
+   validated seed, then applies the digest-pinned `eph-agent.yaml` Deployment.
+7. `rollout status deployment/eph-agent` and a Pod readiness check confirm the
+   Agent joined the control plane.
 
 Optional CAPI pivot kubeconfigs are accepted only as a complete
 `capi/source.kubeconfig` + `capi/target.kubeconfig` pair; a single file is
