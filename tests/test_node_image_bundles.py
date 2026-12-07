@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from packages.node_image_bundles import install_archive, install_lockfile, verify_root
 from packages.node_files_runner import NodeFilesError
+from packages.node_image_bundles import install_archive, install_lockfile, verify_root
 
 
 def _archive(path: Path, *, include_manifest: bool = True, name: str = "preinit.sh") -> str:
@@ -72,8 +72,6 @@ def test_lockfile_installs_relative_archives(tmp_path):
     archive = tmp_path / "bundle.tar.gz"
     digest = _archive(archive)
     lock = tmp_path / "node-files.lock.json"
-    import json
-
     lock.write_text(
         json.dumps({
             "bundles": [{
