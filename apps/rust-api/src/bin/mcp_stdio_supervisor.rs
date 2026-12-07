@@ -55,7 +55,6 @@ struct Config {
     timeout: Duration,
     memory_mib: u64,
     container_image: Option<String>,
-    allow_mutable_image: bool,
 }
 
 fn usage(message: &str) -> ! {
@@ -212,7 +211,6 @@ fn parse() -> Config {
         timeout: Duration::from_secs(timeout),
         memory_mib,
         container_image,
-        allow_mutable_image,
     }
 }
 
