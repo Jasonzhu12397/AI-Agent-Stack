@@ -20,18 +20,20 @@ test("the KubeVirt view has no fallback sample inventory", () => {
   assert.match(view, /The Target Agent did not answer the KubeVirt inventory in time/);
 });
 
-test("node bundles are a Metal3 view backed by signed tickets and verified agents", () => {
+test("node bundles are OS image packages listed for dispatch, not browser uploads", () => {
   const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
   const api = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
   const runner = readFileSync(new URL("../../../packages/node_files_runner.py", import.meta.url), "utf8");
   assert.match(view, /type FleetTab =[\s\S]*?"bundles"/);
   assert.match(view, /<NodeBundlesView/);
-  assert.match(bundles, /createNodeBundleTicket\(props\.tenantId, props\.projectId, bundle\.id\)/);
+  assert.match(bundles, /bundle_sha256: bundle\.sha256/);
   assert.match(bundles, /manifest_name: "manifest\.yaml"/);
   assert.doesNotMatch(bundles, /\bmanifest: "manifest\.yaml"/);
-  assert.match(api, /node-bundles\/.*ticket/s);
-  assert.match(runner, /NODE_FILES_BUNDLE_DIGEST_MISMATCH/);
-  assert.match(runner, /def _manifest_value/);
+  assert.doesNotMatch(bundles, /uploadNodeBundle|deleteNodeBundle|createNodeBundleTicket/);
+  assert.doesNotMatch(api, /node-bundles\/.*ticket/s);
+  assert.match(runner, /def resolve_image_bundle/);
+  assert.doesNotMatch(runner, /bundle_url/);
+  assert.match(runner, /NODE_FILES_BUNDLE_NOT_PROVISIONED/);
 });
 
 test("node bundle dispatch history is the real project command ledger", () => {
@@ -45,12 +47,11 @@ test("node bundle dispatch history is the real project command ledger", () => {
   assert.doesNotMatch(bundles, /mockCommand|sampleExecution/i);
 });
 
-test("operators can download a bundle through a fresh ticket and copy its digest", () => {
+test("operators copy the reviewed digest instead of downloading a bundle", () => {
   const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
-  assert.match(bundles, /async function download\(bundle: NodeBundle\)/);
-  assert.match(bundles, /createNodeBundleTicket\(props\.tenantId, props\.projectId, bundle\.id\)/);
-  assert.match(bundles, /link\.download = `\$\{bundle\.name\}-\$\{bundle\.version\}\.tar\.gz`/);
   assert.match(bundles, /navigator\.clipboard\.writeText\(bundle\.sha256\)/);
+  assert.doesNotMatch(bundles, /async function download\(bundle: NodeBundle\)/);
+  assert.doesNotMatch(bundles, /Download build lock/);
 });
 
 test("execute dispatches can opt into learned repair and declared rollback", () => {

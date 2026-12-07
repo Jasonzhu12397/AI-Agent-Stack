@@ -1037,13 +1037,13 @@ pub async fn poll_commands(
                 }
                 Err(error) => return database_error(error.to_string()),
             }
-            let Some(secret) = state.config.platform_secret_key.as_deref() else {
-                return database_error("The platform signing key is not configured.".to_string());
-            };
-            let (url, expires) = crate::node_bundle_api::issue_download_ticket(secret, &bundle_id);
-            delivered_payload["bundle_url"] = json!(url);
+            // Node-files are installed in the node OS image under /node_files,
+            // exactly like kubeadm and kubelet. The control plane only names the
+            // reviewed digest; it never hands the host a download URL.
             delivered_payload["bundle_id"] = json!(bundle_id);
-            delivered_payload["bundle_ticket_expires_at"] = json!(expires);
+            delivered_payload
+                .as_object_mut()
+                .map(|payload| payload.remove("bundle_url"));
             payload_text = serde_json::to_string(&delivered_payload).unwrap_or(payload_text);
         }
     }
@@ -2303,15 +2303,7 @@ fn node_files_bundle_id(payload: &Value) -> Option<String> {
             return Some(trimmed.to_string());
         }
     }
-    let url = payload.get("bundle_url").and_then(Value::as_str)?;
-    let marker = "/api/v1/node-bundles/";
-    let tail = url.split(marker).nth(1)?;
-    let id = tail.split(['/', '?']).next()?.trim();
-    if id.is_empty() {
-        None
-    } else {
-        Some(id.to_string())
-    }
+    None
 }
 
 fn node_json(row: &sqlx::any::AnyRow) -> Value {

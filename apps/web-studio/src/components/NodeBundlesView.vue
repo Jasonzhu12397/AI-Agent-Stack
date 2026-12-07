@@ -1,23 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage } from "element-plus";
 import { t } from "../i18n";
 import { currentUser } from "../router";
 import {
   approveAgentCommand,
   cancelAgentCommand,
   createAgentCommand,
-  createNodeBundleTicket,
-  deleteNodeBundle,
   getAgentNodes,
-  getNodeBundleLock,
   getProjectAgentCommands,
   listNodeBundles,
-  uploadNodeBundle,
   type AgentCommand,
   type AgentNode,
   type NodeBundle,
-  type NodeBundleTicket,
 } from "../services/api";
 
 const props = defineProps<{ tenantId: string; projectId: string }>();
@@ -27,10 +22,6 @@ const nodes = ref<AgentNode[]>([]);
 const loading = ref(false);
 const busy = ref("");
 const error = ref("");
-const uploadOpen = ref(false);
-const uploadName = ref("node-files");
-const uploadVersion = ref("1.0.0");
-const uploadFile = ref<File | null>(null);
 const dispatchOpen = ref(false);
 const dispatchBundle = ref<NodeBundle | null>(null);
 const dispatchNodeId = ref("");
@@ -39,9 +30,7 @@ const dispatchAutoRepair = ref(false);
 const dispatchRollback = ref(false);
 const recentCommands = ref<AgentCommand[]>([]);
 const commandBusy = ref("");
-const downloadBusy = ref("");
 const copyBusy = ref("");
-const lockBusy = ref(false);
 let commandTimer: number | undefined;
 
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
@@ -104,86 +93,6 @@ onUnmounted(() => {
   if (commandTimer) window.clearInterval(commandTimer);
 });
 
-function chooseFile(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  uploadFile.value = input.files?.[0] ?? null;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
-}
-
-async function upload(): Promise<void> {
-  if (!uploadFile.value) {
-    ElMessage.warning(t("Choose a .tar.gz bundle first."));
-    return;
-  }
-  if (uploadFile.value.size > 16 * 1024 * 1024) {
-    ElMessage.error(t("Node bundles are limited to 16 MiB."));
-    return;
-  }
-  busy.value = "upload";
-  error.value = "";
-  try {
-    const buffer = new Uint8Array(await uploadFile.value.arrayBuffer());
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
-    const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    await uploadNodeBundle(props.tenantId, props.projectId, {
-      name: uploadName.value.trim(),
-      version: uploadVersion.value.trim(),
-      sha256,
-      archive_base64: bytesToBase64(buffer),
-    });
-    ElMessage.success(t("Node bundle uploaded and pinned by digest."));
-    uploadOpen.value = false;
-    uploadFile.value = null;
-    await load();
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Upload failed.";
-  } finally {
-    busy.value = "";
-  }
-}
-
-async function download(bundle: NodeBundle): Promise<void> {
-  downloadBusy.value = bundle.id;
-  try {
-    const ticket = await createNodeBundleTicket(props.tenantId, props.projectId, bundle.id);
-    const link = document.createElement("a");
-    link.href = ticket.download_url;
-    link.download = `${bundle.name}-${bundle.version}.tar.gz`;
-    link.click();
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Unable to issue a download ticket.";
-  } finally {
-    downloadBusy.value = "";
-  }
-}
-
-async function downloadBuildLock(): Promise<void> {
-  lockBusy.value = true;
-  try {
-    const lock = await getNodeBundleLock(props.tenantId, props.projectId);
-    const blob = new Blob([JSON.stringify(lock, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `node-files-lock-${props.projectId}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    ElMessage.success(t("Build lock downloaded. Feed it to tools/node_image_bundles.py."));
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Unable to export the build lock.";
-  } finally {
-    lockBusy.value = false;
-  }
-}
-
 async function copyDigest(bundle: NodeBundle): Promise<void> {
   copyBusy.value = bundle.id;
   try {
@@ -193,27 +102,6 @@ async function copyDigest(bundle: NodeBundle): Promise<void> {
     error.value = "Clipboard access is not available in this browser.";
   } finally {
     copyBusy.value = "";
-  }
-}
-
-async function remove(bundle: NodeBundle): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      t("Delete {name} {version}? Agents that already cached it keep their copy until the next sync."),
-      t("Delete node bundle"),
-      { type: "warning" },
-    );
-  } catch {
-    return;
-  }
-  busy.value = "delete-" + bundle.id;
-  try {
-    await deleteNodeBundle(props.tenantId, props.projectId, bundle.id);
-    await load();
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Delete failed.";
-  } finally {
-    busy.value = "";
   }
 }
 
@@ -309,17 +197,11 @@ function resultSummary(command: AgentCommand): string {
         <p class="eyebrow">{{ t("NODE SUPPLY CHAIN") }}</p>
         <h2>{{ t("Node bundles") }}</h2>
         <p class="bundle-sub">
-          {{ t("Reviewed node-files bundles pinned by digest. Node images install them; hosts execute the installed copy without downloading at runtime.") }}
+          {{ t("Node-files are baked into the node OS image under /node_files, like kubeadm and kubelet. This console only dispatches the installed copy; it never uploads or downloads a bundle at runtime.") }}
         </p>
       </div>
       <div class="bundle-actions">
         <el-button plain :loading="loading" @click="load">{{ t("Refresh") }}</el-button>
-        <el-button plain :loading="lockBusy" @click="downloadBuildLock">
-          {{ t("Download build lock") }}
-        </el-button>
-        <el-button type="primary" plain @click="uploadOpen = true">
-          + {{ t("Upload bundle") }}
-        </el-button>
       </div>
     </header>
 
@@ -327,7 +209,7 @@ function resultSummary(command: AgentCommand): string {
 
     <el-empty
       v-if="!loading && !bundles.length"
-      :description="t('No node bundle has been uploaded for this project yet')"
+      :description="t('No node-files bundle is registered for this project. Review and bake it into the node OS image.')"
     />
 
     <div v-else class="bundle-grid">
@@ -345,17 +227,11 @@ function resultSummary(command: AgentCommand): string {
           </span>
         </div>
         <div class="bundle-card-actions">
-          <el-button size="small" :loading="downloadBusy === bundle.id" @click="download(bundle)">
-            {{ t("Download") }}
-          </el-button>
           <el-button size="small" type="primary" plain @click="openDispatch(bundle)">
             {{ t("Dispatch") }}
           </el-button>
           <el-button size="small" text :loading="copyBusy === bundle.id" @click="copyDigest(bundle)">
             {{ t("Copy digest") }}
-          </el-button>
-          <el-button size="small" text type="danger" :loading="busy === 'delete-' + bundle.id" @click="remove(bundle)">
-            {{ t("Delete") }}
           </el-button>
         </div>
       </article>
@@ -396,26 +272,6 @@ function resultSummary(command: AgentCommand): string {
       </article>
       <el-empty v-if="!bundleCommands.length" :description="t('No node bundle command has been dispatched yet')" :image-size="56" />
     </section>
-
-    <el-dialog v-model="uploadOpen" :title="t('Upload node bundle')" width="560px">
-      <el-form label-position="top">
-        <el-form-item :label="t('Bundle name')">
-          <el-input v-model="uploadName" maxlength="120" />
-        </el-form-item>
-        <el-form-item :label="t('Version')">
-          <el-input v-model="uploadVersion" maxlength="40" />
-        </el-form-item>
-        <el-form-item :label="t('Archive (.tar.gz, up to 16 MiB)')">
-          <input type="file" accept=".tar.gz,application/gzip" @change="chooseFile" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="uploadOpen = false">{{ t("Cancel") }}</el-button>
-        <el-button type="primary" :loading="busy === 'upload'" @click="upload">
-          {{ t("Upload and pin digest") }}
-        </el-button>
-      </template>
-    </el-dialog>
 
     <el-dialog v-model="dispatchOpen" :title="t('Dispatch node bundle')" width="580px">
       <p v-if="dispatchBundle" class="dispatch-copy">

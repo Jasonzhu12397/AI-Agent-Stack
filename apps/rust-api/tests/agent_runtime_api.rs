@@ -357,7 +357,7 @@ async fn polls_queued_command_and_issues_lease() {
 }
 
 #[tokio::test]
-async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
+async fn delivers_the_bundle_digest_without_a_download_url() {
     let state = state().await;
     let pool = sqlx::AnyPool::connect(&state.config.database_url.clone().unwrap())
         .await
@@ -383,16 +383,12 @@ async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["command"]["id"], "77777777777777777777777777777777");
-    let url = body["command"]["payload"]["bundle_url"].as_str().unwrap();
-    assert_ne!(url, stale);
-    assert!(url.contains("/api/v1/node-bundles/88888888888888888888888888888888/download/"));
-    assert!(url.contains("expires="));
-    assert!(
-        body["command"]["payload"]["bundle_ticket_expires_at"]
-            .as_i64()
-            .unwrap()
-            > 1
+    assert_eq!(
+        body["command"]["payload"]["bundle_id"],
+        "88888888888888888888888888888888"
     );
+    assert!(body["command"]["payload"]["bundle_url"].is_null());
+    assert!(body["command"]["payload"]["bundle_ticket_expires_at"].is_null());
 }
 
 #[tokio::test]

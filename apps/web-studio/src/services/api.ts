@@ -1519,98 +1519,12 @@ export type NodeBundle = {
   created_at: string;
 };
 
-export type NodeBundleTicket = {
-  bundle_id: string;
-  name: string;
-  version: string;
-  sha256: string;
-  size_bytes: number;
-  download_url: string;
-  expires_at: number;
-};
-
 export function listNodeBundles(
   tenantId: string,
   projectId: string,
 ): Promise<{ count: number; results: NodeBundle[] }> {
   return request(
     "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/node-bundles/",
-  );
-}
-
-export function uploadNodeBundle(
-  tenantId: string,
-  projectId: string,
-  payload: { name: string; version: string; sha256: string; archive_base64: string },
-): Promise<NodeBundle> {
-  return request(
-    "/api/v1/tenants/" + tenantId + "/projects/" + projectId + "/node-bundles/",
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-}
-
-export function deleteNodeBundle(
-  tenantId: string,
-  projectId: string,
-  bundleId: string,
-): Promise<{ id: string; deleted: boolean }> {
-  return request(
-    "/api/v1/tenants/" +
-      tenantId +
-      "/projects/" +
-      projectId +
-      "/node-bundles/" +
-      bundleId +
-      "/",
-    { method: "DELETE" },
-  );
-}
-
-export function createNodeBundleTicket(
-  tenantId: string,
-  projectId: string,
-  bundleId: string,
-): Promise<NodeBundleTicket> {
-  return request(
-    "/api/v1/tenants/" +
-      tenantId +
-      "/projects/" +
-      projectId +
-      "/node-bundles/" +
-      bundleId +
-      "/ticket/",
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
-export type NodeBundleLockEntry = {
-  id: string;
-  name: string;
-  version: string;
-  sha256: string;
-  archive: string;
-  download_url: string;
-  expires_at: number;
-};
-
-export type NodeBundleLock = {
-  format: string;
-  tenant_id: string;
-  project_id: string;
-  generated_at: string;
-  bundles: NodeBundleLockEntry[];
-};
-
-export function getNodeBundleLock(
-  tenantId: string,
-  projectId: string,
-): Promise<NodeBundleLock> {
-  return request(
-    "/api/v1/tenants/" +
-      tenantId +
-      "/projects/" +
-      projectId +
-      "/node-bundles/lock/",
   );
 }
 

@@ -614,26 +614,16 @@ pub fn router(state: AppState) -> Router {
                 "/api/v1/tenants/{tenant_id}/privacy/grants/{grant_id}/",
                 axum::routing::delete(crate::privacy_api::revoke_grant),
             )
+            // Node-files are OS packages baked into the node image. The API
+            // only lists reviewed digests for dispatch: no browser upload,
+            // delete, build lock or archive download endpoint exists.
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/",
-                axum::routing::get(crate::node_bundle_api::list)
-                    .post(crate::node_bundle_api::upload),
+                axum::routing::get(crate::node_bundle_api::list),
             )
             .route(
-                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/lock/",
-                axum::routing::get(crate::node_bundle_api::lockfile),
-            )
-            .route(
-                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/{bundle_id}/",
-                axum::routing::delete(crate::node_bundle_api::delete),
-            )
-            .route(
-                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/{bundle_id}/ticket/",
-                axum::routing::post(crate::node_bundle_api::ticket),
-            )
-            .route(
-                "/api/v1/node-bundles/{bundle_id}/download/",
-                axum::routing::get(crate::node_bundle_api::download),
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/node-bundles/register/",
+                axum::routing::post(crate::node_bundle_api::register),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/agent-nodes/",

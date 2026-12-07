@@ -658,6 +658,25 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   `etcd_backup_directory`); command-line flags remain the override. A policy the
   contract refuses is reported as a skip reason instead of being queued.
 
+### Changed
+
+- Node-files are now strictly OS-image content, like `kubeadm` and `kubelet`.
+  `packages/node_files_runner.py` resolves only the installed digest under
+  `/node_files` or `NODE_FILES_BUNDLE_ROOT/<sha256>/`; a missing digest fails
+  with `NODE_FILES_BUNDLE_NOT_PROVISIONED`. The runtime download, archive
+  extraction and `bundle_url` fallbacks were removed.
+- The image builder installs only local archives staged beside its lockfile and
+  rejects a `download_url` entry with `NODE_IMAGE_REMOTE_ARCHIVE_FORBIDDEN`, so
+  an image build cannot fetch whatever a registry serves at build time.
+- The Rust API keeps the project bundle catalog and adds a metadata-only
+  `POST .../node-bundles/register/` for a release pipeline to record the digest
+  it baked into the image. Archive upload, delete, build-lock and
+  archive-download routes are removed. The Metal3 view drops upload, delete,
+  download and build-lock controls and keeps dispatch, digest copy and
+  execution history.
+- Agent command delivery names the reviewed `bundle_id` and digest but never a
+  download URL or ticket, so a host with the image-baked copy executes locally.
+
 ## [1.1.0] — 2026-11-22
 
 ### Added

@@ -36,7 +36,7 @@ bootstrap, while this worker owns the node-files and memory command surface.
 ## Building the node image
 
 The image build installs reviewed archives through the same digest layout the
-worker scans, so a booted node never needs the registry or a download ticket.
+worker scans, so a booted node never needs a registry or a download ticket.
 
 ```json
 {
@@ -51,9 +51,9 @@ worker scans, so a booted node never needs the registry or a download ticket.
 }
 ```
 
-The console exports the same lockfile from the reviewed registry with
-**Download build lock**. It contains every bundle plus a ten-minute signed
-archive URL, so the build does not need to assemble the file by hand.
+Node-files are OS packages, exactly like `kubeadm` and `kubelet`. The release
+pipeline stages the reviewed archives beside the lockfile; the console has no
+upload button, no build-lock export and no archive download ticket.
 
 ```bash
 python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files \
@@ -61,13 +61,13 @@ python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files \
 python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files verify
 ```
 
-For a registry-exported lockfile the installer downloads each archive from
-`download_url`, refuses redirects, caps the transfer at 32 MiB, re-verifies the
-digest and only then extracts. Plain HTTP is accepted only on loopback for a
-local build; remote downloads must use HTTPS. Install verifies the archive SHA-256 before extraction, refuses absolute or
-traversal members and special files, requires a manifest, and writes
-`<digest>/` atomically. Reinstalling the same digest is idempotent, and
-`bundle.meta.json` preserves the registry name/version for later inspection.
+The installer reads only local archives next to the lockfile. A lockfile entry
+that carries `download_url` is refused with
+`NODE_IMAGE_REMOTE_ARCHIVE_FORBIDDEN`, so an image build can never pick up
+whatever a registry serves at build time. Install verifies the archive SHA-256
+before extraction, refuses absolute or traversal members and special files,
+requires a manifest, and writes `<digest>/` atomically. Reinstalling the same digest is idempotent, and
+`bundle.meta.json` preserves the lockfile name/version for later inspection.
 `verify` fails if a digest directory has no manifest, so a broken build is
 caught before the image ships.
 

@@ -3,14 +3,13 @@ use ai_agent_stack_api::identity::session_token_hash;
 use ai_agent_stack_api::proxy::{router, AppState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use base64::Engine as _;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 const CSRF: &str = "0123456789abcdef0123456789abcdef";
+const DIGEST: &str = "1ac28948552a8139b0d102bda33a0d61d06cc802c596dcd8131db024d17a6f03";
 
-async fn state(media_root: String) -> AppState {
+async fn state() -> AppState {
     let path = std::env::temp_dir().join(format!("rust-bundles-{}.sqlite3", uuid::Uuid::new_v4()));
     std::fs::File::create(&path).unwrap();
     let url = format!("sqlite://{}", path.display());
@@ -38,22 +37,19 @@ async fn state(media_root: String) -> AppState {
         .unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', 'tenant-1', 1, 'owner', datetime('now'))")
         .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_nodebundle (id, tenant_id, project_id, name, version, sha256, size_bytes, storage_path, created_by_id, created_at, updated_at) VALUES ('88888888888888888888888888888888', 'tenant-1', 'project-1', 'eph-node-files', '1.0.0', ?, 128, 'image-baked', 1, datetime('now'), datetime('now'))")
+        .bind(DIGEST)
+        .execute(&pool).await.unwrap();
     let session = session_token_hash("bundle-session");
     sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, 1, datetime('now', '+1 day'), CURRENT_TIMESTAMP)")
-        .bind(session)
-        .execute(&pool)
-        .await
-        .unwrap();
+        .bind(session).execute(&pool).await.unwrap();
     pool.close().await;
     let mut config = Config::for_test("127.0.0.1:0".into(), url, Some("bundle-secret".to_string()));
-    config.media_root = media_root;
+    config.media_root = std::env::temp_dir()
+        .join(format!("bundle-media-{}", uuid::Uuid::new_v4()))
+        .to_string_lossy()
+        .to_string();
     AppState::new(config).unwrap()
-}
-
-fn archive() -> (Vec<u8>, String) {
-    let bytes = vec![0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03];
-    let digest = hex::encode(Sha256::digest(&bytes));
-    (bytes, digest)
 }
 
 fn auth(mut request: Request<Body>) -> Request<Body> {
@@ -82,29 +78,8 @@ async fn body(response: axum::response::Response) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn uploads_lists_and_serves_a_signed_bundle_ticket() {
-    let root = std::env::temp_dir().join(format!("bundle-media-{}", uuid::Uuid::new_v4()));
-    let state = state(root.to_string_lossy().to_string()).await;
-    let (bytes, digest) = archive();
-    let upload = json!({
-        "name": "eph-node-files",
-        "version": "1.0.0",
-        "sha256": digest,
-        "archive_base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
-    });
-    let request = auth(
-        Request::builder()
-            .method("POST")
-            .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/")
-            .header("content-type", "application/json")
-            .body(Body::from(upload.to_string()))
-            .unwrap(),
-    );
-    let (status, created) = body(router(state.clone()).oneshot(request).await.unwrap()).await;
-    assert_eq!(status, StatusCode::OK, "{created}");
-    let id = created["id"].as_str().unwrap();
-    assert_eq!(created["sha256"], digest);
-
+async fn lists_the_image_baked_bundle_catalog() {
+    let state = state().await;
     let request = auth(
         Request::builder()
             .method("GET")
@@ -112,98 +87,69 @@ async fn uploads_lists_and_serves_a_signed_bundle_ticket() {
             .body(Body::empty())
             .unwrap(),
     );
-    let (status, listed) = body(router(state.clone()).oneshot(request).await.unwrap()).await;
+    let (status, listed) = body(router(state).oneshot(request).await.unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["count"], 1);
-
-    let request = auth(
-        Request::builder()
-            .method("GET")
-            .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/lock/")
-            .body(Body::empty())
-            .unwrap(),
-    );
-    let (status, lock) = body(router(state.clone()).oneshot(request).await.unwrap()).await;
-    assert_eq!(status, StatusCode::OK, "{lock}");
-    assert_eq!(lock["format"], "ai-agent-stack-node-image-lock/v1");
-    assert_eq!(lock["bundles"].as_array().unwrap().len(), 1);
-    assert_eq!(lock["bundles"][0]["sha256"], digest);
-    assert_eq!(lock["bundles"][0]["archive"], "eph-node-files-1.0.0.tar.gz");
-    let lock_url = lock["bundles"][0]["download_url"].as_str().unwrap();
-    let lock_path = lock_url.strip_prefix("http://127.0.0.1:18080").unwrap();
-    let request = Request::builder()
-        .method("GET")
-        .uri(lock_path)
-        .body(Body::empty())
-        .unwrap();
-    let response = router(state.clone()).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let locked = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    assert_eq!(locked.as_ref(), bytes.as_slice());
-
-    let request = auth(
-        Request::builder()
-            .method("POST")
-            .uri(format!(
-                "/api/v1/tenants/tenant-1/projects/project-1/node-bundles/{id}/ticket/"
-            ))
-            .body(Body::from("{}"))
-            .unwrap(),
-    );
-    let (status, ticket) = body(router(state.clone()).oneshot(request).await.unwrap()).await;
-    assert_eq!(status, StatusCode::OK, "{ticket}");
-    let url = ticket["download_url"].as_str().unwrap();
-    let path = url.strip_prefix("http://127.0.0.1:18080").unwrap();
-
-    let request = Request::builder()
-        .method("GET")
-        .uri(path)
-        .body(Body::empty())
-        .unwrap();
-    let response = router(state.clone()).oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers().get("content-disposition").unwrap(),
-        "attachment; filename=\"eph-node-files-1.0.0.tar.gz\""
-    );
-    let downloaded = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    assert_eq!(downloaded.as_ref(), bytes.as_slice());
-
-    let request = Request::builder()
-        .method("GET")
-        .uri(path.replace("signature=", "signature=bad"))
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(
-        router(state).oneshot(request).await.unwrap().status(),
-        StatusCode::FORBIDDEN
-    );
+    assert_eq!(listed["results"][0]["sha256"], DIGEST);
 }
 
 #[tokio::test]
-async fn rejects_a_digest_that_does_not_match_the_archive() {
-    let root = std::env::temp_dir().join(format!("bundle-media-{}", uuid::Uuid::new_v4()));
-    let state = state(root.to_string_lossy().to_string()).await;
-    let (bytes, _) = archive();
-    let upload = json!({
-        "name": "target-node-files",
-        "version": "1.0.0",
-        "sha256": "0".repeat(64),
-        "archive_base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
-    });
+async fn rejects_browser_upload_and_archive_download_routes() {
+    let state = state().await;
+    for (method, uri) in [
+        (
+            "POST",
+            "/api/v1/tenants/tenant-1/projects/project-1/node-bundles/",
+        ),
+        (
+            "GET",
+            "/api/v1/tenants/tenant-1/projects/project-1/node-bundles/lock/",
+        ),
+        (
+            "POST",
+            "/api/v1/tenants/tenant-1/projects/project-1/node-bundles/88888888888888888888888888888888/ticket/",
+        ),
+        (
+            "GET",
+            "/api/v1/node-bundles/88888888888888888888888888888888/download/",
+        ),
+    ] {
+        let request = auth(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        );
+        let status = router(state.clone()).oneshot(request).await.unwrap().status();
+        assert!(
+            status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND,
+            "{method} {uri} returned {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn registers_a_digest_without_storing_an_archive() {
+    let state = state().await;
     let request = auth(
         Request::builder()
             .method("POST")
-            .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/")
+            .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/register/")
             .header("content-type", "application/json")
-            .body(Body::from(upload.to_string()))
+            .body(Body::from(
+                json!({
+                    "name": "target-node-files",
+                    "version": "2.0.0",
+                    "sha256": DIGEST,
+                    "size_bytes": 640,
+                })
+                .to_string(),
+            ))
             .unwrap(),
     );
-    let (status, error) = body(router(state).oneshot(request).await.unwrap()).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error["error"]["code"], "DIGEST_MISMATCH");
+    let (status, created) = body(router(state).oneshot(request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["sha256"], DIGEST);
 }
