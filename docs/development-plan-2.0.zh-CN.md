@@ -385,7 +385,7 @@ Workflow 是版本化 DAG，发布后版本不可变。当前代码基线已包�
 | EPH-Agent | Temporary EPH Live OS + single-node Kubernetes | Bootstrap CAPI/Metal3/BMO/Ironic, BMH discovery and target cluster preparation |
 | Target-Agent | Target Kubernetes control-plane nodes | Target ownership, CAPI Pivot, BMH migration, EPH cleanup, worker provisioning and postflight |
 
-不再引入旧 Node Agent 作为第四种节点代理。旧 `apps/node_agent/agent.py` 若仍存在，应按当前引用和迁移证据清理；不得恢复每台 Worker 一个 Agent 的架构。
+旧 Node Agent 已从当前运行时代码树移除，不是第四种节点代理，也不得恢复每台 Worker 一个 Agent 的架构。CI 必须持续检查旧运行时目录、镜像名、入口和部署清单没有重新进入活动代码。
 
 ### 10.2 目标部署顺序
 
