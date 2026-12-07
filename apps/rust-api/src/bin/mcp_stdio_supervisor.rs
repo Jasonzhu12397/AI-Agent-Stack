@@ -55,6 +55,7 @@ struct Config {
     timeout: Duration,
     memory_mib: u64,
     container_image: Option<String>,
+    allow_mutable_image: bool,
 }
 
 fn usage(message: &str) -> ! {
@@ -62,7 +63,7 @@ fn usage(message: &str) -> ! {
     eprintln!(
         "usage: mcp_stdio_supervisor [--workdir DIR] [--timeout-seconds N] \
          [--max-frame-bytes N] [--max-output-bytes N] [--max-memory-mib N] \
-         [--container-image IMAGE] [--env KEY=VALUE]... \
+         [--container-image IMAGE] [--allow-mutable-image] [--env KEY=VALUE]... \
          -- <absolute-command> [args...]"
     );
     std::process::exit(2);
@@ -87,6 +88,7 @@ fn parse() -> Config {
     let mut output_bytes = DEFAULT_OUTPUT_BYTES;
     let mut memory_mib = DEFAULT_MEMORY_MIB;
     let mut container_image: Option<String> = None;
+    let mut allow_mutable_image = false;
     let mut command: Option<PathBuf> = None;
     let mut command_args: Vec<String> = Vec::new();
     while let Some(argument) = args.next() {
@@ -136,6 +138,7 @@ fn parse() -> Config {
                 }
                 container_image = Some(image);
             }
+            "--allow-mutable-image" => allow_mutable_image = true,
             _ => usage(&format!("unknown argument {argument}")),
         }
     }
@@ -149,6 +152,14 @@ fn parse() -> Config {
         }
     } else if command.as_os_str().to_string_lossy().trim().is_empty() {
         usage("the container command must not be empty");
+    }
+    if let Some(image) = container_image.as_deref() {
+        let digest_pinned = image
+            .split_once("@sha256:")
+            .is_some_and(|(_, digest)| digest.len() == 64 && digest.chars().all(|character| character.is_ascii_hexdigit()));
+        if !digest_pinned && !allow_mutable_image {
+            usage("--container-image must be pinned as repo@sha256:<digest>; pass --allow-mutable-image to accept a mutable tag");
+        }
     }
     if timeout == 0 || timeout > 86_400 {
         usage("--timeout-seconds must be between 1 and 86400");
@@ -198,6 +209,7 @@ fn parse() -> Config {
         timeout: Duration::from_secs(timeout),
         memory_mib,
         container_image,
+        allow_mutable_image,
     }
 }
 

@@ -146,7 +146,7 @@ fn container_mode_passes_isolation_flags_to_the_runtime() {
             "--workdir",
             root.to_str().unwrap(),
             "--container-image",
-            "example/mcp:1.2.3",
+            "example/mcp@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "--",
             "/bin/cat",
         ])
@@ -180,11 +180,22 @@ fn container_mode_passes_isolation_flags_to_the_runtime() {
         "--cpus\n1",
         "--user\n",
         "--volume",
-        "example/mcp:1.2.3",
+        "example/mcp@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "/bin/cat",
     ] {
         assert!(recorded.contains(expected), "missing {expected}: {recorded}");
     }
     assert!(recorded.contains(&format!("{}:/workspace:rw", root.display())));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn refuses_an_unpinned_container_image_by_default() {
+    let output = supervisor()
+        .args(["--container-image", "example/mcp:latest", "--", "/bin/cat"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("repo@sha256"));
 }

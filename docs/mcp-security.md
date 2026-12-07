@@ -82,8 +82,10 @@ servers use `mcp_stdio_supervisor`, which applies an absolute executable,
 scrubbed environment, private working directory, `setrlimit` caps, no-new-privs
 and a wall-clock kill.
 
-`mcp_stdio_supervisor --container-image <image> -- <command> [args]` runs the
-server inside Docker instead of on the host:
+`mcp_stdio_supervisor --container-image <image@sha256:digest> -- <command> [args]`
+runs the server inside Docker instead of on the host. The image must be pinned by
+digest; a mutable tag is rejected unless the operator explicitly passes
+`--allow-mutable-image`. The container is started with:
 
 - `--network none`, no published ports;
 - `--read-only` root filesystem plus an `exec`-free `/tmp` tmpfs;

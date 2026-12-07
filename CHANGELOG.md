@@ -23,7 +23,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   container runtime. Plugin Studio import screens the raw MCP `tools/list`
   response before storing any discovered description, and publishing an MCP
   import now requires the same repository URL, full commit pin and explicit
-  host confirmation as the external-agent registry.
+  host confirmation as the external-agent registry. Every MCP plugin invocation
+  re-lists the remote tools, screens them, and compares the canonical digest
+  with the import pin before calling. Container mode now refuses a mutable image
+  tag unless `--allow-mutable-image` is explicitly supplied.
 - Agent-node LLM tool calls now run as the run creator and return the
   `approval_id` of a parked high-risk call instead of failing anonymously.
   An approved approval can also be consumed automatically by a later call with
