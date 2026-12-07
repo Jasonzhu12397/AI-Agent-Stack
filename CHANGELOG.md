@@ -658,6 +658,15 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   approval and a `kubevirt.enabled=false` opt-out. The offline addon lives in
   `deploy/offline/addons/kubevirt/`.
 
+- Kube-OVN is deployed as part of the Metal3 target stack. The vendored
+  v1.13.0 manifest is applied with server-side apply; the installer waits for
+  `vpcs`/`subnets`/`ips` CRDs, labels control-plane nodes `kube-ovn/role=master`,
+  renders `NODE_IPS` from live node InternalIPs, then waits for `ovn-central`,
+  `kube-ovn-controller`, `ovs-ovn` and `kube-ovn-cni` readiness.
+  `target.kubeovn.deploy` exposes the same installer with approval and a
+  `kube_ovn.enabled=false` opt-out. The offline addon lives in
+  `deploy/offline/addons/kube-ovn/`.
+
 ### Changed
 
 - `queue_etcd_backups` honours the retention policy a deployment declares in

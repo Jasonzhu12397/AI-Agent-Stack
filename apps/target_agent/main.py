@@ -84,6 +84,7 @@ from .ironic_client import (
     ironic_api_configured,
 )
 from .kubectl_runner import run_kubectl as _kubectl
+from .kubeovn_operator import KubeOvnOperatorError, execute_kubeovn_operator
 from .kubeovn_ops import (
     KubeOvnOperationError,
     create_subnet,
@@ -157,6 +158,7 @@ CAPABILITIES = [
     "target.kubevirt.migrate",
     "target.kubevirt.delete",
     "target.kubeovn.observe",
+    "target.kubeovn.deploy",
     "target.kubeovn.create_vpc",
     "target.kubeovn.create_subnet",
     "target.workload.observe",
@@ -1208,6 +1210,7 @@ def execute(
         "target.kubevirt.migrate",
         "target.kubevirt.delete",
         "target.kubeovn.observe",
+    "target.kubeovn.deploy",
         "target.workload.observe",
     ):
         payload = command.get("payload") or {}
@@ -1252,6 +1255,34 @@ def execute(
                 "target.kubevirt.migrate",
                 "target.kubevirt.delete",
             ),
+        }
+    if action == "target.kubeovn.deploy":
+        payload = command.get("payload") or {}
+        try:
+            evidence = execute_kubeovn_operator(
+                payload.get("kube_ovn", payload.get("kubeovn", payload)),
+                runner=_kubectl,
+                lease_lost_event=lease_lost_event,
+            )
+        except KubeOvnOperatorError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        except (TypeError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": "TARGET_KUBEOVN_DEPLOY_INVALID",
+                "output": {"error": str(exc)},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence.get("side_effects", False),
         }
     if action in (
         "target.kubeovn.create_vpc",
@@ -1390,9 +1421,20 @@ def execute(
                 runner=_kubectl,
                 lease_lost_event=lease_lost_event,
             )
-            # KubeVirt is part of the Metal3 target stack, deployed with the
-            # same server-side apply and readiness gates as SR-IOV. A caller
-            # can opt out with {"kubevirt": {"enabled": false}}.
+            # Kube-OVN and KubeVirt are part of the Metal3 target stack,
+            # deployed with the same server-side apply and readiness gates as
+            # SR-IOV. A caller opts out with {"kube_ovn": {"enabled": false}}
+            # or {"kubevirt": {"enabled": false}}.
+            kubeovn_config = payload.get("kube_ovn")
+            if kubeovn_config is None and isinstance(spec, dict):
+                kubeovn_config = spec.get("kube_ovn", spec.get("kubeovn"))
+            if kubeovn_config is None:
+                kubeovn_config = True
+            kubeovn_evidence = execute_kubeovn_operator(
+                kubeovn_config,
+                runner=_kubectl,
+                lease_lost_event=lease_lost_event,
+            )
             kubevirt_config = payload.get("kubevirt")
             if kubevirt_config is None and isinstance(spec, dict):
                 kubevirt_config = spec.get("kubevirt")
@@ -1409,6 +1451,7 @@ def execute(
                 "readiness": readiness,
                 **storage_evidence,
                 **sriov_evidence,
+                **kubeovn_evidence,
                 **kubevirt_evidence,
             }
         except (
@@ -1416,6 +1459,7 @@ def execute(
             NetworkStackError,
             StorageAddonInstallError,
             SriovOperatorError,
+            KubeOvnOperatorError,
             KubeVirtOperatorError,
             WritePermissionError,
             TypeError,
@@ -1434,6 +1478,7 @@ def execute(
             "side_effects": applied.get("side_effects", False)
             or storage_evidence.get("side_effects", False)
             or sriov_evidence.get("side_effects", False)
+            or kubeovn_evidence.get("side_effects", False)
             or kubevirt_evidence.get("side_effects", False),
         }
     if action in MEMORY_ACTIONS:
