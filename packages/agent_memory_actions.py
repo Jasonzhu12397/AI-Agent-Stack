@@ -59,7 +59,11 @@ def handle(agent: str, action: str, payload: dict[str, Any]) -> dict[str, Any] |
         except (AgentMemoryError, TypeError, ValueError) as exc:
             return {
                 "status": "blocked",
-                "error_code": exc.code if isinstance(exc, AgentMemoryError) else "AGENT_MEMORY_KEEP_INVALID",
+                "error_code": (
+                    exc.code
+                    if isinstance(exc, AgentMemoryError)
+                    else "AGENT_MEMORY_KEEP_INVALID"
+                ),
                 "output": {"detail": str(getattr(exc, "detail", exc))},
                 "side_effects": False,
             }
