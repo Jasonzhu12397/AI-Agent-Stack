@@ -59,10 +59,12 @@ Object key order and `tools/list` ordering do not affect the digest.
 
 Plugin imports follow the same rule. The digest is stored under
 `mcp.security.schema_sha256` in the manifest, and every plugin invocation
-re-lists the tools before `tools/call`. A legacy manifest without a pin fails
-with `MCP_SCHEMA_UNPINNED`; a changed or poisoned listing fails with
-`MCP_SCHEMA_CHANGED` or `MCP_SCHEMA_BLOCKED`; a tool that vanished from the
-listing fails with `MCP_TOOL_NOT_ADVERTISED`.
+re-lists the tools before `tools/call`. A Studio import always carries a pin, so a changed
+listing fails with `MCP_SCHEMA_CHANGED`; a poisoned listing fails with
+`MCP_SCHEMA_BLOCKED` for every plugin, pinned or not; a tool that vanished
+from the listing fails with `MCP_TOOL_NOT_ADVERTISED`. Manifests registered through
+the generic plugin API have no import-time listing, so they are screened live on
+each call instead of pin-compared.
 
 Registration and Plugin Studio import also require `host_confirmed: true`;
 without it the API returns `MCP_HOST_UNCONFIRMED`. The flag records that the operator manually

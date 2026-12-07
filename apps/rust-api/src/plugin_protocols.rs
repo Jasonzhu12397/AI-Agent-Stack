@@ -342,11 +342,6 @@ pub async fn invoke_mcp(
         .and_then(|security| security.get("schema_sha256"))
         .and_then(Value::as_str)
         .filter(|value| value.len() == 64);
-    let Some(pinned) = pinned else {
-        return Err(ProtocolFault::config(
-            "MCP_SCHEMA_UNPINNED: import the MCP service again so its schema digest is pinned.",
-        ));
-    };
     let (listing, _) = rpc_call(
         endpoint,
         headers,
@@ -368,10 +363,12 @@ pub async fn invoke_mcp(
             security.reason()
         )));
     }
-    if security.schema_sha256 != pinned {
-        return Err(ProtocolFault::config(
-            "MCP_SCHEMA_CHANGED: the remote tool metadata no longer matches the imported schema.",
-        ));
+    if let Some(pinned) = pinned {
+        if security.schema_sha256 != pinned {
+            return Err(ProtocolFault::config(
+                "MCP_SCHEMA_CHANGED: the remote tool metadata no longer matches the imported schema.",
+            ));
+        }
     }
     if !tools.iter().any(|tool| {
         tool.get("name").and_then(Value::as_str) == Some(remote_name.as_str())
