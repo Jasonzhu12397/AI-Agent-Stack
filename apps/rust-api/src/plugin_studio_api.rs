@@ -1458,9 +1458,16 @@ pub async fn studio_publish(
             }
         };
         let host = target.host_str().unwrap_or_default().to_string();
-        let allowlist = crate::settings_api::plugin_egress_allowlist(pool, &tenant_id)
-            .await
-            .unwrap_or_default();
+        let allowlist = match crate::settings_api::plugin_egress_allowlist(pool, &tenant_id).await {
+            Ok(allowlist) => allowlist,
+            Err(_) => {
+                return studio_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "PLUGIN_EGRESS_POLICY_UNAVAILABLE",
+                    "Tenant plugin egress policy is unavailable.",
+                )
+            }
+        };
         if !allowlist.is_empty() && !crate::plugin_http::egress_host_allowed(&host, &allowlist) {
             return studio_error(
                 StatusCode::BAD_REQUEST,

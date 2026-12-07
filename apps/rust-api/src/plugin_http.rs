@@ -488,7 +488,7 @@ async fn resolve_auth(
             .fetch_optional(pool)
             .await
             {
-                if &current != &sealed {
+                if current != sealed {
                     if let Some(plain) = crate::plugin_studio_api::open_scope(
                         secret,
                         "agent-plugin-credential",

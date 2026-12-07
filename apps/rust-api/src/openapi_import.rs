@@ -479,7 +479,7 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 } else if media_type == "multipart/form-data" {
                     body_encoding = Some("multipart");
                 }
-                input_properties.insert("body".into(), resolve_schema(body, &spec, 0));
+                input_properties.insert("body".into(), resolve_schema(body, spec, 0));
                 if operation
                     .get("requestBody")
                     .and_then(|value| value.get("required"))

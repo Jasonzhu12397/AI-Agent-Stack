@@ -805,8 +805,7 @@ mod tests {
             "",
         )
         .await
-        .err()
-        .expect("the consumed approval cannot be replayed");
+        .expect_err("the consumed approval cannot be replayed");
         assert_eq!(replay.data["code"], "APPROVAL_REQUIRED");
     }
 
@@ -828,8 +827,7 @@ mod tests {
             "",
         )
         .await
-        .err()
-        .expect("first call must request approval");
+        .expect_err("first call must request approval");
         assert_eq!(denied.data["code"], "APPROVAL_REQUIRED");
         let id = denied.data["approval_id"].as_str().unwrap().to_string();
         sqlx::query(
@@ -869,8 +867,7 @@ mod tests {
             &id,
         )
         .await
-        .err()
-        .expect("consumed approval cannot be replayed");
+        .expect_err("consumed approval cannot be replayed");
         assert_eq!(second.data["code"], "APPROVAL_NOT_APPROVED");
         let mismatch = authorize_high_risk(
             &pool,

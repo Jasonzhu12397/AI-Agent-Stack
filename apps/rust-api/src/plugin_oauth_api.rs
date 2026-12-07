@@ -369,7 +369,7 @@ async fn refresh_credential(
     tenant_id: &str,
     credential_id: &str,
 ) -> Response {
-    let (contract, _sealed) = match read_contract(state, &tenant_id, &credential_id).await {
+    let (contract, _sealed) = match read_contract(state, tenant_id, credential_id).await {
         Ok(value) => value,
         Err(response) => return response,
     };

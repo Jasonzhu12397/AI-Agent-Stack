@@ -768,7 +768,7 @@ pub(crate) async fn create_vault_note_inner(
     let rows = document_rows(pool, state, &base.id, Some(&document_id))
         .await
         .map_err(|message| (StatusCode::SERVICE_UNAVAILABLE, "DATABASE_ERROR", message))?;
-    rows.first().map(|record| document_json(record)).ok_or((
+    rows.first().map(document_json).ok_or((
         StatusCode::NOT_FOUND,
         "VAULT_NOT_FOUND",
         "The note was not stored.".into(),

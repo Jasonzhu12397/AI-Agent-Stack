@@ -501,7 +501,14 @@ pub async fn create(
         let host = target.host_str().unwrap_or_default().to_string();
         let allowlist = match crate::settings_api::plugin_egress_allowlist(pool, &tenant_id).await {
             Ok(allowlist) => allowlist,
-            Err(_) => Vec::new(),
+            Err(_) => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "PLUGIN_EGRESS_POLICY_UNAVAILABLE",
+                    "Tenant plugin egress policy is unavailable.",
+                    json!({}),
+                )
+            }
         };
         if !allowlist.is_empty() && !crate::plugin_http::egress_host_allowed(&host, &allowlist) {
             return invalid(
