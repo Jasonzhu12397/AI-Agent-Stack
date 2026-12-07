@@ -2,6 +2,7 @@ import pytest
 
 from apps.cloud_control_agent.workspace import (
     WorkspaceError,
+    normalize_plugin,
     normalize_skill,
     version_matches,
 )
@@ -120,3 +121,19 @@ def test_rollback_reports_constraints_the_target_would_break():
     ) == [
         ">=1.5.0"
     ]
+
+
+
+def test_plugin_requires_strict_semver_version():
+    plugin = normalize_plugin(
+        name="github",
+        version="1.2.3",
+        kind="connector",
+    )
+    assert plugin["version"] == "1.2.3"
+    with pytest.raises(WorkspaceError):
+        normalize_plugin(
+            name="github",
+            version="latest",
+            kind="connector",
+        )
