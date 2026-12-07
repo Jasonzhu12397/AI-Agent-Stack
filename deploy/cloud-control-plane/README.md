@@ -1,14 +1,14 @@
 # Cloud Control Plane deployment
 
-This profile deploys the cloud-side AI Agent Studio Control Plane on a cloud VM (Alibaba Cloud or Tencent Cloud) using Docker Compose. PostgreSQL, Redis and Qdrant are external managed services; no development database or default credentials are bundled in this production profile. The EPH and Target Node Agents are deployed separately to their respective Kubernetes clusters using ../agents/deploy_agents.py.
+This profile deploys the cloud-side AI Agent Studio Control Plane on a cloud VM (Alibaba Cloud or Tencent Cloud) using Docker Compose. PostgreSQL, Redis and Qdrant are external managed services; no development database or default credentials are bundled in this production profile. The Cloud Control, EPH and Target Agents are deployed as three independent runtimes using `../agents/deploy_agents.py` and the dedicated image build definitions.
 
 ## Runtime separation
 
 The cloud deployment builds one platform image: the Rust API serves authentication, tenant/project control, durable state, Agent registry, approvals, task execution and command APIs. The web image serves the compiled Vue Studio and proxies to the API.
 
-The Kubernetes-side Agent is a separate artifact built from `Dockerfile.node-agent`. It contains only `apps/node_agent`, PyYAML and the checksum-verified `kubectl`/`clusterctl` binaries. It does not package the Rust API, the web Studio, model-provider credentials or the platform database client. EPH and Target Agent Pods use this image with distinct node identities, credentials, ServiceAccounts and command allowlists.
+The Cloud Control, EPH and Target Agents are built from independent entrypoints and image definitions: `Dockerfile.cloud-control-agent`, `Dockerfile.eph-agent` and `Dockerfile.target-agent`. EPH and Target workloads use separate identities, credentials, ServiceAccounts and command allowlists. No shared Node Agent runtime or `Dockerfile.node-agent` image is part of the deployment.
 
-The cloud runtime and Node Agent communicate only through the versioned Agent command/heartbeat API. The cloud side owns durable workflow state, LLM routing, approval and scheduling. Node Agents own only local cluster inspection and explicitly allowed cluster-side operations. Neither side executes the other side's entrypoint.
+Cloud Control owns durable orchestration, scheduling and command dispatch. The single-node EPH Agent owns bootstrap and source-side evidence. Target Agent owns CAPI Pivot, target adoption, BMH ownership migration, EPH cleanup and Worker provisioning. They communicate through the versioned Agent control/command contracts; none executes another Agent's entrypoint.
 
 ## Prerequisites
 
