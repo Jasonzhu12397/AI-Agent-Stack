@@ -368,7 +368,7 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
 
     normalized = _normalize_spec(spec)
     agent = normalized["agent"]
-    namespace = "metal3"
+    namespace = "ai-agent-system"
     instance_id = agent.get("instance_id", normalized["node_name"])
     env: list[dict[str, str]] = [
         {"name": "AGENT_CONTROL_URL", "value": agent["control_url"]},
@@ -416,6 +416,8 @@ def render_agent_deployment(spec: Any) -> dict[str, Any]:
                     }
                 },
                 "spec": {
+                    "serviceAccountName": "eph-agent",
+                    "automountServiceAccountToken": True,
                     "containers": [
                         {
                             "name": "eph-agent",
