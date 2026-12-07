@@ -469,7 +469,12 @@ pub async fn create(
                 )
             }
         };
-        if source.host_str() == reqwest::Url::parse(&base_url).ok().and_then(|url| url.host_str().map(str::to_string)).as_deref() {
+        if source.host_str()
+            == reqwest::Url::parse(&base_url)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_string))
+                .as_deref()
+        {
             return invalid(
                 "MCP_SOURCE_URL_INVALID",
                 "source_url must identify the source repository, not the runtime endpoint.",
@@ -725,10 +730,20 @@ pub async fn test_connection(
                 );
             }
         };
-        return match crate::external_ai_mcp::probe(&client, target.clone(), token.as_deref()).await {
+        return match crate::external_ai_mcp::probe(&client, target.clone(), token.as_deref()).await
+        {
             Ok((tools, security)) => {
-                let blocked = security.get("blocked").and_then(Value::as_bool).unwrap_or(false);
-                update_test_result(pool, &agent_id, if blocked { "blocked" } else { "online" }, "").await;
+                let blocked = security
+                    .get("blocked")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                update_test_result(
+                    pool,
+                    &agent_id,
+                    if blocked { "blocked" } else { "online" },
+                    "",
+                )
+                .await;
                 update_schema_scan(pool, &agent_id, &security).await;
                 Json(json!({
                     "status": if blocked { "blocked" } else { "online" },
@@ -749,7 +764,12 @@ pub async fn test_connection(
                     "failed"
                 };
                 update_test_result(pool, &agent_id, label, cause.code).await;
-                error(StatusCode::BAD_GATEWAY, cause.code, &cause.detail, json!({}))
+                error(
+                    StatusCode::BAD_GATEWAY,
+                    cause.code,
+                    &cause.detail,
+                    json!({}),
+                )
             }
         };
     }
@@ -864,7 +884,6 @@ pub async fn test_connection(
     .into_response()
 }
 
-
 /// Run one explicit prompt against a registered agent without leaving the
 /// registry. This is an operator smoke test: it uses the same gateway,
 /// idempotency ledger, SSRF policy, failover set (pinned to this agent) and
@@ -884,7 +903,11 @@ pub async fn delegate_test(
         return invalid("PROMPT_REQUIRED", "A prompt is required.", json!({}));
     }
     if prompt.len() > 100_000 {
-        return invalid("PROMPT_TOO_LARGE", "The prompt must be at most 100000 bytes.", json!({}));
+        return invalid(
+            "PROMPT_TOO_LARGE",
+            "The prompt must be at most 100000 bytes.",
+            json!({}),
+        );
     }
     let Some(pool) = state.identity_pool.as_ref() else {
         return error(
@@ -895,7 +918,10 @@ pub async fn delegate_test(
         );
     };
     let idempotency_key = format!("registry-test-{}", uuid::Uuid::new_v4().simple());
-    let thread_id = format!("registry:{}", &idempotency_key[..idempotency_key.len().min(100)]);
+    let thread_id = format!(
+        "registry:{}",
+        &idempotency_key[..idempotency_key.len().min(100)]
+    );
     let request = crate::external_ai_gateway::DelegationRequest {
         tenant_id: &tenant_id,
         project_id: &project_id,

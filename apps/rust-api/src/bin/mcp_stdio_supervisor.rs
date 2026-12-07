@@ -154,9 +154,12 @@ fn parse() -> Config {
         usage("the container command must not be empty");
     }
     if let Some(image) = container_image.as_deref() {
-        let digest_pinned = image
-            .split_once("@sha256:")
-            .is_some_and(|(_, digest)| digest.len() == 64 && digest.chars().all(|character| character.is_ascii_hexdigit()));
+        let digest_pinned = image.split_once("@sha256:").is_some_and(|(_, digest)| {
+            digest.len() == 64
+                && digest
+                    .chars()
+                    .all(|character| character.is_ascii_hexdigit())
+        });
         if !digest_pinned && !allow_mutable_image {
             usage("--container-image must be pinned as repo@sha256:<digest>; pass --allow-mutable-image to accept a mutable tag");
         }
@@ -245,7 +248,9 @@ fn container_command(config: &Config, image: &str) -> Result<tokio::process::Com
         .arg("--tmpfs")
         .arg("/tmp:rw,noexec,nosuid,size=64m")
         .arg("--user")
-        .arg(format!("{}:{}", unsafe { libc::getuid() }, unsafe { libc::getgid() }))
+        .arg(format!("{}:{}", unsafe { libc::getuid() }, unsafe {
+            libc::getgid()
+        }))
         .arg("--volume")
         .arg(format!("{workdir}:/workspace:rw"))
         .arg("--workdir")

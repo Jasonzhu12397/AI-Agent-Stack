@@ -614,10 +614,7 @@ fn render_invoice_pdf(order_id: &str, order: &Value, seller: &Value) -> Result<V
         ("Invoice".to_string(), 18),
         (number.clone(), 13),
         (
-            format!(
-                "Issued {}",
-                order["paid_at"].as_str().unwrap_or("")
-            ),
+            format!("Issued {}", order["paid_at"].as_str().unwrap_or("")),
             10,
         ),
         (String::new(), 10),
@@ -705,7 +702,10 @@ fn render_invoice_pdf(order_id: &str, order: &Value, seller: &Value) -> Result<V
         pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
     }
     let xref = pdf.len();
-    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
     for offset in &offsets {
         pdf.push_str(&format!("{offset:010} 00000 n \n"));
     }

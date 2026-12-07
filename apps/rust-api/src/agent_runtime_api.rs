@@ -1025,14 +1025,8 @@ pub async fn poll_commands(
             match exists {
                 Ok(count) if count > 0 => {}
                 Ok(_) => {
-                    let _ = fail_command(
-                        pool,
-                        &row,
-                        "NODE_FILES_BUNDLE_MISSING",
-                        &now,
-                        &state,
-                    )
-                    .await;
+                    let _ =
+                        fail_command(pool, &row, "NODE_FILES_BUNDLE_MISSING", &now, &state).await;
                     return Json(json!({"command": null})).into_response();
                 }
                 Err(error) => return database_error(error.to_string()),
@@ -1452,9 +1446,10 @@ pub async fn cancel_command(
     .execute(pool)
     .await;
     match result {
-        Ok(outcome) if outcome.rows_affected() == 0 => {
-            error(StatusCode::CONFLICT, "Command changed state before cancellation.")
-        }
+        Ok(outcome) if outcome.rows_affected() == 0 => error(
+            StatusCode::CONFLICT,
+            "Command changed state before cancellation.",
+        ),
         Ok(_) => {
             let metadata = json!({"command_type": command_type, "previous_status": status});
             let _ = crate::audit::record_event(

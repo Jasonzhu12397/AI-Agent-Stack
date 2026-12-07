@@ -826,7 +826,10 @@ mod refund_tax_tests {
     #[test]
     fn partial_refunds_split_tax_proportionally() {
         // 100.00 gross = 90.00 net + 10.00 tax; refund 50.00.
-        assert_eq!(refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, false), (4_500, 500));
+        assert_eq!(
+            refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, false),
+            (4_500, 500)
+        );
         assert_eq!(
             refunded_tax_split(2_500, 10_000, 9_000, 1_000, 4_500, 500, false),
             (6_750, 750)
@@ -839,6 +842,9 @@ mod refund_tax_tests {
             refunded_tax_split(2_500, 10_000, 9_000, 1_000, 6_750, 750, true),
             (9_000, 1_000)
         );
-        assert_eq!(refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, true), (9_000, 1_000));
+        assert_eq!(
+            refunded_tax_split(5_000, 10_000, 9_000, 1_000, 0, 0, true),
+            (9_000, 1_000)
+        );
     }
 }
