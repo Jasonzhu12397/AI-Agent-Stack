@@ -1904,6 +1904,7 @@ export const zhCN: Record<string, string> = {
   "The KubeVirt action was rejected.": "KubeVirt 操作被拒绝。",
   "The Target Agent did not answer the KubeVirt action in time.": "Target Agent 未在规定时间内响应 KubeVirt 操作。",
   "Virtual machine {0} created.": "虚拟机 {0} 已创建。",
+  "Root disk URL must use https:// or docker://.": "根盘 URL 必须使用 https:// 或 docker://。",
   "Start virtual machine {0}?": "启动虚拟机 {0}？",
   "Stop virtual machine {0}?": "停止虚拟机 {0}？",
   "Confirm KubeVirt action": "确认 KubeVirt 操作",
