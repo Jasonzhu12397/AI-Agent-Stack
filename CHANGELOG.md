@@ -212,6 +212,16 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Fixed
 
+- PostgreSQL startup reached `0026_node_bundles` and aborted because the
+  migration used SQLite/MySQL `datetime`; the column type is now portable
+  `TIMESTAMP`, and migrations `0026` through `0032` were scanned for the same
+  dialect leak.
+- `chat_api.rs` still called the refactored model fallback helper with the old
+  positional arguments, so the Rust API did not compile and Clippy stopped
+  before tests. Chat and scheduled turns now build `ModelFallbackRequest`.
+- The node-bundle upload tests sent a JSON body without
+  `content-type: application/json`, so the `Json` extractor returned 415. The
+  tests now send the declared media type.
 - Task list responses now expose `created_at`, `available_at`, `heartbeat_at`,
   `started_at`, `finished_at` and `updated_at`. The timestamp expressions were
   selected without column aliases, so the API returned null for every task
