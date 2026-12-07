@@ -749,13 +749,11 @@ mod tests {
         );
         assert!(resolve_base_url("/v1", "http://api.example.com/openapi.json").is_err());
         assert!(resolve_base_url("https://", "https://api.example.com/openapi.json").is_err());
-        assert!(
-            resolve_base_url(
-                "https://u:p@api.example.com/v1",
-                "https://api.example.com/o.json"
-            )
-            .is_err()
-        );
+        assert!(resolve_base_url(
+            "https://u:p@api.example.com/v1",
+            "https://api.example.com/o.json"
+        )
+        .is_err());
         assert!(resolve_base_url("/v1?x=1", "https://api.example.com/o.json").is_err());
     }
 

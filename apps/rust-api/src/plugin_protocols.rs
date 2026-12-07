@@ -370,9 +370,10 @@ pub async fn invoke_mcp(
             ));
         }
     }
-    if !tools.iter().any(|tool| {
-        tool.get("name").and_then(Value::as_str) == Some(remote_name.as_str())
-    }) {
+    if !tools
+        .iter()
+        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(remote_name.as_str()))
+    {
         return Err(ProtocolFault::config(
             "MCP_TOOL_NOT_ADVERTISED: the imported tool is not present in the current tools/list.",
         ));

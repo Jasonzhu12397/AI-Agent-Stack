@@ -1231,7 +1231,9 @@ mod credential_tests {
 
     #[test]
     fn invocation_bodies_cap_at_half_a_megabyte() {
-        assert!(invocation_body_within_limit(&serde_json::json!({"text": "ok"})));
+        assert!(invocation_body_within_limit(
+            &serde_json::json!({"text": "ok"})
+        ));
         let oversized = serde_json::json!({"text": "x".repeat(600 * 1024)});
         assert!(!invocation_body_within_limit(&oversized));
     }
