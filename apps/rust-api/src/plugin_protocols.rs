@@ -332,6 +332,54 @@ pub async fn invoke_mcp(
         "MCP endpoint",
     )
     .await;
+    // A plugin schema is reviewed when it is imported, but the remote server can
+    // change its advertised tools afterwards. Re-list and compare with the
+    // pinned digest before every call so a post-import poisoning attempt cannot
+    // reach the model context through a later invocation.
+    let pinned = manifest
+        .get("mcp")
+        .and_then(|block| block.get("security"))
+        .and_then(|security| security.get("schema_sha256"))
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64);
+    let Some(pinned) = pinned else {
+        return Err(ProtocolFault::config(
+            "MCP_SCHEMA_UNPINNED: import the MCP service again so its schema digest is pinned.",
+        ));
+    };
+    let (listing, _) = rpc_call(
+        endpoint,
+        headers,
+        "tools/list",
+        json!({}),
+        timeout,
+        session.as_deref(),
+    )
+    .await?;
+    let tools = listing
+        .get("tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let security = crate::mcp_guard::scan_tools(&tools);
+    if security.blocked() {
+        return Err(ProtocolFault::config(format!(
+            "MCP_SCHEMA_BLOCKED: {}",
+            security.reason()
+        )));
+    }
+    if security.schema_sha256 != pinned {
+        return Err(ProtocolFault::config(
+            "MCP_SCHEMA_CHANGED: the remote tool metadata no longer matches the imported schema.",
+        ));
+    }
+    if !tools.iter().any(|tool| {
+        tool.get("name").and_then(Value::as_str) == Some(remote_name.as_str())
+    }) {
+        return Err(ProtocolFault::config(
+            "MCP_TOOL_NOT_ADVERTISED: the imported tool is not present in the current tools/list.",
+        ));
+    }
     let (result, _) = rpc_call(
         endpoint,
         headers,

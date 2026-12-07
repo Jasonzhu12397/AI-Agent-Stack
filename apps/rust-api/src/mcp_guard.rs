@@ -271,7 +271,16 @@ fn canonical(value: &Value) -> Value {
 }
 
 fn digest(tools: &[Value]) -> String {
-    let canonical_tools = canonical(&Value::Array(tools.to_vec()));
+    // Server listings may reorder tools between handshakes. Order by name
+    // before hashing so a harmless reorder is not mistaken for a schema change.
+    let mut ordered = tools.to_vec();
+    ordered.sort_by(|left, right| {
+        left.get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(right.get("name").and_then(Value::as_str).unwrap_or(""))
+    });
+    let canonical_tools = canonical(&Value::Array(ordered));
     let bytes = serde_json::to_vec(&canonical_tools).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -399,5 +408,14 @@ mod tests {
             .findings
             .iter()
             .any(|finding| finding.location.contains("inputSchema")));
+    }
+
+    #[test]
+    fn digest_is_stable_when_tools_are_reordered() {
+        let first = json!({"name": "alpha", "inputSchema": {"type": "object"}});
+        let second = json!({"name": "beta", "inputSchema": {"type": "object"}});
+        let forward = scan_tools(&[first.clone(), second.clone()]);
+        let reversed = scan_tools(&[second, first]);
+        assert_eq!(forward.schema_sha256, reversed.schema_sha256);
     }
 }

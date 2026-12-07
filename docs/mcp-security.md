@@ -55,7 +55,14 @@ The successful connectivity test stores the canonical schema SHA-256 in
 delegation recomputes the digest from `tools/list`; an unpinned server returns
 `EXTERNAL_AGENT_MCP_SCHEMA_UNPINNED` and a changed schema returns
 `EXTERNAL_AGENT_MCP_SCHEMA_CHANGED` until an administrator re-runs the test.
-Object key order does not affect the digest.
+Object key order and `tools/list` ordering do not affect the digest.
+
+Plugin imports follow the same rule. The digest is stored under
+`mcp.security.schema_sha256` in the manifest, and every plugin invocation
+re-lists the tools before `tools/call`. A legacy manifest without a pin fails
+with `MCP_SCHEMA_UNPINNED`; a changed or poisoned listing fails with
+`MCP_SCHEMA_CHANGED` or `MCP_SCHEMA_BLOCKED`; a tool that vanished from the
+listing fails with `MCP_TOOL_NOT_ADVERTISED`.
 
 Registration and Plugin Studio import also require `host_confirmed: true`;
 without it the API returns `MCP_HOST_UNCONFIRMED`. The flag records that the operator manually
