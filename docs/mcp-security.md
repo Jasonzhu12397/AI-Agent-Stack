@@ -28,7 +28,9 @@ Blocking codes:
 External-agent delegation runs the scan on every handshake. A high-severity
 finding returns `EXTERNAL_AGENT_MCP_SCHEMA_BLOCKED` before the prompt is
 mapped to a tool. Plugin registration also screens the stored manifest and
-rejects a poisoned MCP manifest with `MCP_METADATA_BLOCKED`.
+rejects a poisoned MCP manifest with `MCP_METADATA_BLOCKED`; Plugin Studio
+screens the raw `tools/list` response before copying any discovered
+description and rejects it with `PLUGIN_MCP_METADATA_BLOCKED`.
 
 The connectivity test exposes the same report as `security.findings`,
 `security.tools_scanned` and `security.schema_sha256`, and marks the agent
@@ -86,11 +88,12 @@ Without `--container-image` the process still runs on the host with resource
 limits only. **Do not run an unreviewed local MCP server without the container
 flag.**
 
-The container mode is compiled and argument-validated, but the deployment
-image used for this build has no Docker/Podman runtime, so a live container
-launch is **not verified**. The command construction is unit-testable, and the
-mode fails closed if the runtime is absent (the child exits and the frame loop
-ends).
+The container mode is compiled and its exact `docker run` argument set is
+covered by an integration test that substitutes a recording runtime shim and
+relays frames through it. The deployment image used for this build has no
+Docker/Podman runtime, so a live container launch with real kernel isolation is
+**not verified**. The mode fails closed if the runtime is absent (the child
+exits and the frame loop ends).
 
 ## Residual risks
 

@@ -17,9 +17,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   `tools/list` that differs is rejected until an administrator re-tests.
   `mcp_stdio_supervisor --container-image` additionally runs a local stdio
   server with no network, a read-only root filesystem, dropped capabilities,
-  no-new-privileges, PID/memory/CPU caps and one workdir bind mount; a live
-  container launch is unverified because the deployment has no container
-  runtime.
+  no-new-privileges, PID/memory/CPU caps and one workdir bind mount; an
+  integration test records the exact runtime arguments through a shim, while a
+  live container launch remains unverified because the deployment has no
+  container runtime. Plugin Studio import screens the raw MCP `tools/list`
+  response before storing any discovered description.
 - Agent-node LLM tool calls now run as the run creator and return the
   `approval_id` of a parked high-risk call instead of failing anonymously.
   An approved approval can also be consumed automatically by a later call with

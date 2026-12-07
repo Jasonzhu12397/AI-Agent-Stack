@@ -695,6 +695,21 @@ async fn discover_mcp(
                 "The MCP server returned no tools list.",
             )
         })?;
+    // Import must not be a bypass around the external-agent gate: the raw
+    // tools/list payload is screened before any description is copied into a
+    // stored capability.
+    let security = crate::mcp_guard::scan_tools(tools);
+    if security.blocked() {
+        return Err(studio_error(
+            StatusCode::BAD_REQUEST,
+            "PLUGIN_MCP_METADATA_BLOCKED",
+            &format!(
+                "{} {}",
+                security.reason(),
+                serde_json::to_string(&security.to_json()).unwrap_or_default()
+            ),
+        ));
+    }
     let mut capabilities = Vec::new();
     let mut names = std::collections::BTreeSet::new();
     for tool in tools.iter().take(MAX_TOOLS) {
@@ -751,6 +766,7 @@ async fn discover_mcp(
         "capabilities": capabilities,
         "mcp": {
             "timeout_seconds": 30,
+            "security": security.to_json(),
             "discovery": {
                 "endpoint": format!("{:x}", sha2::Sha256::digest(endpoint_url.as_bytes())),
                 "discovered_at": chrono::Utc::now().to_rfc3339(),

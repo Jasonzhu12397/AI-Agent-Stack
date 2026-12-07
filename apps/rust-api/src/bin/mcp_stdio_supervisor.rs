@@ -261,6 +261,10 @@ fn container_command(config: &Config, image: &str) -> Result<tokio::process::Com
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env_clear()
+        .env(
+            "PATH",
+            std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
+        )
         .kill_on_drop(true);
     Ok(command)
 }

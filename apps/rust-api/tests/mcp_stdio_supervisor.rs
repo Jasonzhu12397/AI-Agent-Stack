@@ -119,3 +119,72 @@ fn refuses_a_world_writable_workdir_without_the_sticky_bit() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn container_mode_passes_isolation_flags_to_the_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("mcp-container-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let record = root.join("args.txt");
+    let shim = root.join("docker");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec /bin/cat\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        root.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mcp_stdio_supervisor"))
+        .args([
+            "--workdir",
+            root.to_str().unwrap(),
+            "--container-image",
+            "example/mcp:1.2.3",
+            "--",
+            "/bin/cat",
+        ])
+        .env("PATH", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7}\n")
+        .unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), "{\"jsonrpc\":\"2.0\",\"id\":7}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let recorded = std::fs::read_to_string(&record).unwrap();
+    for expected in [
+        "run",
+        "--rm",
+        "--network\nnone",
+        "--read-only",
+        "--cap-drop\nALL",
+        "--security-opt\nno-new-privileges",
+        "--pids-limit\n64",
+        "--memory\n512m",
+        "--cpus\n1",
+        "--user\n",
+        "--volume",
+        "example/mcp:1.2.3",
+        "/bin/cat",
+    ] {
+        assert!(recorded.contains(expected), "missing {expected}: {recorded}");
+    }
+    assert!(recorded.contains(&format!("{}:/workspace:rw", root.display())));
+    let _ = std::fs::remove_dir_all(&root);
+}
