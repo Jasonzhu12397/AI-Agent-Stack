@@ -105,12 +105,12 @@ Three surfaces report the same truth:
    no value.
 2. `POST .../billing/orders/` answers `409 PAYMENT_PROVIDER_NOT_CONFIGURED` when
    no channel is usable, so an order can never be created that nothing can pay.
-3. `python manage.py check_payment_channels` prints each channel's status,
+3. `cargo run --manifest-path apps/rust-api/Cargo.toml -- check-payments` prints each channel's status,
    the usable channels and the effective environment prefixes, and exits non-zero
    with a named cause when no channel resolves. `--allow-none` turns it into a
    report-only probe for a scheduled monitor.
 
-The plan page in the studio renders the same diagnostics per channel, so a tenant
+The Rust operator command is dispatched by the same `apps/rust-api` binary used for the HTTP API; there is no Python management-command runtime. The plan page in the studio renders the same diagnostics per channel, so a tenant
 operator sees which merchant credential is missing rather than a generic
 "payment unavailable".
 
@@ -127,7 +127,7 @@ operator sees which merchant credential is missing rather than a generic
    `.../billing/payments/wechat/callback/` and
    `.../billing/payments/alipay/callback/`. These endpoints are unauthenticated
    by design and authenticate by signature only.
-3. Run `python manage.py check_payment_channels` and require exit code 0 for at
+3. Run `cargo run --manifest-path apps/rust-api/Cargo.toml -- check-payments` and require exit code 0 for at
    least one channel before enabling checkout.
 4. Create one order in a sandbox merchant account, pay it, and confirm the
    callback moves the order to `paid` exactly once, grants the entitlement once

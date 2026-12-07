@@ -1,4 +1,6 @@
-# Settings & Billing implementation contract (frozen)
+# Settings & Billing implementation contract (historical snapshot)
+
+> Historical design record from the pre-Rust implementation. The Python module paths, Django-era migration numbers, worktree/branch workflow and old operator commands below are not the current runtime contract. The SaaS API and operator CLI are Rust/Axum-only. Use `docs/payment-credentials.md`, `docs/capability-status.md` and the current `apps/rust-api` source for live behavior.
 
 Source of truth for product scope: `docs/gui-parity-acceptance.md` → "Settings and account control center"
 (14 navigation items, 9 acceptance tests, production backend rules). This document freezes the *technical*
@@ -162,7 +164,7 @@ GET  .../billing/orders/<id>/status/  (read-only settlement poll: local status +
   resolver (`core.plugin_credentials.resolve_plaintext`), with `env` lookups confined to
   `PAYMENT_CREDENTIAL_ENV_PREFIXES` (default `WECHATPAY_,ALIPAY_`). Absence of a required ref keeps the
   provider out of the registry (→ capabilities unavailable). Onboarding sequence:
-  `docs/payment-credentials.md`; self-check: `python manage.py check_payment_channels`.
+  `docs/payment-credentials.md`; self-check: `cargo run --manifest-path apps/rust-api/Cargo.toml -- check-payments`.
 - Readiness is declared per adapter (`SLOTS` / `REQUIRED_SLOTS`) and `is_configured()` derives from it, so
   diagnostics, the registry filter and the ops command cannot disagree.
 - Signature verification is fail-closed: bad/missing signature → 400 `PAYMENT_SIGNATURE_INVALID` + audit.

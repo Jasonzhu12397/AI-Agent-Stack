@@ -175,13 +175,13 @@ choice, not a label on the prompt:
 `deploy/agent-plugins/catalog.json` declares the connectors the plugin menu
 offers — 企业微信, 地图, 天气 and anything appended later — as data: plugin key,
 protocol, capability list and the environment variable that carries its HTTPS
-origin. `manage.py sync_plugin_catalog` upserts one definition per tenant and
+origin. `cargo run --manifest-path apps/rust-api/Cargo.toml -- sync-plugin-catalog` upserts one definition per tenant and
 is run by the deployment after seeding.
 
 A connector whose variable is unset is still registered but disabled, and the
 composer lists it with the variable it needs instead of a dead button. Set
 `WECOM_CONNECTOR_URL` (plus a credential reference for the auth-required ones),
-re-run the command and the row becomes installable; installation goes through
+re-run the Rust operator command and the row becomes installable; installation goes through
 the ordinary `agent-plugin-installations` endpoint, so grants, credential
 validation and the invocation audit are the same as any other plugin.
 

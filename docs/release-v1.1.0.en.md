@@ -2,6 +2,8 @@
 
 > 中文全文见 `docs/release-v1.1.0.zh-CN.md`.
 
+> Historical release snapshot. Commands and Python/Django implementation paths in this 1.1.0 note describe that release at the time; they are not current deployment instructions. The current SaaS API and operator CLI are Rust/Axum-only.
+
 1.1.0 is the first feature release after 1.0.0, and its subject is **unattended etcd
 backups**. In 1.0.0 the only snapshot was a side effect of an upgrade or a rollback:
 once a cluster was installed, nothing protected it periodically. This release

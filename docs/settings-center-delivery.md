@@ -1,4 +1,6 @@
-# Settings and account control center — delivery record
+# Settings and account control center — historical delivery record
+
+> Historical implementation snapshot from `feature/settings-and-billing` before the Rust-only API migration. Python/Django module paths, migration commands and test totals below are historical evidence only; they are not current build instructions or current verification results. The current API is `apps/rust-api` (Rust/Axum). See `docs/capability-status.md` and the current CI workflow for present status.
 
 Branch: `feature/settings-and-billing`. Baseline: `docs/gui-parity-acceptance.md` §"Settings and account control center".
 Contract: `docs/settings-center-contract.md`. This file records what actually shipped, what proves it, and what is deliberately out of scope.

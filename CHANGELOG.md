@@ -311,8 +311,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   unauthenticated probe a fresh browser makes.
 - The offline demo model selects the connector the instruction is about and
   answers from its result.
-- `manage.py install_builtin_connectors` installs enabled built-in connectors
-  into every project, run by bootstrap and `start.py` after the catalog sync.
+- `cargo run --manifest-path apps/rust-api/Cargo.toml -- install-builtin-connectors` installs enabled built-in connectors
+  into every project through the Rust operator CLI after the catalog sync.
 - Built-in map and weather connectors (`open_data` protocol): place search via
   the Open-Meteo geocoder, driving routes via OSRM, current conditions and
   forecast via wttr.in. They need no endpoint or API key and declare typed
@@ -340,7 +340,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   and result recorded by the platform. Tasks: `local.system_info`,
   `local.disk_usage`.
 - Connector catalog: `deploy/agent-plugins/catalog.json` plus
-  `manage.py sync_plugin_catalog` registers 企业微信 / 地图 / 天气 connectors,
+  `cargo run --manifest-path apps/rust-api/Cargo.toml -- sync-plugin-catalog` registers 企业微信 / 地图 / 天气 connectors,
   and the composer installs them once their endpoint variable is set.
 - Chat tool calls: the console now executes the skills and plugins selected in
   the composer (platform control-plane tools plus connector capabilities),
