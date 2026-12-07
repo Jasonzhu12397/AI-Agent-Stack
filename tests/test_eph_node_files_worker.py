@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 import shutil
+from pathlib import Path
 
 from apps.eph_agent import runtime_worker
 from packages import agent_memory, node_files_runner
@@ -64,8 +66,6 @@ def test_refuses_to_download_when_the_image_lacks_the_bundle(tmp_path, monkeypat
 
 
 def test_reports_only_valid_bundles_installed_in_the_image(tmp_path):
-    from pathlib import Path
-
     digest = "d" * 64
     (tmp_path / digest).mkdir()
     (tmp_path / digest / "manifest.yaml").write_text("stages: []\n", encoding="utf-8")
