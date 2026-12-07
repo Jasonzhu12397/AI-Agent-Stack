@@ -429,7 +429,6 @@ def test_inspect_reports_manifest_integrity(tmp_path, monkeypatch):
 def test_target_agent_runs_a_bundle_installed_in_the_node_image(tmp_path, monkeypatch):
     import hashlib
 
-    bundle = _bundle(tmp_path)
     digest = hashlib.sha256(b"image").hexdigest()
     image_root = tmp_path / "image-node-files"
     image_root.mkdir()
