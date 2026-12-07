@@ -104,7 +104,7 @@ def _invoke(
         stderr = str(result.get("stderr") or "").lower()
         if "notfound" in stderr or "not found" in stderr:
             raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_RESOURCE_NOT_READY")
-        raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_OPERATION_FAILED")
+        raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_OPERATION_FAILED", True)
     if result.get("available") is not True:
         raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_API_UNAVAILABLE")
     return result
