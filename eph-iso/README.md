@@ -154,3 +154,10 @@ under `/usr/share/ai-agent-studio/eph-manifests`. The bootstrap creates the
 single image placeholder with the digest-pinned `agent_image`. The Deployment
 and ServiceAccount live in `ai-agent-system`; the least-privilege Metal3 Role
 is bound to that ServiceAccount from the `metal3` namespace.
+
+`install-manifests.sh` is an explicit ISO build input, not an ISO image builder.
+The repository currently does not contain a live-build recipe or pipeline that
+invokes it. The release image build must call it with `DESTDIR` and inspect the
+resulting ISO filesystem for all three installed manifests. Until that image
+build step and artifact inspection are automated, manifest source and installer
+are tested, but the final ISO artifact is not verified.
