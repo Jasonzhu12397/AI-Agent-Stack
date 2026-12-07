@@ -2773,6 +2773,9 @@ export type AgentPluginStudioRequest = {
   auth_type: "none" | "bearer" | "api_key" | "oauth2";
   auth_config?: Record<string, string>;
   credential?: string;
+  source_url?: string;
+  source_commit?: string;
+  host_confirmed?: boolean;
 };
 
 export type AgentPluginStudioCapability = AgentPluginManifestCapability & {

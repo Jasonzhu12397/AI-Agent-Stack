@@ -38,14 +38,15 @@ The connectivity test exposes the same report as `security.findings`,
 
 ## 2. Source pinning
 
-An external MCP registration must provide:
+An external MCP registration and a Plugin Studio MCP import must provide:
 
 - `source_url`: the reviewed public HTTPS repository, not the runtime endpoint.
 - `source_commit`: the full 40-character hexadecimal commit id.
 
 Short hashes and tags are rejected with `MCP_SOURCE_PIN_INVALID`; a missing
-pair returns `MCP_SOURCE_PIN_REQUIRED`. The values are stored on
-`core_externalagent` and returned to administrators.
+pair returns `MCP_SOURCE_PIN_REQUIRED`. For external agents the values are stored on
+`core_externalagent` and returned to administrators; a Plugin Studio manifest
+stores them under `mcp.source`.
 
 ## 3. Schema pin and remote-host confirmation
 
@@ -56,8 +57,8 @@ delegation recomputes the digest from `tools/list`; an unpinned server returns
 `EXTERNAL_AGENT_MCP_SCHEMA_CHANGED` until an administrator re-runs the test.
 Object key order does not affect the digest.
 
-Registration also requires `host_confirmed: true`; without it the gateway
-returns `MCP_HOST_UNCONFIRMED`. The flag records that the operator manually
+Registration and Plugin Studio import also require `host_confirmed: true`;
+without it the API returns `MCP_HOST_UNCONFIRMED`. The flag records that the operator manually
 reviewed the remote origin and the OAuth token domain. The tenant
 `plugin-egress` policy is enforced as well: a non-empty `allowed_hosts` list
 must cover the MCP host, otherwise registration returns

@@ -21,7 +21,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   integration test records the exact runtime arguments through a shim, while a
   live container launch remains unverified because the deployment has no
   container runtime. Plugin Studio import screens the raw MCP `tools/list`
-  response before storing any discovered description.
+  response before storing any discovered description, and publishing an MCP
+  import now requires the same repository URL, full commit pin and explicit
+  host confirmation as the external-agent registry.
 - Agent-node LLM tool calls now run as the run creator and return the
   `approval_id` of a parked high-risk call instead of failing anonymously.
   An approved approval can also be consumed automatically by a later call with

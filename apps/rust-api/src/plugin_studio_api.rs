@@ -1346,6 +1346,10 @@ pub async fn studio_publish(
         Ok(id) => id,
         Err(response) => return response,
     };
+    let plugin_type = payload
+        .get("plugin_type")
+        .and_then(Value::as_str)
+        .unwrap_or("openapi");
     let plugin_key = payload
         .get("plugin_key")
         .and_then(Value::as_str)
@@ -1384,6 +1388,87 @@ pub async fn studio_publish(
     let Some(pool) = state.identity_pool.as_ref() else {
         return database_error("Identity pool is not configured.".into());
     };
+    if plugin_type == "mcp" {
+        let source_url = payload
+            .get("source_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let source_commit = payload
+            .get("source_commit")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if source_url.is_empty() || source_commit.is_empty() {
+            return studio_error(
+                StatusCode::BAD_REQUEST,
+                "MCP_SOURCE_PIN_REQUIRED",
+                "MCP imports require source_url and a full 40-character source_commit.",
+            );
+        }
+        if source_commit.len() != 40
+            || !source_commit
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        {
+            return studio_error(
+                StatusCode::BAD_REQUEST,
+                "MCP_SOURCE_PIN_INVALID",
+                "source_commit must be a full 40-character hexadecimal commit id.",
+            );
+        }
+        match url::Url::parse(source_url) {
+            Ok(url)
+                if url.scheme() == "https"
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none() => {}
+            _ => {
+                return studio_error(
+                    StatusCode::BAD_REQUEST,
+                    "MCP_SOURCE_URL_INVALID",
+                    "source_url must be a public HTTPS repository URL.",
+                )
+            }
+        }
+        let confirmed = payload
+            .get("host_confirmed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !confirmed {
+            return studio_error(
+                StatusCode::BAD_REQUEST,
+                "MCP_HOST_UNCONFIRMED",
+                "Confirm the remote MCP origin explicitly before importing it.",
+            );
+        }
+        let base_url = payload
+            .get("base_url")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let target = match url::Url::parse(base_url) {
+            Ok(target) => target,
+            Err(_) => {
+                return studio_error(
+                    StatusCode::BAD_REQUEST,
+                    "EXTERNAL_AGENT_URL_INVALID",
+                    "base_url is not a valid URL.",
+                )
+            }
+        };
+        let host = target.host_str().unwrap_or_default().to_string();
+        let allowlist = crate::settings_api::plugin_egress_allowlist(pool, &tenant_id)
+            .await
+            .unwrap_or_default();
+        if !allowlist.is_empty() && !crate::plugin_http::egress_host_allowed(&host, &allowlist) {
+            return studio_error(
+                StatusCode::BAD_REQUEST,
+                "MCP_HOST_NOT_ALLOWED",
+                "The MCP host is outside the tenant plugin egress policy.",
+            );
+        }
+    }
     if let Some(project_id) = project_id {
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM core_project WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
@@ -1450,6 +1535,18 @@ pub async fn studio_publish(
         }
     };
     let mut manifest = discovered.manifest.clone();
+    if plugin_type == "mcp" {
+        if let Some(mcp) = manifest.get_mut("mcp").and_then(Value::as_object_mut) {
+            mcp.insert(
+                "source".to_string(),
+                json!({
+                    "repository": payload.get("source_url").and_then(Value::as_str).unwrap_or(""),
+                    "commit": payload.get("source_commit").and_then(Value::as_str).unwrap_or(""),
+                    "host_confirmed": true,
+                }),
+            );
+        }
+    }
     if let Some(object) = manifest.as_object_mut() {
         if let Some(capabilities) = object.get_mut("capabilities").and_then(Value::as_array_mut) {
             capabilities.retain(|entry| {

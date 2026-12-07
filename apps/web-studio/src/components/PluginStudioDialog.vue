@@ -31,6 +31,9 @@ const pluginKey = ref("");
 const keyTouched = ref(false);
 const description = ref("");
 const baseUrl = ref("");
+const sourceUrl = ref("");
+const sourceCommit = ref("");
+const mcpHostConfirmed = ref(false);
 const documentUrl = ref("");
 const documentText = ref("");
 const documentOpen = ref(false);
@@ -168,6 +171,9 @@ const requestPayload = computed<AgentPluginStudioRequest>(() => {
   const payload: AgentPluginStudioRequest = {
     plugin_type: pluginType.value,
     base_url: baseUrl.value.trim(),
+    source_url: pluginType.value === "mcp" ? sourceUrl.value.trim() : undefined,
+    source_commit: pluginType.value === "mcp" ? sourceCommit.value.trim() : undefined,
+    host_confirmed: pluginType.value === "mcp" ? mcpHostConfirmed.value : undefined,
     auth_type: authType.value,
   };
   const document = documentUrl.value.trim();
@@ -199,6 +205,17 @@ const requestPayload = computed<AgentPluginStudioRequest>(() => {
 
 function validateForm(requireName: boolean): string | null {
   if (!baseUrl.value.trim()) return t("Service base URL is required.");
+  if (pluginType.value === "mcp") {
+    if (!sourceUrl.value.trim() || !sourceCommit.value.trim()) {
+      return t("MCP imports need a source repository URL and a full 40-character commit.");
+    }
+    if (!/^[0-9a-fA-F]{40}$/.test(sourceCommit.value.trim())) {
+      return t("The MCP source commit must be a full 40-character hexadecimal hash.");
+    }
+    if (!mcpHostConfirmed.value) {
+      return t("Confirm the remote MCP origin before importing.");
+    }
+  }
   if (requireName && !name.value.trim()) return t("Plugin name is required.");
   if (requireName && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(pluginKey.value)) {
     return t("Plugin key must be a lowercase hyphenated identifier.");
@@ -403,6 +420,19 @@ async function publish(): Promise<void> {
           <el-form-item :label="t('Service base URL')">
             <el-input v-model="baseUrl" placeholder="https://api.example.com" />
           </el-form-item>
+          <template v-if="pluginType === 'mcp'">
+            <el-form-item :label="t('MCP source repository URL')">
+              <el-input v-model="sourceUrl" placeholder="https://github.com/org/mcp-server" />
+            </el-form-item>
+            <el-form-item :label="t('MCP source commit (40 hex)')">
+              <el-input v-model="sourceCommit" maxlength="40" />
+            </el-form-item>
+            <el-form-item>
+              <el-checkbox v-model="mcpHostConfirmed">
+                {{ t("I reviewed the remote MCP origin and the OAuth domains manually") }}
+              </el-checkbox>
+            </el-form-item>
+          </template>
           <el-form-item v-if="isOpenApiType">
             <el-checkbox v-model="documentOpen">{{ t("Paste the OpenAPI document instead") }}</el-checkbox>
             <el-input
