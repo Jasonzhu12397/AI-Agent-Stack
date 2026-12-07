@@ -50,7 +50,7 @@ def test_iso_manifests_have_a_consistent_namespace_and_identity_contract() -> No
     container = pod_spec["containers"][0]
     assert container["image"].count("REPLACE_WITH_REGISTRY/ai-agent-eph-agent:VERSION") == 1
     env_names = {entry["name"] for entry in container["env"]}
-    assert _load_iso_bootstrap().REQUIRED_AGENT_ENVIRONMENT <= env_names
+    assert set(_load_iso_bootstrap().REQUIRED_AGENT_ENVIRONMENT) <= env_names
     assert pod_spec["volumes"][0]["secret"]["secretName"] == "eph-agent-mtls"
 
 
