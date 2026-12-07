@@ -168,6 +168,49 @@ pub async fn authorize_high_risk(
     approval_id: &str,
 ) -> Result<(), Denied> {
     if approval_id.trim().is_empty() {
+        let approved = sqlx::query(
+            "SELECT CAST(id AS TEXT) AS id FROM core_capabilityapproval \
+             WHERE tenant_id = ? AND project_id = ? AND requester_id = ? AND capability = ? \
+             AND plugin_key = ? AND arguments_hash = ? AND status = 'approved' AND expires_at > ? \
+             ORDER BY approved_at ASC LIMIT 1",
+        )
+        .bind(tenant)
+        .bind(project)
+        .bind(requester_id)
+        .bind(capability)
+        .bind(plugin_key)
+        .bind(args_hash)
+        .bind(now_text())
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "capability approval lookup failed");
+            Denied {
+                message: "The capability approval store is unavailable.".to_string(),
+                data: json!({"code": "APPROVAL_STORE_UNAVAILABLE"}),
+            }
+        })?;
+        if let Some(row) = approved {
+            let id: String = row.try_get("id").unwrap_or_default();
+            let consumed = sqlx::query(
+                "UPDATE core_capabilityapproval SET status = 'consumed', consumed_at = ? \
+                 WHERE CAST(id AS TEXT) = ? AND status = 'approved'",
+            )
+            .bind(now_text())
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "capability approval consume failed");
+                Denied {
+                    message: "The capability approval could not be consumed.".to_string(),
+                    data: json!({"code": "APPROVAL_STORE_UNAVAILABLE"}),
+                }
+            })?;
+            if consumed.rows_affected() == 1 {
+                return Ok(());
+            }
+        }
         let existing = sqlx::query(
             "SELECT CAST(id AS TEXT) AS id, CAST(expires_at AS TEXT) AS expires_at FROM core_capabilityapproval \
              WHERE tenant_id = ? AND project_id = ? AND requester_id = ? AND capability = ? \
@@ -704,6 +747,67 @@ mod tests {
         assert_eq!(redact_arguments(&opened)["api_token"], "***");
         assert!(open_arguments(Some("another-secret-key-0123456789"), &sealed).is_none());
         assert!(seal_arguments(None, &arguments).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_approved_matching_call_is_consumed_without_resending_the_id() {
+        let pool = approval_pool().await;
+        let hash = arguments_hash(&json!({"target": "node-1"}));
+        let denied = authorize_high_risk(
+            &pool,
+            "tenant",
+            "project",
+            7,
+            "metal3.reboot",
+            "metal3",
+            "install-1",
+            &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
+            "",
+        )
+        .await
+        .err()
+        .unwrap();
+        let id = denied.data["approval_id"].as_str().unwrap().to_string();
+        sqlx::query("UPDATE core_capabilityapproval SET status = 'approved', approved_by = 8, approved_at = ? WHERE id = ?")
+            .bind(now_text())
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        authorize_high_risk(
+            &pool,
+            "tenant",
+            "project",
+            7,
+            "metal3.reboot",
+            "metal3",
+            "install-1",
+            &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
+            "",
+        )
+        .await
+        .expect("a matching approved call is consumed");
+        let replay = authorize_high_risk(
+            &pool,
+            "tenant",
+            "project",
+            7,
+            "metal3.reboot",
+            "metal3",
+            "install-1",
+            &hash,
+            &json!({"target": "node-1"}),
+            Some("test-secret-key-0123456789abcdef"),
+            "",
+        )
+        .await
+        .err()
+        .expect("the consumed approval cannot be replayed");
+        assert_eq!(replay.data["code"], "APPROVAL_REQUIRED");
     }
 
     #[tokio::test]

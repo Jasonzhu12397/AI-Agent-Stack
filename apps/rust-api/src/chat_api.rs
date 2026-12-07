@@ -3356,6 +3356,7 @@ mod gateway_tests {
             max_output_tokens: 1024,
             context_window: 8192,
             capabilities: vec!["chat".into()],
+            fallback_model_id: None,
             enabled: true,
         }
     }
@@ -3425,6 +3426,7 @@ mod provider_http_error_tests {
             max_output_tokens: 1024,
             context_window: 8192,
             capabilities: vec!["chat".to_string()],
+            fallback_model_id: None,
             enabled: true,
         };
         let response = provider_http_error(&model, 429, Some("rate limit exceeded".to_string()));

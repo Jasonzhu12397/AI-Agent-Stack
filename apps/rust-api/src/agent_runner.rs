@@ -338,7 +338,7 @@ pub async fn execute(
                     project_id,
                     &json!({"capability": tool.capability, "arguments": arguments}),
                     Some(&tool.plugin_id),
-                    None,
+                    Some(user_id),
                 )
                 .await
                 {
@@ -347,6 +347,7 @@ pub async fn execute(
                         "ok": false,
                         "error": error.pointer("/error/message").and_then(Value::as_str).unwrap_or("Capability execution failed."),
                         "code": error.pointer("/error/data/code").and_then(Value::as_str).unwrap_or("CAPABILITY_INVOCATION_FAILED"),
+                        "approval_id": error.pointer("/error/data/approval_id").cloned().unwrap_or(Value::Null),
                     }),
                 }
             } else {

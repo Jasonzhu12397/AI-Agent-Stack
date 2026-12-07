@@ -8,6 +8,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Agent-node LLM tool calls now run as the run creator and return the
+  `approval_id` of a parked high-risk call instead of failing anonymously.
+  An approved approval can also be consumed automatically by a later call with
+  the same requester, capability, installation and canonical argument hash,
+  so a workflow or agent retry no longer has to resend the id; explicit
+  `approval_id` remains supported and a consumed approval still cannot replay.
 - Chat and scheduled-chat calls now execute the configured
   `fallback_model_id` chain when the primary provider returns 408, 425, 429 or
   a 5xx response. A fallback may use a different provider and credential, the
