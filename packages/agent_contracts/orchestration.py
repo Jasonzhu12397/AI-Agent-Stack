@@ -86,6 +86,7 @@ EPH_ACTIONS: frozenset[str] = frozenset(
         "eph.capi.cluster.observe",
         "eph.capi.cluster.wait_ready",
         "eph.target.agent.bootstrap",
+        "eph.os_image.build",
     }
 )
 
@@ -106,6 +107,7 @@ TARGET_ACTIONS: frozenset[str] = frozenset(
         "target.eph.cleanup",
         "target.worker.provision",
         "target.network.apply",
+        "target.os_image.build",
         "cluster.scale",
         "cluster.worker.repair",
         "target.network.upgrade",

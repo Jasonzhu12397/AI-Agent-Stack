@@ -182,7 +182,7 @@ The complete lifecycle is implemented at code-baseline and mock-test level. Real
 
 ## Open-source operating systems and package repositories
 
-The EPH Live OS, Target control-plane/worker images and KubeVirt guest images all use **Ubuntu 24.04 LTS**. They can be deployed at scale without a paid operating-system subscription or per-node license; Ubuntu Pro is not required. The default package selection uses open-source components only: Ubuntu `main` and `universe`, without `restricted` or `multiverse`. SUSE remains an alternative, but is not enabled until a separately validated profile and package lock exist.
+The EPH Live OS, Target control-plane/worker images and KubeVirt guest images all use **Ubuntu 24.04 LTS**. They can be deployed at scale without a paid operating-system subscription or per-node license; Ubuntu Pro is not required. The default package selection uses open-source components only: Ubuntu `main` and `universe`, without `restricted` or `multiverse`.
 
 OS and Kubernetes repositories are required **only while building EPH/Target OS images on a connected build machine**. Pin and mirror or snapshot them with the image build inputs:
 
@@ -196,7 +196,10 @@ deb https://security.ubuntu.com/ubuntu noble-security main universe
 deb https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /
 ```
 
-The OS images must already contain compatible containerd, kubeadm, kubelet and kubectl binaries at Kubernetes **`v1.37.2`**. EPH cloud-init and Target CAPI verify and enable them; they never execute online `apt update` or `apt install`. Bare-metal deployment, cluster expansion and remote image pulls do not depend on public OS repositories or an external container registry.
+EPH and Target images are built from the **Metal3 Fleet → OS images** console in
+one click. The selected Agent runs the locked fetch/build/verify pipeline and
+records the artifact digest and release manifest in its command ledger; no
+operator shell step or manual workflow dispatch is required. The OS images must already contain compatible containerd, kubeadm, kubelet and kubectl binaries at Kubernetes **`v1.37.2`**. EPH cloud-init and Target CAPI verify and enable them; they never execute online `apt update` or `apt install`. Bare-metal deployment, cluster expansion and remote image pulls do not depend on public OS repositories or an external container registry.
 
 ## Central image registry
 

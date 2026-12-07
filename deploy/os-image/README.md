@@ -6,11 +6,10 @@ Kubernetes node binaries, CNI plugins and reviewed `/node_files` are already
 inside the image. Boot time only injects node identity, network, DNS, NTP,
 certificates and cluster registration.
 
-Ubuntu 24.04 LTS (`noble`) is the default and only enabled family because it is a
-free, open-source distribution with no per-node subscription. SUSE is a
-supported alternative in principle, but it is not enabled until a separate
-profile and package lock are validated; the factory refuses an unknown family
-instead of silently producing an unverifiable image.
+Ubuntu 24.04 LTS (`noble`) is the only enabled family because it is a free,
+open-source distribution with no per-node subscription. SUSE is intentionally
+not part of the build matrix; the factory refuses an unknown family instead of
+silently producing an unverifiable image.
 
 ## Profiles
 
@@ -26,7 +25,27 @@ Kubernetes/runtime binaries are pinned by SHA256. Binary versions live in
 `deploy/offline/images.json`, so EPH, Target and KubeVirt images share one
 release lock and cannot drift apart.
 
-## Build
+## Build from the console
+
+Open **Metal3 Fleet → OS images** and select an online EPH or Target Agent.
+Clicking Build EPH image or Build Target image sends `eph.os_image.build` or
+`target.os_image.build`. The Agent performs the whole pipeline:
+
+1. fetch and SHA256-check the Ubuntu base image and all locked binaries;
+2. install packages, bake the Kubernetes/runtime binaries and reviewed
+   node-files;
+3. write containerd, kubelet, CNI, module and sysctl configuration;
+4. run the guest postflight checks;
+5. write the artifact, SBOM, release manifest and optional signature.
+
+The release manifest path and artifact SHA256 are persisted in the Agent command
+result. Builds are no longer a manual `workflow_dispatch` operation. On an Agent
+whose source tree is read-only, set `OS_IMAGE_ASSETS_DIR` and
+`OS_IMAGE_OUTPUT_DIR` to writable directories. The Agent must already provide
+`qemu-img`, `virt-customize`, `virt-sysprep`, `live-build` and network access to
+the pinned Ubuntu and Kubernetes URLs.
+
+## Build manually
 
 The build machine is the only networked hop. It needs Python 3.12,
 `qemu-utils`, `libguestfs-tools` (`virt-customize`, `virt-sysprep`) and, for the

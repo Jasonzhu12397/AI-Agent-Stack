@@ -16,6 +16,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   containerd/kubelet/CNI configuration and checks the result before writing a
   SHA256 release manifest. Identity, kubeconfig, certificates and EPH bootstrap
   material are rejected at build time and arrive only at boot.
+- EPH and Target OS images can be built from the Metal3 Fleet console in one
+  click. The Agent runs `eph.os_image.build` or `target.os_image.build`, which
+  fetches locked Ubuntu assets, builds and verifies the image, and persists the
+  artifact digest and release manifest in the command ledger.
 - KubeVirt VMs can use a persistent CDI root disk instead of only
   `containerDisk`. `root_disk` supports registry, HTTPS, existing PVC and blank
   DataVolume sources, plus an optional `cloudInitNoCloud` volume; creation

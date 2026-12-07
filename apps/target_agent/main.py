@@ -53,6 +53,10 @@ from packages.agent_contracts.kubernetes_upgrade import (
 )
 from packages.agent_contracts.ntp_topology import NtpTopologyError, validate_worker_ntp_lists
 from packages.agent_contracts.orchestration import TARGET_CHECKPOINT_PHASES
+from packages.agent_contracts.os_image_build import (
+    OsImageBuildError,
+    execute_os_image_build,
+)
 from packages.agent_contracts.outcomes import is_retryable_outcome
 from packages.agent_contracts.readonly_commands import (
     READONLY_ACTIONS,
@@ -171,6 +175,7 @@ CAPABILITIES = [
     "target.eph.cleanup",
     "target.worker.provision",
     "target.network.apply",
+    "target.os_image.build",
     "target.network.upgrade",
     "target.network.rollback",
     "target.network.revisions",
@@ -1174,6 +1179,23 @@ def execute(
                 "items": items,
             },
             "side_effects": False,
+        }
+    if action == "target.os_image.build":
+        payload = command.get("payload") or {}
+        try:
+            output = execute_os_image_build("target", payload)
+        except OsImageBuildError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"available": False, "error": exc.code},
+                "side_effects": exc.side_effects,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": output,
+            "side_effects": True,
         }
     if action == "target.kubevirt.deploy":
         payload = command.get("payload") or {}

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+import apps.eph_agent.main as eph_main
+import apps.target_agent.main as target_main
+from packages.agent_contracts import os_image_build as contract
+from packages.agent_contracts.os_image_build import (
+    OsImageBuildError,
+    execute_os_image_build,
+    profiles_for_role,
+    validate_request,
+)
+
+
+def test_profiles_are_split_between_eph_and_target() -> None:
+    assert profiles_for_role("eph") == ("eph-live",)
+    assert set(profiles_for_role("target")) == {
+        "target-node",
+        "kubevirt-node",
+        "kubevirt-guest",
+    }
+    with pytest.raises(OsImageBuildError) as error:
+        validate_request("target", {"profile": "eph-live"})
+    assert error.value.code == "OS_IMAGE_BUILD_PROFILE_ROLE_MISMATCH"
+
+
+def test_build_restores_environment_and_returns_release_manifest(tmp_path, monkeypatch) -> None:
+    key = "OS_IMAGE_NODE_FILES"
+    monkeypatch.setenv(key, "/pre-existing/node-files")
+    request = {
+        "profile": "target-node",
+        "node_files_dir": str(tmp_path),
+    }
+    seen: dict[str, object] = {}
+
+    def fake_fetch(profile: str, *, assets_dir: Path) -> dict[str, object]:
+        assert profile == "target-node"
+        assert assets_dir == tmp_path / "assets"
+        assert os.environ[key] == str(tmp_path)
+        return {"profile_sha256": "a" * 64}
+
+    def fake_build(profile: str, *, lock_path: Path, output_dir: Path) -> dict[str, object]:
+        assert profile == "target-node"
+        assert lock_path == tmp_path / "assets" / "lock.json"
+        assert output_dir == tmp_path / "output"
+        seen["built"] = True
+        return {
+            "artifact": {
+                "path": str(tmp_path / "output" / "target-node.qcow2"),
+                "sha256": "b" * 64,
+                "format": "qcow2",
+            },
+            "manifest_path": str(tmp_path / "output" / "target-node.manifest.json"),
+            "signature": {"sha256": "c" * 64},
+            "binaries": {"kubelet": {"version": "v1.37.2", "sha256": "d" * 64}},
+        }
+
+    result = execute_os_image_build(
+        "target",
+        request,
+        fetch=fake_fetch,
+        build=fake_build,
+        assets_dir=tmp_path / "assets",
+        output_dir=tmp_path / "output",
+    )
+    assert result["available"] is True
+    assert result["artifact"]["sha256"] == "b" * 64
+    assert result["manifest_path"].endswith("target-node.manifest.json")
+    assert seen["built"] is True
+    assert os.environ[key] == "/pre-existing/node-files"
+
+
+def test_build_rejects_relative_node_files_path() -> None:
+    with pytest.raises(OsImageBuildError) as error:
+        validate_request("target", {"profile": "target-node", "node_files_dir": "relative"})
+    assert error.value.code == "OS_IMAGE_BUILD_NODE_FILES_DIR_INVALID"
+
+
+def test_target_and_eph_agents_expose_the_build_action(monkeypatch) -> None:
+    assert "target.os_image.build" in target_main.CAPABILITIES
+    assert "eph.os_image.build" in eph_main.CAPABILITIES
+
+    monkeypatch.setattr(
+        target_main,
+        "execute_os_image_build",
+        lambda role, payload: {"available": True, "profile": payload["profile"], "role": role},
+    )
+    outcome = target_main.execute(
+        {"action": "target.os_image.build", "payload": {"profile": "kubevirt-node"}}
+    )
+    assert outcome["status"] == "succeeded"
+    assert outcome["output"]["role"] == "target"
+
+    monkeypatch.setattr(
+        eph_main,
+        "execute_os_image_build",
+        lambda role, payload: {"available": True, "profile": payload["profile"], "role": role},
+    )
+    outcome = eph_main.execute({"action": "eph.os_image.build", "payload": {"profile": "eph-live"}})
+    assert outcome["status"] == "succeeded"
+    assert outcome["output"]["role"] == "eph"
+
+
+def test_factory_error_is_reported_without_claiming_availability(monkeypatch) -> None:
+    def failing_build(*args, **kwargs):
+        raise contract.OsImageError("OS_IMAGE_NODE_FILES_NOT_PROVIDED")
+
+    monkeypatch.setattr(contract, "build_image", failing_build)
+    with pytest.raises(OsImageBuildError) as error:
+        execute_os_image_build(
+            "target",
+            {"profile": "target-node"},
+            fetch=lambda *args, **kwargs: {},
+            build=failing_build,
+        )
+    assert error.value.code == "OS_IMAGE_NODE_FILES_NOT_PROVIDED"
