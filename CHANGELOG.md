@@ -8,6 +8,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Chat and scheduled-chat calls now execute the configured
+  `fallback_model_id` chain when the primary provider returns 408, 425, 429 or
+  a 5xx response. A fallback may use a different provider and credential, the
+  chain is capped at three hops with cycle detection, token reservations remain
+  per attempt, and the assistant usage records `fallback_attempts` and
+  `fallback_from`. The model test endpoint stays on its selected model.
 - Workflow `tool` and marketplace-agent nodes no longer dead-end on a
   high-risk capability. They invoke as the run creator, surface the 15-minute
   `approval_id` in the node error, and accept `config.approval_id` on a later

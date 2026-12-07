@@ -486,6 +486,7 @@ pub async fn list_messages(
     }
 }
 
+#[derive(Clone)]
 struct ChatModel {
     id: String,
     provider_id: String,
@@ -499,6 +500,7 @@ struct ChatModel {
     max_output_tokens: i64,
     context_window: i64,
     capabilities: Vec<String>,
+    fallback_model_id: Option<String>,
     enabled: bool,
 }
 
@@ -543,6 +545,7 @@ async fn chat_model(
          provider.auth_mode, provider.base_url, provider.credential_ref, \
          {config_text} AS config_text, config.max_output_tokens, \
          config.context_window, CAST(config.capabilities AS TEXT) AS capabilities, \
+         CAST(config.fallback_model_id AS TEXT) AS fallback_model_id, \
          CAST(config.enabled AS INTEGER) AS model_enabled, \
          CAST(provider.enabled AS INTEGER) AS provider_enabled \
          FROM core_modelconfig config JOIN core_modelprovider provider \
@@ -581,6 +584,11 @@ async fn chat_model(
                 .ok()
                 .flatten(),
         ),
+        fallback_model_id: row
+            .try_get::<Option<String>, _>("fallback_model_id")
+            .ok()
+            .flatten()
+            .filter(|value| !value.trim().is_empty()),
         enabled: boolish(
             row.try_get::<bool, _>("model_enabled")
                 .ok()
@@ -866,6 +874,88 @@ fn gateway_preflight(
         ));
     }
     Ok(())
+}
+
+async fn complete_model_with_fallback(
+    state: &AppState,
+    pool: &AnyPool,
+    tenant_id: &str,
+    user_id: i64,
+    model: &ChatModel,
+    credential: &str,
+    prompt: &str,
+    history: &[Value],
+    budget: BudgetScope<'_>,
+    tools: &[Value],
+) -> Result<(String, Value), Response> {
+    let mut current = model.clone();
+    let mut current_credential = credential.to_string();
+    let mut attempted = std::collections::HashSet::new();
+    attempted.insert(current.id.clone());
+    let mut attempts: Vec<Value> = Vec::new();
+    let mut fallback_id = model.fallback_model_id.clone();
+    loop {
+        let scope_ref = budget.scope_ref.to_string();
+        let tenant = budget.tenant_id.to_string();
+        let key = if attempts.is_empty() {
+            budget.idempotency_key.to_string()
+        } else {
+            format!("{}:fallback:{}", budget.idempotency_key, attempts.len())
+        };
+        let result = complete_model(
+            state,
+            &current,
+            &current_credential,
+            prompt,
+            history,
+            BudgetScope {
+                tenant_id: &tenant,
+                scope_ref: &scope_ref,
+                idempotency_key: &key,
+                exceeded_status: budget.exceeded_status,
+                include_period: budget.include_period,
+            },
+            tools,
+        )
+        .await;
+        match result {
+            Ok((content, mut usage)) => {
+                if !attempts.is_empty() {
+                    usage["fallback_attempts"] = json!(attempts);
+                    usage["fallback_from"] =
+                        json!(format!("{} / {}", model.provider_name, model.model_name));
+                }
+                return Ok((content, usage));
+            }
+            Err(response) => {
+                let status = response.status();
+                let retryable = matches!(status.as_u16(), 408 | 425 | 429 | 500..=599);
+                let Some(next_id) = fallback_id.clone() else {
+                    return Err(response);
+                };
+                if !retryable || attempted.contains(&next_id) || attempts.len() >= 3 {
+                    return Err(response);
+                }
+                attempts.push(json!({
+                    "provider": current.provider_name,
+                    "model": current.model_name,
+                    "status": status.as_u16(),
+                }));
+                attempted.insert(next_id.clone());
+                let next = match chat_model(pool, state, tenant_id, user_id, &next_id).await {
+                    Ok(Some(next)) => next,
+                    _ => return Err(response),
+                };
+                let next_credential = match resolve_credential(pool, state, &next, user_id).await {
+                    Ok(value) => value,
+                    Err(_) => return Err(response),
+                };
+                fallback_id = next.fallback_model_id.clone();
+                current = next;
+                current_credential = next_credential;
+            }
+        }
+    }
 }
 
 async fn complete_model(
@@ -1404,8 +1494,11 @@ pub async fn create_message(
     let mut usage = json!({});
     for step in 0..4 {
         let step_scope = format!("{chat_scope}:{step}");
-        let (content, reported) = match complete_model(
+        let (content, reported) = match complete_model_with_fallback(
             &state,
+            pool,
+            &thread.tenant_id,
+            user.id,
             &model,
             &credential,
             &prompt,
@@ -3107,8 +3200,11 @@ pub(crate) async fn scheduled_run(
                         let offered = crate::chat_tools::definitions_for(&thread.execution_target);
                         for step in 0..4 {
                             let step_scope = format!("{scheduled_scope}:{step}");
-                            match complete_model(
+                            match complete_model_with_fallback(
                                 state,
+                                pool,
+                                tenant_id,
+                                user_id,
                                 &model,
                                 &credential,
                                 &system,

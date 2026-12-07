@@ -32,7 +32,7 @@ async fn state() -> AppState {
         "CREATE TABLE core_project (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name VARCHAR(120) NOT NULL, slug VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_projectmembership (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_id INTEGER NOT NULL, role VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_modelprovider (id TEXT PRIMARY KEY, tenant_id TEXT, created_by_id INTEGER, name VARCHAR(120) NOT NULL, provider_type VARCHAR(32) NOT NULL, auth_mode VARCHAR(32) NOT NULL, preset_key VARCHAR(40) NOT NULL, base_url VARCHAR(500) NOT NULL, credential_ref VARCHAR(200) NOT NULL, config TEXT NOT NULL, enabled BOOLEAN NOT NULL, deployment_region VARCHAR(80) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
-        "CREATE TABLE core_modelconfig (id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, display_name VARCHAR(160) NOT NULL, model_name VARCHAR(160) NOT NULL, capabilities TEXT NOT NULL, context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL, enabled BOOLEAN NOT NULL, version INTEGER NOT NULL)",
+        "CREATE TABLE core_modelconfig (id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, display_name VARCHAR(160) NOT NULL, model_name VARCHAR(160) NOT NULL, capabilities TEXT NOT NULL, context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL, enabled BOOLEAN NOT NULL, fallback_model_id TEXT, version INTEGER NOT NULL)",
         "CREATE TABLE core_agentchatthread (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, created_by_id INTEGER NOT NULL, title VARCHAR(200) NOT NULL, model_config_id TEXT, archived BOOLEAN NOT NULL, execution_target VARCHAR(16) NOT NULL, external_agent_id TEXT, effort VARCHAR(16) NOT NULL, goal VARCHAR(500) NOT NULL, plan_first BOOLEAN NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentchatmessage (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, role VARCHAR(16) NOT NULL, content TEXT NOT NULL, author_id INTEGER, context TEXT NOT NULL, usage TEXT NOT NULL, tool_calls TEXT NOT NULL, error_code VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL)",
         "CREATE TABLE core_agentnode (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, node_type TEXT NOT NULL, status TEXT NOT NULL, cluster_name TEXT, agent_version TEXT, labels TEXT NOT NULL DEFAULT '{}', last_seen_at DATETIME, created_at DATETIME, updated_at DATETIME)",
@@ -796,4 +796,53 @@ async fn project_viewers_cannot_mutate_scheduled_jobs() {
     let detail = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/scheduled-jobs/{job}/");
     let (status, body) = call_as(&state, OUTSIDER_SESSION, "DELETE", &detail, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn falls_back_to_the_configured_model_when_the_primary_fails() {
+    let state = state().await;
+    {
+        let pool = state.identity_pool.as_ref().unwrap();
+        sqlx::query(
+            "INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version, fallback_model_id) \
+             VALUES ('cccccccc-1111-1111-1111-111111111111', 'provider-1', 'Fallback', 'demo-fallback', '[\"chat\",\"tools\"]', 8192, 2048, 1, 1, NULL)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE core_modelconfig SET context_window = 1, max_output_tokens = 1, fallback_model_id = 'cccccccc-1111-1111-1111-111111111111' WHERE id = 'bbbbbbbb-1111-1111-1111-111111111111'",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let (status, thread) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/agent-chat/threads/"),
+        Some(
+            json!({"title": "Fallback", "model_config_id": "bbbbbbbb-1111-1111-1111-111111111111"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{thread}");
+    let thread_id = thread["id"].as_str().unwrap();
+    let (status, body) = call(
+        &state,
+        "POST",
+        &format!("/api/v1/agent-chat/threads/{thread_id}/messages/"),
+        Some(json!({"content": "hello"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["assistant"]["content"], "Echo reply");
+    assert_eq!(body["assistant"]["usage"]["model"], "demo-fallback");
+    assert_eq!(
+        body["assistant"]["usage"]["fallback_attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
