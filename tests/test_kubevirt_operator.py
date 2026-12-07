@@ -73,7 +73,9 @@ class FakeCluster:
                 return {
                     "available": False,
                     "returncode": 1,
-                    "stderr": 'Error from server (NotFound): deployments.apps "virt-operator" not found',
+                    "stderr": (
+                        'Error from server (NotFound): deployments.apps "virt-operator" not found'
+                    ),
                 }
             ready = 2 if self.ready else 0
             return {
