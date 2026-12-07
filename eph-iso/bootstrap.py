@@ -275,6 +275,23 @@ def create_secret(name: str, files: dict[str, pathlib.Path]) -> None:
     _run(_apply_kubeconfig() + ["apply", "-f", "-"], rendered)
 
 
+def create_config_map(name: str, values: dict[str, str]) -> None:
+    command = _apply_kubeconfig() + [
+        "--namespace",
+        NAMESPACE,
+        "create",
+        "configmap",
+        name,
+        "--dry-run=client",
+        "-o",
+        "yaml",
+    ]
+    for key, value in values.items():
+        command.append("--from-literal=" + key + "=" + value)
+    rendered = subprocess.run(command, check=True, text=True, capture_output=True).stdout
+    _run(_apply_kubeconfig() + ["apply", "-f", "-"], rendered)
+
+
 def apply_manifest(path: pathlib.Path) -> None:
     _run(_apply_kubeconfig() + ["apply", "-f", str(path)])
 
@@ -378,6 +395,15 @@ def bootstrap(media_root: pathlib.Path | None = None) -> dict:
         apply_manifest(MANIFEST_ROOT / "namespace.yaml")
         apply_manifest(MANIFEST_ROOT / "rbac.yaml")
         create_secret(SECRET_NAME, tls_paths)
+        create_config_map(
+            "eph-agent-config",
+            {
+                "control-url": config["control_url"],
+                "agent-id": config["agent_id"],
+                "installation-id": config["installation_id"],
+                "instance-id": config.get("instance_id") or "eph-bootstrap",
+            },
+        )
         if capi_files:
             create_secret("capi-pivot-kubeconfigs", capi_files)
 
