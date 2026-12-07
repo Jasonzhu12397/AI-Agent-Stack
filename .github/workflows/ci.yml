@@ -90,7 +90,7 @@ jobs:
       - name: Reject retired Python web runtime
         run: |
           retired="$(printf '\144\152\141\156\147\157')"
-          if grep -RInE "$retired|DAPHNE|daphne|legacy_identity|LEGACY_IDENTITY_SQLITE|migrate-legacy-identity" apps/rust-api/src apps/rust-api/Cargo.toml pyproject.toml deploy/docker-compose.yml deploy/docker-compose.cloud.yml deploy/cloud-control-plane .env.cloud.example .devcontainer; then
+          if grep -RInE "$retired|DAPHNE|daphne|legacy_identity|LEGACY_IDENTITY_SQLITE|migrate-legacy-identity|CREATE TABLE auth_user" apps/rust-api/src apps/rust-api/tests apps/rust-api/Cargo.toml pyproject.toml deploy/docker-compose.yml deploy/docker-compose.cloud.yml deploy/cloud-control-plane .env.cloud.example .devcontainer; then
             echo "The retired Python web runtime must not return: the platform runtime is Rust-only."
             exit 1
           fi
