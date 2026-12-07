@@ -36,9 +36,16 @@ CR = {
 
 
 class FakeCluster:
-    def __init__(self, *, ready: bool = True, phase: str = "Deployed") -> None:
+    def __init__(
+        self,
+        *,
+        ready: bool = True,
+        phase: str = "Deployed",
+        deployment_not_found_attempts: int = 0,
+    ) -> None:
         self.ready = ready
         self.phase = phase
+        self.deployment_not_found_attempts = deployment_not_found_attempts
         self.applied: list[list[str]] = []
         self.calls: list[list[str]] = []
         self.crd_waited = False
@@ -61,6 +68,13 @@ class FakeCluster:
             self.crd_waited = True
             return {"available": True, "returncode": 0, "stdout": ""}
         if arguments[0] == "get" and arguments[1] == "deployment":
+            if self.deployment_not_found_attempts:
+                self.deployment_not_found_attempts -= 1
+                return {
+                    "available": False,
+                    "returncode": 1,
+                    "stderr": 'Error from server (NotFound): deployments.apps "virt-operator" not found',
+                }
             ready = 2 if self.ready else 0
             return {
                 "available": True,
@@ -112,6 +126,44 @@ def test_deploys_crds_operator_and_custom_resource_in_order() -> None:
     cr_index = cluster.applied.index(["KubeVirt"])
     assert crd_index < rest_index < cr_index
     assert cluster.crd_waited is True
+
+
+def test_retries_until_virt_operator_deployment_exists() -> None:
+    cluster = FakeCluster(deployment_not_found_attempts=2)
+    result = execute_kubevirt_operator(
+        True,
+        runner=cluster.runner,
+        manifest=[CRD, NAMESPACE, OPERATOR],
+        custom_resource=[CR],
+    )
+    assert result["kubevirt_operator_ready"] is True
+    deployment_reads = [
+        call for call in cluster.calls if call[:2] == ["get", "deployment"]
+    ]
+    assert len(deployment_reads) == 3
+
+
+def test_does_not_retry_forbidden_deployment_reads() -> None:
+    cluster = FakeCluster()
+    original_runner = cluster.runner
+
+    def forbidden_runner(arguments: list[str], **kwargs: object) -> dict[str, object]:
+        if arguments[:2] == ["get", "deployment"]:
+            return {
+                "available": False,
+                "returncode": 1,
+                "stderr": 'Error from server (Forbidden): deployments.apps is forbidden',
+            }
+        return original_runner(arguments, **kwargs)
+
+    with pytest.raises(KubeVirtOperatorError) as raised:
+        execute_kubevirt_operator(
+            True,
+            runner=forbidden_runner,
+            manifest=[CRD, NAMESPACE, OPERATOR],
+            custom_resource=[CR],
+        )
+    assert raised.value.code == "KUBEVIRT_OPERATOR_OPERATION_FAILED"
 
 
 def test_requires_at_least_one_crd() -> None:
