@@ -456,7 +456,6 @@ def test_target_agent_runs_a_bundle_installed_in_the_node_image(tmp_path, monkey
 
 
 def test_target_agent_never_downloads_when_the_image_lacks_the_digest(tmp_path, monkeypatch):
-    bundle = _bundle(tmp_path)
     monkeypatch.setenv(node_files.ROOTS_ENV, str(tmp_path))
     monkeypatch.setenv(node_files.IMAGE_ROOT_ENV, str(tmp_path / "image-empty"))
     (tmp_path / "image-empty").mkdir()
