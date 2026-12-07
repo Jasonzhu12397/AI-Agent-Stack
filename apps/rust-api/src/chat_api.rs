@@ -1510,24 +1510,24 @@ pub async fn create_message(
     let mut usage = json!({});
     for step in 0..4 {
         let step_scope = format!("{chat_scope}:{step}");
-        let (content, reported) = match complete_model_with_fallback(
-            &state,
+        let (content, reported) = match complete_model_with_fallback(ModelFallbackRequest {
+            state: &state,
             pool,
-            &thread.tenant_id,
-            user.id,
-            &model,
-            &credential,
-            &prompt,
-            &history,
-            BudgetScope {
+            tenant_id: &thread.tenant_id,
+            user_id: user.id,
+            model: &model,
+            credential: &credential,
+            prompt: &prompt,
+            history: &history,
+            budget: BudgetScope {
                 tenant_id: &thread.tenant_id,
                 scope_ref: &chat_scope,
                 idempotency_key: &step_scope,
                 exceeded_status: StatusCode::PAYMENT_REQUIRED,
                 include_period: false,
             },
-            &offered,
-        )
+            tools: &offered,
+        })
         .await
         {
             Ok(result) => result,
@@ -3216,24 +3216,24 @@ pub(crate) async fn scheduled_run(
                         let offered = crate::chat_tools::definitions_for(&thread.execution_target);
                         for step in 0..4 {
                             let step_scope = format!("{scheduled_scope}:{step}");
-                            match complete_model_with_fallback(
+                            match complete_model_with_fallback(ModelFallbackRequest {
                                 state,
                                 pool,
                                 tenant_id,
                                 user_id,
-                                &model,
-                                &credential,
-                                &system,
-                                &history,
-                                BudgetScope {
+                                model: &model,
+                                credential: &credential,
+                                prompt: &system,
+                                history: &history,
+                                budget: BudgetScope {
                                     tenant_id,
                                     scope_ref: &scheduled_scope,
                                     idempotency_key: &step_scope,
                                     exceeded_status: StatusCode::PAYMENT_REQUIRED,
                                     include_period: false,
                                 },
-                                &offered,
-                            )
+                                tools: &offered,
+                            })
                             .await
                             {
                                 Ok((reply, turn_usage)) => {
