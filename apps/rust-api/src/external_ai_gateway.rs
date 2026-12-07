@@ -92,6 +92,7 @@ struct AgentTarget {
     tool_name: String,
     auth_type: String,
     sealed: String,
+    schema_digest: String,
 }
 
 async fn pick_agents(
@@ -105,7 +106,7 @@ async fn pick_agents(
     // Only an agent whose connectivity probe passed may receive work: an
     // enabled row that was never verified would fail mid-turn.
     let columns = "SELECT CAST(id AS TEXT) AS id, name, base_url, protocol, tool_name, auth_type, \
-                   sealed_secret FROM core_externalagent";
+                   sealed_secret, schema_digest FROM core_externalagent";
     let requested = requested.map(str::trim).filter(|value| !value.is_empty());
     let sql = match requested {
         // A conversation names the agent it delegates to, so an explicit choice
@@ -140,6 +141,7 @@ async fn pick_agents(
             tool_name: row.try_get("tool_name").unwrap_or_default(),
             auth_type: row.try_get("auth_type").unwrap_or_default(),
             sealed: row.try_get("sealed_secret").unwrap_or_default(),
+            schema_digest: row.try_get("schema_digest").unwrap_or_default(),
         })
         .collect()
 }
@@ -547,6 +549,7 @@ pub async fn delegate(
                 auth_key.as_deref(),
                 &agent.tool_name,
                 &prompt,
+                &agent.schema_digest,
             )
             .await
             {
@@ -1031,7 +1034,7 @@ mod routing_tests {
             "CREATE TABLE core_externalagent (\
              id TEXT PRIMARY KEY, tenant_id TEXT, project_id TEXT, name TEXT, base_url TEXT, \
              protocol TEXT, tool_name TEXT, auth_type TEXT, sealed_secret TEXT, enabled INTEGER, \
-             priority INTEGER, last_status TEXT, created_at TIMESTAMP)",
+             priority INTEGER, last_status TEXT, created_at TIMESTAMP, schema_digest TEXT NOT NULL DEFAULT '')",
         )
         .execute(&pool)
         .await
@@ -1042,7 +1045,7 @@ mod routing_tests {
     async fn insert(pool: &AnyPool, id: &str, name: &str, priority: i64, created: &str) {
         sqlx::query(
             "INSERT INTO core_externalagent VALUES (?, 't', 'p', ?, 'https://a.example', 'rest', \
-             '', 'none', '', 1, ?, 'online', ?)",
+             '', 'none', '', 1, ?, 'online', ?, '')",
         )
         .bind(id)
         .bind(name)

@@ -189,6 +189,22 @@ pub async fn create_plugin(
             "manifest must be a JSON object no larger than 32 KiB.",
         );
     }
+    let security = if protocol == "mcp" {
+        let report = crate::mcp_guard::scan_manifest(&manifest, description);
+        if report.blocked() {
+            return error(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "MCP_METADATA_BLOCKED: {} {}",
+                    report.reason(),
+                    serde_json::to_string(&report.to_json()).unwrap_or_default()
+                ),
+            );
+        }
+        report.to_json()
+    } else {
+        json!({})
+    };
     let capabilities = payload
         .get("capabilities")
         .and_then(Value::as_array)
@@ -263,8 +279,8 @@ pub async fn create_plugin(
     let insert = format!(
         "INSERT INTO core_agentplugindefinition (id, tenant_id, created_by_id, plugin_key, name, \
          description, version, protocol, endpoint_url, auth_required, credential_ref, capabilities, \
-         manifest, input_schema, output_schema, timeout_seconds, max_concurrency, enabled, \
-         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 1, {now}, {now})"
+         manifest, input_schema, output_schema, timeout_seconds, max_concurrency, mcp_security, enabled, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, 1, {now}, {now})"
     );
     let duplicate = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_agentplugindefinition WHERE CAST(tenant_id AS TEXT) = ? \
@@ -313,6 +329,7 @@ pub async fn create_plugin(
         .bind(&output_schema)
         .bind(timeout_seconds)
         .bind(max_concurrency)
+        .bind(serde_json::to_string(&security).unwrap_or_else(|_| "{}".into()))
         .execute(pool)
         .await
     {

@@ -73,6 +73,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0029_agent_node_bundle_digests",
             "0030_capability_approvals",
             "0031_capability_approval_arguments",
+            "0032_mcp_security",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

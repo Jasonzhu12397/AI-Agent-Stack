@@ -49,6 +49,7 @@ pub mod lab_api;
 pub mod legacy_identity;
 pub mod login_rate_limit;
 pub mod mcp_api;
+pub mod mcp_guard;
 pub mod mcp_stdio;
 pub mod metrics;
 pub mod model_api;

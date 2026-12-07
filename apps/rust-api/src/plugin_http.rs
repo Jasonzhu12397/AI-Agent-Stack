@@ -758,7 +758,7 @@ impl ConnectorAuth<'_> {
 }
 
 /// Match a lowercase host against exact entries and leading `*.` suffixes.
-fn egress_host_allowed(host: &str, allowlist: &[String]) -> bool {
+pub(crate) fn egress_host_allowed(host: &str, allowlist: &[String]) -> bool {
     allowlist
         .iter()
         .any(|entry| match entry.strip_prefix("*.") {

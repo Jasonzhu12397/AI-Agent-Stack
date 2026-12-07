@@ -307,6 +307,10 @@ impl AppState {
             version: "0031_capability_approval_arguments",
             sql: include_str!("../migrations/0031_capability_approval_arguments.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0032_mcp_security",
+            sql: include_str!("../migrations/0032_mcp_security.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }

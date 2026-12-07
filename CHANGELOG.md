@@ -8,6 +8,18 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Third-party MCP security gates: tool names, descriptions and nested schemas
+  are screened for instruction injection, hidden characters, secret access and
+  command surfaces on every handshake and at plugin registration. External MCP
+  registration requires a reviewed repository URL and full commit id, an
+  explicit remote-host confirmation, and tenant egress-policy coverage. The
+  successful connectivity test pins the canonical schema digest, and a later
+  `tools/list` that differs is rejected until an administrator re-tests.
+  `mcp_stdio_supervisor --container-image` additionally runs a local stdio
+  server with no network, a read-only root filesystem, dropped capabilities,
+  no-new-privileges, PID/memory/CPU caps and one workdir bind mount; a live
+  container launch is unverified because the deployment has no container
+  runtime.
 - Agent-node LLM tool calls now run as the run creator and return the
   `approval_id` of a parked high-risk call instead of failing anonymously.
   An approved approval can also be consumed automatically by a later call with

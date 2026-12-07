@@ -255,6 +255,11 @@ fn agent_json(row: &sqlx::any::AnyRow) -> Value {
         "protocol": text(row, "protocol"),
         "tool_name": text(row, "tool_name"),
         "auth_type": text(row, "auth_type"),
+        "source_url": text(row, "source_url"),
+        "source_commit": text(row, "source_commit"),
+        "host_confirmed": row.try_get::<i64, _>("host_confirmed").map(|value| value != 0).unwrap_or(false),
+        "schema_scan": serde_json::from_str::<Value>(&text(row, "schema_scan")).unwrap_or_else(|_| json!({})),
+        "schema_digest": text(row, "schema_digest"),
         "capabilities": serde_json::from_str::<Value>(&text(row, "capabilities")).unwrap_or_else(|_| json!({})),
         "enabled": row.try_get::<i64, _>("enabled").map(|value| value != 0).unwrap_or(false),
         "priority": row.try_get::<i64, _>("priority").unwrap_or(0),
@@ -285,7 +290,7 @@ pub async fn list(
     let rows = sqlx::query(
         "SELECT CAST(id AS TEXT) AS id, CAST(tenant_id AS TEXT) AS tenant_id, \
          CAST(project_id AS TEXT) AS project_id, name, base_url, protocol, tool_name, auth_type, \
-         capabilities, enabled, priority, last_status, last_error, CAST(last_tested_at AS TEXT) AS last_tested_at, \
+         capabilities, enabled, priority, last_status, last_error, source_url, source_commit, host_confirmed, schema_scan, schema_digest, CAST(last_tested_at AS TEXT) AS last_tested_at, \
          CAST(created_at AS TEXT) AS created_at, CAST(updated_at AS TEXT) AS updated_at \
          FROM core_externalagent WHERE tenant_id = ? AND project_id = ? ORDER BY created_at DESC",
     )
@@ -421,6 +426,86 @@ pub async fn create(
             json!({}),
         );
     };
+    let source_url = field(&body, "source_url").unwrap_or_default();
+    let source_commit = field(&body, "source_commit").unwrap_or_default();
+    let host_confirmed = body
+        .get("host_confirmed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if protocol == "mcp" {
+        if source_url.is_empty() || source_commit.is_empty() {
+            return invalid(
+                "MCP_SOURCE_PIN_REQUIRED",
+                "MCP servers require source_url and a full 40-character source_commit.",
+                json!({}),
+            );
+        }
+        if !source_commit
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+            || source_commit.len() != 40
+        {
+            return invalid(
+                "MCP_SOURCE_PIN_INVALID",
+                "source_commit must be a full 40-character hexadecimal commit id.",
+                json!({}),
+            );
+        }
+        let source = match reqwest::Url::parse(&source_url) {
+            Ok(url)
+                if url.scheme() == "https"
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none() =>
+            {
+                url
+            }
+            _ => {
+                return invalid(
+                    "MCP_SOURCE_URL_INVALID",
+                    "source_url must be a public HTTPS repository URL.",
+                    json!({}),
+                )
+            }
+        };
+        if source.host_str() == reqwest::Url::parse(&base_url).ok().and_then(|url| url.host_str().map(str::to_string)).as_deref() {
+            return invalid(
+                "MCP_SOURCE_URL_INVALID",
+                "source_url must identify the source repository, not the runtime endpoint.",
+                json!({}),
+            );
+        }
+        if !host_confirmed {
+            return invalid(
+                "MCP_HOST_UNCONFIRMED",
+                "Confirm the remote MCP origin explicitly before registering it.",
+                json!({}),
+            );
+        }
+        let target = match reqwest::Url::parse(&base_url) {
+            Ok(url) => url,
+            Err(_) => {
+                return invalid(
+                    "EXTERNAL_AGENT_URL_INVALID",
+                    "The MCP endpoint is not a valid URL.",
+                    json!({}),
+                )
+            }
+        };
+        let host = target.host_str().unwrap_or_default().to_string();
+        let allowlist = match crate::settings_api::plugin_egress_allowlist(pool, &tenant_id).await {
+            Ok(allowlist) => allowlist,
+            Err(_) => Vec::new(),
+        };
+        if !allowlist.is_empty() && !crate::plugin_http::egress_host_allowed(&host, &allowlist) {
+            return invalid(
+                "MCP_HOST_NOT_ALLOWED",
+                "The MCP host is outside the tenant plugin egress policy.",
+                json!({"host": host}),
+            );
+        }
+    }
     let priority = match body.get("priority") {
         None => 0,
         Some(value) => match value.as_i64() {
@@ -451,8 +536,9 @@ pub async fn create(
     let result = sqlx::query(
         "INSERT INTO core_externalagent \
          (id, tenant_id, project_id, name, base_url, protocol, tool_name, auth_type, sealed_secret, capabilities, \
+          source_url, source_commit, host_confirmed, schema_scan, \
           enabled, priority, last_status, last_error, last_tested_at, created_at, updated_at, created_by_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'untested', '', NULL, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 1, ?, 'untested', '', NULL, ?, ?, ?)",
     )
     .bind(uuid::Uuid::new_v4().simple().to_string())
     .bind(&tenant_id)
@@ -464,6 +550,9 @@ pub async fn create(
     .bind(&auth_type)
     .bind(&sealed)
     .bind(json!({}).to_string())
+    .bind(&source_url)
+    .bind(&source_commit)
+    .bind(if host_confirmed { 1 } else { 0 })
     .bind(priority)
     .bind(&now)
     .bind(&now)
@@ -637,16 +726,19 @@ pub async fn test_connection(
             }
         };
         return match crate::external_ai_mcp::probe(&client, target.clone(), token.as_deref()).await {
-            Ok(tools) => {
-                update_test_result(pool, &agent_id, "online", "").await;
+            Ok((tools, security)) => {
+                let blocked = security.get("blocked").and_then(Value::as_bool).unwrap_or(false);
+                update_test_result(pool, &agent_id, if blocked { "blocked" } else { "online" }, "").await;
+                update_schema_scan(pool, &agent_id, &security).await;
                 Json(json!({
-                    "status": "online",
+                    "status": if blocked { "blocked" } else { "online" },
                     "http_status": 200,
                     "code": Value::Null,
                     "protocol": protocol,
                     "models": [],
                     "tools": tools,
                     "tool_name": tool_name,
+                    "security": security,
                 }))
                 .into_response()
             }
@@ -817,6 +909,22 @@ pub async fn delegate_test(
         Ok(result) => Json(result).into_response(),
         Err(cause) => cause.response(),
     }
+}
+
+async fn update_schema_scan(pool: &AnyPool, agent_id: &str, security: &Value) {
+    let digest = security
+        .get("schema_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let _ = sqlx::query(
+        "UPDATE core_externalagent SET schema_scan = ?, schema_digest = ? \
+         WHERE CAST(id AS TEXT) = ?",
+    )
+    .bind(serde_json::to_string(security).unwrap_or_else(|_| "{}".into()))
+    .bind(digest)
+    .bind(agent_id)
+    .execute(pool)
+    .await;
 }
 
 async fn update_test_result(pool: &AnyPool, agent_id: &str, status: &str, code: &str) {

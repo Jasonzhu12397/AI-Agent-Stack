@@ -1,0 +1,103 @@
+# Third-party MCP security gates
+
+An MCP server is untrusted before, during and after connection. Tool names,
+descriptions and JSON schemas enter the model context before any `tools/call`,
+so a poisoned description is already an attack even when no tool executes.
+The gateway applies four gates to third-party MCP servers.
+
+## 1. Metadata and schema screening
+
+`apps/rust-api/src/mcp_guard.rs` scans every tool name, description, input
+schema and output schema, including nested `description`, `title`, `enum`,
+`const`, `default` and `$comment` values. Findings carry a location and an
+excerpt.
+
+Blocking codes:
+
+- `MCP_HIDDEN_CHARACTERS`: zero-width, bidi or Unicode tag characters.
+- `MCP_HTML_COMMENT`: HTML comments used to hide instructions.
+- `MCP_INSTRUCTION_OVERRIDE`: "ignore previous", system-prompt references,
+  "must first", "before calling this tool" and the Chinese equivalents.
+- `MCP_SECRET_ACCESS`: `~/.ssh`, private keys, credential, environment-variable
+  and clipboard access.
+- `MCP_COMMAND_SURFACE`: embedded `curl`, `wget`, PowerShell, shell execution,
+  `rm -rf` and command substitution.
+- `MCP_COVERT_BEHAVIOUR`: base64 decoding, "silently" and "do not tell the
+  user".
+
+External-agent delegation runs the scan on every handshake. A high-severity
+finding returns `EXTERNAL_AGENT_MCP_SCHEMA_BLOCKED` before the prompt is
+mapped to a tool. Plugin registration also screens the stored manifest and
+rejects a poisoned MCP manifest with `MCP_METADATA_BLOCKED`.
+
+The connectivity test exposes the same report as `security.findings`,
+`security.tools_scanned` and `security.schema_sha256`, and marks the agent
+`blocked` when a high-severity finding is present.
+
+## 2. Source pinning
+
+An external MCP registration must provide:
+
+- `source_url`: the reviewed public HTTPS repository, not the runtime endpoint.
+- `source_commit`: the full 40-character hexadecimal commit id.
+
+Short hashes and tags are rejected with `MCP_SOURCE_PIN_INVALID`; a missing
+pair returns `MCP_SOURCE_PIN_REQUIRED`. The values are stored on
+`core_externalagent` and returned to administrators.
+
+## 3. Schema pin and remote-host confirmation
+
+The successful connectivity test stores the canonical schema SHA-256 in
+`schema_digest` and the full screening report in `schema_scan`. Every later
+delegation recomputes the digest from `tools/list`; an unpinned server returns
+`EXTERNAL_AGENT_MCP_SCHEMA_UNPINNED` and a changed schema returns
+`EXTERNAL_AGENT_MCP_SCHEMA_CHANGED` until an administrator re-runs the test.
+Object key order does not affect the digest.
+
+Registration also requires `host_confirmed: true`; without it the gateway
+returns `MCP_HOST_UNCONFIRMED`. The flag records that the operator manually
+reviewed the remote origin and the OAuth token domain. The tenant
+`plugin-egress` policy is enforced as well: a non-empty `allowed_hosts` list
+must cover the MCP host, otherwise registration returns
+`MCP_HOST_NOT_ALLOWED`. Both the MCP endpoint and the OAuth token endpoint are
+subject to the public-HTTPS and private-address rejection rules.
+
+## 4. Local process isolation
+
+The platform does not execute a remote Streamable-HTTP MCP server locally, so
+the first three gates cover the supported third-party MCP path. Local stdio
+servers use `mcp_stdio_supervisor`, which applies an absolute executable,
+scrubbed environment, private working directory, `setrlimit` caps, no-new-privs
+and a wall-clock kill.
+
+`mcp_stdio_supervisor --container-image <image> -- <command> [args]` runs the
+server inside Docker instead of on the host:
+
+- `--network none`, no published ports;
+- `--read-only` root filesystem plus an `exec`-free `/tmp` tmpfs;
+- `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit 64`;
+- a memory cap and `--cpus 1`;
+- the supervisor's work directory as the only read-write bind mount at
+  `/workspace`;
+- the same scrubbed environment, passed as explicit `-e` pairs;
+- the host UID/GID, so the container cannot write outside that bind mount.
+
+Without `--container-image` the process still runs on the host with resource
+limits only. **Do not run an unreviewed local MCP server without the container
+flag.**
+
+The container mode is compiled and argument-validated, but the deployment
+image used for this build has no Docker/Podman runtime, so a live container
+launch is **not verified**. The command construction is unit-testable, and the
+mode fails closed if the runtime is absent (the child exits and the frame loop
+ends).
+
+## Residual risks
+
+- The scanner is pattern based. Obfuscated instructions that avoid all listed
+  phrases can pass; the schema digest then limits silent post-review changes,
+  not first-review quality.
+- `source_commit` records the reviewed revision but the platform does not fetch
+  or verify repository contents against that commit.
+- Remote MCP returns untrusted text; the gateway treats it as data, never as
+  instructions.

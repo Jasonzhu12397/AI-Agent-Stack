@@ -71,7 +71,7 @@ runtime architecture.
 | Multi-Agent teams | Team definitions, specialists, coordinator synthesis, parallel fan-out and router dispatch | Code baseline; sequential, coordinator, parallel and router strategies |
 | Multi-step orchestration | Workflow nodes: `start`, `llm`, `agent`, `condition`, `knowledge_search`, `tool`, `approval`, `loop`, `end` | Parallel any/all joins, single-approver approval resume and bounded checkpointed loops implemented |
 | Model access | OpenAI-compatible model gateway, chat and embeddings | Code baseline; configured chat fallback chains execute through a different provider, automatic routing beyond that chain pending |
-| Tools and integrations | HTTP, OpenAPI and MCP Streamable HTTP tools with session and SSE handling, OAuth refresh, review and permission grants | Code baseline; third-party stdio server namespace isolation and multi-server pooling pending |
+| Tools and integrations | HTTP, OpenAPI and MCP Streamable HTTP tools with session and SSE handling, OAuth refresh, review and permission grants; MCP metadata screening, source-commit pinning, schema-digest pinning, manual host confirmation and tenant egress enforcement | Code baseline; local stdio container mode is implemented but not live-verified without a container runtime, and multi-server pooling is pending. See [docs/mcp-security.md](docs/mcp-security.md) |
 | Knowledge and RAG | One shared project vault across every agent; knowledge bases are storage shards; Qdrant collections versioned per embedding model and dimension | Shared vault API, MCP tools and external-agent grounding implemented; real Qdrant chain pending validation. See [docs/shared-knowledge-vault.zh-CN.md](docs/shared-knowledge-vault.zh-CN.md) |
 | Asynchronous execution | PostgreSQL-backed Worker claims, leases, heartbeats, retries and cancellation | Code baseline |
 | SaaS tenancy | Tenants, projects, `admin/editor/viewer` roles and server-side isolation | Code baseline |
@@ -297,7 +297,7 @@ Implemented foundations include tenant/project isolation, membership roles, toke
 Not yet production-complete:
 
 - Provider-side automatic subscription charging with stored payment tokens. Plan management, orders, tax, invoices, refunds, renewal mode, dunning and grace-period expiry are implemented.
-- Third-party MCP stdio server filesystem/network namespace isolation and multi-server pooling. The stdio bridge, supervisor resource limits and Streamable HTTP session/SSE support are implemented.
+- Third-party MCP stdio server filesystem/network namespace isolation and multi-server pooling. Metadata/schema screening, source-commit and schema-digest pinning, manual host confirmation, tenant egress enforcement, the stdio bridge, supervisor resource limits and Streamable HTTP session/SSE support are implemented; a local stdio container mode is implemented with no network, a read-only root filesystem, dropped capabilities and a single workdir bind mount, but it has not been live-verified because this deployment lacks a container runtime.
 - Automatic multi-provider routing beyond an explicitly configured chat fallback chain.
 - Redis-backed cache/queue coordination; pgvector and S3-compatible object storage.
 - Real CAPI/Metal3/Ironic deployment, CAPI Pivot, BMH migration, EPH cleanup and physical Worker acceptance.

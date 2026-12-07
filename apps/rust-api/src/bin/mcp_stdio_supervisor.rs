@@ -16,8 +16,12 @@
 //! - a wall-clock timeout, bounded frame size, bounded total stdout volume;
 //! - stderr is discarded so the protocol stream stays clean.
 //!
-//! Network and filesystem namespace isolation still require a container or
-//! `unshare` wrapper around this binary; this process does not claim it.
+//! With `--container-image` the server runs inside a Docker/Podman container
+//! instead of on the host: no network, a read-only root filesystem, all
+//! capabilities dropped, `no-new-privileges`, a PID limit, a memory/CPU cap and
+//! a single read-write bind mount for the work directory. Without that option
+//! the process still runs on the host with resource limits only, so untrusted
+//! local servers must use the container mode.
 
 use std::io;
 use std::path::PathBuf;
@@ -50,6 +54,7 @@ struct Config {
     output_bytes: usize,
     timeout: Duration,
     memory_mib: u64,
+    container_image: Option<String>,
 }
 
 fn usage(message: &str) -> ! {
@@ -57,7 +62,7 @@ fn usage(message: &str) -> ! {
     eprintln!(
         "usage: mcp_stdio_supervisor [--workdir DIR] [--timeout-seconds N] \
          [--max-frame-bytes N] [--max-output-bytes N] [--max-memory-mib N] \
-         [--env KEY=VALUE]... \
+         [--container-image IMAGE] [--env KEY=VALUE]... \
          -- <absolute-command> [args...]"
     );
     std::process::exit(2);
@@ -81,6 +86,7 @@ fn parse() -> Config {
     let mut frame_bytes = DEFAULT_FRAME_BYTES;
     let mut output_bytes = DEFAULT_OUTPUT_BYTES;
     let mut memory_mib = DEFAULT_MEMORY_MIB;
+    let mut container_image: Option<String> = None;
     let mut command: Option<PathBuf> = None;
     let mut command_args: Vec<String> = Vec::new();
     while let Some(argument) = args.next() {
@@ -114,15 +120,35 @@ fn parse() -> Config {
                 output_bytes = number("--max-output-bytes", args.next(), output_bytes)
             }
             "--max-memory-mib" => memory_mib = number("--max-memory-mib", args.next(), memory_mib),
+            "--container-image" => {
+                let image = args.next().unwrap_or_default();
+                let valid = !image.is_empty()
+                    && image.len() <= 255
+                    && !image.starts_with('-')
+                    && !image.contains(char::is_whitespace)
+                    && !image.contains('\0')
+                    && image.chars().all(|character| {
+                        character.is_ascii_alphanumeric()
+                            || matches!(character, '.' | '_' | '/' | '-' | ':' | '@')
+                    });
+                if !valid {
+                    usage("--container-image must be a valid image reference");
+                }
+                container_image = Some(image);
+            }
             _ => usage(&format!("unknown argument {argument}")),
         }
     }
     let command = command.unwrap_or_else(|| usage("an absolute command is required after --"));
-    if !command.is_absolute() {
-        usage("the command must be an absolute path");
-    }
-    if !command.is_file() {
-        usage("the command does not exist");
+    if container_image.is_none() {
+        if !command.is_absolute() {
+            usage("the command must be an absolute path");
+        }
+        if !command.is_file() {
+            usage("the command does not exist");
+        }
+    } else if command.as_os_str().to_string_lossy().trim().is_empty() {
+        usage("the container command must not be empty");
     }
     if timeout == 0 || timeout > 86_400 {
         usage("--timeout-seconds must be between 1 and 86400");
@@ -171,12 +197,64 @@ fn parse() -> Config {
         output_bytes,
         timeout: Duration::from_secs(timeout),
         memory_mib,
+        container_image,
     }
 }
 
-fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
-    let mut command = tokio::process::Command::new(&config.command);
+fn valid_env_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    matches!(characters.next(), Some(first) if first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+fn container_command(config: &Config, image: &str) -> Result<tokio::process::Command, String> {
+    let workdir = config.workdir.to_string_lossy();
+    if workdir.contains(':') || workdir.contains(',') {
+        return Err("--workdir cannot contain ':' or ',' in container mode".into());
+    }
+    let mut command = tokio::process::Command::new("docker");
     command
+        .arg("run")
+        .arg("--rm")
+        .arg("-i")
+        .arg("--network")
+        .arg("none")
+        .arg("--read-only")
+        .arg("--cap-drop")
+        .arg("ALL")
+        .arg("--security-opt")
+        .arg("no-new-privileges")
+        .arg("--pids-limit")
+        .arg("64")
+        .arg("--memory")
+        .arg(format!("{}m", config.memory_mib))
+        .arg("--cpus")
+        .arg("1")
+        .arg("--tmpfs")
+        .arg("/tmp:rw,noexec,nosuid,size=64m")
+        .arg("--user")
+        .arg(format!("{}:{}", unsafe { libc::getuid() }, unsafe { libc::getgid() }))
+        .arg("--volume")
+        .arg(format!("{workdir}:/workspace:rw"))
+        .arg("--workdir")
+        .arg("/workspace");
+    for name in CHILD_ENV_ALLOWLIST {
+        if let Ok(value) = std::env::var(name) {
+            command.arg("-e").arg(format!("{name}={value}"));
+        }
+    }
+    for (key, value) in &config.env {
+        if CHILD_ENV_ALLOWLIST.contains(&key.as_str()) {
+            return Err(format!("--env cannot override inherited {key}"));
+        }
+        if !valid_env_name(key) {
+            return Err(format!("--env name {key} is invalid"));
+        }
+        command.arg("-e").arg(format!("{key}={value}"));
+    }
+    command
+        .arg(image)
+        .arg(&config.command)
         .args(&config.args)
         .current_dir(&config.workdir)
         .stdin(Stdio::piped())
@@ -184,17 +262,38 @@ fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
         .stderr(Stdio::null())
         .env_clear()
         .kill_on_drop(true);
-    for name in CHILD_ENV_ALLOWLIST {
-        if let Ok(value) = std::env::var(name) {
-            command.env(name, value);
+    Ok(command)
+}
+
+fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
+    let mut command = if let Some(image) = config.container_image.as_deref() {
+        container_command(config, image)?
+    } else {
+        let mut command = tokio::process::Command::new(&config.command);
+        command
+            .args(&config.args)
+            .current_dir(&config.workdir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env_clear()
+            .kill_on_drop(true);
+        for name in CHILD_ENV_ALLOWLIST {
+            if let Ok(value) = std::env::var(name) {
+                command.env(name, value);
+            }
         }
-    }
-    for (key, value) in &config.env {
-        if CHILD_ENV_ALLOWLIST.contains(&key.as_str()) {
-            return Err(format!("--env cannot override inherited {key}"));
+        for (key, value) in &config.env {
+            if CHILD_ENV_ALLOWLIST.contains(&key.as_str()) {
+                return Err(format!("--env cannot override inherited {key}"));
+            }
+            if !valid_env_name(key) {
+                return Err(format!("--env name {key} is invalid"));
+            }
+            command.env(key, value);
         }
-        command.env(key, value);
-    }
+        command
+    };
     #[cfg(unix)]
     {
         let file_limit = config.output_bytes as u64;

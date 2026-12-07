@@ -185,7 +185,10 @@ async fn registers_mcp_with_a_pinned_tool_and_exposes_it() {
             "name": "mcp-agent",
             "base_url": "https://93.184.216.34/mcp",
             "protocol": "mcp",
-            "tool_name": "ask_agent"
+            "tool_name": "ask_agent",
+            "source_url": "https://github.com/example/mcp-agent",
+            "source_commit": "0123456789abcdef0123456789abcdef01234567",
+            "host_confirmed": true
         })),
     )
     .await;
@@ -200,6 +203,57 @@ async fn registers_mcp_with_a_pinned_tool_and_exposes_it() {
         .find(|agent| agent["name"] == "mcp-agent")
         .unwrap();
     assert_eq!(agent["tool_name"], "ask_agent");
+}
+
+#[tokio::test]
+async fn rejects_mcp_without_a_source_pin_or_host_confirmation() {
+    let state = state().await;
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "unpinned",
+            "base_url": "https://93.184.216.34/mcp",
+            "protocol": "mcp"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "MCP_SOURCE_PIN_REQUIRED");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "unconfirmed",
+            "base_url": "https://93.184.216.34/mcp",
+            "protocol": "mcp",
+            "source_url": "https://github.com/example/mcp-agent",
+            "source_commit": "0123456789abcdef0123456789abcdef01234567"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "MCP_HOST_UNCONFIRMED");
+
+    let (status, body) = call(
+        &state,
+        "POST",
+        BASE,
+        Some(json!({
+            "name": "short-pin",
+            "base_url": "https://93.184.216.34/mcp",
+            "protocol": "mcp",
+            "source_url": "https://github.com/example/mcp-agent",
+            "source_commit": "0123456",
+            "host_confirmed": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "MCP_SOURCE_PIN_INVALID");
 }
 
 #[tokio::test]

@@ -3781,6 +3781,10 @@ export type ExternalAgent = {
   protocol: string;
   tool_name: string;
   auth_type: string;
+  source_url: string;
+  source_commit: string;
+  host_confirmed: boolean;
+  schema_scan: Record<string, unknown>;
   capabilities: Record<string, unknown>;
   enabled: boolean;
   priority: number;
@@ -3805,6 +3809,7 @@ export type ExternalAgentTestResult = {
   models: string[];
   tools?: string[];
   tool_name?: string;
+  security?: Record<string, unknown>;
 };
 
 export type ExternalAgentDelegation = {
@@ -3865,6 +3870,9 @@ export function createExternalAgent(
     oauth_client_id?: string;
     oauth_client_secret?: string;
     oauth_scope?: string;
+    source_url?: string;
+    source_commit?: string;
+    host_confirmed?: boolean;
   },
 ): Promise<{ created: boolean; name: string }> {
   return request(externalAgentBase(tenantId, projectId), {

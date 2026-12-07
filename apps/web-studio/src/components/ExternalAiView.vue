@@ -54,6 +54,9 @@ const form = ref({
   base_url: "",
   protocol: "rest",
   tool_name: "",
+  source_url: "",
+  source_commit: "",
+  host_confirmed: false,
   auth_type: "none",
   priority: 0,
   api_key: "",
@@ -68,6 +71,10 @@ const canCreate = computed(
     hasScope.value &&
     form.value.name.trim() !== "" &&
     form.value.base_url.trim() !== "" &&
+    (form.value.protocol !== "mcp" ||
+      (form.value.source_url.trim() !== "" &&
+        /^[0-9a-fA-F]{40}$/.test(form.value.source_commit.trim()) &&
+        form.value.host_confirmed)) &&
     (form.value.auth_type === "none" ||
       (form.value.auth_type === "api_key" && form.value.api_key.trim() !== "") ||
       (form.value.auth_type === "oauth_client_credentials" &&
@@ -135,6 +142,9 @@ async function submit(): Promise<void> {
       base_url: form.value.base_url.trim(),
       protocol: form.value.protocol,
       tool_name: form.value.protocol === "mcp" ? form.value.tool_name.trim() || undefined : undefined,
+      source_url: form.value.protocol === "mcp" ? form.value.source_url.trim() : undefined,
+      source_commit: form.value.protocol === "mcp" ? form.value.source_commit.trim() : undefined,
+      host_confirmed: form.value.protocol === "mcp" ? form.value.host_confirmed : undefined,
       auth_type: form.value.auth_type,
       priority: form.value.priority,
       api_key: form.value.api_key.trim() || undefined,
@@ -147,6 +157,9 @@ async function submit(): Promise<void> {
     form.value.name = "";
     form.value.base_url = "";
     form.value.tool_name = "";
+    form.value.source_url = "";
+    form.value.source_commit = "";
+    form.value.host_confirmed = false;
     form.value.priority = 0;
     form.value.api_key = "";
     form.value.oauth_token_url = "";
@@ -295,6 +308,24 @@ watch([activeTenantId, activeProjectId], () => void load());
           <el-input v-model="form.tool_name" maxlength="120" :placeholder="'ask_agent'" />
           <small>{{ t("Leave empty when the endpoint exposes exactly one prompt tool. A pinned tool must accept prompt, message, query, input, text or content.") }}</small>
         </label>
+        <template v-if="form.protocol === 'mcp'">
+          <label class="wide">
+            <span>{{ t("MCP source repository URL") }}</span>
+            <el-input v-model="form.source_url" placeholder="https://github.com/org/mcp-server" />
+            <small>{{ t("The reviewed repository, not the runtime endpoint. Public HTTPS only.") }}</small>
+          </label>
+          <label class="wide">
+            <span>{{ t("MCP source commit (40 hex)") }}</span>
+            <el-input v-model="form.source_commit" maxlength="40" :placeholder="'0123456789abcdef0123456789abcdef01234567'" />
+            <small>{{ t("Pin the full reviewed commit. Short hashes and tags are rejected.") }}</small>
+          </label>
+          <label class="wide">
+            <el-checkbox v-model="form.host_confirmed">
+              {{ t("I reviewed the remote MCP origin and the OAuth domains manually") }}
+            </el-checkbox>
+            <small>{{ t("Registration is rejected until the remote host and token endpoint are confirmed. The tenant plugin egress policy still applies.") }}</small>
+          </label>
+        </template>
         <label>
           <span>{{ t("Authentication") }}</span>
           <el-select v-model="form.auth_type">
@@ -346,6 +377,10 @@ watch([activeTenantId, activeProjectId], () => void load());
           <template #default="{ row }">
             <span>{{ row.protocol }}</span>
             <small v-if="row.tool_name" class="error-code">{{ row.tool_name }}</small>
+            <small v-if="row.protocol === 'mcp' && row.source_commit" class="error-code">
+              pin {{ row.source_commit.slice(0, 8) }}
+            </small>
+            <small v-if="row.schema_scan?.blocked" class="error-code">{{ t("Metadata blocked") }}</small>
           </template>
         </el-table-column>
         <el-table-column prop="auth_type" :label="t('Authentication')" width="140" />
