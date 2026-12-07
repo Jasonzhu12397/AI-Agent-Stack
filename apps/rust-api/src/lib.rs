@@ -45,7 +45,6 @@ pub mod ironic_spec;
 pub mod knowledge_api;
 pub mod knowledge_ops;
 pub mod lab_api;
-pub mod legacy_identity;
 pub mod local_kms;
 pub mod login_rate_limit;
 pub mod mcp_api;
