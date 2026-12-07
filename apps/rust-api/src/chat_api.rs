@@ -876,18 +876,34 @@ fn gateway_preflight(
     Ok(())
 }
 
-async fn complete_model_with_fallback(
-    state: &AppState,
-    pool: &AnyPool,
-    tenant_id: &str,
+struct ModelFallbackRequest<'a> {
+    state: &'a AppState,
+    pool: &'a AnyPool,
+    tenant_id: &'a str,
     user_id: i64,
-    model: &ChatModel,
-    credential: &str,
-    prompt: &str,
-    history: &[Value],
-    budget: BudgetScope<'_>,
-    tools: &[Value],
+    model: &'a ChatModel,
+    credential: &'a str,
+    prompt: &'a str,
+    history: &'a [Value],
+    budget: BudgetScope<'a>,
+    tools: &'a [Value],
+}
+
+async fn complete_model_with_fallback(
+    request: ModelFallbackRequest<'_>,
 ) -> Result<(String, Value), Response> {
+    let ModelFallbackRequest {
+        state,
+        pool,
+        tenant_id,
+        user_id,
+        model,
+        credential,
+        prompt,
+        history,
+        budget,
+        tools,
+    } = request;
     let mut current = model.clone();
     let mut current_credential = credential.to_string();
     let mut attempted = std::collections::HashSet::new();

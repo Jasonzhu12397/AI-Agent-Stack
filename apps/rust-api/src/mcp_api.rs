@@ -598,7 +598,7 @@ pub(crate) async fn invoke(
         .await
     {
         Ok(permit) => permit,
-        Err(()) => {
+        Err(_) => {
             return Err(rpc_data(
                 -32602,
                 "Plugin concurrency limit reached; retry shortly.",

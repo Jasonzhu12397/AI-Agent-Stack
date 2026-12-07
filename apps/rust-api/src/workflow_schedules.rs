@@ -471,16 +471,18 @@ pub async fn dispatch_due(state: &AppState, limit: i64) -> Result<i64, String> {
         match crate::workflow_enqueue::enqueue_published_run(
             state,
             pool,
-            &workflow_id,
-            &tenant_id,
-            &project_id,
-            created_by_id,
-            input,
-            86400,
-            &key,
-            "schedule",
-            "",
-            "workflow-scheduler",
+            crate::workflow_enqueue::EnqueueRequest {
+                workflow_id: &workflow_id,
+                tenant_id: &tenant_id,
+                project_id: &project_id,
+                created_by_id,
+                input_data: input,
+                deadline_seconds: 86400,
+                idempotency_key: &key,
+                trigger: "schedule",
+                request_id: "",
+                user_agent: "workflow-scheduler",
+            },
         )
         .await
         {

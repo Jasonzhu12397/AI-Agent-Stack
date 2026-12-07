@@ -17,6 +17,13 @@ struct Entry {
     semaphore: Arc<Semaphore>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginLimitError {
+    InvalidLimit,
+    SemaphoreClosed,
+    TimedOut,
+}
+
 #[derive(Clone)]
 pub struct PluginLimits {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
@@ -36,9 +43,9 @@ impl PluginLimits {
         key: &str,
         limit: i64,
         wait: Duration,
-    ) -> Result<OwnedSemaphorePermit, ()> {
+    ) -> Result<OwnedSemaphorePermit, PluginLimitError> {
         if !(1..=64).contains(&limit) {
-            return Err(());
+            return Err(PluginLimitError::InvalidLimit);
         }
         let semaphore = {
             let mut entries = match self.entries.lock() {
@@ -57,8 +64,8 @@ impl PluginLimits {
         };
         match tokio::time::timeout(wait, semaphore.acquire_owned()).await {
             Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(_)) => Err(()),
-            Err(_) => Err(()),
+            Ok(Err(_)) => Err(PluginLimitError::SemaphoreClosed),
+            Err(_) => Err(PluginLimitError::TimedOut),
         }
     }
 }

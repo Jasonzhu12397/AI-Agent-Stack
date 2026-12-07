@@ -57,9 +57,7 @@ async fn editor_workflow(
 ) -> Result<(i64, crate::workflows::WorkflowRecord), Response> {
     // Kept separate so both creation and listing share the same permission
     // sequence: authenticated user, project editor, workflow in scope.
-    let user = crate::billing_api::require_user(state, headers)
-        .await
-        .map_err(|response| response)?;
+    let user = crate::billing_api::require_user(state, headers).await?;
     let pool = state.identity_pool.as_ref().ok_or_else(|| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -424,16 +422,18 @@ pub async fn trigger_webhook(
     let outcome = match crate::workflow_enqueue::enqueue_published_run(
         &state,
         pool,
-        &workflow_id,
-        &tenant_id,
-        &project_id,
-        created_by_id,
-        input_data,
-        86400,
-        &idempotency_key,
-        "webhook",
-        header(&headers, "x-request-id"),
-        header(&headers, "user-agent"),
+        crate::workflow_enqueue::EnqueueRequest {
+            workflow_id: &workflow_id,
+            tenant_id: &tenant_id,
+            project_id: &project_id,
+            created_by_id,
+            input_data,
+            deadline_seconds: 86400,
+            idempotency_key: &idempotency_key,
+            trigger: "webhook",
+            request_id: header(&headers, "x-request-id"),
+            user_agent: header(&headers, "user-agent"),
+        },
     )
     .await
     {

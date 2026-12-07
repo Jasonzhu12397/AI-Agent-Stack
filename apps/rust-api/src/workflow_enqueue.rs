@@ -33,20 +33,36 @@ impl TriggerError {
     }
 }
 
+pub struct EnqueueRequest<'a> {
+    pub workflow_id: &'a str,
+    pub tenant_id: &'a str,
+    pub project_id: &'a str,
+    pub created_by_id: i64,
+    pub input_data: Value,
+    pub deadline_seconds: i64,
+    pub idempotency_key: &'a str,
+    pub trigger: &'a str,
+    pub request_id: &'a str,
+    pub user_agent: &'a str,
+}
+
 pub async fn enqueue_published_run(
     state: &AppState,
     pool: &AnyPool,
-    workflow_id: &str,
-    tenant_id: &str,
-    project_id: &str,
-    created_by_id: i64,
-    input_data: Value,
-    deadline_seconds: i64,
-    idempotency_key: &str,
-    trigger: &str,
-    request_id: &str,
-    user_agent: &str,
+    request: EnqueueRequest<'_>,
 ) -> Result<EnqueueOutcome, TriggerError> {
+    let EnqueueRequest {
+        workflow_id,
+        tenant_id,
+        project_id,
+        created_by_id,
+        input_data,
+        deadline_seconds,
+        idempotency_key,
+        trigger,
+        request_id,
+        user_agent,
+    } = request;
     let postgres = crate::tenancy::is_postgres(state);
     let workflow = sqlx::query(
         "SELECT CAST(current_version AS INTEGER) AS current_version, \
