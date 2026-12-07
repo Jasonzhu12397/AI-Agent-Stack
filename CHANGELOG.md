@@ -650,6 +650,14 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   into `spec.kubernetes`, every accepted change is audited, and unknown keys are
   refused instead of dropped.
 
+- KubeVirt is now an addon of the Metal3 target stack, not an assumed
+  prerequisite. `target.network.apply` deploys the vendored v1.4.0 operator
+  manifests with server-side apply, waits for the CRD to be Established and
+  `virt-operator` to be ready, applies the `KubeVirt` CR and waits for
+  `phase: Deployed`. `target.kubevirt.deploy` exposes the same installer with
+  approval and a `kubevirt.enabled=false` opt-out. The offline addon lives in
+  `deploy/offline/addons/kubevirt/`.
+
 ### Changed
 
 - `queue_etcd_backups` honours the retention policy a deployment declares in

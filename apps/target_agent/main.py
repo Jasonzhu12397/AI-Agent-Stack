@@ -91,6 +91,7 @@ from .kubeovn_ops import (
 )
 from .kubernetes_rollback_exec import RollbackExecutionError, RollbackExecutor
 from .kubernetes_upgrade_exec import UpgradeExecutionError, UpgradeExecutor
+from .kubevirt_operator import KubeVirtOperatorError, execute_kubevirt_operator
 from .kubevirt_ops import (
     KubeVirtOperationError,
     create_vm,
@@ -149,6 +150,7 @@ CAPABILITIES = [
     "target.capi.pivot",
     "target.metal3.observe",
     "target.kubevirt.observe",
+    "target.kubevirt.deploy",
     "target.kubevirt.create",
     "target.kubevirt.start",
     "target.kubevirt.stop",
@@ -1171,6 +1173,34 @@ def execute(
             },
             "side_effects": False,
         }
+    if action == "target.kubevirt.deploy":
+        payload = command.get("payload") or {}
+        try:
+            evidence = execute_kubevirt_operator(
+                payload.get("kubevirt", payload),
+                runner=_kubectl,
+                lease_lost_event=lease_lost_event,
+            )
+        except KubeVirtOperatorError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        except (TypeError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": "TARGET_KUBEVIRT_DEPLOY_INVALID",
+                "output": {"error": str(exc)},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence.get("side_effects", False),
+        }
     if action in (
         "target.kubevirt.create",
         "target.kubevirt.start",
@@ -1360,18 +1390,33 @@ def execute(
                 runner=_kubectl,
                 lease_lost_event=lease_lost_event,
             )
+            # KubeVirt is part of the Metal3 target stack, deployed with the
+            # same server-side apply and readiness gates as SR-IOV. A caller
+            # can opt out with {"kubevirt": {"enabled": false}}.
+            kubevirt_config = payload.get("kubevirt")
+            if kubevirt_config is None and isinstance(spec, dict):
+                kubevirt_config = spec.get("kubevirt")
+            if kubevirt_config is None:
+                kubevirt_config = True
+            kubevirt_evidence = execute_kubevirt_operator(
+                kubevirt_config,
+                runner=_kubectl,
+                lease_lost_event=lease_lost_event,
+            )
             evidence = {
                 **previous_evidence,
                 **applied,
                 "readiness": readiness,
                 **storage_evidence,
                 **sriov_evidence,
+                **kubevirt_evidence,
             }
         except (
             NetworkStackAdapterError,
             NetworkStackError,
             StorageAddonInstallError,
             SriovOperatorError,
+            KubeVirtOperatorError,
             WritePermissionError,
             TypeError,
             AttributeError,
@@ -1388,7 +1433,8 @@ def execute(
             "output": evidence,
             "side_effects": applied.get("side_effects", False)
             or storage_evidence.get("side_effects", False)
-            or sriov_evidence.get("side_effects", False),
+            or sriov_evidence.get("side_effects", False)
+            or kubevirt_evidence.get("side_effects", False),
         }
     if action in MEMORY_ACTIONS:
         payload = command.get("payload", {})
