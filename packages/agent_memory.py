@@ -201,7 +201,10 @@ def learn_fix(agent: str, signature: str, repair_script: str, succeeded: bool) -
     now = _now()
     with _connect(agent) as connection:
         row = connection.execute(
-            "SELECT successes, failures, last_success_at FROM fixes WHERE signature = ? AND repair_script = ?",
+            (
+                "SELECT successes, failures, last_success_at FROM fixes "
+                "WHERE signature = ? AND repair_script = ?"
+            ),
             (signature, repair_script),
         ).fetchone()
         successes = int(row["successes"]) if row else 0
@@ -424,7 +427,8 @@ def prune_memory(agent: str, keep_experiences: int = 500, keep_fixes: int = 200)
             """,
             (keep_fixes,),
         )
-        deleted_fixes = fixes_before - connection.execute("SELECT COUNT(*) FROM fixes").fetchone()[0]
+        remaining_fixes = connection.execute("SELECT COUNT(*) FROM fixes").fetchone()[0]
+        deleted_fixes = fixes_before - remaining_fixes
     return {
         "deleted_experiences": deleted_experiences,
         "deleted_fixes": deleted_fixes,
