@@ -166,6 +166,7 @@ def test_does_not_retry_forbidden_deployment_reads() -> None:
             custom_resource=[CR],
         )
     assert raised.value.code == "KUBEVIRT_OPERATOR_OPERATION_FAILED"
+    assert raised.value.side_effects is True
 
 
 def test_requires_at_least_one_crd() -> None:
