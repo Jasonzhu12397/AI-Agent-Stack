@@ -1,6 +1,6 @@
 # EPH Live ISO
 
-The EPH runtime is a generic Debian 12 Live ISO. It boots entirely into RAM,
+The EPH runtime is a generic Ubuntu 24.04 LTS Live ISO. It boots entirely into RAM,
 initialises a single-node Kubernetes control plane with `kubeadm`, and then runs
 the EPH Agent as a Deployment inside that temporary cluster. Per-node identity,
 certificates and network settings are never baked into the ISO; they arrive
@@ -155,9 +155,10 @@ single image placeholder with the digest-pinned `agent_image`. The Deployment
 and ServiceAccount live in `ai-agent-system`; the least-privilege Metal3 Role
 is bound to that ServiceAccount from the `metal3` namespace.
 
-`install-manifests.sh` is an explicit ISO build input, not an ISO image builder.
-The repository currently does not contain a live-build recipe or pipeline that
-invokes it. The release image build must call it with `DESTDIR` and inspect the
-resulting ISO filesystem for all three installed manifests. Until that image
-build step and artifact inspection are automated, manifest source and installer
-are tested, but the final ISO artifact is not verified.
+`install-manifests.sh` remains an explicit ISO build input. The offline OS
+Image Factory (`deploy/os-image/`) now builds the EPH Live ISO from the
+`eph-live` profile with `live-build`, installs the runtime through
+`install-runtime.sh`, bakes the locked Kubernetes/runtime binaries and writes
+an ISO release manifest. The factory is not a hardware boot test: the resulting
+ISO still has to boot on a physical EPH host and pass the in-image postflight
+before it is accepted.

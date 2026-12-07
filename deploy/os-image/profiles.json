@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "supported_os_families": [
+    "ubuntu"
+  ],
+  "default_profile": "target-node",
+  "base_images": {
+    "ubuntu-24.04-cloudimg-amd64": {
+      "family": "ubuntu",
+      "release": "24.04",
+      "codename": "noble",
+      "arch": "amd64",
+      "url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+      "sha256": "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94",
+      "format": "qcow2"
+    },
+    "ubuntu-24.04-live-server-amd64": {
+      "family": "ubuntu",
+      "release": "24.04",
+      "codename": "noble",
+      "arch": "amd64",
+      "url": "https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso",
+      "sha256": "97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8",
+      "format": "iso"
+    }
+  },
+  "profiles": {
+    "eph-live": {
+      "description": "EPH single-node bootstrap Live OS. It boots into RAM and runs kubeadm, but carries no node identity, certificate or kubeconfig.",
+      "kind": "live-iso",
+      "builder": "live-build",
+      "base_image": null,
+      "apt_sources": [
+        "main",
+        "universe"
+      ],
+      "packages": [
+        "cloud-init",
+        "chrony",
+        "openssh-server",
+        "ca-certificates",
+        "conntrack",
+        "socat",
+        "ebtables",
+        "ethtool",
+        "iptables",
+        "iproute2",
+        "ipset",
+        "jq",
+        "python3",
+        "python3-yaml",
+        "nfs-common",
+        "open-iscsi",
+        "xfsprogs",
+        "uuid-runtime",
+        "live-boot",
+        "live-config",
+        "live-config-systemd",
+        "linux-image-generic",
+        "squashfs-tools",
+        "grub-pc-bin",
+        "grub-efi-amd64-bin",
+        "mtools",
+        "dosfstools"
+      ],
+      "binaries": [
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "containerd",
+        "runc",
+        "crictl",
+        "cni-plugins"
+      ],
+      "required_binaries": [
+        "chronyd",
+        "containerd",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "runc",
+        "crictl",
+        "bridge",
+        "host-local",
+        "loopback",
+        "portmap"
+      ],
+      "required_modules": [
+        "overlay",
+        "br_netfilter",
+        "nf_conntrack",
+        "vhost_net"
+      ],
+      "required_services": [
+        "chrony",
+        "containerd",
+        "kubelet"
+      ],
+      "artifact": {
+        "format": "iso",
+        "boot": "live-ram",
+        "label": "AI-AGENT-EPH"
+      },
+      "cloud_init": {
+        "mode": "nocloud-seed-only",
+        "identity_injection": "boot-time",
+        "forbidden_baked_paths": [
+          "/etc/ai-agent-studio/eph-bootstrap",
+          "/var/lib/kubelet",
+          "/etc/kubernetes"
+        ]
+      },
+      "node_files": {
+        "install_path": "/node_files",
+        "required": false
+      }
+    },
+    "target-node": {
+      "description": "Target bare-metal Kubernetes node OS booted by Ironic/CAPI. Kubernetes, containerd and CNI binaries are baked at build time; node identity arrives through CAPI/cloud-init.",
+      "kind": "disk-image",
+      "builder": "cloud-image",
+      "base_image": "ubuntu-24.04-cloudimg-amd64",
+      "apt_sources": [
+        "main",
+        "universe"
+      ],
+      "packages": [
+        "cloud-init",
+        "chrony",
+        "openssh-server",
+        "ca-certificates",
+        "conntrack",
+        "socat",
+        "ebtables",
+        "ethtool",
+        "iptables",
+        "iproute2",
+        "ipset",
+        "jq",
+        "python3",
+        "python3-yaml",
+        "nfs-common",
+        "open-iscsi",
+        "xfsprogs",
+        "uuid-runtime"
+      ],
+      "binaries": [
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "containerd",
+        "runc",
+        "crictl",
+        "cni-plugins"
+      ],
+      "required_binaries": [
+        "chronyd",
+        "containerd",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "runc",
+        "crictl",
+        "bridge",
+        "host-local",
+        "loopback",
+        "portmap"
+      ],
+      "required_modules": [
+        "overlay",
+        "br_netfilter",
+        "nf_conntrack",
+        "vhost_net",
+        "vfio_pci",
+        "vfio_iommu_type1"
+      ],
+      "required_services": [
+        "chrony",
+        "containerd",
+        "kubelet"
+      ],
+      "artifact": {
+        "format": "qcow2",
+        "disk_size": "32G",
+        "compression": true
+      },
+      "cloud_init": {
+        "mode": "capi-and-nocloud",
+        "identity_injection": "boot-time",
+        "forbidden_baked_paths": [
+          "/var/lib/kubelet",
+          "/etc/kubernetes",
+          "/etc/ai-agent-studio/eph-bootstrap"
+        ]
+      },
+      "node_files": {
+        "install_path": "/node_files",
+        "required": true
+      }
+    },
+    "kubevirt-node": {
+      "description": "KubeVirt virtual Target Kubernetes node. The qcow2 system disk is imported by CDI into a DataVolume/PVC; identity and network settings arrive through cloud-init, never through the image.",
+      "kind": "disk-image",
+      "builder": "cloud-image",
+      "base_image": "ubuntu-24.04-cloudimg-amd64",
+      "apt_sources": [
+        "main",
+        "universe"
+      ],
+      "packages": [
+        "cloud-init",
+        "chrony",
+        "openssh-server",
+        "ca-certificates",
+        "conntrack",
+        "socat",
+        "ebtables",
+        "ethtool",
+        "iptables",
+        "iproute2",
+        "ipset",
+        "jq",
+        "python3",
+        "python3-yaml",
+        "nfs-common",
+        "open-iscsi",
+        "xfsprogs",
+        "uuid-runtime",
+        "qemu-guest-agent"
+      ],
+      "binaries": [
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "containerd",
+        "runc",
+        "crictl",
+        "cni-plugins"
+      ],
+      "required_binaries": [
+        "chronyd",
+        "containerd",
+        "kubeadm",
+        "kubelet",
+        "kubectl",
+        "runc",
+        "crictl",
+        "qemu-ga",
+        "bridge",
+        "host-local",
+        "loopback",
+        "portmap"
+      ],
+      "required_modules": [
+        "overlay",
+        "br_netfilter",
+        "nf_conntrack",
+        "vhost_net"
+      ],
+      "required_services": [
+        "chrony",
+        "containerd",
+        "kubelet",
+        "qemu-guest-agent"
+      ],
+      "artifact": {
+        "format": "qcow2",
+        "disk_size": "24G",
+        "compression": true
+      },
+      "cloud_init": {
+        "mode": "nocloud-seed-only",
+        "identity_injection": "boot-time",
+        "forbidden_baked_paths": [
+          "/var/lib/kubelet",
+          "/etc/kubernetes"
+        ]
+      },
+      "node_files": {
+        "install_path": "/node_files",
+        "required": true
+      }
+    },
+    "kubevirt-guest": {
+      "description": "KubeVirt VNF/CNF guest OS. It contains the VirtIO, clock and guest-agent runtime only; no Kubernetes node identity or credentials are baked in.",
+      "kind": "disk-image",
+      "builder": "cloud-image",
+      "base_image": "ubuntu-24.04-cloudimg-amd64",
+      "apt_sources": [
+        "main",
+        "universe"
+      ],
+      "packages": [
+        "cloud-init",
+        "chrony",
+        "openssh-server",
+        "ca-certificates",
+        "qemu-guest-agent",
+        "jq",
+        "iproute2",
+        "ethtool",
+        "tcpdump"
+      ],
+      "binaries": [],
+      "required_binaries": [
+        "chronyd",
+        "qemu-ga"
+      ],
+      "required_modules": [
+        "vhost_net",
+        "virtio_net",
+        "virtio_blk"
+      ],
+      "required_services": [
+        "chrony",
+        "qemu-guest-agent"
+      ],
+      "artifact": {
+        "format": "qcow2",
+        "disk_size": "16G",
+        "compression": true
+      },
+      "cloud_init": {
+        "mode": "nocloud-seed-only",
+        "identity_injection": "boot-time",
+        "forbidden_baked_paths": [
+          "/etc/kubernetes",
+          "/var/lib/kubelet"
+        ]
+      },
+      "node_files": {
+        "install_path": "/node_files",
+        "required": false
+      }
+    }
+  }
+}

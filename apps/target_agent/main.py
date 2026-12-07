@@ -1210,7 +1210,6 @@ def execute(
         "target.kubevirt.migrate",
         "target.kubevirt.delete",
         "target.kubeovn.observe",
-    "target.kubeovn.deploy",
         "target.workload.observe",
     ):
         payload = command.get("payload") or {}

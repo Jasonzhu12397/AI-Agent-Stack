@@ -22,6 +22,8 @@ deploy/metal3-lab/hosts/baremetal-nodes.yaml
 # Large offline image archives and generated bootstrap image references.
 deploy/offline/assets/
 deploy/offline/output/
+deploy/os-image/assets/
+deploy/os-image/output/
 
 # Runtime export payloads written by the data-controls worker.
 media/

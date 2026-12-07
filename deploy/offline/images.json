@@ -65,6 +65,36 @@
       "version": "v1.37.2",
       "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl",
       "sha256": "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
+    },
+    "kubeadm": {
+      "version": "v1.37.2",
+      "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubeadm",
+      "sha256": "e621beed70d51a71d283d67c6a5fd6db93e641dfe2213883128200d9e52a937b"
+    },
+    "kubelet": {
+      "version": "v1.37.2",
+      "url": "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubelet",
+      "sha256": "a0e0c4baca9d7e1e0a674359f1615b562a1091dc414c6f7a6094ec23aa2cbe59"
+    },
+    "containerd": {
+      "version": "2.1.4",
+      "url": "https://github.com/containerd/containerd/releases/download/v2.1.4/containerd-2.1.4-linux-amd64.tar.gz",
+      "sha256": "316d510a0428276d931023f72c09fdff1a6ba81d6cc36f31805fea6a3c88f515"
+    },
+    "runc": {
+      "version": "v1.3.0",
+      "url": "https://github.com/opencontainers/runc/releases/download/v1.3.0/runc.amd64",
+      "sha256": "028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
+    },
+    "crictl": {
+      "version": "v1.37.0",
+      "url": "https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.37.0/crictl-v1.37.0-linux-amd64.tar.gz",
+      "sha256": "67c983ee8a6bbce73d39a186e633c5fe4f8a70e62171ac3bd92a9c1b2c601670"
+    },
+    "cni-plugins": {
+      "version": "v1.9.0",
+      "url": "https://github.com/containernetworking/plugins/releases/download/v1.9.0/cni-plugins-linux-amd64-v1.9.0.tgz",
+      "sha256": "58c03705426e929658f45a851df15a86d06ef680cacbf3f2dc127731ca265c28"
     }
   },
   "python_requirements": [

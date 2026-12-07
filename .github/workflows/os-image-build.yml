@@ -1,0 +1,66 @@
+name: Offline OS image build
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: OS profile to build
+        required: true
+        default: kubevirt-guest
+        type: choice
+        options:
+          - target-node
+          - kubevirt-node
+          - kubevirt-guest
+          - eph-live
+      node_files_path:
+        description: Host path to the reviewed node-files bundle for target images
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    name: Build ${{ inputs.profile }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ubuntu image build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-utils libguestfs-tools live-build
+          sudo chmod 666 /dev/kvm || true
+      - name: Select reviewed node-files bundle
+        if: inputs.node_files_path != ''
+        run: echo "OS_IMAGE_NODE_FILES=${{ inputs.node_files_path }}" >> "$GITHUB_ENV"
+      - name: Validate the locked build plan
+        run: python3 tools/os_image_factory.py plan --profile "${{ inputs.profile }}"
+      - name: Fetch locked base image and binaries
+        run: python3 tools/os_image_factory.py fetch --profile "${{ inputs.profile }}"
+      - name: Build the image
+        env:
+          LIBGUESTFS_BACKEND: direct
+          LIBGUESTFS_MEMSIZE: "2048"
+        run: python3 tools/os_image_factory.py build --profile "${{ inputs.profile }}"
+      - name: Verify the release manifest
+        run: |
+          artifact="deploy/os-image/output/${{ inputs.profile }}.qcow2"
+          if [ "${{ inputs.profile }}" = "eph-live" ]; then
+            artifact="deploy/os-image/output/${{ inputs.profile }}.iso"
+          fi
+          python3 tools/os_image_factory.py verify \
+            --profile "${{ inputs.profile }}" --artifact "$artifact"
+      - name: Upload OS image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-image-${{ inputs.profile }}
+          path: deploy/os-image/output/
+          if-no-files-found: error

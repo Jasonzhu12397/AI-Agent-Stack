@@ -12,6 +12,12 @@ packages. Kubeadm skips the kube-proxy addon on EPH and Target control planes.
 The Target Agent applies Calico eBPF, waits for Calico readiness, and only then
 removes the kube-proxy DaemonSet and ConfigMap.
 
+`images.json` also pins the node binaries baked by
+`deploy/os-image/profiles.json`: `kubeadm`, `kubelet`, `kubectl`, `containerd`,
+`runc`, `crictl` and `cni-plugins`. OS image profiles resolve those exact
+versions, so an EPH, Target or KubeVirt guest image cannot drift to another
+Kubernetes or runtime release.
+
 ## 1. Select versions
 
 Edit `images.json` before fetching. It contains one entry for every image, the

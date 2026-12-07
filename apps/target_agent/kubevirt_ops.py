@@ -11,12 +11,17 @@ import json
 import os
 import re
 import tempfile
+import time
 from typing import Any
 
 from .kubectl_runner import run_kubectl
 
 _NAME = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
 _MEMORY = re.compile(r"^[1-9][0-9]*(Mi|Gi|Ti)$")
+_QUANTITY = re.compile(r"^[1-9][0-9]*(Mi|Gi|Ti|M|G|T)$")
+_DISK_SOURCES = {"registry", "http", "pvc", "blank"}
+_ACCESS_MODES = {"ReadWriteOnce", "ReadWriteMany", "ReadOnlyMany"}
+_VOLUME_MODES = {"Filesystem", "Block"}
 
 
 class KubeVirtOperationError(ValueError):
@@ -61,7 +66,7 @@ def _apply(manifest: dict[str, Any]) -> dict[str, Any]:
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(manifest, handle)
-        return _run(["create", "-f", path], timeout=90)
+        return _run(["apply", "--server-side", "-f", path], timeout=120)
     finally:
         try:
             os.unlink(path)
@@ -69,10 +74,97 @@ def _apply(manifest: dict[str, Any]) -> dict[str, Any]:
             pass
 
 
+def _root_disk(payload: dict[str, Any], vm_name: str) -> dict[str, Any] | None:
+    value = payload.get("root_disk")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise KubeVirtOperationError("root_disk must be an object")
+    source = _text(value, "source", required=True)
+    if source not in _DISK_SOURCES:
+        raise KubeVirtOperationError("root_disk.source must be registry, http, pvc or blank")
+    size = _text(value, "size") or "32Gi"
+    if not _QUANTITY.match(size):
+        raise KubeVirtOperationError("root_disk.size must be a positive quantity")
+    access_mode = _text(value, "access_mode") or "ReadWriteOnce"
+    if access_mode not in _ACCESS_MODES:
+        raise KubeVirtOperationError("root_disk.access_mode is unsupported")
+    volume_mode = _text(value, "volume_mode") or "Filesystem"
+    if volume_mode not in _VOLUME_MODES:
+        raise KubeVirtOperationError("root_disk.volume_mode is unsupported")
+    disk_name = _name(_text(value, "name") or "root", "root_disk.name")
+    volume_name = _name(f"{vm_name}-{disk_name}", "root_disk.name")
+    if len(volume_name) > 63:
+        raise KubeVirtOperationError("root_disk.name makes the DataVolume name too long")
+    spec: dict[str, Any] = {
+        "pvc": {
+            "accessModes": [access_mode],
+            "resources": {"requests": {"storage": size}},
+            "volumeMode": volume_mode,
+        }
+    }
+    storage_class = _text(value, "storage_class")
+    if storage_class:
+        _name(storage_class, "root_disk.storage_class")
+        spec["pvc"]["storageClassName"] = storage_class
+    if source == "registry":
+        url = _text(value, "url", required=True)
+        if not url.startswith("docker://"):
+            raise KubeVirtOperationError("root_disk.url must start with docker://")
+        spec["source"] = {"registry": {"url": url, "pullMethod": "node"}}
+    elif source == "http":
+        url = _text(value, "url", required=True)
+        if not url.startswith("https://"):
+            raise KubeVirtOperationError("root_disk.url must be HTTPS")
+        spec["source"] = {"http": {"url": url}}
+    elif source == "pvc":
+        pvc_name = _name(_text(value, "pvc_name", required=True), "root_disk.pvc_name")
+        pvc: dict[str, Any] = {"name": pvc_name}
+        pvc_namespace = _text(value, "pvc_namespace")
+        if pvc_namespace:
+            pvc["namespace"] = _name(pvc_namespace, "root_disk.pvc_namespace")
+        spec["source"] = {"pvc": pvc}
+    else:
+        spec["source"] = {"blank": {}}
+    return {
+        "name": disk_name,
+        "volume_name": volume_name,
+        "template": {
+            "apiVersion": "cdi.kubevirt.io/v1beta1",
+            "kind": "DataVolume",
+            "metadata": {"name": volume_name},
+            "spec": spec,
+        },
+    }
+
+
+def _cloud_init(payload: dict[str, Any]) -> dict[str, Any] | None:
+    value = payload.get("cloud_init")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise KubeVirtOperationError("cloud_init must be an object")
+    secret = _text(value, "secret_name")
+    if secret:
+        _name(secret, "cloud_init.secret_name")
+        return {"name": "cloudinit", "cloudInitNoCloud": {"secretRef": {"name": secret}}}
+    user_data = _text(value, "user_data")
+    if not user_data:
+        raise KubeVirtOperationError("cloud_init.user_data or cloud_init.secret_name is required")
+    source: dict[str, Any] = {"userData": user_data}
+    network_data = _text(value, "network_data")
+    if network_data:
+        source["networkData"] = network_data
+    return {"name": "cloudinit", "cloudInitNoCloud": source}
+
+
 def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
     name = _name(_text(payload, "name", required=True), "name")
     namespace = _name(_text(payload, "namespace", required=True), "namespace")
-    image = _text(payload, "image", required=True)
+    image = _text(payload, "image")
+    root_disk = _root_disk(payload, name)
+    if not image and root_disk is None:
+        raise KubeVirtOperationError("image or root_disk is required")
     memory = _text(payload, "memory") or "4Gi"
     if not _MEMORY.match(memory):
         raise KubeVirtOperationError("memory must use Mi, Gi or Ti")
@@ -95,6 +187,48 @@ def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
         _name(ovn_subnet, "kube_ovn_subnet")
         networks.append({"name": "ovn", "multus": {"networkName": ovn_subnet}})
         interfaces.append({"name": "ovn", "bridge": {}})
+    volumes: list[dict[str, Any]] = []
+    disks: list[dict[str, Any]] = []
+    data_volume_template: dict[str, Any] | None = None
+    if root_disk is not None:
+        disks.append(
+            {
+                "name": root_disk["name"],
+                "disk": {"bus": "virtio"},
+                "bootOrder": 1,
+            }
+        )
+        volumes.append(
+            {
+                "name": root_disk["name"],
+                "dataVolume": {"name": root_disk["volume_name"]},
+            }
+        )
+        data_volume_template = root_disk["template"]
+    else:
+        disks.append(
+            {
+                "name": "containerdisk",
+                "disk": {"bus": "virtio"},
+                "bootOrder": 1,
+            }
+        )
+        volumes.append(
+            {
+                "name": "containerdisk",
+                "containerDisk": {"image": image},
+            }
+        )
+    cloud_init = _cloud_init(payload)
+    if cloud_init is not None:
+        disks.append(
+            {
+                "name": "cloudinit",
+                "disk": {"bus": "virtio"},
+                "bootOrder": 2,
+            }
+        )
+        volumes.append(cloud_init)
     domain: dict[str, Any] = {
         "cpu": {
             "cores": cores,
@@ -102,13 +236,7 @@ def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
             "dedicatedCPUPlacement": bool(payload.get("cpu_pinning", True)),
         },
         "devices": {
-            "disks": [
-                {
-                    "name": "containerdisk",
-                    "disk": {"bus": "virtio"},
-                    "bootOrder": 1,
-                }
-            ],
+            "disks": disks,
             "interfaces": interfaces,
         },
         "resources": {"requests": {"memory": memory}},
@@ -117,44 +245,165 @@ def _vm_manifest(payload: dict[str, Any]) -> dict[str, Any]:
         domain["memory"] = {"hugepages": {"pageSize": hugepages}}
     pool = _text(payload, "pool") or namespace
     strategy = "Always" if payload.get("start", True) else "Halted"
+    spec: dict[str, Any] = {
+        "runStrategy": strategy,
+        "template": {
+            "metadata": {
+                "labels": {
+                    "kubevirt.io/vm": name,
+                    "agent-stack.io/pool": pool,
+                }
+            },
+            "spec": {
+                "domain": domain,
+                "networks": networks,
+                "volumes": volumes,
+            },
+        },
+    }
+    if data_volume_template is not None:
+        spec["dataVolumeTemplates"] = [data_volume_template]
     return {
         "apiVersion": "kubevirt.io/v1",
         "kind": "VirtualMachine",
         "metadata": {"name": name, "namespace": namespace},
-        "spec": {
-            "runStrategy": strategy,
-            "template": {
-                "metadata": {
-                    "labels": {
-                        "kubevirt.io/vm": name,
-                        "agent-stack.io/pool": pool,
-                    }
-                },
-                "spec": {
-                    "domain": domain,
-                    "networks": networks,
-                    "volumes": [
-                        {
-                            "name": "containerdisk",
-                            "containerDisk": {"image": image},
-                        }
-                    ],
-                },
-            },
-        },
+        "spec": spec,
     }
 
 
-def create_vm(payload: dict[str, Any]) -> dict[str, Any]:
-    manifest = _vm_manifest(payload)
-    result = _apply(manifest)
+def _object_json(arguments: list[str], timeout: int = 30) -> dict[str, Any] | None:
+    result = _run(arguments, timeout=timeout)
+    if not result["available"]:
+        return None
+    try:
+        document = json.loads(result.get("output") or "")
+    except ValueError:
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _wait_for_vm(
+    name: str,
+    namespace: str,
+    data_volume: str | None,
+    *,
+    wait_for_guest_agent: bool,
+    timeout_seconds: int,
+    sleep: Any,
+    monotonic: Any,
+) -> dict[str, Any]:
+    deadline = monotonic() + timeout_seconds
+    data_volume_ready = data_volume is None
+    while monotonic() < deadline:
+        if data_volume and not data_volume_ready:
+            document = _object_json(
+                [
+                    "get",
+                    "datavolume",
+                    data_volume,
+                    "-n",
+                    namespace,
+                    "-o",
+                    "json",
+                ]
+            )
+            phase = (
+                document.get("status", {}).get("phase")
+                if isinstance(document, dict)
+                else None
+            )
+            if phase == "Failed":
+                return {
+                    "ready": False,
+                    "error": "data_volume_import_failed",
+                    "data_volume_ready": False,
+                    "guest_agent_connected": False,
+                }
+            data_volume_ready = phase == "Succeeded"
+        document = _object_json(
+            ["get", "vmi", name, "-n", namespace, "-o", "json"]
+        )
+        phase = document.get("status", {}).get("phase") if document else None
+        conditions = document.get("status", {}).get("conditions", []) if document else []
+        agent_connected = any(
+            isinstance(item, dict)
+            and item.get("type") == "AgentConnected"
+            and item.get("status") == "True"
+            for item in conditions
+        )
+        if phase == "Running" and data_volume_ready:
+            if not wait_for_guest_agent or agent_connected:
+                return {
+                    "ready": True,
+                    "error": None,
+                    "data_volume_ready": data_volume_ready,
+                    "guest_agent_connected": agent_connected,
+                }
+        sleep(5)
     return {
-        "available": result["available"],
+        "ready": False,
+        "error": "vm_readiness_timeout",
+        "data_volume_ready": data_volume_ready,
+        "guest_agent_connected": False,
+    }
+
+
+def create_vm(
+    payload: dict[str, Any],
+    *,
+    sleep: Any = time.sleep,
+    monotonic: Any = time.monotonic,
+) -> dict[str, Any]:
+    manifest = _vm_manifest(payload)
+    name = manifest["metadata"]["name"]
+    namespace = manifest["metadata"]["namespace"]
+    root_disk = _root_disk(payload, name)
+    data_volume = root_disk["volume_name"] if root_disk else None
+    started = bool(payload.get("start", True))
+    wait_ready = bool(payload.get("wait_ready", root_disk is not None and started))
+    if wait_ready:
+        try:
+            timeout_seconds = int(payload.get("readiness_timeout_seconds", 600))
+        except (TypeError, ValueError) as exc:
+            raise KubeVirtOperationError("readiness_timeout_seconds must be an integer") from exc
+        if not 30 <= timeout_seconds <= 1800:
+            raise KubeVirtOperationError("readiness_timeout_seconds is outside 30..1800")
+    result = _apply(manifest)
+    readiness = {
+        "ready": False,
+        "error": None,
+        "data_volume_ready": data_volume is None,
+        "guest_agent_connected": False,
+    }
+    if result["available"] and wait_ready:
+        readiness = _wait_for_vm(
+            name,
+            namespace,
+            data_volume,
+            wait_for_guest_agent=bool(
+                payload.get("wait_for_guest_agent", root_disk is not None and started)
+            ),
+            timeout_seconds=timeout_seconds,
+            sleep=sleep,
+            monotonic=monotonic,
+        )
+    available = result["available"] and (not wait_ready or readiness["ready"])
+    error = None
+    if not result["available"]:
+        error = result.get("error")
+    elif readiness["error"]:
+        error = readiness["error"]
+    return {
+        "available": available,
         "operation": "create",
-        "name": manifest["metadata"]["name"],
-        "namespace": manifest["metadata"]["namespace"],
+        "name": name,
+        "namespace": namespace,
         "started": manifest["spec"]["runStrategy"] == "Always",
-        "error": None if result["available"] else result.get("error"),
+        "data_volume": data_volume,
+        "ready": readiness["ready"],
+        "data_volume_ready": readiness["data_volume_ready"],
+        "guest_agent_connected": readiness["guest_agent_connected"],
+        "error": error,
         "output": result.get("output", ""),
     }
 

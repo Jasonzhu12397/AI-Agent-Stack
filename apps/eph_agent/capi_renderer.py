@@ -27,6 +27,8 @@ from .ntp_policy import (
 NODE_IMAGE_REQUIRED_BINARIES = (
     "chronyd",
     "containerd",
+    "runc",
+    "crictl",
     "kubeadm",
     "kubelet",
     "kubectl",

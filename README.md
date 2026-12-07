@@ -146,7 +146,7 @@ Vue Web Studio  --->  Rust Platform API (Axum: tenants, Agents, Workflows, model
 Cloud Control Agent
        |
        v
-EPH Agent (Debian 12 Live OS, single-node Kubernetes)
+EPH Agent (Ubuntu 24.04 LTS Live OS, single-node Kubernetes)
        |
        +--> CAPI + CAPM3 + BMO + Ironic + IPAM
        |
@@ -182,17 +182,12 @@ The complete lifecycle is implemented at code-baseline and mock-test level. Real
 
 ## Open-source operating systems and package repositories
 
-The EPH Live OS uses **Debian 12**. Target control-plane and worker images default to **Ubuntu 24.04 LTS**. Both can be deployed at scale without a paid operating-system subscription or per-node license; Ubuntu Pro is not required. The default package selection uses open-source components only: Debian `main` and Ubuntu `main universe`, without Debian `contrib/non-free` or Ubuntu `restricted/multiverse`.
+The EPH Live OS, Target control-plane/worker images and KubeVirt guest images all use **Ubuntu 24.04 LTS**. They can be deployed at scale without a paid operating-system subscription or per-node license; Ubuntu Pro is not required. The default package selection uses open-source components only: Ubuntu `main` and `universe`, without `restricted` or `multiverse`. SUSE remains an alternative, but is not enabled until a separately validated profile and package lock exist.
 
 OS and Kubernetes repositories are required **only while building EPH/Target OS images on a connected build machine**. Pin and mirror or snapshot them with the image build inputs:
 
 ```text
-# Debian 12 (EPH)
-deb https://deb.debian.org/debian bookworm main
-deb https://deb.debian.org/debian bookworm-updates main
-deb https://security.debian.org/debian-security bookworm-security main
-
-# Ubuntu 24.04 LTS (Target)
+# Ubuntu 24.04 LTS (EPH, Target and KubeVirt guest)
 deb https://archive.ubuntu.com/ubuntu noble main universe
 deb https://archive.ubuntu.com/ubuntu noble-updates main universe
 deb https://security.ubuntu.com/ubuntu noble-security main universe
@@ -367,7 +362,8 @@ never runs two web tiers or binds the same host port twice.
 - `apps/web-studio`: Vue 3 SaaS operator workspace.
 - `deploy/agents`: three-Agent images and Kubernetes deployment assets.
 - `deploy/offline`: offline image factory and version manifest.
-- `eph-iso`: Debian 12 EPH Live OS bootstrap assets.
+- `deploy/os-image`: Ubuntu 24.04 LTS EPH, Target and KubeVirt guest OS image factory.
+- `eph-iso`: Ubuntu 24.04 LTS EPH Live OS bootstrap assets.
 - `docs`: architecture, Agent Teams, image registry, threat model, verification matrix and delivery plans.
 
 ## Security baseline

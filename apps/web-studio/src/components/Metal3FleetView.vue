@@ -259,7 +259,11 @@ const kubevirtVms = ref<KubevirtVm[]>([]);
 const vmForm = ref({
   name: "",
   namespace: "default",
-  image: "quay.io/kubevirt/cirros-container-disk-demo:latest",
+  image: "",
+  root_disk_url: "",
+  root_disk_size: "32Gi",
+  root_disk_storage_class: "",
+  cloud_init_user_data: "",
   cpu_cores: 2,
   memory: "4Gi",
   hugepages: "",
@@ -432,8 +436,28 @@ async function runKubevirtCommand(
 async function createKubevirtVm(): Promise<void> {
   if (!vmForm.value.name.trim()) return;
   vmActionBusy.value = "create";
+  const diskUrl = vmForm.value.root_disk_url.trim();
+  if (diskUrl && !diskUrl.startsWith("docker://") && !diskUrl.startsWith("https://")) {
+    kubevirtError.value = t("Root disk URL must use https:// or docker://.");
+    vmActionBusy.value = "";
+    return;
+  }
+  const rootDisk = diskUrl
+    ? {
+        source: diskUrl.startsWith("docker://") ? "registry" : "http",
+        url: diskUrl,
+        size: vmForm.value.root_disk_size.trim() || "32Gi",
+        storage_class: vmForm.value.root_disk_storage_class.trim() || undefined,
+      }
+    : undefined;
+  const cloudInit = vmForm.value.cloud_init_user_data.trim()
+    ? { user_data: vmForm.value.cloud_init_user_data }
+    : undefined;
   const result = await runKubevirtCommand("target.kubevirt.create", {
     ...vmForm.value,
+    image: vmForm.value.image.trim() || undefined,
+    root_disk: rootDisk,
+    cloud_init: cloudInit,
     name: vmForm.value.name.trim(),
     namespace: vmForm.value.namespace.trim(),
     hugepages: vmForm.value.hugepages || undefined,
@@ -2790,7 +2814,10 @@ onUnmounted(() => {
           <div class="vm-create-grid">
             <el-input v-model="vmForm.name" :placeholder="t('Name')" />
             <el-input v-model="vmForm.namespace" :placeholder="t('Namespace')" />
-            <el-input v-model="vmForm.image" :placeholder="t('Container disk image')" />
+            <el-input v-model="vmForm.root_disk_url" :placeholder="t('Root disk URL (docker:// or https://)')" />
+            <el-input v-model="vmForm.root_disk_size" :placeholder="t('Root disk size (e.g. 32Gi)')" />
+            <el-input v-model="vmForm.root_disk_storage_class" :placeholder="t('Storage class (optional)')" />
+            <el-input v-model="vmForm.image" :placeholder="t('Container disk image (legacy, optional)')" />
             <el-input-number v-model="vmForm.cpu_cores" :min="1" :max="64" :controls="false" />
             <el-input v-model="vmForm.memory" :placeholder="t('Memory (e.g. 4Gi)')" />
             <el-select v-model="vmForm.hugepages" clearable :placeholder="t('HugePages')">
@@ -2800,6 +2827,12 @@ onUnmounted(() => {
             <el-input v-model="vmForm.sriov_network" :placeholder="t('SR-IOV network attachment')" />
             <el-input v-model="vmForm.kube_ovn_subnet" :placeholder="t('Kube-OVN subnet')" />
             <el-input v-model="vmForm.pool" :placeholder="t('Pool label (defaults to namespace)')" />
+            <el-input
+              v-model="vmForm.cloud_init_user_data"
+              type="textarea"
+              :rows="3"
+              :placeholder="t('cloud-init user-data (boot-time identity and network)')"
+            />
             <el-switch v-model="vmForm.cpu_pinning" active-text="CPU Pinning" />
             <el-button
               type="primary"

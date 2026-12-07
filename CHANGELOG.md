@@ -8,6 +8,19 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Offline OS image factory: `deploy/os-image/profiles.json` defines Ubuntu
+  24.04 LTS profiles for EPH live ISO, bare-metal Target nodes, KubeVirt Target
+  nodes and KubeVirt VNF guests. `packages/os_image_factory.py` bakes kubeadm,
+  kubelet, kubectl, containerd, runc, crictl and CNI plugins from the single
+  `deploy/offline/images.json` lock, installs the profile packages, writes
+  containerd/kubelet/CNI configuration and checks the result before writing a
+  SHA256 release manifest. Identity, kubeconfig, certificates and EPH bootstrap
+  material are rejected at build time and arrive only at boot.
+- KubeVirt VMs can use a persistent CDI root disk instead of only
+  `containerDisk`. `root_disk` supports registry, HTTPS, existing PVC and blank
+  DataVolume sources, plus an optional `cloudInitNoCloud` volume; creation
+  waits for the DataVolume and VMI Guest Agent before reporting ready. The
+  legacy container-disk payload remains available.
 - KubeVirt VMs can be deleted with `target.kubevirt.delete`; the operation
   deletes the `VirtualMachine`, uses `--ignore-not-found` so a retry converges,
   and requires approval like the other mutating VM commands.
