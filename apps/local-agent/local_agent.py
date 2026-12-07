@@ -7,7 +7,9 @@ host facts. Nothing here is a stub — the numbers come from the machine that
 runs it, and the platform records the command, the lease and the result with
 the same code path it uses for EPH and Target agents.
 
-Usage (the token is written once by the Rust operator CLI: ``cargo run --manifest-path apps/rust-api/Cargo.toml -- enroll-local-runner --token-file <path>``):
+Usage: enroll the runner with the Rust operator CLI and write its token once:
+
+    cargo run --manifest-path apps/rust-api/Cargo.toml -- enroll-local-runner --token-file <path>
 
     python apps/local-agent/local_agent.py --base-url http://127.0.0.1:8000 \
         --node-id <uuid> --token-file .devdata/local-runner.token
