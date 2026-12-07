@@ -1342,6 +1342,7 @@ export const zhCN: Record<string, string> = {
   "Working": "执行中",
   "Reasoning auto": "推理自动",
   "Reasoning low": "推理低",
+  "Fallback from": "回退自",
   "Describe the task, or attach a file and ask about it": "描述任务，或上传文件后就它提问",
   "Upload a file or an image": "上传文件或图片",
   "Pick a knowledge file": "选择资料库文件",

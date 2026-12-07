@@ -589,6 +589,7 @@ function footerStatus(message: ChatMessage): string {
   );
   if (usage.effort) parts.push(usage.effort === "low" ? t("Reasoning low") : t("Reasoning auto"));
   if (usage.model) parts.push(String(usage.model));
+  if (usage.fallback_from) parts.push(`${t("Fallback from")} ${String(usage.fallback_from)}`);
   if (usage.latency_ms) parts.push(`${Math.round(Number(usage.latency_ms) / 100) / 10}s`);
   return parts.join(" · ");
 }
