@@ -111,7 +111,7 @@ jobs:
       - name: Python Dev Agent reviewer tests
         run: |
           python -m pip install "pytest>=8.3,<9.0" "PyYAML>=6.0,<7.0"
-          python -m pytest -o addopts="" -q tests/test_dev_agent.py tests/test_target_agent_kubectl_output.py tests/test_eph_iso_manifest_contract.py tests/test_cloud_control_skill_compat.py
+          python -m pytest -o addopts="" -q tests/test_dev_agent.py tests/test_target_agent_kubectl_output.py tests/test_kubevirt_operator.py tests/test_eph_iso_manifest_contract.py tests/test_cloud_control_skill_compat.py
       - name: Workflow lint
         run: |
           curl -sSL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz \
