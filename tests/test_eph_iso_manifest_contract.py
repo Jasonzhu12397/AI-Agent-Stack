@@ -70,7 +70,7 @@ def test_iso_bootstrap_replaces_only_a_digest_pinned_image() -> None:
 
 
 def test_iso_manifest_installer_populates_the_bootstrap_runtime_directory(tmp_path: Path) -> None:
-    script = ROOT / "eph-iso" / "install-manifests.sh"
+    script = ROOT / "eph-iso" / "install-runtime.sh"
     environment = {**os.environ, "DESTDIR": str(tmp_path)}
     subprocess.run(["sh", str(script)], check=True, env=environment)
 
@@ -80,6 +80,16 @@ def test_iso_manifest_installer_populates_the_bootstrap_runtime_directory(tmp_pa
         "rbac.yaml",
         "eph-agent.yaml",
     }
+    assert (tmp_path / "usr/local/sbin/eph-bootstrap").read_bytes() == (
+        ROOT / "eph-iso/bootstrap.py"
+    ).read_bytes()
+    assert (tmp_path / "usr/local/lib/ai-agent-stack/local_registry.py").read_bytes() == (
+        ROOT / "eph-iso/local_registry.py"
+    ).read_bytes()
+    user_data = (ROOT / "eph-iso/examples/cloud-init/user-data").read_text(
+        encoding="utf-8"
+    )
+    assert "python3 /usr/local/sbin/eph-bootstrap" in user_data
 
 
 def test_runtime_renderer_uses_the_iso_service_account_and_namespace() -> None:

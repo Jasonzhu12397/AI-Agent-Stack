@@ -146,7 +146,7 @@ Validation failures raise `BootstrapError` with a stable code, including
 ## Manifests
 
 `bootstrap.py` reads the tracked manifests in `eph-iso/manifests/`. The ISO
-image build must run `eph-iso/install-manifests.sh` with its root filesystem
+image build must run `eph-iso/install-runtime.sh` with its root filesystem
 staging directory supplied as `DESTDIR`; the script installs the three files
 under `/usr/share/ai-agent-studio/eph-manifests`. The bootstrap creates the
 `eph-agent-config` ConfigMap from the validated NoCloud identity, creates the
