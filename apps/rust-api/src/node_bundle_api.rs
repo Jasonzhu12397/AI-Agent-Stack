@@ -116,7 +116,11 @@ pub async fn list(
     Path((tenant_id, project_id)): Path<(String, String)>,
 ) -> Response {
     if !safe_segment(&tenant_id) || !safe_segment(&project_id) {
-        return fail(StatusCode::BAD_REQUEST, "INVALID_SCOPE", "Invalid project scope.");
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "INVALID_SCOPE",
+            "Invalid project scope.",
+        );
     }
     let pool = match member(&state, &headers, &tenant_id, &project_id).await {
         Ok(pool) => pool,
@@ -150,7 +154,11 @@ pub async fn lockfile(
     Path((tenant_id, project_id)): Path<(String, String)>,
 ) -> Response {
     if !safe_segment(&tenant_id) || !safe_segment(&project_id) {
-        return fail(StatusCode::BAD_REQUEST, "INVALID_SCOPE", "Invalid project scope.");
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "INVALID_SCOPE",
+            "Invalid project scope.",
+        );
     }
     let pool = match editor(&state, &headers, &tenant_id, &project_id).await {
         Ok((pool, _)) => pool,
@@ -219,7 +227,11 @@ pub async fn upload(
     Json(body): Json<UploadBody>,
 ) -> Response {
     if !safe_segment(&tenant_id) || !safe_segment(&project_id) {
-        return fail(StatusCode::BAD_REQUEST, "INVALID_SCOPE", "Invalid project scope.");
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "INVALID_SCOPE",
+            "Invalid project scope.",
+        );
     }
     let name = body.name.trim();
     let version = body.version.trim();
@@ -230,7 +242,9 @@ pub async fn upload(
         || !name
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ' '))
-        || !version.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        || !version
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
     {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -253,16 +267,17 @@ pub async fn upload(
             "The bundle archive exceeds 16 MiB.",
         );
     }
-    let bytes = match base64::engine::general_purpose::STANDARD.decode(body.archive_base64.as_bytes()) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return fail(
-                StatusCode::BAD_REQUEST,
-                "INVALID_ARCHIVE",
-                "archive_base64 is not valid base64.",
-            )
-        }
-    };
+    let bytes =
+        match base64::engine::general_purpose::STANDARD.decode(body.archive_base64.as_bytes()) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_ARCHIVE",
+                    "archive_base64 is not valid base64.",
+                )
+            }
+        };
     if bytes.is_empty() || bytes.len() > MAX_ARCHIVE_BYTES || !bytes.starts_with(&GZIP_MAGIC) {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -460,7 +475,13 @@ pub async fn ticket(
     {
         Ok(Some(row)) => row,
         Ok(None) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Bundle not found."),
-        Err(error) => return fail(StatusCode::SERVICE_UNAVAILABLE, "DATABASE_ERROR", &error.to_string()),
+        Err(error) => {
+            return fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "DATABASE_ERROR",
+                &error.to_string(),
+            )
+        }
     };
     let Some(secret) = state.config.platform_secret_key.as_deref() else {
         return fail(
@@ -494,7 +515,11 @@ pub async fn download(
     Query(query): Query<TicketQuery>,
 ) -> Response {
     if query.expires < Utc::now().timestamp() || query.expires > Utc::now().timestamp() + 900 {
-        return fail(StatusCode::FORBIDDEN, "TICKET_EXPIRED", "Download ticket is expired.");
+        return fail(
+            StatusCode::FORBIDDEN,
+            "TICKET_EXPIRED",
+            "Download ticket is expired.",
+        );
     }
     let Some(secret) = state.config.platform_secret_key.as_deref() else {
         return fail(
@@ -505,12 +530,22 @@ pub async fn download(
     };
     let mut mac = match Hmac::<Sha256>::new_from_slice(secret.as_bytes()) {
         Ok(mac) => mac,
-        Err(_) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "SIGNING_ERROR", "Signing key is invalid."),
+        Err(_) => {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SIGNING_ERROR",
+                "Signing key is invalid.",
+            )
+        }
     };
     mac.update(format!("node-bundle:{bundle_id}:{}", query.expires).as_bytes());
     let expected = hex::encode(mac.finalize().into_bytes());
     if !constant_time_eq(expected.as_bytes(), query.signature.as_bytes()) {
-        return fail(StatusCode::FORBIDDEN, "TICKET_INVALID", "Download ticket is invalid.");
+        return fail(
+            StatusCode::FORBIDDEN,
+            "TICKET_INVALID",
+            "Download ticket is invalid.",
+        );
     }
     let Some(pool) = state.identity_pool.as_ref() else {
         return unavailable();
@@ -535,11 +570,21 @@ pub async fn download(
         .zip(media_root.canonicalize().ok())
         .is_some_and(|(path, root)| path.starts_with(root));
     if !inside {
-        return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Bundle file is missing.");
+        return fail(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "Bundle file is missing.",
+        );
     }
     let data = match std::fs::read(&path) {
         Ok(data) => data,
-        Err(_) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Bundle file is missing."),
+        Err(_) => {
+            return fail(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Bundle file is missing.",
+            )
+        }
     };
     let mut response = (StatusCode::OK, Body::from(data)).into_response();
     response.headers_mut().insert(
@@ -553,7 +598,9 @@ pub async fn download(
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
         header::HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
-            .unwrap_or_else(|_| header::HeaderValue::from_static("attachment; filename=\"node-bundle.tar.gz\"")),
+            .unwrap_or_else(|_| {
+                header::HeaderValue::from_static("attachment; filename=\"node-bundle.tar.gz\"")
+            }),
     );
     response
 }
@@ -569,8 +616,16 @@ fn archive_filename(name: &str, version: &str) -> String {
     };
     let name = clean(name);
     let version = clean(version);
-    let name = if name.is_empty() { "node-bundle".to_string() } else { name };
-    let version = if version.is_empty() { "archive".to_string() } else { version };
+    let name = if name.is_empty() {
+        "node-bundle".to_string()
+    } else {
+        name
+    };
+    let version = if version.is_empty() {
+        "archive".to_string()
+    } else {
+        version
+    };
     format!("{name}-{version}.tar.gz")
 }
 

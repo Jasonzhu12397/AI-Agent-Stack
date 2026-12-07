@@ -101,11 +101,15 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
         let scheme = match scheme.get("$ref").and_then(Value::as_str) {
             Some(reference) => {
                 let Some(name) = reference.strip_prefix("#/components/securitySchemes/") else {
-                    warnings.push(json!({"scheme": name, "reason": "unsupported security reference"}));
+                    warnings
+                        .push(json!({"scheme": name, "reason": "unsupported security reference"}));
                     continue;
                 };
-                let Some(target) = spec.pointer(&format!("/components/securitySchemes/{name}")) else {
-                    warnings.push(json!({"scheme": name, "reason": "security reference is unresolved"}));
+                let Some(target) = spec.pointer(&format!("/components/securitySchemes/{name}"))
+                else {
+                    warnings.push(
+                        json!({"scheme": name, "reason": "security reference is unresolved"}),
+                    );
                     continue;
                 };
                 resolved = target.clone();
@@ -231,13 +235,21 @@ fn resolve_schema(value: &Value, spec: &Value, depth: usize) -> Value {
         return Value::Object(merged);
     }
     let mut resolved = object.clone();
-    for key in ["properties", "items", "additionalProperties", "oneOf", "anyOf"] {
+    for key in [
+        "properties",
+        "items",
+        "additionalProperties",
+        "oneOf",
+        "anyOf",
+    ] {
         if let Some(child) = object.get(key) {
             let replaced = match child {
                 Value::Object(items) => Value::Object(
                     items
                         .iter()
-                        .map(|(name, schema)| (name.clone(), resolve_schema(schema, spec, depth + 1)))
+                        .map(|(name, schema)| {
+                            (name.clone(), resolve_schema(schema, spec, depth + 1))
+                        })
                         .collect(),
                 ),
                 Value::Array(items) => Value::Array(
@@ -299,7 +311,9 @@ fn resolve_base_url(value: &str, source_url: &str) -> Result<String, String> {
     if absolute.scheme() != "https" {
         return Err("The imported base URL must be HTTPS.".into());
     }
-    if absolute.host_str().is_none() || !absolute.username().is_empty() || absolute.password().is_some()
+    if absolute.host_str().is_none()
+        || !absolute.username().is_empty()
+        || absolute.password().is_some()
     {
         return Err("The imported base URL cannot embed credentials.".into());
     }
@@ -451,14 +465,14 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                     "application/x-www-form-urlencoded",
                     "multipart/form-data",
                 ]
-                    .iter()
-                    .find_map(|media_type| {
-                        content
-                            .get(*media_type)
-                            .and_then(|value| value.get("schema"))
-                            .filter(|value| value.is_object())
-                            .map(|schema| (*media_type, schema))
-                    })
+                .iter()
+                .find_map(|media_type| {
+                    content
+                        .get(*media_type)
+                        .and_then(|value| value.get("schema"))
+                        .filter(|value| value.is_object())
+                        .map(|schema| (*media_type, schema))
+                })
             }) {
                 if media_type == "application/x-www-form-urlencoded" {
                     body_encoding = Some("form");
@@ -735,7 +749,13 @@ mod tests {
         );
         assert!(resolve_base_url("/v1", "http://api.example.com/openapi.json").is_err());
         assert!(resolve_base_url("https://", "https://api.example.com/openapi.json").is_err());
-        assert!(resolve_base_url("https://u:p@api.example.com/v1", "https://api.example.com/o.json").is_err());
+        assert!(
+            resolve_base_url(
+                "https://u:p@api.example.com/v1",
+                "https://api.example.com/o.json"
+            )
+            .is_err()
+        );
         assert!(resolve_base_url("/v1?x=1", "https://api.example.com/o.json").is_err());
     }
 

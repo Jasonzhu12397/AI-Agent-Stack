@@ -302,7 +302,10 @@ pub fn scan_tools(tools: &[Value]) -> ScanReport {
         if let Some(schema) = tool.get("inputSchema").or_else(|| tool.get("input_schema")) {
             screen_schema(&format!("{prefix}.inputSchema"), schema, &mut findings);
         }
-        if let Some(schema) = tool.get("outputSchema").or_else(|| tool.get("output_schema")) {
+        if let Some(schema) = tool
+            .get("outputSchema")
+            .or_else(|| tool.get("output_schema"))
+        {
             screen_schema(&format!("{prefix}.outputSchema"), schema, &mut findings);
         }
     }
