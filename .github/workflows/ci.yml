@@ -101,7 +101,7 @@ jobs:
             echo "The retired shared Node Agent package or image has been restored."
             exit 1
           fi
-          if grep -RInE 'apps[/\\.]node_agent|Dockerfile\.node-agent|ai-agent-node-agent|eph-node-agent\.yaml' apps packages deploy eph-iso tests .github Dockerfile.cloud-control-agent Dockerfile.eph-agent Dockerfile.target-agent; then
+          if grep -RInE 'apps/node_agent|apps[.]node_agent|Dockerfile[.]node-agent|ai-agent-node-agent|eph-node-agent[.]yaml' apps packages deploy eph-iso tests .github Dockerfile.cloud-control-agent Dockerfile.eph-agent Dockerfile.target-agent; then
             echo "A retired Node Agent runtime, image or deployment reference was found."
             exit 1
           fi
