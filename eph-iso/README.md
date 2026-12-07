@@ -143,7 +143,7 @@ Validation failures raise `BootstrapError` with a stable code, including
 
 ## Manifests
 
-`bootstrap.py` reads `namespace.yaml`, `rbac.yaml` and `eph-node-agent.yaml`
+`bootstrap.py` reads `namespace.yaml`, `rbac.yaml` and `eph-agent.yaml`
 from `/usr/share/ai-agent-studio/eph-manifests`, which the ISO build installs
 from the control plane renderer output. The Deployment is applied only after
 the image placeholder has been replaced with the digest-pinned
