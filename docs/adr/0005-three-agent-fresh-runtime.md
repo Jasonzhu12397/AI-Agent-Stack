@@ -5,9 +5,9 @@
 
 ## Context
 
-The current Agent implementation has separate EPH and Target entrypoint modules, but both delegate to `apps/node_agent/runtime.py`. That runtime imports legacy Node Agent modules for CAPI Pivot, chrony, delivery lifecycle, Ironic, Metal3 and provider compatibility. The entrypoint split therefore does not constitute an independent implementation.
+The earlier implementation used separate EPH and Target entrypoints that delegated to a shared Node Agent runtime. That design was rejected and is not the current architecture. The shared runtime and its entrypoints are absent from the current repository tree; this ADR records the replacement decision and the historical reason for it.
 
-The user has explicitly rejected continued use of the old Agent implementation. Existing Node Agent code is not a compatibility layer, shared runtime, source of business logic, or base for the replacement.
+The replacement is a clean three-Agent implementation. No legacy Node Agent package, runtime, image, deployment or compatibility shim may be restored.
 
 ## Decision
 
@@ -48,7 +48,7 @@ There is no Node Agent role, no per-Worker resident Agent, and no network-invent
 4. Implement independent Target runtime, three-master HA/leader election and target-side operations.
 5. Implement Kubernetes manifests, image build definitions, credentials and deployment automation for the three roles.
 6. Migrate API/UI integration to the new contracts.
-7. Delete the legacy Node Agent package, image, DaemonSet, RBAC, manifests, tests and docs; remove all references.
+7. Keep the retired Node Agent runtime, image and deployment path absent; CI rejects their reintroduction in active source, tests and deployment assets. Historical ADRs may mention the retired design only when clearly marked as historical.
 8. Run unit, contract, integration, QEMU EPH bootstrap, multi-master Target HA, CAPI/Metal3/Ironic compatibility and hardware acceptance tests.
 
 A passing unit test or QEMU test is not evidence of physical BMC/Ironic provisioning. Release claims must state the exact environment and side effects verified.
