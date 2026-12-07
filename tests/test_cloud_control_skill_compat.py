@@ -115,6 +115,8 @@ def test_rollback_reports_constraints_the_target_would_break():
 
     assert rollback_blocking_requirements("1.2.3", [{"version": "^1.0.0"}]) == []
     assert rollback_blocking_requirements("2.0.0", [{"version": "^1.0.0"}]) == ["^1.0.0"]
-    assert rollback_blocking_requirements("1.2.3", [{"version": "1.*"}, {"version": ">=1.5.0"}]) == [
+    assert rollback_blocking_requirements(
+        "1.2.3", [{"version": "1.*"}, {"version": ">=1.5.0"}]
+    ) == [
         ">=1.5.0"
     ]
