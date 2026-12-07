@@ -11,7 +11,7 @@ fn database_url() -> Option<String> {
     url.starts_with("postgres").then_some(url)
 }
 
-async fn schema_pool(url: &str, schema: &str) -> AnyPool {
+async fn create_schema(url: &str, schema: &str) {
     sqlx::any::install_default_drivers();
     let admin = AnyPool::connect(url).await.unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -19,6 +19,10 @@ async fn schema_pool(url: &str, schema: &str) -> AnyPool {
         .await
         .unwrap();
     admin.close().await;
+}
+
+async fn schema_pool(url: &str, schema: &str) -> AnyPool {
+    sqlx::any::install_default_drivers();
     let separator = if url.contains('?') { '&' } else { '?' };
     let scoped = format!("{url}{separator}options=-c%20search_path%3D{schema}");
     AnyPool::connect(&scoped).await.unwrap()
@@ -27,10 +31,10 @@ async fn schema_pool(url: &str, schema: &str) -> AnyPool {
 async fn create_tables(pool: &AnyPool) {
     for statement in [
         "CREATE TABLE core_pluginconcurrency (\
-         plugin_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, updated_at TIMESTAMP NOT NULL)",
+         plugin_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
         "CREATE TABLE core_plugincapacitylease (\
-         lease_id TEXT PRIMARY KEY, plugin_id TEXT NOT NULL, expires_at TIMESTAMP NOT NULL, \
-         created_at TIMESTAMP NOT NULL)",
+         lease_id TEXT PRIMARY KEY, plugin_id TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, \
+         created_at TIMESTAMPTZ NOT NULL)",
     ] {
         sqlx::query(statement).execute(pool).await.unwrap();
     }
@@ -42,6 +46,7 @@ async fn two_replicas_share_one_plugin_limit() {
         return;
     };
     let schema = format!("plugin_concurrency_{}", uuid::Uuid::new_v4().simple());
+    create_schema(&url, &schema).await;
     let replica_a = schema_pool(&url, &schema).await;
     let replica_b = schema_pool(&url, &schema).await;
     create_tables(&replica_a).await;
