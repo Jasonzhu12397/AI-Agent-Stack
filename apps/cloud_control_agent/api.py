@@ -43,9 +43,6 @@ from .network_evidence import (
 from .workflow_controller import reconcile_workflow_runs
 from .workspace import (
     MAX_WORKFLOW_STEPS,
-    parse_semver,
-    rollback_blocking_requirements,
-    version_matches,
     WORK_KINDS,
     WorkspaceError,
     normalize_approval,
@@ -60,6 +57,9 @@ from .workspace import (
     normalize_workflow_definition,
     normalize_workflow_run,
     normalize_workspace_path,
+    parse_semver,
+    rollback_blocking_requirements,
+    version_matches,
 )
 
 MAX_BODY_BYTES = 1024 * 1024
@@ -892,7 +892,11 @@ def create_handler(database_url: str) -> type[BaseHTTPRequestHandler]:
                     if row["name"] != skill["name"]:
                         continue
                     existing = parse_semver(row["version"])
-                    if existing is not None and new_version is not None and new_version[0] < existing[0]:
+                    if (
+                        existing is not None
+                        and new_version is not None
+                        and new_version[0] < existing[0]
+                    ):
                         raise ControlApiError("SKILL_VERSION_REGRESSION")
                 # Publishing a version replaces the enabled one, because the
                 # catalog has no per-consumer version selector. Refuse the
