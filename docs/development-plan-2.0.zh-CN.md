@@ -1,13 +1,22 @@
 # AI Agent Stack 开发文档 2.0
 
 > 文档版本：2.0  
-> 更新日期：2026-12-02  
+> 更新日期：2026-12-06  
 > 适用仓库：`Jasonzhu12397/AI-Agent-Stack`  
 > 主分支：`main`  
 > 架构基线：Rust Platform API + Vue 3 Web Studio + Platform Worker + Cloud Control / EPH / Target Agents  
 > 文档性质：产品目标、架构约束、交互规范、接口边界与验收标准。本文明确区分**当前代码基线**、**待完成目标**和**必须通过验证的能力**，不得把设计目标描述为已交付功能。
 
 > 当前能力状态与证据以 [`capability-status.md`](capability-status.md) 为准；本文中的 P0/P1 清单是规划口径，不代表当前代码仍停留在该状态。
+
+## 2026-12-06 质量门禁修复
+
+本轮不以新增 UI 为目标，先恢复构建与质量门禁。远程 `main` 已修复 `0023_billing_tax_and_dunning.sql` 的 PostgreSQL 方言、Rust 格式与 Python Ruff 问题；本地复核又发现并修复了两处回归：
+
+- `chat_api.rs` 的聊天与会话调度仍按旧参数调用已重构的 `complete_model_with_fallback`，导致 Rust API 无法编译；现在统一改为 `ModelFallbackRequest`。
+- `node_bundle_api` 的上传测试没有声明 `content-type: application/json`，`Json` 提取器返回 415；测试已补齐请求头。
+
+本地门禁结果：`cargo fmt --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked` 全部通过；Ruff 通过。PostgreSQL 完整栈和真实裸金属验收仍以 CI 与实验室结果为准，不能用本地 SQLite 测试替代。
 
 ---
 

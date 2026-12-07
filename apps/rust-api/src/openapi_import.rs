@@ -571,6 +571,8 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
     }))
 }
 
+#[allow(clippy::result_large_err)]
+// axum handlers return Response directly; boxing would add an allocation to every error path.
 async fn fetch_spec(url: &str) -> Result<Value, Response> {
     let (url, addresses) = crate::plugin_host_guard::validate_public_endpoint(url, "url")
         .await

@@ -96,6 +96,7 @@ async fn uploads_lists_and_serves_a_signed_bundle_ticket() {
         Request::builder()
             .method("POST")
             .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/")
+            .header("content-type", "application/json")
             .body(Body::from(upload.to_string()))
             .unwrap(),
     );
@@ -198,6 +199,7 @@ async fn rejects_a_digest_that_does_not_match_the_archive() {
         Request::builder()
             .method("POST")
             .uri("/api/v1/tenants/tenant-1/projects/project-1/node-bundles/")
+            .header("content-type", "application/json")
             .body(Body::from(upload.to_string()))
             .unwrap(),
     );

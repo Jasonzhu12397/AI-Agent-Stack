@@ -55,10 +55,7 @@ async fn rpc(
             "result": {"content": [{"type": "text", "text": "ok"}]}
         }))
         .into_response(),
-        other => {
-            assert!(false, "unexpected method {other}");
-            StatusCode::BAD_REQUEST.into_response()
-        }
+        other => panic!("unexpected method {other}"),
     }
 }
 

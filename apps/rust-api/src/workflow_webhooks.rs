@@ -48,6 +48,8 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
+#[allow(clippy::result_large_err)]
+// axum handlers return Response directly; boxing would add an allocation to every error path.
 async fn editor_workflow(
     state: &AppState,
     headers: &HeaderMap,
