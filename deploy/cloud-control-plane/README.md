@@ -6,7 +6,7 @@ This profile deploys the cloud-side AI Agent Studio Control Plane on a cloud VM 
 
 The cloud deployment builds one platform image: the Rust API serves authentication, tenant/project control, durable state, Agent registry, approvals, task execution and command APIs. The web image serves the compiled Vue Studio and proxies to the API.
 
-The Cloud Control, EPH and Target Agents are built from independent entrypoints and image definitions: `Dockerfile.cloud-control-agent`, `Dockerfile.eph-agent` and `Dockerfile.target-agent`. EPH and Target workloads use separate identities, credentials, ServiceAccounts and command allowlists. No shared Node Agent runtime or `Dockerfile.node-agent` image is part of the deployment.
+The Cloud Control, EPH and Target Agents are built from independent entrypoints and image definitions: `Dockerfile.cloud-control-agent`, `Dockerfile.eph-agent` and `Dockerfile.target-agent`. EPH and Target workloads use separate identities, credentials, ServiceAccounts and command allowlists. The retired shared runtime and its image are not part of the deployment.
 
 Cloud Control owns durable orchestration, scheduling and command dispatch. The single-node EPH Agent owns bootstrap and source-side evidence. Target Agent owns CAPI Pivot, target adoption, BMH ownership migration, EPH cleanup and Worker provisioning. They communicate through the versioned Agent control/command contracts; none executes another Agent's entrypoint.
 
