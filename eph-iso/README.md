@@ -31,7 +31,7 @@ target cluster.
 
 The ISO bootstrap stage (`bootstrap.py`) rejects any Deployment manifest that
 lacks one of these variables, and rejects any manifest whose image placeholder
-`REPLACE_WITH_REGISTRY/ai-agent-node-agent:VERSION` does not appear exactly
+`REPLACE_WITH_REGISTRY/ai-agent-eph-agent:VERSION` does not appear exactly
 once. A rendered manifest that would fail with a start-up `ConfigurationError`
 can therefore never be applied to the node.
 
@@ -124,7 +124,7 @@ the isolated provisioning network; no public registry is required.
    waits for the node to report `Ready`.
 5. The three TLS files are copied into a temporary directory, verified locally,
    and stored as the `eph-agent-mtls` Secret in namespace `ai-agent-system`.
-6. `namespace.yaml`, `rbac.yaml` and the rendered `eph-node-agent.yaml` are
+6. `namespace.yaml`, `rbac.yaml` and the rendered `eph-agent.yaml` are
    applied, then `rollout status deployment/eph-agent` and a Pod readiness
    check confirm the Agent joined the control plane.
 
