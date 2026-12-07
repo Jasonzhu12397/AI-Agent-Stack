@@ -39,7 +39,7 @@ IMAGE_PATTERN = re.compile(r"^[A-Za-z0-9._/:@-]+@sha256:[a-f0-9]{64}$")
 SECRET_NAME = "eph-agent-mtls"
 NAMESPACE = "ai-agent-system"
 DEPLOYMENT_NAME = "eph-agent"
-IMAGE_PLACEHOLDER = "REPLACE_WITH_REGISTRY/ai-agent-node-agent:VERSION"
+IMAGE_PLACEHOLDER = "REPLACE_WITH_REGISTRY/ai-agent-eph-agent:VERSION"
 MAX_CONFIG_BYTES = 65536
 
 # Environment variables consumed by ``AgentSettings.from_environment("eph")``.
@@ -382,7 +382,7 @@ def bootstrap(media_root: pathlib.Path | None = None) -> dict:
             create_secret("capi-pivot-kubeconfigs", capi_files)
 
         deployment = validate_deployment_manifest(
-            (MANIFEST_ROOT / "eph-node-agent.yaml").read_text(encoding="utf-8"),
+            (MANIFEST_ROOT / "eph-agent.yaml").read_text(encoding="utf-8"),
             config["agent_image"],
         )
         apply_text(deployment)
