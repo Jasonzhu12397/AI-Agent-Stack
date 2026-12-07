@@ -8,6 +8,18 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- KubeVirt VMs can be deleted with `target.kubevirt.delete`; the operation
+  deletes the `VirtualMachine`, uses `--ignore-not-found` so a retry converges,
+  and requires approval like the other mutating VM commands.
+- Kube-OVN now creates networks as well as observing them:
+  `target.kubeovn.create_vpc` and `target.kubeovn.create_subnet` apply
+  `Vpc`/`Subnet` CRDs with server-side apply. Subnet CIDR, protocol, gateway
+  address family and containment, and provider are validated before the API
+  call, so an invalid request cannot create a half-configured network.
+- SR-IOV networks can declare `data_plane: dpdk`. The contract normalizes it to
+  `vfio-pci` and renders `SriovNetworkNodePolicy.spec.deviceType` accordingly,
+  so the SR-IOV operator binds VFs for userspace DPDK instead of handing them
+  back to the kernel; `dpdk` on a non-SR-IOV role is rejected.
 - Plugin `max_concurrency` is now cluster-wide. Every capability invocation
   takes a short database lease, counted under a lock on the plugin coordinator
   row, so multiple API replicas cannot each run the configured limit. Expired

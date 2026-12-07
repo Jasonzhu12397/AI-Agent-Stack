@@ -764,7 +764,10 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.kubevirt.start",
     "target.kubevirt.stop",
     "target.kubevirt.migrate",
+    "target.kubevirt.delete",
     "target.kubeovn.observe",
+    "target.kubeovn.create_vpc",
+    "target.kubeovn.create_subnet",
     "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
@@ -820,6 +823,9 @@ const APPROVAL_REQUIRED_COMMANDS: &[&str] = &[
     "target.kubevirt.start",
     "target.kubevirt.stop",
     "target.kubevirt.migrate",
+    "target.kubevirt.delete",
+    "target.kubeovn.create_vpc",
+    "target.kubeovn.create_subnet",
 ];
 
 pub(crate) fn command_surface(node_type: &str) -> &'static [&'static str] {

@@ -186,6 +186,31 @@ def set_vm_power(payload: dict[str, Any], running: bool) -> dict[str, Any]:
     }
 
 
+def delete_vm(payload: dict[str, Any]) -> dict[str, Any]:
+    name = _name(_text(payload, "name", required=True), "name")
+    namespace = _name(_text(payload, "namespace", required=True), "namespace")
+    # Delete the VM object, not the VMI: KubeVirt owns the VMI and removes it
+    # with the VirtualMachine. `--ignore-not-found` keeps a retry idempotent.
+    result = _run(
+        [
+            "delete",
+            "virtualmachine",
+            name,
+            "-n",
+            namespace,
+            "--ignore-not-found",
+        ]
+    )
+    return {
+        "available": result["available"],
+        "operation": "delete",
+        "name": name,
+        "namespace": namespace,
+        "error": None if result["available"] else result.get("error"),
+        "output": result.get("output", ""),
+    }
+
+
 def migrate_vm(payload: dict[str, Any]) -> dict[str, Any]:
     name = _name(_text(payload, "name", required=True), "name")
     namespace = _name(_text(payload, "namespace", required=True), "namespace")

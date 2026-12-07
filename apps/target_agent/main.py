@@ -84,11 +84,17 @@ from .ironic_client import (
     ironic_api_configured,
 )
 from .kubectl_runner import run_kubectl as _kubectl
+from .kubeovn_ops import (
+    KubeOvnOperationError,
+    create_subnet,
+    create_vpc,
+)
 from .kubernetes_rollback_exec import RollbackExecutionError, RollbackExecutor
 from .kubernetes_upgrade_exec import UpgradeExecutionError, UpgradeExecutor
 from .kubevirt_ops import (
     KubeVirtOperationError,
     create_vm,
+    delete_vm,
     migrate_vm,
     observe_kube_ovn,
     observe_workload_pools,
@@ -147,7 +153,10 @@ CAPABILITIES = [
     "target.kubevirt.start",
     "target.kubevirt.stop",
     "target.kubevirt.migrate",
+    "target.kubevirt.delete",
     "target.kubeovn.observe",
+    "target.kubeovn.create_vpc",
+    "target.kubeovn.create_subnet",
     "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
@@ -1167,6 +1176,7 @@ def execute(
         "target.kubevirt.start",
         "target.kubevirt.stop",
         "target.kubevirt.migrate",
+        "target.kubevirt.delete",
         "target.kubeovn.observe",
         "target.workload.observe",
     ):
@@ -1184,6 +1194,9 @@ def execute(
             elif action == "target.kubevirt.migrate":
                 output = migrate_vm(payload)
                 error_code = "TARGET_KUBEVIRT_MIGRATE_FAILED"
+            elif action == "target.kubevirt.delete":
+                output = delete_vm(payload)
+                error_code = "TARGET_KUBEVIRT_DELETE_FAILED"
             elif action == "target.kubeovn.observe":
                 output = observe_kube_ovn()
                 error_code = "TARGET_KUBEOVN_OBSERVE_FAILED"
@@ -1207,7 +1220,33 @@ def execute(
                 "target.kubevirt.start",
                 "target.kubevirt.stop",
                 "target.kubevirt.migrate",
+                "target.kubevirt.delete",
             ),
+        }
+    if action in (
+        "target.kubeovn.create_vpc",
+        "target.kubeovn.create_subnet",
+    ):
+        payload = command.get("payload") or {}
+        try:
+            if action == "target.kubeovn.create_vpc":
+                output = create_vpc(payload)
+                error_code = "TARGET_KUBEOVN_CREATE_VPC_FAILED"
+            else:
+                output = create_subnet(payload)
+                error_code = "TARGET_KUBEOVN_CREATE_SUBNET_FAILED"
+        except (KubeOvnOperationError, TypeError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "TARGET_KUBEOVN_REQUEST_INVALID",
+                "output": {"available": False, "error": str(exc)},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded" if output["available"] else "failed",
+            "error_code": None if output["available"] else error_code,
+            "output": output,
+            "side_effects": True,
         }
     if action == "target.metal3.verify_ownership":
         try:

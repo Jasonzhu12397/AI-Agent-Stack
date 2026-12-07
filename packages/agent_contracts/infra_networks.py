@@ -381,6 +381,16 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         or not 1 <= num_vfs <= 128
     ):
         raise InfraNetworkError("INFRA_NETWORK_NUM_VFS_INVALID")
+    data_plane = value.get("data_plane", "netdevice")
+    if data_plane in {"dpdk", "vfio-pci"}:
+        # DPDK runs in userspace against a VF bound to vfio-pci. The SR-IOV
+        # operator must bind the VF that way at node level; a plain netdevice
+        # policy would hand the VF back to the kernel and DPDK could not claim it.
+        data_plane = "vfio-pci"
+    elif data_plane != "netdevice":
+        raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_INVALID")
+    if role != "sriov" and data_plane != "netdevice":
+        raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV")
     roles = value.get("host_roles")
     if not isinstance(roles, list) or not roles or len(set(roles)) != len(roles):
         raise InfraNetworkError("INFRA_NETWORK_HOST_ROLES_INVALID")
@@ -402,6 +412,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "interface": direct_interface,
         "pci_addresses": normalized_pci,
         "num_vfs": num_vfs,
+        "data_plane": data_plane,
         "host_roles": list(roles),
     }
 
@@ -782,7 +793,7 @@ def render_sriov_node_policies(plan: dict[str, Any]) -> list[dict[str, Any]]:
                     },
                     "numVfs": network["num_vfs"],
                     "nicSelector": {"rootDevices": list(network["pci_addresses"]) },
-                    "deviceType": "netdevice",
+                    "deviceType": network.get("data_plane", "netdevice"),
                     "isRdma": False,
                     "resourceName": dns_name(network["name"]),
                 },
