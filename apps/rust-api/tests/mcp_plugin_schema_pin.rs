@@ -20,7 +20,11 @@ struct AppState {
     tools: Arc<Vec<Value>>,
 }
 
-async fn rpc(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+async fn rpc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     match body.get("method").and_then(Value::as_str).unwrap_or("") {
         "initialize" => (
             StatusCode::OK,
@@ -61,11 +65,9 @@ async fn rpc(State(state): State<AppState>, headers: HeaderMap, Json(body): Json
 async fn start(tools: Vec<Value>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = Router::new()
-        .route("/", post(rpc))
-        .with_state(AppState {
-            tools: Arc::new(tools),
-        });
+    let router = Router::new().route("/", post(rpc)).with_state(AppState {
+        tools: Arc::new(tools),
+    });
     tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });

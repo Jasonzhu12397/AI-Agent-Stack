@@ -183,7 +183,10 @@ fn container_mode_passes_isolation_flags_to_the_runtime() {
         "example/mcp@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "/bin/cat",
     ] {
-        assert!(recorded.contains(expected), "missing {expected}: {recorded}");
+        assert!(
+            recorded.contains(expected),
+            "missing {expected}: {recorded}"
+        );
     }
     assert!(recorded.contains(&format!("{}:/workspace:rw", root.display())));
     let _ = std::fs::remove_dir_all(&root);

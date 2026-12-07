@@ -360,7 +360,9 @@ async fn polls_queued_command_and_issues_lease() {
 #[tokio::test]
 async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
     let state = state().await;
-    let pool = sqlx::AnyPool::connect(&state.config.database_url.clone().unwrap()).await.unwrap();
+    let pool = sqlx::AnyPool::connect(&state.config.database_url.clone().unwrap())
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO core_nodebundle (id, tenant_id, project_id) VALUES ('88888888888888888888888888888888', 'tenant', 'project')")
         .execute(&pool)
         .await
@@ -386,7 +388,12 @@ async fn refreshes_node_bundle_ticket_only_when_the_agent_claims_it() {
     assert_ne!(url, stale);
     assert!(url.contains("/api/v1/node-bundles/88888888888888888888888888888888/download/"));
     assert!(url.contains("expires="));
-    assert!(body["command"]["payload"]["bundle_ticket_expires_at"].as_i64().unwrap() > 1);
+    assert!(
+        body["command"]["payload"]["bundle_ticket_expires_at"]
+            .as_i64()
+            .unwrap()
+            > 1
+    );
 }
 
 #[tokio::test]
@@ -1075,7 +1082,6 @@ async fn tenant_members_outside_the_project_cannot_list_its_commands() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-
 #[tokio::test]
 async fn poll_skips_commands_outside_the_declared_capabilities() {
     let state = state().await;
@@ -1119,13 +1125,12 @@ async fn heartbeat_records_the_bundle_digests_baked_into_the_image() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let stored: String = sqlx::query_scalar(
-        "SELECT node_bundle_digests FROM core_agentnode WHERE id = ?",
-    )
-    .bind(NODE)
-    .fetch_one(state.identity_pool.as_ref().unwrap())
-    .await
-    .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT node_bundle_digests FROM core_agentnode WHERE id = ?")
+            .bind(NODE)
+            .fetch_one(state.identity_pool.as_ref().unwrap())
+            .await
+            .unwrap();
     assert_eq!(stored, json!(["a".repeat(64)]).to_string());
 }
 
@@ -1152,18 +1157,23 @@ async fn refuses_a_bundle_digest_that_the_node_image_does_not_carry() {
         )
         .header("content-type", "application/json")
         .header("Idempotency-Key", "image-bundle-guard-1")
-        .body(Body::from(json!({
-            "command_type": "target.node_files.execute",
-            "payload": {
-                "bundle_id": "88888888888888888888888888888888",
-                "bundle_sha256": "a".repeat(64),
-                "manifest_name": "manifest.yaml"
-            }
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "command_type": "target.node_files.execute",
+                "payload": {
+                    "bundle_id": "88888888888888888888888888888888",
+                    "bundle_sha256": "a".repeat(64),
+                    "manifest_name": "manifest.yaml"
+                }
+            })
+            .to_string(),
+        ))
         .unwrap();
     let response = router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let text = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let text = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
     assert!(String::from_utf8_lossy(&text).contains("NODE_BUNDLE_NOT_INSTALLED_ON_HOST"));
 }
 
@@ -1190,14 +1200,17 @@ async fn accepts_a_bundle_digest_reported_by_the_node_image() {
         )
         .header("content-type", "application/json")
         .header("Idempotency-Key", "image-bundle-guard-2")
-        .body(Body::from(json!({
-            "command_type": "target.node_files.execute",
-            "payload": {
-                "bundle_id": "88888888888888888888888888888888",
-                "bundle_sha256": "a".repeat(64),
-                "manifest_name": "manifest.yaml"
-            }
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "command_type": "target.node_files.execute",
+                "payload": {
+                    "bundle_id": "88888888888888888888888888888888",
+                    "bundle_sha256": "a".repeat(64),
+                    "manifest_name": "manifest.yaml"
+                }
+            })
+            .to_string(),
+        ))
         .unwrap();
     let response = router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);

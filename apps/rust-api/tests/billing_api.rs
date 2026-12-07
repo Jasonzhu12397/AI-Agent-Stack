@@ -909,10 +909,7 @@ async fn serves_a_self_contained_invoice_pdf() {
         .unwrap();
     assert!(bytes.starts_with(b"%PDF-1.4"));
     assert!(bytes.ends_with(b"%%EOF\n"));
-    let path = std::env::temp_dir().join(format!(
-        "invoice-{}.pdf",
-        uuid::Uuid::new_v4()
-    ));
+    let path = std::env::temp_dir().join(format!("invoice-{}.pdf", uuid::Uuid::new_v4()));
     std::fs::write(&path, &bytes).unwrap();
     if let Ok(output) = std::process::Command::new("pdfinfo").arg(&path).output() {
         let info = String::from_utf8_lossy(&output.stdout);

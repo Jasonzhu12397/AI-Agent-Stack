@@ -195,7 +195,10 @@ async fn registers_mcp_with_a_pinned_tool_and_exposes_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = call(&state, "GET", BASE, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body["protocols"].as_array().unwrap().contains(&json!("mcp")));
+    assert!(body["protocols"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("mcp")));
     let agent = body["results"]
         .as_array()
         .unwrap()
