@@ -1793,6 +1793,7 @@ export const zhCN: Record<string, string> = {
 "Pin the full reviewed commit. Short hashes and tags are rejected.": "固定完整的已审计提交哈希，短哈希和标签会被拒绝。",
 "Registration is rejected until the remote host and token endpoint are confirmed. The tenant plugin egress policy still applies.": "未确认远程主机与令牌端点前不允许注册；租户插件出网策略仍然生效。",
 "Metadata blocked": "元数据拦截",
+"MCP metadata blocked with {0} findings.": "MCP 元数据被拦截，共 {0} 条发现。",
 "Run prompt": "试跑提示词",
 "Run a delegation test": "运行委派测试",
 "The prompt goes through the same gateway, SSRF guard, idempotency ledger and failover rules as a chat turn.": "提示词与聊天委派走同一网关、SSRF 防护、幂等账本与故障转移规则。",

@@ -210,8 +210,13 @@ async function probe(agent: ExternalAgent): Promise<void> {
   message.value = "";
   try {
     const result = await testExternalAgent(activeTenantId.value, activeProjectId.value, agent.id);
+    const findings = Array.isArray(result.security?.findings)
+      ? result.security.findings.length
+      : 0;
     message.value =
-      result.status === "online"
+      result.status === "blocked"
+        ? tf("MCP metadata blocked with {0} findings.", String(findings))
+        : result.status === "online"
         ? result.tools?.length
           ? tf("External agent {0} is reachable with {1} MCP tools.", agent.name, String(result.tools.length))
           : tf("External agent {0} is reachable (HTTP {1}).", agent.name, String(result.http_status))
