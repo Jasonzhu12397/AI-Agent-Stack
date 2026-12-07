@@ -317,6 +317,11 @@ def normalize_plugin(
 
     if kind not in PLUGIN_KINDS:
         raise WorkspaceError("plugin kind must be connector, tool or runtime.")
+    normalized_version = normalize_version(version)
+    if parse_semver(normalized_version) is None:
+        raise WorkspaceError(
+            "version must be strict MAJOR.MINOR.PATCH for compatibility checks."
+        )
     reference = ""
     if config_ref not in (None, ""):
         reference = _bounded_text(config_ref, "config_ref", maximum=160)
