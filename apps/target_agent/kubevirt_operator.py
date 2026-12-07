@@ -95,10 +95,18 @@ def _invoke(
     timeout: int,
 ) -> dict[str, Any]:
     result = runner(arguments, timeout=timeout, max_output_bytes=MAX_MANIFEST_BYTES)
-    if not isinstance(result, dict) or result.get("available") is not True:
+    if not isinstance(result, dict):
         raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_API_UNAVAILABLE")
-    if result.get("returncode") != 0:
+    if result.get("error") == "COMMAND_LEASE_LOST":
+        raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_LEASE_LOST", True)
+    returncode = result.get("returncode")
+    if isinstance(returncode, int) and returncode != 0:
+        stderr = str(result.get("stderr") or "").lower()
+        if "notfound" in stderr or "not found" in stderr:
+            raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_RESOURCE_NOT_READY")
         raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_OPERATION_FAILED")
+    if result.get("available") is not True:
+        raise KubeVirtOperatorError("KUBEVIRT_OPERATOR_API_UNAVAILABLE")
     return result
 
 
@@ -152,7 +160,7 @@ def _object_json(
     except KubeVirtOperatorError as exc:
         # A resource that the operator has not created yet is a readiness
         # condition, not a hard failure: the caller's wait loop retries it.
-        if exc.code == "KUBEVIRT_OPERATOR_OPERATION_FAILED":
+        if exc.code == "KUBEVIRT_OPERATOR_RESOURCE_NOT_READY":
             return {}
         raise
     try:
