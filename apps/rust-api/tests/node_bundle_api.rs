@@ -33,7 +33,9 @@ async fn state(media_root: String) -> AppState {
     sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1)")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_project (id, tenant_id) VALUES ('project-1', 'tenant-1')")
-        .execute(&pool).await.unwrap();
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('m1', 'tenant-1', 1, 'owner', datetime('now'))")
         .execute(&pool).await.unwrap();
     let session = session_token_hash("bundle-session");
@@ -43,11 +45,7 @@ async fn state(media_root: String) -> AppState {
         .await
         .unwrap();
     pool.close().await;
-    let mut config = Config::for_test(
-        "127.0.0.1:0".into(),
-        url,
-        Some("bundle-secret".to_string()),
-    );
+    let mut config = Config::for_test("127.0.0.1:0".into(), url, Some("bundle-secret".to_string()));
     config.media_root = media_root;
     AppState::new(config).unwrap()
 }
@@ -69,10 +67,6 @@ fn auth(mut request: Request<Body>) -> Request<Body> {
         "x-csrftoken",
         format!("{}{}", "a".repeat(32), CSRF).parse().unwrap(),
     );
-    request.headers_mut().insert(
-        "content-type",
-        "application/json".parse().unwrap(),
-    );
     request
 }
 
@@ -81,7 +75,10 @@ async fn body(response: axum::response::Response) -> (StatusCode, Value) {
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]

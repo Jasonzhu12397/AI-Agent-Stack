@@ -3,9 +3,9 @@
 -- Split order totals into a net subtotal and a tax line so invoices remain
 -- auditable, keep a per tenant billing profile that carries the tax rate, and
 -- record dunning attempts when an automatic renewal cannot collect payment.
-ALTER TABLE "core_order" ADD COLUMN "subtotal_cents" bigint unsigned NOT NULL DEFAULT 0;
-ALTER TABLE "core_order" ADD COLUMN "tax_cents" bigint unsigned NOT NULL DEFAULT 0;
-ALTER TABLE "core_order" ADD COLUMN "tax_rate_bps" integer NOT NULL DEFAULT 0;
+ALTER TABLE "core_order" ADD COLUMN "subtotal_cents" BIGINT NOT NULL DEFAULT 0 CHECK ("subtotal_cents" >= 0);
+ALTER TABLE "core_order" ADD COLUMN "tax_cents" BIGINT NOT NULL DEFAULT 0 CHECK ("tax_cents" >= 0);
+ALTER TABLE "core_order" ADD COLUMN "tax_rate_bps" integer NOT NULL DEFAULT 0 CHECK ("tax_rate_bps" >= 0 AND "tax_rate_bps" <= 3000);
 ALTER TABLE "core_order" ADD COLUMN "tax_label" varchar(64) NOT NULL DEFAULT '';
 
 CREATE TABLE "core_billingprofile" (
