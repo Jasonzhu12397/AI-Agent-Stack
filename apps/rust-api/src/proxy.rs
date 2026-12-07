@@ -17,7 +17,6 @@ pub struct AppState {
     pub identity_pool: Option<sqlx::AnyPool>,
     pub client: reqwest::Client,
     connector_calls: std::sync::Arc<std::sync::Mutex<HashMap<String, (Instant, u64)>>>,
-    pub plugin_limits: crate::plugin_limit::PluginLimits,
 }
 
 const CONNECTOR_WINDOW: Duration = Duration::from_secs(60);
@@ -141,7 +140,6 @@ impl AppState {
             identity_pool,
             client: reqwest::Client::new(),
             connector_calls: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
-            plugin_limits: crate::plugin_limit::PluginLimits::new(),
         })
     }
 
@@ -310,6 +308,10 @@ impl AppState {
         migrations.push(crate::schema_migrations::Migration {
             version: "0032_mcp_security",
             sql: include_str!("../migrations/0032_mcp_security.sql"),
+        });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0033_plugin_concurrency",
+            sql: include_str!("../migrations/0033_plugin_concurrency.sql"),
         });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }

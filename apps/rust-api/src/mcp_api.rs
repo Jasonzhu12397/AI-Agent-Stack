@@ -442,7 +442,7 @@ pub(crate) async fn invoke(
         .ok_or_else(|| rpc_error(-32603, "Internal error."))?;
     let rows = sqlx::query(
         "SELECT CAST(installation.id AS TEXT) AS installation_id, CAST(installation.granted_capabilities AS TEXT) AS granted, installation.status, installation.credential_ref, installation.revision, \
-         plugin.plugin_key, plugin.protocol, plugin.endpoint_url, plugin.auth_required, CAST(plugin.capabilities AS TEXT) AS capabilities, CAST(plugin.manifest AS TEXT) AS manifest, \
+         CAST(plugin.id AS TEXT) AS plugin_id, plugin.plugin_key, plugin.protocol, plugin.endpoint_url, plugin.auth_required, CAST(plugin.capabilities AS TEXT) AS capabilities, CAST(plugin.manifest AS TEXT) AS manifest, \
          CAST(plugin.input_schema AS TEXT) AS input_schema, CAST(plugin.output_schema AS TEXT) AS output_schema, plugin.timeout_seconds, plugin.max_concurrency, plugin.enabled \
          FROM core_agentplugininstallation installation JOIN core_agentplugindefinition plugin ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? AND (? IS NULL OR CAST(plugin.id AS TEXT) = ?)",
@@ -583,26 +583,44 @@ pub(crate) async fn invoke(
             json!({"code": "CAPABILITY_AUTH_REQUIRED"}),
         ));
     }
-    let plugin_key: String = row.try_get("plugin_key").unwrap_or_default();
+    let plugin_id: String = row.try_get("plugin_id").unwrap_or_default();
     let max_concurrency = row
         .try_get::<i64, _>("max_concurrency")
         .unwrap_or(4)
         .clamp(1, 64);
-    let _plugin_permit = match state
-        .plugin_limits
-        .acquire(
-            &format!("{tenant}:{plugin_key}"),
-            max_concurrency,
-            std::time::Duration::from_secs(5),
-        )
-        .await
+    let lease_seconds = row
+        .try_get::<i64, _>("timeout_seconds")
+        .unwrap_or(60)
+        .clamp(1, 300)
+        + 30;
+    let postgres = state
+        .config
+        .database_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("postgres"));
+    let _plugin_lease = match crate::plugin_concurrency::acquire(
+        pool,
+        postgres,
+        tenant,
+        &plugin_id,
+        max_concurrency,
+        lease_seconds,
+    )
+    .await
     {
-        Ok(permit) => permit,
-        Err(_) => {
+        Ok(Some(lease)) => lease,
+        Ok(None) => {
             return Err(rpc_data(
                 -32602,
                 "Plugin concurrency limit reached; retry shortly.",
                 json!({"code": "CAPABILITY_CONCURRENCY_LIMITED", "retry_after": 5}),
+            ))
+        }
+        Err(_) => {
+            return Err(rpc_data(
+                -32603,
+                "Plugin concurrency admission is unavailable.",
+                json!({"code": "CAPABILITY_CONCURRENCY_UNAVAILABLE"}),
             ))
         }
     };

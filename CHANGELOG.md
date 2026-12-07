@@ -8,6 +8,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Plugin `max_concurrency` is now cluster-wide. Every capability invocation
+  takes a short database lease, counted under a lock on the plugin coordinator
+  row, so multiple API replicas cannot each run the configured limit. Expired
+  leases are pruned and a lost lease store fails closed with
+  `CAPABILITY_CONCURRENCY_UNAVAILABLE`.
 - Third-party MCP security gates: tool names, descriptions and nested schemas
   are screened for instruction injection, hidden characters, secret access and
   command surfaces on every handshake and at plugin registration. External MCP
@@ -26,7 +31,11 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   host confirmation as the external-agent registry. Every MCP plugin invocation
   re-lists the remote tools, screens them, and compares the canonical digest
   with the import pin before calling. Container mode now refuses a mutable image
-  tag unless `--allow-mutable-image` is explicitly supplied.
+  tag unless `--allow-mutable-image` is explicitly supplied. When no container
+  runtime exists, `mcp_stdio_supervisor --namespace-isolation` execs the server
+  under private user, PID, network, IPC, UTS and mount namespaces; it fails
+  closed without `unshare`, skips the host-wide `RLIMIT_NPROC` (which breaks
+  `unshare --fork` on a busy host), and does not hide the host filesystem tree.
 - Agent-node LLM tool calls now run as the run creator and return the
   `approval_id` of a parked high-risk call instead of failing anonymously.
   An approved approval can also be consumed automatically by a later call with

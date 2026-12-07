@@ -96,9 +96,23 @@ digest; a mutable tag is rejected unless the operator explicitly passes
 - the same scrubbed environment, passed as explicit `-e` pairs;
 - the host UID/GID, so the container cannot write outside that bind mount.
 
-Without `--container-image` the process still runs on the host with resource
-limits only. **Do not run an unreviewed local MCP server without the container
-flag.**
+When no container runtime is available, pass
+`--namespace-isolation` instead of `--container-image` (the two flags are
+mutually exclusive). The supervisor then execs the server through
+`unshare --user --map-root-user --mount --pid --net --ipc --uts --fork
+--kill-child`, so the server gets its own user, PID, network, IPC, UTS and
+mount namespaces. It has no host network interfaces beyond loopback inside the
+new network namespace, cannot signal host processes, and cannot change host
+mounts. The mode fails closed when `unshare` is absent.
+
+Namespace mode deliberately does not set `RLIMIT_NPROC`: that limit counts every
+task owned by the real UID on the host, so a busy host makes `unshare --fork`
+fail with `EAGAIN`. PID fan-out is bounded by the PID namespace and must be
+bounded by a cgroup pids limit on the deployment.
+
+Namespace mode is **not** a filesystem-view sandbox: it shares the host
+filesystem tree and the work directory. Use container mode when the server must
+not read arbitrary host paths.
 
 The container mode is compiled and its exact `docker run` argument set is
 covered by an integration test that substitutes a recording runtime shim and

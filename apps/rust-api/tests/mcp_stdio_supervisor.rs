@@ -202,3 +202,42 @@ fn refuses_an_unpinned_container_image_by_default() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("repo@sha256"));
 }
+
+#[test]
+fn namespace_mode_relays_frames() {
+    let probe = Command::new("unshare")
+        .args([
+            "--user",
+            "--map-root-user",
+            "--mount",
+            "--pid",
+            "--net",
+            "--ipc",
+            "--uts",
+            "--fork",
+            "--kill-child",
+            "/bin/true",
+        ])
+        .output();
+    if probe.map(|output| !output.status.success()).unwrap_or(true) {
+        return;
+    }
+    let mut child = supervisor()
+        .args(["--namespace-isolation", "--", "/bin/cat"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7}\n")
+        .unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), "{\"jsonrpc\":\"2.0\",\"id\":7}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

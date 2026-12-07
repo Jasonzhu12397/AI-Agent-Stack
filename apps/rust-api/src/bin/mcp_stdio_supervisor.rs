@@ -19,12 +19,15 @@
 //! With `--container-image` the server runs inside a Docker/Podman container
 //! instead of on the host: no network, a read-only root filesystem, all
 //! capabilities dropped, `no-new-privileges`, a PID limit, a memory/CPU cap and
-//! a single read-write bind mount for the work directory. Without that option
-//! the process still runs on the host with resource limits only, so untrusted
-//! local servers must use the container mode.
+//! a single read-write bind mount for the work directory. Without that option,
+//! `--namespace-isolation` still gives the server private user, PID, network,
+//! IPC, UTS and mount namespaces through `unshare`, which removes host network
+//! access and host process signalling but shares the host filesystem tree.
+//! Running on the bare host with resource limits only is the least isolated
+//! mode, so untrusted local servers should use one of the two isolation flags.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -55,6 +58,7 @@ struct Config {
     timeout: Duration,
     memory_mib: u64,
     container_image: Option<String>,
+    namespace_isolation: bool,
 }
 
 fn usage(message: &str) -> ! {
@@ -62,7 +66,7 @@ fn usage(message: &str) -> ! {
     eprintln!(
         "usage: mcp_stdio_supervisor [--workdir DIR] [--timeout-seconds N] \
          [--max-frame-bytes N] [--max-output-bytes N] [--max-memory-mib N] \
-         [--container-image IMAGE] [--allow-mutable-image] [--env KEY=VALUE]... \
+         [--container-image IMAGE] [--allow-mutable-image] [--namespace-isolation] [--env KEY=VALUE]... \
          -- <absolute-command> [args...]"
     );
     std::process::exit(2);
@@ -88,6 +92,7 @@ fn parse() -> Config {
     let mut memory_mib = DEFAULT_MEMORY_MIB;
     let mut container_image: Option<String> = None;
     let mut allow_mutable_image = false;
+    let mut namespace_isolation = false;
     let mut command: Option<PathBuf> = None;
     let mut command_args: Vec<String> = Vec::new();
     while let Some(argument) = args.next() {
@@ -138,6 +143,7 @@ fn parse() -> Config {
                 container_image = Some(image);
             }
             "--allow-mutable-image" => allow_mutable_image = true,
+            "--namespace-isolation" => namespace_isolation = true,
             _ => usage(&format!("unknown argument {argument}")),
         }
     }
@@ -162,6 +168,12 @@ fn parse() -> Config {
         if !digest_pinned && !allow_mutable_image {
             usage("--container-image must be pinned as repo@sha256:<digest>; pass --allow-mutable-image to accept a mutable tag");
         }
+    }
+    if namespace_isolation && container_image.is_some() {
+        usage("--namespace-isolation cannot be combined with --container-image");
+    }
+    if namespace_isolation && unshare_path().is_none() {
+        usage("--namespace-isolation requires unshare from util-linux");
     }
     if timeout == 0 || timeout > 86_400 {
         usage("--timeout-seconds must be between 1 and 86400");
@@ -211,6 +223,7 @@ fn parse() -> Config {
         timeout: Duration::from_secs(timeout),
         memory_mib,
         container_image,
+        namespace_isolation,
     }
 }
 
@@ -284,9 +297,57 @@ fn container_command(config: &Config, image: &str) -> Result<tokio::process::Com
     Ok(command)
 }
 
+fn unshare_path() -> Option<&'static str> {
+    ["/usr/bin/unshare", "/bin/unshare"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+}
+
+fn namespace_command(config: &Config) -> Result<tokio::process::Command, String> {
+    let unshare = unshare_path().ok_or("--namespace-isolation requires unshare")?;
+    let mut command = tokio::process::Command::new(unshare);
+    command
+        .args([
+            "--user",
+            "--map-root-user",
+            "--mount",
+            "--pid",
+            "--net",
+            "--ipc",
+            "--uts",
+            "--fork",
+            "--kill-child",
+        ])
+        .arg(&config.command)
+        .args(&config.args)
+        .current_dir(&config.workdir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .env_clear()
+        .kill_on_drop(true);
+    for name in CHILD_ENV_ALLOWLIST {
+        if let Ok(value) = std::env::var(name) {
+            command.env(name, value);
+        }
+    }
+    for (key, value) in &config.env {
+        if CHILD_ENV_ALLOWLIST.contains(&key.as_str()) {
+            return Err(format!("--env cannot override inherited {key}"));
+        }
+        if !valid_env_name(key) {
+            return Err(format!("--env name {key} is invalid"));
+        }
+        command.env(key, value);
+    }
+    Ok(command)
+}
+
 fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
     let mut command = if let Some(image) = config.container_image.as_deref() {
         container_command(config, image)?
+    } else if config.namespace_isolation {
+        namespace_command(config)?
     } else {
         let mut command = tokio::process::Command::new(&config.command);
         command
@@ -318,6 +379,13 @@ fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
         let file_limit = config.output_bytes as u64;
         let cpu_limit = config.timeout.as_secs().saturating_add(5);
         let address_space = config.memory_mib.saturating_mul(1024 * 1024);
+        // RLIMIT_NPROC is a per-real-uid task count, not a per-child budget. When the
+        // child is `unshare --fork`, the wrapper itself must fork, and the limit would
+        // be charged against every task the service account already owns on the host.
+        // A busy host therefore makes `unshare` fail with EAGAIN even though the plugin
+        // itself is idle. Namespace mode relies on the PID namespace plus host cgroup
+        // pids limits for fan-out control instead.
+        let fork_budget = !config.namespace_isolation;
         // SAFETY: the closure only calls async-signal-safe setrlimit and setsid.
         unsafe {
             command.pre_exec(move || {
@@ -331,11 +399,13 @@ fn build_child(config: &Config) -> Result<tokio::process::Child, String> {
                     rlim_max: 256,
                 };
                 libc::setrlimit(libc::RLIMIT_NOFILE, &files);
-                let processes = libc::rlimit {
-                    rlim_cur: 64,
-                    rlim_max: 64,
-                };
-                libc::setrlimit(libc::RLIMIT_NPROC, &processes);
+                if fork_budget {
+                    let processes = libc::rlimit {
+                        rlim_cur: 64,
+                        rlim_max: 64,
+                    };
+                    libc::setrlimit(libc::RLIMIT_NPROC, &processes);
+                }
                 let size = libc::rlimit {
                     rlim_cur: file_limit,
                     rlim_max: file_limit,
