@@ -80,3 +80,7 @@ reports back; it is not marked successful from a timer.
 - NTP sources reachable from the control plane and the Ironic/worker network.
 - An Ironic workload CR, either prefilled from the last deployment, entered in
   Advanced, or already present in the offline control-stack bundle.
+
+Host distribution scope is recorded in
+[OS image distribution decision](./os-image-distribution-decision.md): Ubuntu
+24.04 LTS only for EPH, bare-metal Target and KubeVirt node/guest images.

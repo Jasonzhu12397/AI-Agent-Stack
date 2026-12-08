@@ -11,9 +11,12 @@ a CI run; a file existing is not proof of behaviour.
 | TESTED | Automated tests cover the behaviour |
 | VERIFIED | Exercised against the real integration, production or hardware |
 
-This snapshot records the code on `main` after the 2026-12-06 node-files worker pass.
-It separates local automated evidence from real-environment verification; a
-passing unit test is never a hardware or live-provider result.
+This snapshot records the code on `main` at commit `d5c545a5` on 2026-12-08.
+CI run `48053513988` completed successfully for that commit. Evidence in this
+document is tied to that baseline; older rows retain their original evidence
+until they are re-audited. It separates local automated evidence from
+real-environment verification; a passing unit test is never a hardware or
+live-provider result.
 
 ## Platform core
 
