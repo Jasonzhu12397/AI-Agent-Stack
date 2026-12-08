@@ -260,6 +260,24 @@ pub async fn create_deployment(
             "kubernetes_version is required.",
         );
     }
+    let image_url = raw_spec
+        .get("image_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let image_url_valid = url::Url::parse(image_url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    });
+    if !image_url_valid {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "INVALID_CLUSTER_SPEC",
+            "image_url must be a published http or https boot image URL without credentials.",
+        );
+    }
     let mut spec = raw_spec.clone();
     if spec
         .get("infra_network_profile")

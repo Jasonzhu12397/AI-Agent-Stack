@@ -158,6 +158,7 @@ async fn rejects_a_worker_provisioning_block_without_sriov_pools() {
         "cluster_spec": {
             "cluster_name": "lab-cluster",
             "kubernetes_version": "1.30.2",
+            "image_url": "https://images.example.test/ubuntu-24.04.qcow2",
             "control_plane_replicas": 1,
             "worker_replicas": 1,
             "worker_provisioning": {"sriov_device_plugin": {}},
@@ -187,12 +188,48 @@ async fn rejects_a_worker_provisioning_block_without_sriov_pools() {
 }
 
 #[tokio::test]
+async fn rejects_a_cluster_spec_without_a_published_boot_image() {
+    let state = state().await;
+    let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
+    let payload = serde_json::json!({
+        "eph_node_id": NODE,
+        "cluster_spec": {
+            "cluster_name": "lab-cluster",
+            "kubernetes_version": "1.30.2",
+            "control_plane_replicas": 1,
+            "worker_replicas": 0,
+        },
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri(&uri)
+        .header("x-session-token", SESSION)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "cluster-plan-no-image")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["error"]["code"], "INVALID_CLUSTER_SPEC");
+    assert_eq!(
+        body["error"]["message"],
+        "image_url must be a published http or https boot image URL without credentials."
+    );
+}
+
+#[tokio::test]
 async fn creates_a_cluster_deployment_with_an_idempotency_key() {
     let state = state().await;
     let uri = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/cluster-deployments/");
     let payload = serde_json::json!({
         "eph_node_id": NODE,
-        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "control_plane_replicas": 1, "worker_replicas": 0},
+        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "image_url": "https://images.example.test/ubuntu-24.04.qcow2", "control_plane_replicas": 1, "worker_replicas": 0},
     });
     let request = Request::builder()
         .method("POST")
@@ -249,7 +286,7 @@ async fn tenant_admin_cannot_deploy_into_another_tenants_project() {
     let uri = format!("/api/v1/tenants/{TENANT}/projects/{foreign_project}/cluster-deployments/");
     let payload = serde_json::json!({
         "eph_node_id": foreign_node,
-        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "control_plane_replicas": 1, "worker_replicas": 0},
+        "cluster_spec": {"cluster_name": "lab-cluster", "kubernetes_version": "1.30.2", "image_url": "https://images.example.test/ubuntu-24.04.qcow2", "control_plane_replicas": 1, "worker_replicas": 0},
     });
     let request = Request::builder()
         .method("POST")

@@ -10,7 +10,9 @@ operator never edits a CAPI, Metal3 or Ironic manifest by hand.
    The target OS image comes from the Image Management catalog: a successful
    `target.os_image.build` records the published `http/https` URL supplied when
    the image was built, and the wizard sends that URL as `image_url` so the
-   CAPI `Metal3MachineTemplate` can boot the image.
+   CAPI `Metal3MachineTemplate` can boot the image. The create API rejects a
+   `cluster_spec` without a valid credential-free `http/https` `image_url`, so
+   an invalid deployment cannot be queued.
 2. **Infrastructure** — choose an online EPH Agent, review the saved project
    network profile and enter the two NTP sources. The browser asks the
    `cluster-deployments/defaults/` endpoint for the saved profile, the last

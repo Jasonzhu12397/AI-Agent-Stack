@@ -1469,6 +1469,7 @@ async fn creates_a_cluster_deployment_through_http_on_postgres() {
             "cluster_spec": {
                 "cluster_name": "pg-writer-rest",
                 "kubernetes_version": "v1.31.0",
+                "image_url": "https://images.example.test/ubuntu-24.04.qcow2",
                 "control_plane_replicas": 1,
                 "worker_replicas": 0,
             },
