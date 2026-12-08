@@ -24,6 +24,10 @@ from packages.agent_contracts.os_image_build import (
     execute_os_image_build,
 )
 from packages.agent_contracts.outcomes import is_retryable_outcome
+from packages.agent_contracts.pod_image_build import (
+    PodImageBuildError,
+    execute_pod_image_build,
+)
 from packages.agent_contracts.readonly_commands import (
     READONLY_ACTIONS,
     execute_readonly,
@@ -473,6 +477,23 @@ def execute(
                 "output": {"detail": exc.detail},
                 "side_effects": False,
             }
+    if action == "eph.pod_image.build":
+        payload = command.get("payload") or {}
+        try:
+            output = execute_pod_image_build(payload)
+        except PodImageBuildError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"available": False, "error": exc.code},
+                "side_effects": exc.side_effects,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": output,
+            "side_effects": True,
+        }
     if action == "eph.os_image.build":
         payload = command.get("payload") or {}
         try:

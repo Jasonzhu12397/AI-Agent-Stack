@@ -732,6 +732,7 @@ const EPH_COMMANDS: &[&str] = &[
     "eph.capi.cluster.wait_ready",
     "eph.target.agent.bootstrap",
     "eph.os_image.build",
+    "eph.pod_image.build",
 ];
 const TARGET_COMMANDS: &[&str] = &[
     "host.network.observe",
@@ -791,6 +792,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.memory.import",
     "target.network.apply",
     "target.os_image.build",
+    "target.pod_image.build",
     "cluster.scale",
     "cluster.worker.repair",
     "target.network.upgrade",

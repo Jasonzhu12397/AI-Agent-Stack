@@ -16,6 +16,13 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   containerd/kubelet/CNI configuration and checks the result before writing a
   SHA256 release manifest. Identity, kubeconfig, certificates and EPH bootstrap
   material are rejected at build time and arrive only at boot.
+- Cloud Control, EPH and Target Agent Pod images can be built from the Metal3
+  Fleet console in one click. The new Pod images tab dispatches
+  `eph.pod_image.build` or `target.pod_image.build`; the Agent invokes the
+  Python image builder, derives kubectl and clusterctl versions from the offline
+  lock, builds all three images for `linux/amd64`, verifies each sha256 digest
+  and writes digest-pinned archives plus `pod-images.manifest.json`. Mutable
+  `latest` tags and relative output paths are rejected.
 - EPH and Target OS images can be built from the Metal3 Fleet console in one
   click. The Agent runs `eph.os_image.build` or `target.os_image.build`, which
   fetches locked Ubuntu assets, builds and verifies the image, and persists the

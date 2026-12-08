@@ -80,7 +80,18 @@ Expired command leases can be reclaimed. The lease token is returned only to the
 
 ## Build
 
-Use `build_agents.py` with immutable release versions and verified upstream checksums. Current EPH and Target image builds are verified only for `linux/amd64`; the script rejects other platforms rather than silently producing an unverified image. It writes local `.tar` archives and `.metadata.json` digest files under `deploy/agents/dist` (or `IMAGE_OUTPUT_DIR`) and never pushes to an external registry.
+The primary path is the Metal3 Fleet console **Pod images** tab. Pick an online
+EPH or Target Agent, enter the registry prefix and immutable tag, and click
+**Build Pod images**. The Agent dispatches `eph.pod_image.build` or
+`target.pod_image.build`, reads kubectl and clusterctl pins from
+`deploy/offline/images.json`, builds `cloud-control-agent`, `eph-agent` and
+`target-agent` for `linux/amd64`, verifies each digest and writes
+`pod-images.manifest.json` beside the archives. The builder host must have
+Docker with buildx and the full repository. The UI never accepts `latest` and
+never uploads build inputs.
+
+`build_agents.py` remains the implementation used by that command and can still
+be invoked directly with immutable release versions and verified upstream checksums. Current EPH and Target image builds are verified only for `linux/amd64`; the script rejects other platforms rather than silently producing an unverified image. It writes local `.tar` archives and `.metadata.json` digest files under `deploy/agents/dist` (or `IMAGE_OUTPUT_DIR`) and never pushes to an external registry.
 
 Example environment variables:
 
