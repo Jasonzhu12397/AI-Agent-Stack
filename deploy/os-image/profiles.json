@@ -112,7 +112,8 @@
       },
       "node_files": {
         "install_path": "/node_files",
-        "required": false
+        "required": true,
+        "default_dir": "deploy/node-files/eph"
       }
     },
     "target-node": {

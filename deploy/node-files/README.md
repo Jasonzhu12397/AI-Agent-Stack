@@ -1,7 +1,44 @@
 # Target node files
 
-This directory holds the reviewed node bootstrap manifest. The scripts live in
-the target OS image under `/node_files`; they are not duplicated here.
+This directory holds the reviewed node bootstrap bundles. The Target and
+KubeVirt profiles bake a provided bundle from `OS_IMAGE_NODE_FILES`; the EPH
+profile ships the Ubuntu-only bundle in `deploy/node-files/eph` by default.
+
+## EPH Ubuntu bundle
+
+`deploy/node-files/eph` is the reviewed EPH management-cluster bundle baked at
+`/node_files`. It is Ubuntu 24.04 LTS only and is intentionally not a copy of
+the SUSE CCD scripts found on reference appliances.
+
+Stages, in order:
+
+1. `preinit.sh` — swap, kernel modules, sysctls and chrony.
+2. `configure-network.sh` — resolve the management interface and advertise
+   address from the NoCloud network, persist them for kubeadm.
+3. `configure-registry.sh` — write the containerd `certs.d` host entry for the
+   Pod-local HTTP registry and restart containerd.
+4. `configure-kubeadm.sh` — render a deterministic `v1beta4` InitConfiguration.
+5. `start-management-cluster.sh` — idempotent single-node `kubeadm init`.
+6. `start-eph-runtime.sh` — publish pinned images and apply the EPH Agent.
+7. `keepalived.sh` — optional management VIP; no-op when `EPH_KEEPALIVED_VIP`
+   is unset.
+8. `image-httpd.sh` — optional read-only boot-image HTTP server; no-op when
+   `EPH_IMAGE_HTTPD_ROOT` is unset.
+9. `finalize.sh` — verify node readiness and write
+   `/var/lib/ai-agent-stack/node-files/eph-ready.json`.
+
+Every script is pinned by SHA-256 in `manifest.yaml`; the runtime accepts only
+a matching bundle. `eph-live.node_files.required` is `true`, so an EPH ISO
+built without the bundle fails with `OS_IMAGE_NODE_FILES_NOT_PROVIDED` instead
+of silently producing a `/node_files`-less image.
+
+The bundle does not carry `nodeagent~uds` or any FlexVolume. That reference
+log line is explicitly outside this project's EPH runtime.
+
+## Other profiles
+
+For Target and KubeVirt builds the scripts live in the target OS image under
+`/node_files`; they are not duplicated here.
 
 The image build installs reviewed archives into the digest layout with
 `python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files

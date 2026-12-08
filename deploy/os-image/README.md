@@ -78,9 +78,14 @@ carries no `/etc/kubernetes`, no kubeconfig, no EPH identity and no client
 certificate; those arrive only through the NoCloud seed at boot.
 
 Reviewed node scripts are baked from `OS_IMAGE_NODE_FILES`, exactly like
-`kubeadm` and `kubelet`; there is no runtime download or web upload path. If
-`node_files.required` is true and the directory is absent, the build fails with
-`OS_IMAGE_NODE_FILES_NOT_PROVIDED`.
+`kubeadm` and `kubelet`; there is no runtime download or web upload path. The
+`eph-live` profile sets `node_files.required: true` and
+`default_dir: deploy/node-files/eph`, so the console build always carries the
+reviewed Ubuntu bundle at `/node_files` even when the operator supplies no
+directory. `OS_IMAGE_NODE_FILES` still overrides it for a site-reviewed bundle.
+If `node_files.required` is true and neither an override nor the default exists,
+the build fails with `OS_IMAGE_NODE_FILES_NOT_PROVIDED`; a bundle without
+`manifest.yaml` fails with `OS_IMAGE_NODE_FILES_MANIFEST_MISSING`.
 
 ## Boot contract
 

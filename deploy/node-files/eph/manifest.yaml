@@ -1,0 +1,51 @@
+# Reviewed Ubuntu 24.04 EPH node-files bundle.
+#
+# The EPH Live ISO receives this directory at /node_files. The EPH Agent runs
+# the stages through eph.node_files.execute; nothing is downloaded at boot.
+# This bundle is Ubuntu-only and intentionally does not carry the SUSE CCD
+# node-files scripts from the reference host.
+bundle_dir: /node_files
+preflight:
+  commands: [bash, python3, ip, chronyc, ctr, kubeadm, kubelet, kubectl, containerd]
+  paths: [/node_files]
+  min_free_disk_gb: 8
+  systemd_units: [containerd, kubelet, chrony]
+stages:
+  - phase: preinit
+    script: preinit.sh
+    timeout_seconds: 300
+  - phase: prekubeadm
+    script: configure-network.sh
+    timeout_seconds: 120
+  - phase: prekubeadm
+    script: configure-registry.sh
+    timeout_seconds: 300
+  - phase: prekubeadm
+    script: configure-kubeadm.sh
+    timeout_seconds: 120
+  - phase: prekubeadm
+    script: start-management-cluster.sh
+    timeout_seconds: 1800
+  - phase: postkubeadm
+    script: start-eph-runtime.sh
+    timeout_seconds: 1800
+  - phase: finalize
+    script: keepalived.sh
+    timeout_seconds: 120
+  - phase: finalize
+    script: image-httpd.sh
+    timeout_seconds: 120
+  - phase: finalize
+    script: finalize.sh
+    timeout_seconds: 300
+checksums:
+  common.sh: "aecb1b8c93f0eb5835ba17ade3f680fca367fb6d0fb69b86bce4c89c844e0ee2"
+  preinit.sh: "39d2a217b78b78c90ee92132bec47ea8d67f81556b2ae857a372f2b2b90b51bc"
+  configure-network.sh: "50f0096634b22f4ed8e79db317d81d0e5bb1ad3bf1381d0c1e63a0a351f6a213"
+  configure-registry.sh: "bac0ca88ec5a204e25c61d6e6b580b89e882b758b865e0295ff3a1913fc73f33"
+  configure-kubeadm.sh: "8598fd7d38448f71297f33135b895647f18ca698a1da178dd41ea607820cbfc1"
+  start-management-cluster.sh: "3b7646b426e0bdea99cd661333080bde766aa82719064e29ca10f52f90c933da"
+  start-eph-runtime.sh: "120bd70b5ed6fb8fd15ee27e5ecabbba703758671c468d778df47afea6b11a0e"
+  keepalived.sh: "6d43c131363196d1f54dfc3ec26aebe9552e61cb3e431331e6a98f4d9e731184"
+  image-httpd.sh: "37a7e2cc9677a9e30e20c06666f3a8edcb9100c3ec8a6ef4fbcf1440cb1e9ec4"
+  finalize.sh: "571368fb2f9b01533a96a7ab9b719fc51772810e7647697461f71dbdcad3d5fd"

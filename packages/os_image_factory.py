@@ -212,10 +212,24 @@ def load_profiles(
             cloud_init.get("forbidden_baked_paths"),
             f"OS_IMAGE_FORBIDDEN_PATHS_INVALID:{name}",
         )
-        if not isinstance(profile["node_files"], dict) or not isinstance(
-            profile["node_files"].get("install_path"), str
+        node_files = profile["node_files"]
+        if (
+            not isinstance(node_files, dict)
+            or set(node_files) - {"install_path", "required", "default_dir"}
+            or not isinstance(node_files.get("install_path"), str)
+            or not node_files["install_path"].startswith("/")
+            or not isinstance(node_files.get("required"), bool)
         ):
             raise OsImageError(f"OS_IMAGE_NODE_FILES_INVALID:{name}")
+        default_dir = node_files.get("default_dir")
+        if default_dir is not None:
+            if (
+                not isinstance(default_dir, str)
+                or not default_dir
+                or Path(default_dir).is_absolute()
+                or ".." in Path(default_dir).parts
+            ):
+                raise OsImageError(f"OS_IMAGE_NODE_FILES_DEFAULT_DIR_INVALID:{name}")
         _scan_embedded_identity(profile, name)
     return document
 
@@ -223,6 +237,37 @@ def load_profiles(
 def profile_digest(profile: dict[str, Any]) -> str:
     encoded = json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def resolve_node_files_source(profile: dict[str, Any]) -> Path | None:
+    """Resolve the node-files bundle without accepting an unchecked web path.
+
+    ``OS_IMAGE_NODE_FILES`` wins for an operator-supplied bundle. A profile may
+    declare a repository-relative ``default_dir`` so the console build does not
+    silently produce an EPH ISO without its reviewed bootstrap scripts.
+    """
+
+    node_files = profile["node_files"]
+    configured = os.environ.get("OS_IMAGE_NODE_FILES", "").strip()
+    source = Path(configured) if configured else None
+    if source is None:
+        default_dir = node_files.get("default_dir")
+        if default_dir:
+            source = ROOT / default_dir
+    if source is None:
+        if node_files["required"]:
+            raise OsImageError("OS_IMAGE_NODE_FILES_NOT_PROVIDED")
+        return None
+    if not source.is_absolute() or not source.is_dir():
+        if node_files["required"]:
+            raise OsImageError("OS_IMAGE_NODE_FILES_NOT_PROVIDED")
+        return None
+    for path in source.rglob("*"):
+        if path.is_symlink():
+            raise OsImageError(f"OS_IMAGE_NODE_FILES_SYMLINK_FORBIDDEN:{path.name}")
+    if not any((source / name).is_file() for name in ("manifest.yaml", "manifest.yml")):
+        raise OsImageError("OS_IMAGE_NODE_FILES_MANIFEST_MISSING")
+    return source
 
 
 def resolve_binaries(
@@ -519,11 +564,26 @@ def _containerd_config(stage: Path) -> str:
             '[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]\n'
             '  SystemdCgroup = true\n'
         )
-    return re.sub(
+    generated = re.sub(
         r"SystemdCgroup\s*=\s*false",
         "SystemdCgroup = true",
         generated,
     )
+    # The EPH registry is HTTP on the isolated provisioning NIC. certs.d gives
+    # each registry host an explicit endpoint without editing the global config
+    # at boot.
+    if re.search(r'(?m)^\s*config_path\s*=', generated):
+        generated = re.sub(
+            r'(?m)^(\s*config_path\s*=\s*)"[^"]*"',
+            r'\1"/etc/containerd/certs.d"',
+            generated,
+        )
+    else:
+        generated = generated.rstrip() + (
+            '\n\n[plugins."io.containerd.grpc.v1.cri".registry]\n'
+            '  config_path = "/etc/containerd/certs.d"\n'
+        )
+    return generated
 
 
 def _write_image_files(
@@ -562,7 +622,7 @@ def _image_build_uploads(
     uploads.extend(_write_image_files(profile, stage, sbom_command))
     run_commands = [
         "mkdir -p /opt/cni/bin /etc/containerd",
-        "chmod 0755 /usr/local/bin/* /opt/cni/bin/* /usr/local/sbin/os-image-postflight",
+        "chmod 0755 /usr/local/bin/* /usr/local/sbin/* /opt/cni/bin/*",
         "chmod 0644 /etc/systemd/system/containerd.service /etc/systemd/system/kubelet.service",
         "chmod 0644 /etc/crictl.yaml",
     ]
@@ -607,23 +667,20 @@ def _image_build_uploads(
                 "tar -xzf /tmp/registry-bundle.tar.gz -C /opt/ai-agent-stack/registry "
                 "--strip-components=1 && rm -f /tmp/registry-bundle.tar.gz"
             )
-    node_files = os.environ.get("OS_IMAGE_NODE_FILES")
-    if node_files:
-        source = Path(node_files)
-        if source.is_dir():
-            archive = stage / "node-files.tar.gz"
-            import tarfile
+    source = resolve_node_files_source(profile)
+    if source is not None:
+        archive = stage / "node-files.tar.gz"
+        import tarfile
 
-            with tarfile.open(archive, "w:gz") as target:
-                target.add(source, arcname="node_files")
-            uploads.append((archive, "/tmp/node-files.tar.gz"))
-            run_commands.append(
-                "mkdir -p /node_files && "
-                "tar -xzf /tmp/node-files.tar.gz -C /node_files --strip-components=1 && "
-                "rm -f /tmp/node-files.tar.gz"
-            )
-    elif profile["node_files"]["required"]:
-        raise OsImageError("OS_IMAGE_NODE_FILES_NOT_PROVIDED")
+        with tarfile.open(archive, "w:gz") as target:
+            target.add(source, arcname="node_files")
+        uploads.append((archive, "/tmp/node-files.tar.gz"))
+        install_path = profile["node_files"]["install_path"]
+        run_commands.append(
+            f"mkdir -p {install_path} && "
+            f"tar -xzf /tmp/node-files.tar.gz -C {install_path} --strip-components=1 && "
+            "rm -f /tmp/node-files.tar.gz"
+        )
     services = " ".join(profile["required_services"])
     run_commands.extend(
         [
