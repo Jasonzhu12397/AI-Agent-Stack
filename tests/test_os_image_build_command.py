@@ -74,6 +74,46 @@ def test_build_restores_environment_and_returns_release_manifest(tmp_path, monke
     assert os.environ[key] == "/pre-existing/node-files"
 
 
+def test_build_publishes_artifact_and_returns_image_url(tmp_path) -> None:
+    artifact = tmp_path / "output" / "target-node.qcow2"
+    artifact.parent.mkdir()
+    artifact.write_bytes(b"image")
+    publish = tmp_path / "published"
+    publish.mkdir()
+    request = {
+        "profile": "target-node",
+        "publish_dir": str(publish),
+        "public_base_url": "https://images.example.test/boot",
+    }
+
+    def fake_build(profile: str, *, lock_path: Path, output_dir: Path) -> dict[str, object]:
+        return {
+            "artifact": {"path": str(artifact), "sha256": "b" * 64, "format": "qcow2"},
+            "manifest_path": str(artifact.parent / "target-node.manifest.json"),
+        }
+
+    result = execute_os_image_build(
+        "target",
+        request,
+        fetch=lambda *args, **kwargs: {"profile_sha256": "a" * 64},
+        build=fake_build,
+        assets_dir=tmp_path / "assets",
+        output_dir=tmp_path / "output",
+    )
+    assert result["image_url"] == "https://images.example.test/boot/target-node.qcow2"
+    assert (publish / "target-node.qcow2").read_bytes() == b"image"
+    assert (publish / "target-node.qcow2.sha256").is_file()
+
+
+def test_build_rejects_incomplete_publish_configuration() -> None:
+    with pytest.raises(OsImageBuildError) as error:
+        validate_request(
+            "target",
+            {"profile": "target-node", "public_base_url": "https://images.example.test"},
+        )
+    assert error.value.code == "OS_IMAGE_BUILD_PUBLISH_INCOMPLETE"
+
+
 def test_build_rejects_relative_node_files_path() -> None:
     with pytest.raises(OsImageBuildError) as error:
         validate_request("target", {"profile": "target-node", "node_files_dir": "relative"})

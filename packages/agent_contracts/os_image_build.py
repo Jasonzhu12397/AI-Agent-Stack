@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from packages.os_image_factory import (
     ASSETS_DIR,
@@ -25,6 +27,8 @@ ENVIRONMENT_KEYS = (
     "OS_IMAGE_NODE_FILES",
     "OS_IMAGE_REGISTRY_BUNDLE",
     "OS_IMAGE_SIGNING_KEY",
+    "OS_IMAGE_PUBLISH_DIR",
+    "OS_IMAGE_PUBLIC_BASE_URL",
 )
 
 
@@ -49,6 +53,17 @@ def _optional_dir(payload: dict[str, Any], key: str) -> str | None:
     return str(path)
 
 
+def _optional_url(payload: dict[str, Any], key: str) -> str | None:
+    value = str(payload.get(key) or "").strip()
+    if not value:
+        return None
+    parsed = urlsplit(value)
+    insecure = parsed.username or parsed.password
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or insecure:
+        raise OsImageBuildError(f"OS_IMAGE_BUILD_{key.upper()}_INVALID")
+    return value.rstrip("/")
+
+
 def _optional_file(payload: dict[str, Any], key: str) -> str | None:
     value = str(payload.get(key) or "").strip()
     if not value:
@@ -67,11 +82,17 @@ def validate_request(role: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise OsImageBuildError("OS_IMAGE_BUILD_PROFILE_INVALID")
     if PROFILE_ROLES[profile] != role:
         raise OsImageBuildError("OS_IMAGE_BUILD_PROFILE_ROLE_MISMATCH")
+    publish_dir = _optional_dir(payload, "publish_dir")
+    public_base_url = _optional_url(payload, "public_base_url")
+    if bool(publish_dir) != bool(public_base_url):
+        raise OsImageBuildError("OS_IMAGE_BUILD_PUBLISH_INCOMPLETE")
     return {
         "profile": profile,
         "node_files_dir": _optional_dir(payload, "node_files_dir"),
         "registry_bundle": _optional_dir(payload, "registry_bundle"),
         "signing_key": _optional_file(payload, "signing_key"),
+        "publish_dir": publish_dir,
+        "public_base_url": public_base_url,
     }
 
 
@@ -95,6 +116,8 @@ def execute_os_image_build(
             ("node_files_dir", "OS_IMAGE_NODE_FILES"),
             ("registry_bundle", "OS_IMAGE_REGISTRY_BUNDLE"),
             ("signing_key", "OS_IMAGE_SIGNING_KEY"),
+            ("publish_dir", "OS_IMAGE_PUBLISH_DIR"),
+            ("public_base_url", "OS_IMAGE_PUBLIC_BASE_URL"),
         ):
             value = request[payload_key]
             if value:
@@ -117,11 +140,26 @@ def execute_os_image_build(
             else:
                 os.environ[key] = value
     artifact = manifest.get("artifact") if isinstance(manifest.get("artifact"), dict) else {}
+    published_url = None
+    publish_dir = request["publish_dir"]
+    if publish_dir:
+        source = Path(str(artifact.get("path") or ""))
+        if not source.is_file():
+            raise OsImageBuildError("OS_IMAGE_ARTIFACT_MISSING")
+        destination = Path(publish_dir) / source.name
+        if source.resolve() != destination.resolve():
+            shutil.copy2(source, destination)
+        digest_path = destination.with_suffix(destination.suffix + ".sha256")
+        digest_path.write_text(
+            f"{artifact.get('sha256', '')}  {destination.name}\n", encoding="utf-8"
+        )
+        published_url = f"{request['public_base_url']}/{destination.name}"
     return {
         "available": True,
         "profile": profile,
         "role": role,
         "artifact": artifact,
+        "image_url": published_url,
         "manifest_path": manifest.get("manifest_path"),
         "signature": manifest.get("signature"),
         "binaries": manifest.get("binaries", {}),

@@ -21,6 +21,8 @@ const ephNodeId = ref("");
 const targetNodeId = ref("");
 const targetProfile = ref("target-node");
 const targetImageUrl = ref("");
+const publishDir = ref("");
+const publicBaseUrl = ref("");
 const nodeFilesDir = ref("");
 const registryBundle = ref("");
 const signingKey = ref("");
@@ -45,9 +47,12 @@ function resultValue(command: AgentCommand, key: string): string {
 }
 
 function publishedUrl(command: AgentCommand): string {
+  const result = command.result ?? {};
+  const published = result.image_url;
+  if (typeof published === "string" && published) return published;
   const payload = command.payload ?? {};
-  const value = payload.image_url;
-  return typeof value === "string" ? value : "";
+  const requested = payload.image_url;
+  return typeof requested === "string" ? requested : "";
 }
 
 function artifactDigest(command: AgentCommand): string {
@@ -126,6 +131,8 @@ async function build(role: "eph" | "target"): Promise<void> {
     if (nodeFilesDir.value.trim()) payload.node_files_dir = nodeFilesDir.value.trim();
     if (role === "eph" && registryBundle.value.trim()) payload.registry_bundle = registryBundle.value.trim();
     if (role === "target" && targetImageUrl.value.trim()) payload.image_url = targetImageUrl.value.trim();
+    if (publishDir.value.trim()) payload.publish_dir = publishDir.value.trim();
+    if (publicBaseUrl.value.trim()) payload.public_base_url = publicBaseUrl.value.trim();
     if (signingKey.value.trim()) payload.signing_key = signingKey.value.trim();
     const commandType = role === "eph" ? "eph.os_image.build" : "target.os_image.build";
     const created = await createAgentCommand(nodeId, commandType, payload);
@@ -207,6 +214,8 @@ async function build(role: "eph" | "target"): Promise<void> {
           :placeholder="t('Published boot image URL (http/https) used by cluster deployment')"
           clearable
         />
+        <el-input v-model="publishDir" :placeholder="t('Optional absolute publish directory served by the EPH image HTTP server')" clearable />
+        <el-input v-model="publicBaseUrl" :placeholder="t('Optional public base URL for the published image')" clearable />
         <el-button type="primary" :loading="busy === 'target'" :disabled="!targetNodes.length" @click="build('target')">
           {{ t("Build Target image") }}
         </el-button>

@@ -36,14 +36,18 @@ Clicking Build EPH image or Build Target image sends `eph.os_image.build` or
    node-files;
 3. write containerd, kubelet, CNI, module and sysctl configuration;
 4. run the guest postflight checks;
-5. write the artifact, SBOM, release manifest and optional signature.
+5. write the artifact, SBOM, release manifest and optional signature;
+6. when `publish_dir` and `public_base_url` are supplied, copy the artifact
+   into the HTTP-served directory, write its `.sha256` sidecar and return the
+   published `image_url` in the command result.
 
 The release manifest path and artifact SHA256 are persisted in the Agent command
 result. Builds are no longer a manual `workflow_dispatch` operation. On an Agent
 whose source tree is read-only, set `OS_IMAGE_ASSETS_DIR` and
-`OS_IMAGE_OUTPUT_DIR` to writable directories. The Agent must already provide
-`qemu-img`, `virt-customize`, `virt-sysprep`, `live-build` and network access to
-the pinned Ubuntu and Kubernetes URLs.
+`OS_IMAGE_OUTPUT_DIR` and `OS_IMAGE_PUBLISH_DIR` to writable directories. The
+Agent images install `qemu-utils`, `libguestfs-tools`, `live-build`, `xorriso`
+and `squashfs-tools`; the build host also needs network access to the pinned
+Ubuntu and Kubernetes URLs.
 
 ## Operator CLI fallback
 
