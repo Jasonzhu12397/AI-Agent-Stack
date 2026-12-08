@@ -53,7 +53,7 @@ def build_image(
     platforms: str,
     image_output_dir: Path,
     build_args: list[str],
-) -> None:
+) -> str:
     metadata_file = image_output_dir / f"{name}.metadata.json"
     archive_file = image_output_dir / f"{name}.tar"
     run(
@@ -78,8 +78,24 @@ def build_image(
     metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
     digest = metadata.get("containerimage.digest", "")
     require(bool(DIGEST_PATTERN.match(digest)), f"{name}_IMAGE_DIGEST_INVALID")
-    print(f"{name}_IMAGE_REF={repository}@{digest}")
     print(f"{name}_IMAGE_ARCHIVE={archive_file}")
+    return digest
+
+
+def push_image(name: str, repository: str, image_tag: str, archive_file: Path) -> str:
+    run(["docker", "load", "--input", str(archive_file)])
+    completed = subprocess.run(
+        ["docker", "push", f"{repository}:{image_tag}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    digests = re.findall(
+        r"digest: (sha256:[a-f0-9]{64})",
+        f"{completed.stdout}\n{completed.stderr}",
+    )
+    require(bool(digests), f"{name}_IMAGE_PUSH_DIGEST_MISSING")
+    return digests[-1]
 
 
 def main() -> None:
@@ -91,6 +107,7 @@ def main() -> None:
     eph_agent_repository = env("EPH_AGENT_IMAGE_REPOSITORY")
     target_agent_repository = env("TARGET_AGENT_IMAGE_REPOSITORY")
     platforms = env("PLATFORMS", "linux/amd64")
+    push_images = env("PUSH_IMAGES", "false").lower() in {"1", "true", "yes"}
     clusterctl_version = env("CLUSTERCTL_VERSION")
     clusterctl_sha256 = env("CLUSTERCTL_SHA256_AMD64")
     kubectl_version = env("KUBECTL_VERSION")
@@ -113,7 +130,7 @@ def main() -> None:
     run(["docker", "buildx", "version"])
     image_output_dir.mkdir(parents=True, exist_ok=True)
 
-    build_image(
+    cloud_control_digest = build_image(
         "CLOUD_CONTROL_AGENT",
         cloud_control_repository,
         "Dockerfile.cloud-control-agent",
@@ -122,7 +139,7 @@ def main() -> None:
         image_output_dir,
         [],
     )
-    build_image(
+    eph_digest = build_image(
         "EPH_AGENT",
         eph_agent_repository,
         "Dockerfile.eph-agent",
@@ -140,7 +157,7 @@ def main() -> None:
             f"KUBECTL_SHA256_AMD64={kubectl_sha256}",
         ],
     )
-    build_image(
+    target_digest = build_image(
         "TARGET_AGENT",
         target_agent_repository,
         "Dockerfile.target-agent",
@@ -154,6 +171,33 @@ def main() -> None:
             f"KUBECTL_SHA256_AMD64={kubectl_sha256}",
         ],
     )
+
+    if push_images:
+        cloud_control_digest = push_image(
+            "CLOUD_CONTROL_AGENT",
+            cloud_control_repository,
+            image_tag,
+            image_output_dir / "cloud-control-agent.tar",
+        )
+        eph_digest = push_image(
+            "EPH_AGENT",
+            eph_agent_repository,
+            image_tag,
+            image_output_dir / "eph-agent.tar",
+        )
+        target_digest = push_image(
+            "TARGET_AGENT",
+            target_agent_repository,
+            image_tag,
+            image_output_dir / "target-agent.tar",
+        )
+
+    for name, repository, digest in (
+        ("CLOUD_CONTROL_AGENT", cloud_control_repository, cloud_control_digest),
+        ("EPH_AGENT", eph_agent_repository, eph_digest),
+        ("TARGET_AGENT", target_agent_repository, target_digest),
+    ):
+        print(f"{name}_IMAGE_REF={repository}@{digest}")
 
 
 if __name__ == "__main__":

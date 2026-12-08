@@ -46,7 +46,15 @@ def validate_request(payload: dict[str, Any]) -> dict[str, Any]:
     output = Path(output_value)
     if not output.is_absolute():
         raise PodImageBuildError("POD_IMAGE_BUILD_OUTPUT_DIR_INVALID")
-    return {"registry": registry, "image_tag": tag, "output_dir": output}
+    push = payload.get("push", False)
+    if not isinstance(push, bool):
+        raise PodImageBuildError("POD_IMAGE_BUILD_PUSH_INVALID")
+    return {
+        "registry": registry,
+        "image_tag": tag,
+        "output_dir": output,
+        "push": push,
+    }
 
 
 def _lock_versions() -> dict[str, str]:
@@ -60,6 +68,23 @@ def _lock_versions() -> dict[str, str]:
         "CLUSTERCTL_VERSION": str(clusterctl.get("version") or ""),
         "CLUSTERCTL_SHA256_AMD64": str(clusterctl.get("sha256") or ""),
     }
+
+
+def _pushed_digests(
+    stdout: str,
+    repositories: dict[str, str],
+) -> dict[str, str]:
+    names = {name.upper().replace("-", "_"): name for name in repositories}
+    digests: dict[str, str] = {}
+    for line in stdout.splitlines():
+        key, separator, value = line.partition("_IMAGE_REF=")
+        if not separator or key not in names:
+            continue
+        repository, at, digest = value.partition("@")
+        if repository != repositories[names[key]] or not at or not _DIGEST.match(digest):
+            continue
+        digests[names[key]] = digest
+    return digests
 
 
 def execute_pod_image_build(
@@ -86,6 +111,7 @@ def execute_pod_image_build(
         "CLOUD_CONTROL_IMAGE_REPOSITORY": repositories["cloud-control-agent"],
         "EPH_AGENT_IMAGE_REPOSITORY": repositories["eph-agent"],
         "TARGET_AGENT_IMAGE_REPOSITORY": repositories["target-agent"],
+        "PUSH_IMAGES": "true" if request["push"] else "false",
         **versions,
     }
     result = runner(
@@ -103,6 +129,9 @@ def execute_pod_image_build(
         if detail:
             code = f"POD_IMAGE_BUILD_FAILED:{detail[-1][:200]}"
         raise PodImageBuildError(code, side_effects=True)
+    pushed_digests = _pushed_digests(result.stdout, repositories)
+    if request["push"] and set(pushed_digests) != set(IMAGES):
+        raise PodImageBuildError("POD_IMAGE_BUILD_PUSH_REFERENCE_MISSING", side_effects=True)
     images: dict[str, Any] = {}
     for name in IMAGES:
         metadata_path = output_dir / f"{name}.metadata.json"
@@ -114,8 +143,8 @@ def execute_pod_image_build(
         if not _DIGEST.match(digest):
             raise PodImageBuildError(f"POD_IMAGE_BUILD_DIGEST_INVALID:{name}", side_effects=True)
         images[name] = {
-            "reference": f"{repositories[name]}@{digest}",
-            "digest": digest,
+            "reference": f"{repositories[name]}@{pushed_digests.get(name, digest)}",
+            "digest": pushed_digests.get(name, digest),
             "archive": str(archive_path),
             "metadata": str(metadata_path),
         }
@@ -124,6 +153,7 @@ def execute_pod_image_build(
         "image_tag": request["image_tag"],
         "registry": registry,
         "platform": "linux/amd64",
+        "pushed": request["push"],
         "built_at": datetime.now(UTC).isoformat(),
         "images": images,
     }
@@ -138,5 +168,6 @@ def execute_pod_image_build(
         "registry": registry,
         "images": images,
         "manifest_path": str(manifest_path),
+        "pushed": request["push"],
         "side_effects": True,
     }

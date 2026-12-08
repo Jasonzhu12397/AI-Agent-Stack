@@ -45,9 +45,11 @@ whose source tree is read-only, set `OS_IMAGE_ASSETS_DIR` and
 `qemu-img`, `virt-customize`, `virt-sysprep`, `live-build` and network access to
 the pinned Ubuntu and Kubernetes URLs.
 
-## Build manually
+## Operator CLI fallback
 
-The build machine is the only networked hop. It needs Python 3.12,
+The console is the only supported production build entry point. The same
+factory also exposes a CLI for diagnostics and recovery on the build machine;
+it is not a second production workflow. The build machine is the only networked hop. It needs Python 3.12,
 `qemu-utils`, `libguestfs-tools` (`virt-customize`, `virt-sysprep`) and, for the
 EPH ISO, `live-build`. A connected build machine can fetch the locked assets:
 

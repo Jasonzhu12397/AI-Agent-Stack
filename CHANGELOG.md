@@ -22,7 +22,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   Python image builder, derives kubectl and clusterctl versions from the offline
   lock, builds all three images for `linux/amd64`, verifies each sha256 digest
   and writes digest-pinned archives plus `pod-images.manifest.json`. Mutable
-  `latest` tags and relative output paths are rejected.
+  `latest` tags and relative output paths are rejected. An optional **Push the
+  three images to the registry** switch loads each archive, pushes the immutable
+  tag and records the registry digest, so the console returns references ready
+  for `deploy_agents.py`. The obsolete manual `os-image-build.yml` dispatch
+  workflow is removed; the console is the only supported image-build entry
+  point.
 - EPH and Target OS images can be built from the Metal3 Fleet console in one
   click. The Agent runs `eph.os_image.build` or `target.os_image.build`, which
   fetches locked Ubuntu assets, builds and verifies the image, and persists the

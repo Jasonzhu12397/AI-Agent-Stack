@@ -66,6 +66,39 @@ def test_pod_build_records_digest_pinned_references(tmp_path) -> None:
     assert manifest["platform"] == "linux/amd64"
 
 
+def test_pod_build_uses_registry_digest_after_push(tmp_path) -> None:
+    output = tmp_path / "dist"
+
+    def fake_runner(command, **kwargs):
+        assert kwargs["env"]["PUSH_IMAGES"] == "true"
+        output.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for name in ("cloud-control-agent", "eph-agent", "target-agent"):
+            (output / f"{name}.tar").write_bytes(b"archive")
+            (output / f"{name}.metadata.json").write_text(
+                json.dumps({"containerimage.digest": "sha256:" + "b" * 64}),
+                encoding="utf-8",
+            )
+            variable = name.upper().replace("-", "_")
+            repository = f"10.0.0.10:5000/ai-agent-{name}"
+            lines.append(f"{variable}_IMAGE_REF={repository}@sha256:{'c' * 64}")
+        return subprocess.CompletedProcess(command, 0, "\n".join(lines), "")
+
+    result = execute_pod_image_build(
+        {
+            "registry": "10.0.0.10:5000",
+            "image_tag": "2026.12.08-rc1",
+            "output_dir": str(output),
+            "push": True,
+        },
+        runner=fake_runner,
+    )
+    assert result["pushed"] is True
+    assert result["images"]["target-agent"]["digest"] == "sha256:" + "c" * 64
+    manifest = json.loads(Path(result["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest["pushed"] is True
+
+
 def test_pod_build_failure_is_explicit(tmp_path) -> None:
     def failing_runner(command, **kwargs):
         return subprocess.CompletedProcess(command, 1, "", "BUILD_FAILED")

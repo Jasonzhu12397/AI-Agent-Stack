@@ -23,6 +23,7 @@ const imageTag = ref(
   new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14),
 );
 const outputDir = ref("");
+const pushToRegistry = ref(true);
 let timer: number | undefined;
 
 const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
@@ -101,7 +102,10 @@ async function build(): Promise<void> {
   try {
     const node = nodes.value.find((item) => item.id === nodeId.value);
     const action = node?.node_type === "eph_node" ? "eph.pod_image.build" : "target.pod_image.build";
-    const payload: Record<string, unknown> = { image_tag: imageTag.value.trim() };
+    const payload: Record<string, unknown> = {
+      image_tag: imageTag.value.trim(),
+      push: pushToRegistry.value,
+    };
     if (registry.value.trim()) payload.registry = registry.value.trim();
     if (outputDir.value.trim()) payload.output_dir = outputDir.value.trim();
     const created = await createAgentCommand(nodeId.value, action, payload);
@@ -151,6 +155,12 @@ async function build(): Promise<void> {
       <el-input v-model="registry" :placeholder="t('Registry prefix, e.g. 10.0.0.10:5000')" clearable />
       <el-input v-model="imageTag" :placeholder="t('Immutable image tag, e.g. 2026.12.08-rc1')" clearable />
       <el-input v-model="outputDir" :placeholder="t('Optional writable output directory on the builder')" clearable />
+      <el-checkbox v-model="pushToRegistry">
+        {{ t("Push the three images to the registry after the build") }}
+      </el-checkbox>
+      <p class="pod-note">
+        {{ t("Publishing requires registry credentials on the builder. Without it, the command still returns local archives and a manifest.") }}
+      </p>
       <el-button type="primary" :loading="busy" :disabled="!onlineNodes.length" @click="build">
         {{ t("Build Pod images") }}
       </el-button>
@@ -171,6 +181,9 @@ async function build(): Promise<void> {
           <strong>{{ nodeName(command.node_id) }}</strong>
           <el-tag :type="command.status === 'succeeded' ? 'success' : command.status === 'failed' ? 'danger' : 'warning'">
             {{ command.status }}
+          </el-tag>
+          <el-tag v-if="command.result?.pushed" type="success" effect="plain">
+            {{ t("Pushed") }}
           </el-tag>
           <span>{{ command.created_at }}</span>
         </div>

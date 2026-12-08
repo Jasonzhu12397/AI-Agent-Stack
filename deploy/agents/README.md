@@ -91,7 +91,11 @@ Docker with buildx and the full repository. The UI never accepts `latest` and
 never uploads build inputs.
 
 `build_agents.py` remains the implementation used by that command and can still
-be invoked directly with immutable release versions and verified upstream checksums. Current EPH and Target image builds are verified only for `linux/amd64`; the script rejects other platforms rather than silently producing an unverified image. It writes local `.tar` archives and `.metadata.json` digest files under `deploy/agents/dist` (or `IMAGE_OUTPUT_DIR`) and never pushes to an external registry.
+be invoked directly with immutable release versions and verified upstream checksums. Current Agent image builds are verified only for `linux/amd64`; the script
+rejects other platforms rather than silently producing an unverified image.
+It writes local `.tar` archives and `.metadata.json` digest files under
+`deploy/agents/dist` (or `IMAGE_OUTPUT_DIR`). Registry publication is opt-in
+through `PUSH_IMAGES=true` and uses the builder's Docker credentials.
 
 Example environment variables:
 
@@ -105,7 +109,7 @@ export CLUSTERCTL_VERSION=v1.10.5
 export CLUSTERCTL_SHA256_AMD64=<verified-64-character-sha256>
 export KUBECTL_VERSION=v1.32.2
 export KUBECTL_SHA256_AMD64=<verified-64-character-sha256>
-python3 build_agents.py
+PUSH_IMAGES=true python3 build_agents.py
 ```
 
 The example versions/checksums are placeholders for your selected compatibility matrix; do not copy unverified values.
