@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Metal3 deploy wizard now reads saved network, NTP, Ironic and eligible-fleet defaults from a native server endpoint instead of reconstructing them in the browser.
-
 All notable changes to AI Agent Stack are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -12,6 +8,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Metal3 deployment accepts a site LLD network design (YAML, JSON or CSV), normalizes it server-side, and falls back to a built-in VLAN profile when no LLD exists.
+- Metal3 deploy wizard now reads saved network, NTP, Ironic and eligible-fleet defaults from a native server endpoint instead of reconstructing them in the browser.
 - Offline OS image factory: `deploy/os-image/profiles.json` defines Ubuntu
   24.04 LTS profiles for EPH live ISO, bare-metal Target nodes, KubeVirt Target
   nodes and KubeVirt VNF guests. `packages/os_image_factory.py` bakes kubeadm,

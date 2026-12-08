@@ -20,6 +20,32 @@ operator never edits a CAPI, Metal3 or Ironic manifest by hand.
    performs the authoritative boot-NIC and network eligibility checks before it
    hands the plan to Cloud Control.
 
+## Network source and LLD import
+
+The infrastructure step resolves the network profile from one of three sources:
+
+1. **Saved project profile** — the operator already validated and saved it.
+2. **Site LLD** — upload `.yaml`, `.yml`, `.json`, or `.csv` exported from the
+   site design, or paste the network section. The server normalizes VLAN, CIDR,
+   gateway, bond members, IP pools and host roles, validates the result through
+   the same network contract as manual entry, then saves it. The wizard reloads
+   the saved profile before it enables **Create cluster**.
+3. **System default VLAN profile** — used when no LLD exists. It creates
+   `bond_control` (untagged `172.18.0.0/24`, VLAN 70 provisioning
+   `172.18.37.0/24`) and `bond_data` (tenant `10.0.10.0/24`, VLAN 3200 storage
+   `10.130.60.0/24`). Default member NIC names are `eno1/eno2` and
+   `ens1f0/ens1f1`; review them against the site wiring before deployment.
+
+The import endpoint is read-only and requires project editor permission:
+
+`POST /api/v1/tenants/{tenant}/projects/{project}/infrastructure-networks/lld/`
+
+It accepts `{"mode":"lld","format":"auto|yaml|json|csv","content":"..."}` or
+`{"mode":"default"}` and returns the normalized profile plus generated
+cloud-init networkData and Metal3 IPPools. The console saves the normalized
+profile through the existing profile endpoint, so deployment and later
+revisions read one source of truth.
+
 ## Automatic eight-stage pipeline
 
 Cloud Control advances the deployment without another operator click:
@@ -41,7 +67,8 @@ reports back; it is not marked successful from a timer.
 
 - At least one online EPH Agent enrolled in the project.
 - A saved project infrastructure network containing a control network and a
-  provisioning network with CIDRs.
+  provisioning network with CIDRs, or an imported LLD, or the system default
+  VLAN profile.
 - Enough BMC-configured BMH records for the requested control-plane plus worker
   count.
 - NTP sources reachable from the control plane and the Ironic/worker network.

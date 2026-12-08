@@ -25,6 +25,7 @@ import {
   getClusterDeployments,
   getFleetMachines,
   getInfraNetworkProfile,
+  parseInfraNetworkLld,
   saveInfraNetworkProfile,
   type PortInventoryReport,
   previewIronicTemplate,
@@ -80,6 +81,11 @@ const fleetMachines = ref<FleetMachine[]>([]);
 const bondMembers = ref<string[]>([]);
 const sriovPci = ref<string[]>([]);
 const infraNetworkSaving = ref(false);
+const lldBusy = ref(false);
+const lldContent = ref("");
+const lldFileName = ref("");
+const lldFormat = ref<"auto" | "json" | "yaml" | "csv">("auto");
+const lldInput = ref<HTMLInputElement | null>(null);
 const portInventory = ref<PortInventoryReport | null>(null);
 const networkDraft = ref({
   name: "",
@@ -477,6 +483,87 @@ function removeInfraNetwork(index: number): void {
     ...infraNetworkProfile.value,
     networks: infraNetworkProfile.value.networks.filter((_, itemIndex) => itemIndex !== index),
   };
+}
+
+async function applyLldProfile(
+  parsed: Awaited<ReturnType<typeof parseInfraNetworkLld>>,
+): Promise<void> {
+  if (!selectedTenantId.value || !selectedProjectId.value) return;
+  infraNetworkProfile.value = parsed.profile;
+  portInventory.value = null;
+  const response = await saveInfraNetworkProfile(
+    selectedTenantId.value,
+    selectedProjectId.value,
+    parsed.profile,
+  );
+  infraNetworkProfile.value = response.profile;
+  portInventory.value = response.port_inventory ?? null;
+  const warningText = parsed.warnings.length
+    ? ` ${t("Warnings")}: ${parsed.warnings.join(", ")}`
+    : "";
+  infraNetworkStatus.value =
+    (parsed.source === "default"
+      ? t("System default VLAN network profile validated and saved. Review the default NIC names before deployment.")
+      : t("LLD network profile validated and saved.")) + warningText;
+}
+
+async function importLld(): Promise<void> {
+  if (!selectedTenantId.value || !selectedProjectId.value) return;
+  if (!lldContent.value.trim()) {
+    infraNetworkStatus.value = t("Paste or choose an LLD file before importing.");
+    return;
+  }
+  lldBusy.value = true;
+  infraNetworkStatus.value = "";
+  try {
+    const parsed = await parseInfraNetworkLld(
+      selectedTenantId.value,
+      selectedProjectId.value,
+      { mode: "lld", content: lldContent.value, format: lldFormat.value },
+    );
+    await applyLldProfile(parsed);
+  } catch (cause) {
+    infraNetworkStatus.value =
+      cause instanceof Error ? cause.message : t("Unable to import the LLD network profile.");
+  } finally {
+    lldBusy.value = false;
+  }
+}
+
+async function useDefaultNetwork(): Promise<void> {
+  if (!selectedTenantId.value || !selectedProjectId.value) return;
+  lldBusy.value = true;
+  infraNetworkStatus.value = "";
+  try {
+    const parsed = await parseInfraNetworkLld(
+      selectedTenantId.value,
+      selectedProjectId.value,
+      { mode: "default" },
+    );
+    await applyLldProfile(parsed);
+  } catch (cause) {
+    infraNetworkStatus.value =
+      cause instanceof Error ? cause.message : t("Unable to load the system default network profile.");
+  } finally {
+    lldBusy.value = false;
+  }
+}
+
+async function chooseLldFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  lldFileName.value = file.name;
+  const lower = file.name.toLowerCase();
+  lldFormat.value = lower.endsWith(".json")
+    ? "json"
+    : lower.endsWith(".csv")
+      ? "csv"
+      : lower.endsWith(".yaml") || lower.endsWith(".yml")
+        ? "yaml"
+        : "auto";
+  lldContent.value = await file.text();
+  input.value = "";
 }
 
 async function saveInfraNetworks(): Promise<void> {
@@ -1302,6 +1389,40 @@ onUnmounted(() => {
             </span>
           </li>
         </ul>
+        <div class="lld-import">
+          <div class="lld-import-head">
+            <div>
+              <strong>{{ t("Import site LLD") }}</strong>
+              <p>{{ t("Upload YAML, JSON or CSV exported from the site LLD. The server normalizes VLANs, CIDRs, bonds, IP pools and host roles, then validates the profile before saving. With no LLD, use the built-in VLAN profile.") }}</p>
+            </div>
+            <el-tag effect="plain">{{ t("LLD / default VLAN") }}</el-tag>
+          </div>
+          <div class="lld-import-row">
+            <input
+              ref="lldInput"
+              class="lld-file-input"
+              type="file"
+              accept=".json,.yaml,.yml,.csv,.txt"
+              @change="chooseLldFile"
+            />
+            <el-button plain :disabled="lldBusy" @click="lldInput?.click()">{{ t("Choose LLD file") }}</el-button>
+            <span class="lld-file-name">{{ lldFileName || t("No file selected") }}</span>
+            <el-select v-model="lldFormat" style="width: 130px">
+              <el-option label="Auto" value="auto" />
+              <el-option label="YAML" value="yaml" />
+              <el-option label="JSON" value="json" />
+              <el-option label="CSV" value="csv" />
+            </el-select>
+            <el-button type="primary" :loading="lldBusy" @click="importLld">{{ t("Import and save LLD") }}</el-button>
+            <el-button :loading="lldBusy" @click="useDefaultNetwork">{{ t("Use system default VLAN network") }}</el-button>
+          </div>
+          <el-input
+            v-model="lldContent"
+            type="textarea"
+            :rows="4"
+            :placeholder="t('Or paste the LLD network section here (YAML, JSON or CSV).')"
+          />
+        </div>
         <el-alert
           v-if="infraNetworkStatus"
           :title="infraNetworkStatus"
@@ -1931,3 +2052,13 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.lld-import { display: grid; gap: 10px; padding: 14px; border: 1px solid #dbe4ef; border-radius: 12px; background: #f8fafc; }
+.lld-import-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lld-import-head strong { color: #0f172a; }
+.lld-import-head p { margin: 4px 0 0; color: #64748b; font-size: 13px; line-height: 1.5; }
+.lld-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lld-file-input { display: none; }
+.lld-file-name { color: #64748b; font-size: 13px; }
+</style>

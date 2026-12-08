@@ -1079,6 +1079,436 @@ async fn editable(
 }
 
 /// `GET|PUT|DELETE /api/v1/tenants/{t}/projects/{p}/infrastructure-networks/`
+/// `POST /api/v1/tenants/{t}/projects/{p}/infrastructure-networks/lld/`
+///
+/// Parse a site LLD into the infrastructure network profile contract. The
+/// endpoint is read-only: the operator reviews the normalized profile and then
+/// saves it through the normal profile endpoint. `mode=default` returns the
+/// built-in VLAN profile used when no LLD exists.
+pub async fn lld_import(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let pool = match editable(&state, &headers, &tenant_id, &project_id).await {
+        Ok(pool) => pool,
+        Err(response) => return response,
+    };
+    let _ = pool;
+    let payload: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => return fail("LLD_REQUEST_INVALID"),
+    };
+    let mode = payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("lld")
+        .trim()
+        .to_lowercase();
+    let mut warnings = Vec::new();
+    let source = if mode == "default" {
+        warnings.push("DEFAULT_LINKS_ENO1_ENO2_ENS1F0_ENS1F1");
+        default_network_profile()
+    } else {
+        let content = payload
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if content.is_empty() {
+            return fail("LLD_CONTENT_REQUIRED");
+        }
+        let format = payload
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("auto")
+            .trim()
+            .to_lowercase();
+        let parsed = match parse_lld(content, &format) {
+            Ok(value) => value,
+            Err(code) => return fail(&code),
+        };
+        match normalize_lld(&parsed) {
+            Ok(value) => value,
+            Err(code) => return fail(&code),
+        }
+    };
+    let planned = match plan(&source) {
+        Ok(value) => value,
+        Err(code) => return fail(&code),
+    };
+    let generated = match render(&planned) {
+        Ok(value) => value,
+        Err(code) => return fail(&code),
+    };
+    Json(json!({
+        "profile": planned,
+        "generated": generated,
+        "source": if mode == "default" { "default" } else { "lld" },
+        "warnings": warnings,
+    }))
+    .into_response()
+}
+
+fn parse_lld(content: &str, format: &str) -> Result<Value, String> {
+    let selected = if format == "auto" || format.is_empty() {
+        let first = content
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("");
+        if first.trim_start().starts_with('{') || first.trim_start().starts_with('[') {
+            "json"
+        } else if first.contains(',') {
+            "csv"
+        } else {
+            "yaml"
+        }
+    } else {
+        format
+    };
+    match selected {
+        "json" => serde_json::from_str(content).map_err(|_| "LLD_JSON_INVALID".to_string()),
+        "yaml" | "yml" => {
+            serde_yaml::from_str::<Value>(content).map_err(|_| "LLD_YAML_INVALID".to_string())
+        }
+        "csv" => parse_lld_csv(content),
+        _ => Err("LLD_FORMAT_INVALID".into()),
+    }
+}
+
+fn parse_lld_csv(content: &str) -> Result<Value, String> {
+    let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| "LLD_CSV_HEADER_REQUIRED".to_string())?;
+    let columns = csv_fields(header);
+    if columns.is_empty() {
+        return Err("LLD_CSV_HEADER_REQUIRED".into());
+    }
+    let mut rows = Vec::new();
+    for line in lines {
+        let values = csv_fields(line);
+        let mut row = Map::new();
+        for (index, column) in columns.iter().enumerate() {
+            if let Some(value) = values.get(index) {
+                if !value.trim().is_empty() {
+                    row.insert(column.clone(), json!(value.trim()));
+                }
+            }
+        }
+        if !row.is_empty() {
+            rows.push(Value::Object(row));
+        }
+    }
+    if rows.is_empty() {
+        return Err("LLD_CSV_ROWS_REQUIRED".into());
+    }
+    Ok(json!({ "networks": rows }))
+}
+
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                current.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(current.trim().to_string()),
+            _ => current.push(ch),
+        }
+    }
+    fields.push(current.trim().to_string());
+    fields
+}
+
+fn lld_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn lld_lookup<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    map.iter()
+        .find(|(key, _)| {
+            keys.iter()
+                .any(|candidate| lld_key(key) == lld_key(candidate))
+        })
+        .map(|(_, value)| value)
+}
+
+fn lld_text(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    lld_lookup(map, keys).and_then(|value| match value {
+        Value::String(text) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    })
+}
+
+fn lld_i64(map: &Map<String, Value>, keys: &[&str]) -> Option<i64> {
+    lld_lookup(map, keys).and_then(|value| match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+fn lld_bool(map: &Map<String, Value>, keys: &[&str]) -> Option<bool> {
+    lld_lookup(map, keys).and_then(|value| match value {
+        Value::Bool(flag) => Some(*flag),
+        Value::String(text) => match text.trim().to_lowercase().as_str() {
+            "true" | "yes" | "1" | "enabled" => Some(true),
+            "false" | "no" | "0" | "disabled" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn lld_role(value: Option<String>) -> String {
+    let text = value.unwrap_or_default().trim().to_lowercase();
+    match text.as_str() {
+        "management" | "mgmt" | "admin" | "control-plane" => "control".into(),
+        "tenant" | "business" | "data-plane" => "data".into(),
+        "storage" | "ceph" | "storageinternal" => "storage-internal".into(),
+        "storageexternal" | "storage-external" => "storage-external".into(),
+        "pxe" | "provision" | "provisioning" | "boot" => "provisioning".into(),
+        "sriov" | "vf" => "sriov".into(),
+        _ => text,
+    }
+}
+
+fn lld_host_roles(role: &str) -> Vec<&'static str> {
+    match role {
+        "control" => vec!["control_plane"],
+        "data" => vec!["worker"],
+        "provisioning" => vec!["control_plane", "worker"],
+        "storage-internal" | "storage-external" => vec!["storage", "worker"],
+        "sriov" => vec!["worker"],
+        _ => vec!["worker"],
+    }
+}
+
+fn lld_auto_pool(cidr: &str, gateway: Option<&str>) -> Option<Value> {
+    let (address, prefix) = cidr.split_once('/')?;
+    let address: Ipv4Addr = address.parse().ok()?;
+    let prefix: u32 = prefix.parse().ok()?;
+    if prefix > 30 {
+        return None;
+    }
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    let base = u32::from(address);
+    let broadcast = base | !mask;
+    let mut start = base.saturating_add(10).max(base + 1);
+    let mut end = base.saturating_add(250).min(broadcast.saturating_sub(1));
+    if let Some(gateway) = gateway.and_then(|value| value.parse::<Ipv4Addr>().ok()) {
+        let gateway = u32::from(gateway);
+        if start == gateway {
+            start += 1;
+        }
+        if end == gateway {
+            end = end.saturating_sub(1);
+        }
+    }
+    if start > end {
+        return None;
+    }
+    let start = Ipv4Addr::from(start);
+    let end = Ipv4Addr::from(end);
+    Some(json!([{"start": start.to_string(), "end": end.to_string(), "prefix": prefix}]))
+}
+
+fn normalize_lld(value: &Value) -> Result<Value, String> {
+    let object = value.as_object();
+    let networks = if let Some(items) = value.as_array() {
+        items.clone()
+    } else {
+        let map = object.ok_or_else(|| "LLD_NETWORKS_REQUIRED".to_string())?;
+        lld_lookup(map, &["networks", "network_design", "segments", "vlans"])
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| "LLD_NETWORKS_REQUIRED".to_string())?
+    };
+    if networks.is_empty() || networks.len() > 64 {
+        return Err("LLD_NETWORKS_INVALID".into());
+    }
+    let dns: Vec<Value> = object
+        .and_then(|map| lld_lookup(map, &["dns_servers", "dns", "nameservers"]))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|item| json!(item))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut output = Vec::new();
+    for (index, item) in networks.iter().enumerate() {
+        let map = item
+            .as_object()
+            .ok_or_else(|| "LLD_NETWORK_INVALID".to_string())?;
+        let role = lld_role(lld_text(map, &["role", "type", "network_role", "purpose"]));
+        if !ROLES.contains(&role.as_str()) {
+            return Err("LLD_NETWORK_ROLE_INVALID".into());
+        }
+        let vlan = lld_i64(map, &["vlan", "vlan_id", "vlanid"]).filter(|value| *value > 0);
+        let name = lld_text(
+            map,
+            &["name", "network", "segment", "vlan_name", "network_name"],
+        )
+        .unwrap_or_else(|| match (role.as_str(), vlan) {
+            ("control", _) => "control".into(),
+            ("data", _) => "data".into(),
+            ("provisioning", Some(vlan)) => format!("provisioning-{vlan}"),
+            ("provisioning", None) => "provisioning".into(),
+            (other, _) => other.into(),
+        });
+        let cidr = lld_text(map, &["cidr", "network_cidr", "ipv4_cidr", "subnet"]);
+        let gateway = lld_text(map, &["gateway", "gateway_ipv4", "gw"]);
+        let enabled = lld_bool(map, &["enabled", "enable", "active"]).unwrap_or(true);
+        let dhcp = lld_bool(map, &["dhcp"]).unwrap_or(false);
+        let mtu = lld_i64(map, &["mtu"]).unwrap_or(1500);
+        let default_route = lld_bool(map, &["default_route", "default", "default_gateway"])
+            .unwrap_or(role == "control");
+        let interface = lld_text(map, &["interface", "nic", "physical_interface", "ifname"]);
+        let bond_name = lld_text(map, &["bond_name", "bond", "bondname"]);
+        let bond_members = lld_lookup(map, &["bond_interfaces", "bond_members", "members"])
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|item| json!(item.trim()))
+                    .filter(|item| item.as_str().is_some_and(|text| !text.is_empty()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let bond_mode =
+            lld_text(map, &["bond_mode", "mode"]).unwrap_or_else(|| "active-backup".into());
+        let pci: Vec<Value> = lld_lookup(map, &["pci_addresses", "pci", "bdf"])
+            .and_then(Value::as_array)
+            .cloned()
+            .or_else(|| {
+                lld_text(map, &["pci_addresses", "pci", "bdf"]).map(|text| {
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(|item| json!(item))
+                        .collect::<Vec<Value>>()
+                })
+            })
+            .unwrap_or_default();
+        let num_vfs = lld_i64(map, &["num_vfs", "vfs"]).unwrap_or(8);
+        let host_roles: Vec<Value> =
+            match lld_lookup(map, &["host_roles", "hosts", "nodes"]).and_then(Value::as_array) {
+                Some(items) if !items.is_empty() => items.clone(),
+                _ => lld_host_roles(&role)
+                    .into_iter()
+                    .map(|item| json!(item))
+                    .collect(),
+            };
+        let explicit_pools = lld_lookup(map, &["ip_pools", "ippools"]).cloned();
+        let pool_start = lld_text(
+            map,
+            &["ip_pool_start", "pool_start", "start_ip", "ip_start"],
+        );
+        let pool_end = lld_text(map, &["ip_pool_end", "pool_end", "end_ip", "ip_end"]);
+        let ip_pools = if let Some(Value::Array(items)) = explicit_pools {
+            json!(items)
+        } else if let (Some(start), Some(end)) = (pool_start, pool_end) {
+            let prefix = lld_i64(map, &["prefix", "pool_prefix"]).unwrap_or_else(|| {
+                cidr.as_deref()
+                    .and_then(|value| value.split_once('/'))
+                    .and_then(|(_, prefix)| prefix.parse().ok())
+                    .unwrap_or(24)
+            });
+            json!([{"start": start, "end": end, "prefix": prefix}])
+        } else {
+            cidr.as_deref()
+                .and_then(|value| lld_auto_pool(value, gateway.as_deref()))
+                .unwrap_or_else(|| json!([]))
+        };
+        let bond = if let Some(name) = bond_name.filter(|name| !name.is_empty()) {
+            json!({"name": name, "interfaces": bond_members, "mode": bond_mode})
+        } else {
+            Value::Null
+        };
+        output.push(json!({
+            "index": index,
+            "name": name,
+            "role": role,
+            "enabled": enabled,
+            "vlan": vlan,
+            "mtu": mtu,
+            "dhcp": dhcp,
+            "default_route": default_route,
+            "cidr": cidr,
+            "gateway_ipv4": gateway,
+            "ip_pools": ip_pools,
+            "bond": bond,
+            "interface": interface,
+            "pci_addresses": pci,
+            "num_vfs": num_vfs,
+            "host_roles": host_roles,
+        }));
+    }
+    Ok(json!({"networks": output, "dns_servers": dns}))
+}
+
+fn default_network_profile() -> Value {
+    json!({
+        "dns_servers": [],
+        "networks": [
+            {
+                "index": 0, "name": "control", "role": "control", "enabled": true,
+                "vlan": null, "mtu": 1500, "dhcp": false, "default_route": true,
+                "cidr": "172.18.0.0/24", "gateway_ipv4": "172.18.0.1",
+                "ip_pools": [{"start": "172.18.0.10", "end": "172.18.0.250", "prefix": 24}],
+                "bond": {"name": "bond_control", "interfaces": ["eno1", "eno2"], "mode": "active-backup"},
+                "interface": null, "pci_addresses": [], "num_vfs": 8,
+                "host_roles": ["control_plane"]
+            },
+            {
+                "index": 1, "name": "provisioning", "role": "provisioning", "enabled": true,
+                "vlan": 70, "mtu": 1500, "dhcp": false, "default_route": false,
+                "cidr": "172.18.37.0/24", "gateway_ipv4": "172.18.37.1",
+                "ip_pools": [{"start": "172.18.37.10", "end": "172.18.37.250", "prefix": 24}],
+                "bond": null, "interface": null, "pci_addresses": [], "num_vfs": 8,
+                "host_roles": ["control_plane", "worker"]
+            },
+            {
+                "index": 2, "name": "data", "role": "data", "enabled": true,
+                "vlan": null, "mtu": 1500, "dhcp": false, "default_route": false,
+                "cidr": "10.0.10.0/24", "gateway_ipv4": null,
+                "ip_pools": [{"start": "10.0.10.10", "end": "10.0.10.250", "prefix": 24}],
+                "bond": {"name": "bond_data", "interfaces": ["ens1f0", "ens1f1"], "mode": "802.3ad"},
+                "interface": null, "pci_addresses": [], "num_vfs": 8,
+                "host_roles": ["worker"]
+            },
+            {
+                "index": 3, "name": "storage-internal", "role": "storage-internal", "enabled": true,
+                "vlan": 3200, "mtu": 1500, "dhcp": false, "default_route": false,
+                "cidr": "10.130.60.0/24", "gateway_ipv4": null,
+                "ip_pools": [{"start": "10.130.60.10", "end": "10.130.60.250", "prefix": 24}],
+                "bond": null, "interface": null, "pci_addresses": [], "num_vfs": 8,
+                "host_roles": ["storage", "worker"]
+            }
+        ]
+    })
+}
+
 pub async fn profile(
     State(state): State<AppState>,
     method: axum::http::Method,
@@ -1201,4 +1631,62 @@ pub async fn profile(
         "warnings": findings.get("warnings").cloned().unwrap_or(json!([])),
     }))
     .into_response()
+}
+
+#[cfg(test)]
+mod lld_tests {
+    use super::{default_network_profile, normalize_lld, parse_lld, plan, render};
+
+    #[test]
+    fn parses_yaml_lld_with_aliases_and_infers_pools() {
+        let yaml = r#"
+networks:
+  - network: management
+    type: control
+    vlan: 0
+    cidr: 192.168.10.0/24
+    gateway: 192.168.10.1
+    bond: bond0
+    members: [eno1, eno2]
+  - name: tenant
+    role: tenant
+    vlan: 3220
+    cidr: 10.20.30.0/24
+    bond_name: bond1
+    bond_interfaces: [ens1f0, ens1f1]
+    bond_mode: 802.3ad
+  - name: storage-internal
+    role: storage-internal
+    vlan: 3200
+    cidr: 10.130.60.0/24
+    host_roles: [storage, worker]
+"#;
+        let parsed = parse_lld(yaml, "auto").expect("yaml");
+        let profile = normalize_lld(&parsed).expect("normalize");
+        let planned = plan(&profile).expect("plan");
+        render(&planned).expect("render");
+        assert_eq!(planned["networks"][0]["name"], "management");
+        assert_eq!(planned["networks"][0]["host_roles"][0], "control_plane");
+        assert_eq!(planned["networks"][1]["role"], "data");
+        assert!(!planned["networks"][0]["ip_pools"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn default_profile_is_deployable() {
+        let profile = default_network_profile();
+        let planned = plan(&profile).expect("default plan");
+        render(&planned).expect("default render");
+        let roles: Vec<&str> = planned["networks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["role"].as_str())
+            .collect();
+        assert!(roles.contains(&"control"));
+        assert!(roles.contains(&"provisioning"));
+        assert!(roles.contains(&"data"));
+    }
 }

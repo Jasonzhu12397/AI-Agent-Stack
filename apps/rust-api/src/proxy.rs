@@ -496,6 +496,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::any(crate::infra_api::profile),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/infrastructure-networks/lld/",
+                axum::routing::post(crate::infra_api::lld_import),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/",
                 axum::routing::get(crate::registry_api::list_images)
                     .post(crate::registry_api::create_image),

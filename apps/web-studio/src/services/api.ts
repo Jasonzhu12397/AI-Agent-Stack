@@ -2071,6 +2071,33 @@ export type PortInventoryReport = {
   hosts: number;
 };
 
+export type LldImportResult = {
+  profile: InfraNetworkProfile;
+  generated: InfraNetworkGenerated;
+  source: "lld" | "default";
+  warnings: string[];
+};
+
+export function parseInfraNetworkLld(
+  tenantId: string,
+  projectId: string,
+  payload:
+    | { mode: "default" }
+    | { mode: "lld"; content: string; format?: "auto" | "json" | "yaml" | "csv" },
+): Promise<LldImportResult> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/infrastructure-networks/lld/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
 export function saveInfraNetworkProfile(
   tenantId: string,
   projectId: string,

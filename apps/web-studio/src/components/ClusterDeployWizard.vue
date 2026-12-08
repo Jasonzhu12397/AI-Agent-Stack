@@ -7,7 +7,9 @@ import {
   getClusterDeployDefaults,
   getClusterDeployments,
   getFleetMachines,
+  parseInfraNetworkLld,
   getProjectAgentCommands,
+  saveInfraNetworkProfile,
   SUPPORTED_KUBERNETES_VERSIONS,
   type AgentCommand,
   type AgentNode,
@@ -30,6 +32,11 @@ const emit = defineEmits<{
 
 const step = ref(0);
 const loading = ref(false);
+const lldBusy = ref(false);
+const lldOpen = ref(false);
+const lldText = ref("");
+const lldFormat = ref<"auto" | "json" | "yaml" | "csv">("auto");
+const lldInput = ref<HTMLInputElement | null>(null);
 const creating = ref(false);
 const error = ref("");
 const createdDeployment = ref<ClusterDeployment | null>(null);
@@ -222,6 +229,73 @@ function reset(): void {
   ironicInterface.value = "";
   ironicAddress.value = "";
   advancedOpen.value = false;
+}
+
+async function applyImportedNetwork(
+  parsed: Awaited<ReturnType<typeof parseInfraNetworkLld>>,
+): Promise<void> {
+  if (!parsed.profile.networks?.length) {
+    throw new Error(t("The imported profile did not contain any usable network."));
+  }
+  await saveInfraNetworkProfile(props.tenantId, props.projectId, parsed.profile);
+  await load();
+  const warning = parsed.warnings.length ? ` ${parsed.warnings.join(", ")}` : "";
+  ElMessage.success(
+    (parsed.source === "default"
+      ? t("System default VLAN network profile saved. Review the default NIC names before creating the cluster.")
+      : t("LLD network profile saved. Deployment will use the imported VLANs and IP pools.")) + warning,
+  );
+}
+
+async function useDefaultNetwork(): Promise<void> {
+  lldBusy.value = true;
+  try {
+    const parsed = await parseInfraNetworkLld(props.tenantId, props.projectId, { mode: "default" });
+    await applyImportedNetwork(parsed);
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : t("Unable to apply the system default network.");
+  } finally {
+    lldBusy.value = false;
+  }
+}
+
+async function importLld(): Promise<void> {
+  if (!lldText.value.trim()) {
+    error.value = t("Paste or choose an LLD file before importing.");
+    return;
+  }
+  lldBusy.value = true;
+  try {
+    const parsed = await parseInfraNetworkLld(props.tenantId, props.projectId, {
+      mode: "lld",
+      content: lldText.value,
+      format: lldFormat.value,
+    });
+    await applyImportedNetwork(parsed);
+    lldOpen.value = false;
+    lldText.value = "";
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : t("Unable to import the LLD network profile.");
+  } finally {
+    lldBusy.value = false;
+  }
+}
+
+async function chooseLldFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const lower = file.name.toLowerCase();
+  lldFormat.value = lower.endsWith(".json")
+    ? "json"
+    : lower.endsWith(".csv")
+      ? "csv"
+      : lower.endsWith(".yaml") || lower.endsWith(".yml")
+        ? "yaml"
+        : "auto";
+  lldText.value = await file.text();
+  input.value = "";
+  lldOpen.value = true;
 }
 
 async function load(): Promise<void> {
@@ -515,6 +589,44 @@ onUnmounted(() => {
           <p v-if="networkNetworks.length && !profileReady" class="wizard-blocked">
             {{ t("A control network and a provisioning network with CIDR are required.") }}
           </p>
+          <div class="wizard-network-import">
+            <p>{{ t("No LLD saved? Import the site network design, or deploy with the built-in VLAN profile.") }}</p>
+            <div class="wizard-import-row">
+              <input
+                ref="lldInput"
+                class="wizard-file-input"
+                type="file"
+                accept=".json,.yaml,.yml,.csv,.txt"
+                @change="chooseLldFile"
+              />
+              <el-button size="small" plain :loading="lldBusy" @click="lldInput?.click()">
+                {{ t("Import LLD file") }}
+              </el-button>
+              <el-button size="small" :loading="lldBusy" @click="useDefaultNetwork">
+                {{ t("Use system default VLAN network") }}
+              </el-button>
+              <el-button size="small" text @click="lldOpen = !lldOpen">
+                {{ lldOpen ? t("Hide pasted LLD") : t("Paste LLD") }}
+              </el-button>
+            </div>
+            <template v-if="lldOpen">
+              <el-select v-model="lldFormat" size="small" style="width: 130px">
+                <el-option label="Auto" value="auto" />
+                <el-option label="YAML" value="yaml" />
+                <el-option label="JSON" value="json" />
+                <el-option label="CSV" value="csv" />
+              </el-select>
+              <el-input
+                v-model="lldText"
+                type="textarea"
+                :rows="5"
+                :placeholder="t('Paste the LLD network section here (YAML, JSON or CSV).')"
+              />
+              <el-button size="small" type="primary" :loading="lldBusy" @click="importLld">
+                {{ t("Import and save LLD") }}
+              </el-button>
+            </template>
+          </div>
         </div>
 
         <div class="wizard-advanced">
@@ -677,6 +789,10 @@ onUnmounted(() => {
 .wizard-network-list span { width: 140px; color: #334155; }
 .wizard-network-list code { color: #475569; }
 .wizard-profile p { margin: 8px 0 0; color: #64748b; font-size: 12px; }
+.wizard-network-import { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dbe4ef; display: grid; gap: 8px; }
+.wizard-network-import p { margin: 0; }
+.wizard-import-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.wizard-file-input { display: none; }
 .wizard-advanced { margin-top: 18px; padding-top: 14px; border-top: 1px dashed #dbe4ef; }
 .wizard-advanced-grid { margin-top: 14px; }
 .wizard-blocked { color: #b91c1c !important; }
