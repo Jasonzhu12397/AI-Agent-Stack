@@ -36,3 +36,7 @@ media/
 target/
 
 .tmp/
+
+# Reviewed node-files bundles are source, not Rust build output
+!deploy/node-files/target/
+!deploy/node-files/target/**

@@ -1,0 +1,56 @@
+# Reviewed Ubuntu 24.04 Target node-files bundle.
+#
+# The Target node image receives this directory at /node_files. The Target
+# Agent runs the stages through target.node_files.execute; the bundle configures
+# the host and waits for CAPI to perform kubeadm join. It never runs kubeadm
+# init, rewrites netplan or downloads a script at boot. This is a clean-room
+# Ubuntu implementation and does not carry the SUSE CCD scripts from the
+# reference appliance.
+bundle_dir: /node_files
+preflight:
+  commands:
+  - bash
+  - python3
+  - ip
+  - chronyc
+  - ctr
+  - kubelet
+  - kubectl
+  - containerd
+  paths:
+  - /node_files
+  min_free_disk_gb: 8
+  kernel_modules:
+  - overlay
+  - br_netfilter
+  systemd_units:
+  - containerd
+  - kubelet
+  - chrony
+stages:
+- phase: preinit
+  script: preinit.sh
+  timeout_seconds: 300
+- phase: prekubeadm
+  script: configure-network.sh
+  timeout_seconds: 120
+- phase: prekubeadm
+  script: configure-registry.sh
+  timeout_seconds: 300
+- phase: prekubeadm
+  script: configure-runtime.sh
+  timeout_seconds: 300
+- phase: postkubeadm
+  script: wait-join.sh
+  timeout_seconds: 960
+- phase: finalize
+  script: finalize.sh
+  timeout_seconds: 120
+checksums:
+  common.sh: 8bc17fc7f4a2f09cf7f5f6948ef41b773753712e2751aab76212032afe89d174
+  configure-network.sh: 7db782951b11d213121212a2bb81c8cd281d95a14a537b8a5b5e70f10bcb0ab1
+  configure-registry.sh: 8ea20d3e1ad143cf02084cb8b63864e3b33f503f64f1dda4189b859f2c970b2a
+  configure-runtime.sh: 2600cc33504500fb41d034519c7ac1ef4f5a51c244dacf94f40852f980b11bc9
+  finalize.sh: ba9404bc6f80bff63c7c565d0536d1cddfcffa08d7f2080c5dee3a93143575ee
+  preinit.sh: a6336dbe2e9f9a58711bace007ac438e225b694627abe06d8c1df90365b0a65a
+  wait-join.sh: 74f085ef5b852cb89b1653ed881f9d9111df4b499381837d595371c4569c4f2b

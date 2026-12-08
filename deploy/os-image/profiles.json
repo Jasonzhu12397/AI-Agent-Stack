@@ -143,7 +143,12 @@
         "nfs-common",
         "open-iscsi",
         "xfsprogs",
-        "uuid-runtime"
+        "uuid-runtime",
+        "keepalived",
+        "haproxy",
+        "openvswitch-switch",
+        "python3-netaddr",
+        "python3-jinja2"
       ],
       "binaries": [
         "kubeadm",
@@ -196,7 +201,8 @@
       },
       "node_files": {
         "install_path": "/node_files",
-        "required": true
+        "required": true,
+        "default_dir": "deploy/node-files/target"
       }
     },
     "kubevirt-node": {

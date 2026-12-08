@@ -1,8 +1,9 @@
 # Target node files
 
-This directory holds the reviewed node bootstrap bundles. The Target and
-KubeVirt profiles bake a provided bundle from `OS_IMAGE_NODE_FILES`; the EPH
-profile ships the Ubuntu-only bundle in `deploy/node-files/eph` by default.
+This directory holds the reviewed node bootstrap bundles. The EPH profile
+ships `deploy/node-files/eph`, and the Target profile ships
+`deploy/node-files/target`; both are baked automatically at `/node_files`.
+An explicit `OS_IMAGE_NODE_FILES` still overrides the default directory.
 
 ## EPH Ubuntu bundle
 
@@ -35,10 +36,30 @@ of silently producing a `/node_files`-less image.
 The bundle does not carry `nodeagent~uds` or any FlexVolume. That reference
 log line is explicitly outside this project's EPH runtime.
 
-## Other profiles
+## Target Ubuntu bundle
 
-For Target and KubeVirt builds the scripts live in the target OS image under
-`/node_files`; they are not duplicated here.
+`deploy/node-files/target` is the reviewed Ubuntu 24.04 CAPI Target bundle. It
+does not run `kubeadm init` or `kubeadm join`: CAPI/cloud-init owns the join,
+and the bundle prepares and verifies the host around it.
+
+Stages, in order:
+
+1. `preinit.sh` - swap, kernel modules, sysctls, chrony.
+2. `configure-network.sh` - validate the NoCloud/netplan default route and
+   persist the management interface and advertise addresses.
+3. `configure-registry.sh` - trust the project Pod-local registry in
+   containerd when `/etc/ai-agent-stack/registry.json` exists.
+4. `configure-runtime.sh` - crictl, containerd and the kubelet `--node-ip`.
+5. `wait-join.sh` - wait for CAPI to write `kubelet.conf`, then verify the
+   kubelet client certificate and service state.
+6. `finalize.sh` - write
+   `/var/lib/ai-agent-stack/node-files/target-ready.json`.
+
+Every script is pinned by SHA-256 in `manifest.yaml`. The bundle is a
+clean-room Ubuntu implementation and deliberately does not copy the SUSE CCD
+scripts or the `nodeagent~uds` FlexVolume from the reference host.
+
+KubeVirt profiles still use a provided bundle through `OS_IMAGE_NODE_FILES`.
 
 The image build installs reviewed archives into the digest layout with
 `python3 tools/node_image_bundles.py --root /opt/ai-agent-stack/node-files
