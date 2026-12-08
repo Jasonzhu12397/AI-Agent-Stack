@@ -8,7 +8,7 @@ require_command python3
 
 registry_helper=/usr/local/lib/ai-agent-stack/local_registry.py
 bootstrap_helper=/usr/local/sbin/eph-bootstrap
-registry_config=${EPH_LOCAL_REGISTRY_CONFIG:-/etc/ai-agent-studio/local-registry.json}
+registry_config=${EPH_LOCAL_REGISTRY_CONFIG:-/etc/ai-agent-stack/registry.json}
 media_root=${EPH_BOOTSTRAP_MEDIA_ROOT:-/etc/ai-agent-studio/eph-bootstrap}
 
 [[ -f "$registry_helper" ]] || fatal "local registry helper is missing: $registry_helper"

@@ -8,15 +8,19 @@ require_command python3
 require_command systemctl
 
 endpoint=${EPH_REGISTRY_ENDPOINT:-}
-if [[ -z "$endpoint" && -f /etc/ai-agent-studio/local-registry.json ]]; then
-  endpoint=$(python3 - <<'PY'
+for candidate in /etc/ai-agent-stack/registry.json /etc/ai-agent-studio/local-registry.json; do
+  if [[ -n "$endpoint" || ! -f "$candidate" ]]; then
+    continue
+  fi
+  endpoint=$(python3 - "$candidate" <<'PY'
 import json
+import sys
 from pathlib import Path
-value = json.loads(Path("/etc/ai-agent-studio/local-registry.json").read_text())
+value = json.loads(Path(sys.argv[1]).read_text())
 print(value.get("endpoint", ""))
 PY
 )
-fi
+done
 
 if [[ -z "$endpoint" ]]; then
   if [[ "${EPH_REGISTRY_OPTIONAL:-0}" == "1" ]]; then

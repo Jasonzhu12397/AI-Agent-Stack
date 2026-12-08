@@ -28,10 +28,10 @@ The bundle is data-driven through environment variables supplied by the
 | `EPH_POD_SUBNET` | no | `10.244.0.0/16` |
 | `EPH_SERVICE_SUBNET` | no | `10.96.0.0/12` |
 | `EPH_CRI_SOCKET` | no | `unix:///run/containerd/containerd.sock` |
-| `EPH_REGISTRY_ENDPOINT` | no | `endpoint` from `/etc/ai-agent-studio/local-registry.json` |
+| `EPH_REGISTRY_ENDPOINT` | no | `endpoint` from `/etc/ai-agent-stack/registry.json` |
 | `EPH_REGISTRY_OPTIONAL` | no | `0`; set to `1` to skip registry config |
 | `EPH_NTP_SERVERS` | no | existing chrony sources; Ubuntu pool appended if none |
-| `EPH_LOCAL_REGISTRY_CONFIG` | no | `/etc/ai-agent-studio/local-registry.json` |
+| `EPH_LOCAL_REGISTRY_CONFIG` | no | `/etc/ai-agent-stack/registry.json` |
 | `EPH_BOOTSTRAP_MEDIA_ROOT` | no | `/etc/ai-agent-studio/eph-bootstrap` |
 | `EPH_KEEPALIVED_VIP` | no | unset; keepalived stage is a no-op |
 | `EPH_KEEPALIVED_PEERS` | with VIP | comma-separated IPv4 peers |

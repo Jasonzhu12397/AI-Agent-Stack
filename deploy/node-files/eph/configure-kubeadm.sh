@@ -6,6 +6,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 require_root
 require_command kubeadm
 
+if kubeadm_is_ready; then
+  log "management cluster is already ready; kubeadm configuration is not regenerated"
+  exit 0
+fi
+
 network_file=/etc/ai-agent-stack/eph-network.env
 if [[ -z "${EPH_ADVERTISE_ADDRESS:-}" && -f "$network_file" ]]; then
   EPH_ADVERTISE_ADDRESS=$(sed -n 's/^EPH_ADVERTISE_ADDRESS=//p' "$network_file" | head -n 1)
