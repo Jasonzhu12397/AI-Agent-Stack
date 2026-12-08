@@ -8,7 +8,7 @@
 > **Important: historical snapshot notice (2026-12-03)**  
 > This inventory was originally based on the 2026-11-19 snapshot (HEAD `d52e50b...`). It contains historical Python/Django/FastAPI paths, endpoints and test descriptions and must not be treated as the current runtime architecture or current feature status. The current SaaS API is Rust/Axum. Use the [Development Plan 2.0 current status register](./development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update), the [Verification Matrix](./verification-matrix.md#current-main-status-snapshot-2026-12-03), and current `main` code as the authority. Older sections are retained as migration history; statuses not re-audited against current code must not be reused as current claims.  
 > Reviewed `main` HEAD for this documentation update: `2d3d5d5e3060bc1ed6bffa2da8e1a2ee4ebc6f7a`.
-> Current status baseline: `d5c545a5` (2026-12-08), CI run `48053513988`. This
+> Current status baseline: `37c7bc4a` (2026-12-08), CI run `48067142238`. This
 > inventory remains a historical architecture snapshot and is not a current
 > capability register; use `capability-status.md` for current claims.
 
