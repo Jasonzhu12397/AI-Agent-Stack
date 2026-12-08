@@ -5,6 +5,7 @@ import RegistryView from "./RegistryView.vue";
 import NodeBundlesView from "./NodeBundlesView.vue";
 import OsImagesView from "./OsImagesView.vue";
 import PodImagesView from "./PodImagesView.vue";
+import ClusterDeployWizard from "./ClusterDeployWizard.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -113,6 +114,7 @@ function tabFromRoute(): FleetTab {
     : "dashboard";
 }
 const activeTab = ref<FleetTab>(tabFromRoute());
+const deployWizardOpen = ref(false);
 watch(
   () => route.query.fleet,
   () => {
@@ -1894,8 +1896,21 @@ onUnmounted(() => {
           <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
         </el-select>
         <el-button plain size="small" :loading="refreshing || loading" @click="refreshData">Refresh</el-button>
+        <el-button
+          type="primary"
+          size="small"
+          :disabled="!selectedTenantId || !selectedProjectId"
+          @click="deployWizardOpen = true"
+        >{{ t("Deploy cluster") }}</el-button>
       </div>
     </header>
+
+    <ClusterDeployWizard
+      v-model:visible="deployWizardOpen"
+      :tenant-id="selectedTenantId"
+      :project-id="selectedProjectId"
+      @created="refreshData"
+    />
 
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="true" @close="error = ''" />
 

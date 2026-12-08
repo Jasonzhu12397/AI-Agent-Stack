@@ -16,6 +16,12 @@ All notable changes to AI Agent Stack are recorded here. The format follows
   containerd/kubelet/CNI configuration and checks the result before writing a
   SHA256 release manifest. Identity, kubeconfig, certificates and EPH bootstrap
   material are rejected at build time and arrive only at boot.
+- Metal3 now has a four-step **Deploy cluster** wizard in the Fleet console:
+  cluster basics, infrastructure defaults, bare-metal fleet confirmation and
+  review. One click creates the deployment, reuses the project network profile
+  and the last deployment's NTP/Ironic values, then tracks the automatic
+  eight-stage pipeline from the real deployment and command ledger. The
+  advanced Ironic workload editor stays collapsed unless the project needs it.
 - Cloud Control, EPH and Target Agent Pod images can be built from the Metal3
   Fleet console in one click. The new Pod images tab dispatches
   `eph.pod_image.build` or `target.pod_image.build`; the Agent invokes the

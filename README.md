@@ -107,7 +107,7 @@ AI Agent Stack has two cooperating multi-Agent runtime families.
   `docs/chat-workspace.md`. The rail and the column together
   cover Agent Studio, Workflow Studio (visual DAG canvas with node inspector and
   edge editor), Model Manager, Integration Hub, Knowledge Base, Infrastructure
-  Agents, Metal3 Fleet with Redfish firmware management, Image Registry,
+  Agents, Metal3 Fleet with a four-step one-click cluster deploy wizard, Redfish firmware management, Image Registry,
   Governance, Audit, Organization and Scheduled tasks. The whole SaaS interface switches between
   English and Chinese through the central locale engine, persisted per browser
   and backed by Element Plus locale packs.
