@@ -39,7 +39,10 @@ Clicking Build EPH image or Build Target image sends `eph.os_image.build` or
 5. write the artifact, SBOM, release manifest and optional signature;
 6. when `publish_dir` and `public_base_url` are supplied, copy the artifact
    into the HTTP-served directory, write its `.sha256` sidecar and return the
-   published `image_url` in the command result.
+   published `image_url` in the command result. A request may supply only one
+   of the two and the missing value is read from `OS_IMAGE_PUBLISH_DIR` /
+   `OS_IMAGE_PUBLIC_BASE_URL`; when neither the request nor the environment
+   defines a complete pair, publishing is skipped.
 
 The release manifest path and artifact SHA256 are persisted in the Agent command
 result. Builds are no longer a manual `workflow_dispatch` operation. On an Agent

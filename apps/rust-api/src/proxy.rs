@@ -501,7 +501,8 @@ pub fn router(state: AppState) -> Router {
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/infrastructure-networks/lld/",
-                axum::routing::post(crate::infra_api::lld_import),
+                axum::routing::post(crate::infra_api::lld_import)
+                    .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/registry/images/",

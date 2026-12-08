@@ -1,7 +1,11 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::{BTreeSet, HashSet};
+use std::io::Cursor;
 use std::net::Ipv4Addr;
+
+use base64::Engine;
+use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -1147,7 +1151,12 @@ pub async fn lld_import(
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        if content.is_empty() {
+        let content_base64 = payload
+            .get("content_base64")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if content.is_empty() && content_base64.is_empty() {
             return fail("LLD_CONTENT_REQUIRED");
         }
         let format = payload
@@ -1156,9 +1165,21 @@ pub async fn lld_import(
             .unwrap_or("auto")
             .trim()
             .to_lowercase();
-        let parsed = match parse_lld(content, &format) {
-            Ok(value) => value,
-            Err(code) => return fail(&code),
+        let format = if format == "auto" && content.is_empty() && !content_base64.is_empty() {
+            "xlsx".to_string()
+        } else {
+            format
+        };
+        let parsed = if format == "xlsx" {
+            match parse_lld_xlsx(content_base64) {
+                Ok(value) => value,
+                Err(code) => return fail(&code),
+            }
+        } else {
+            match parse_lld(content, &format) {
+                Ok(value) => value,
+                Err(code) => return fail(&code),
+            }
         };
         match normalize_lld(&parsed) {
             Ok(value) => value,
@@ -1205,6 +1226,88 @@ fn parse_lld(content: &str, format: &str) -> Result<Value, String> {
         }
         "csv" => parse_lld_csv(content),
         _ => Err("LLD_FORMAT_INVALID".into()),
+    }
+}
+
+fn parse_lld_xlsx(encoded: &str) -> Result<Value, String> {
+    if encoded.is_empty() {
+        return Err("LLD_XLSX_CONTENT_REQUIRED".into());
+    }
+    if encoded.len() > 6 * 1024 * 1024 {
+        return Err("LLD_XLSX_TOO_LARGE".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| "LLD_XLSX_BASE64_INVALID".to_string())?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("LLD_XLSX_TOO_LARGE".into());
+    }
+    let mut workbook: Xlsx<_> =
+        open_workbook_from_rs(Cursor::new(bytes)).map_err(|_| "LLD_XLSX_INVALID".to_string())?;
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| "LLD_XLSX_WORKSHEET_REQUIRED".to_string())?
+        .map_err(|_| "LLD_XLSX_INVALID".to_string())?;
+
+    let mut header: Option<Vec<String>> = None;
+    let mut rows = Vec::new();
+    for row in range.rows() {
+        let mut values: Vec<String> = row.iter().map(lld_xlsx_cell).collect();
+        while values.last().is_some_and(|value| value.is_empty()) {
+            values.pop();
+        }
+        if values.is_empty() {
+            continue;
+        }
+        if header.is_none() {
+            if values.len() > 128 {
+                return Err("LLD_XLSX_COLUMNS_INVALID".into());
+            }
+            header = Some(values);
+            continue;
+        }
+        let columns = header.as_ref().expect("header");
+        if rows.len() >= 256 {
+            return Err("LLD_XLSX_ROWS_INVALID".into());
+        }
+        let mut object = Map::new();
+        for (index, column) in columns.iter().enumerate() {
+            if column.is_empty() {
+                continue;
+            }
+            if let Some(value) = values.get(index) {
+                if !value.is_empty() {
+                    object.insert(column.clone(), json!(value));
+                }
+            }
+        }
+        if !object.is_empty() {
+            rows.push(Value::Object(object));
+        }
+    }
+    if header.is_none() {
+        return Err("LLD_XLSX_HEADER_REQUIRED".into());
+    }
+    if rows.is_empty() {
+        return Err("LLD_XLSX_ROWS_REQUIRED".into());
+    }
+    Ok(json!({ "networks": rows }))
+}
+
+fn lld_xlsx_cell(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(value) => value.trim().to_string(),
+        Data::Float(value) => {
+            if value.fract() == 0.0 {
+                format!("{value:.0}")
+            } else {
+                value.to_string()
+            }
+        }
+        Data::Int(value) => value.to_string(),
+        Data::Bool(value) => value.to_string(),
+        _ => String::new(),
     }
 }
 
@@ -1666,7 +1769,9 @@ pub async fn profile(
 
 #[cfg(test)]
 mod lld_tests {
-    use super::{default_network_profile, normalize_lld, parse_lld, plan, render};
+    use base64::Engine;
+
+    use super::{default_network_profile, normalize_lld, parse_lld, parse_lld_xlsx, plan, render};
 
     #[test]
     fn parses_yaml_lld_with_aliases_and_infers_pools() {
@@ -1736,6 +1841,28 @@ networks:
         assert!(roles.contains(&"control"));
         assert!(roles.contains(&"data"));
         assert!(!roles.iter().any(|role| role.starts_with("storage-")));
+    }
+
+    #[test]
+    fn parses_xlsx_lld_into_the_same_network_contract() {
+        let encoded = base64::engine::general_purpose::STANDARD
+            .encode(include_bytes!("../tests/fixtures/lld-networks.xlsx"));
+        let parsed = parse_lld_xlsx(&encoded).expect("xlsx");
+        assert_eq!(parsed["networks"].as_array().unwrap().len(), 3);
+        let profile = normalize_lld(&parsed).expect("normalize xlsx");
+        assert_eq!(profile["networks"][0]["name"], "management");
+        assert_eq!(profile["networks"][1]["role"], "data");
+        assert_eq!(profile["networks"][2]["role"], "storage-internal");
+        render(&plan(&profile).expect("plan xlsx")).expect("render xlsx");
+    }
+
+    #[test]
+    fn rejects_corrupt_xlsx_and_missing_header() {
+        assert_eq!(parse_lld_xlsx("").unwrap_err(), "LLD_XLSX_CONTENT_REQUIRED");
+        assert_eq!(
+            parse_lld_xlsx("not-base64").unwrap_err(),
+            "LLD_XLSX_BASE64_INVALID"
+        );
     }
 
     #[test]

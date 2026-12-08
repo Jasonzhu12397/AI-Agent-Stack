@@ -83,8 +83,9 @@ const sriovPci = ref<string[]>([]);
 const infraNetworkSaving = ref(false);
 const lldBusy = ref(false);
 const lldContent = ref("");
+const lldBase64 = ref("");
 const lldFileName = ref("");
-const lldFormat = ref<"auto" | "json" | "yaml" | "csv">("auto");
+const lldFormat = ref<"auto" | "json" | "yaml" | "csv" | "xlsx">("auto");
 const lldInput = ref<HTMLInputElement | null>(null);
 const portInventory = ref<PortInventoryReport | null>(null);
 const networkDraft = ref({
@@ -509,7 +510,7 @@ async function applyLldProfile(
 
 async function importLld(): Promise<void> {
   if (!selectedTenantId.value || !selectedProjectId.value) return;
-  if (!lldContent.value.trim()) {
+  if (!lldContent.value.trim() && !lldBase64.value) {
     infraNetworkStatus.value = t("Paste or choose an LLD file before importing.");
     return;
   }
@@ -519,7 +520,9 @@ async function importLld(): Promise<void> {
     const parsed = await parseInfraNetworkLld(
       selectedTenantId.value,
       selectedProjectId.value,
-      { mode: "lld", content: lldContent.value, format: lldFormat.value },
+      lldBase64.value
+        ? { mode: "lld", content_base64: lldBase64.value, format: "xlsx" }
+        : { mode: "lld", content: lldContent.value, format: lldFormat.value },
     );
     await applyLldProfile(parsed);
   } catch (cause) {
@@ -549,20 +552,46 @@ async function useDefaultNetwork(): Promise<void> {
   }
 }
 
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Unable to read the selected LLD file."));
+    reader.onload = () => {
+      const value = typeof reader.result === "string" ? reader.result : "";
+      resolve(value.includes(",") ? value.slice(value.indexOf(",") + 1) : "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function onLldTextInput(): void {
+  if (!lldBase64.value) return;
+  lldBase64.value = "";
+  lldFileName.value = "";
+  lldFormat.value = "auto";
+}
+
 async function chooseLldFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
   lldFileName.value = file.name;
   const lower = file.name.toLowerCase();
-  lldFormat.value = lower.endsWith(".json")
-    ? "json"
-    : lower.endsWith(".csv")
-      ? "csv"
-      : lower.endsWith(".yaml") || lower.endsWith(".yml")
-        ? "yaml"
-        : "auto";
-  lldContent.value = await file.text();
+  if (lower.endsWith(".xlsx")) {
+    lldFormat.value = "xlsx";
+    lldContent.value = "";
+    lldBase64.value = await readFileAsBase64(file);
+  } else {
+    lldFormat.value = lower.endsWith(".json")
+      ? "json"
+      : lower.endsWith(".csv")
+        ? "csv"
+        : lower.endsWith(".yaml") || lower.endsWith(".yml")
+          ? "yaml"
+          : "auto";
+    lldBase64.value = "";
+    lldContent.value = await file.text();
+  }
   input.value = "";
 }
 
@@ -1393,7 +1422,7 @@ onUnmounted(() => {
           <div class="lld-import-head">
             <div>
               <strong>{{ t("Import site LLD") }}</strong>
-              <p>{{ t("Upload YAML, JSON or CSV exported from the site LLD. The server normalizes VLANs, CIDRs, bonds, IP pools and host roles, then validates the profile before saving. With no LLD, use the built-in VLAN profile.") }}</p>
+              <p>{{ t("Upload XLSX, YAML, JSON or CSV exported from the site LLD. The server normalizes VLANs, CIDRs, bonds, IP pools and host roles, then validates the profile before saving. With no LLD, use the built-in VLAN profile.") }}</p>
             </div>
             <el-tag effect="plain">{{ t("LLD / default VLAN") }}</el-tag>
           </div>
@@ -1402,7 +1431,7 @@ onUnmounted(() => {
               ref="lldInput"
               class="lld-file-input"
               type="file"
-              accept=".json,.yaml,.yml,.csv,.txt"
+              accept=".json,.yaml,.yml,.csv,.xlsx,.txt"
               @change="chooseLldFile"
             />
             <el-button plain :disabled="lldBusy" @click="lldInput?.click()">{{ t("Choose LLD file") }}</el-button>
@@ -1412,6 +1441,7 @@ onUnmounted(() => {
               <el-option label="YAML" value="yaml" />
               <el-option label="JSON" value="json" />
               <el-option label="CSV" value="csv" />
+              <el-option label="XLSX" value="xlsx" />
             </el-select>
             <el-button type="primary" :loading="lldBusy" @click="importLld">{{ t("Import and save LLD") }}</el-button>
             <el-button :loading="lldBusy" @click="useDefaultNetwork">{{ t("Use system default VLAN network") }}</el-button>
@@ -1419,8 +1449,9 @@ onUnmounted(() => {
           <el-input
             v-model="lldContent"
             type="textarea"
+            @input="onLldTextInput"
             :rows="4"
-            :placeholder="t('Or paste the LLD network section here (YAML, JSON or CSV).')"
+            :placeholder="t('Or paste the LLD network section here (YAML, JSON or CSV). XLSX must be chosen as a file.')"
           />
         </div>
         <el-alert

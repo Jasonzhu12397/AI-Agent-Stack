@@ -2131,7 +2131,12 @@ export function parseInfraNetworkLld(
   projectId: string,
   payload:
     | { mode: "default" }
-    | { mode: "lld"; content: string; format?: "auto" | "json" | "yaml" | "csv" },
+    | {
+        mode: "lld";
+        content?: string;
+        content_base64?: string;
+        format?: "auto" | "json" | "yaml" | "csv" | "xlsx";
+      },
 ): Promise<LldImportResult> {
   return request(
     "/api/v1/tenants/" +

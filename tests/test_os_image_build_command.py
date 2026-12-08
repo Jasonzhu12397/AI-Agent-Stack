@@ -105,6 +105,33 @@ def test_build_publishes_artifact_and_returns_image_url(tmp_path) -> None:
     assert (publish / "target-node.qcow2.sha256").is_file()
 
 
+def test_build_uses_the_agent_image_publish_defaults(tmp_path, monkeypatch) -> None:
+    artifact = tmp_path / "output" / "target-node.qcow2"
+    artifact.parent.mkdir()
+    artifact.write_bytes(b"image")
+    publish = tmp_path / "published"
+    publish.mkdir()
+    monkeypatch.setenv("OS_IMAGE_PUBLISH_DIR", str(publish))
+    monkeypatch.setenv("OS_IMAGE_PUBLIC_BASE_URL", "https://images.example.test/boot")
+
+    def fake_build(profile: str, *, lock_path: Path, output_dir: Path) -> dict[str, object]:
+        return {
+            "artifact": {"path": str(artifact), "sha256": "c" * 64, "format": "qcow2"},
+            "manifest_path": str(artifact.parent / "target-node.manifest.json"),
+        }
+
+    result = execute_os_image_build(
+        "target",
+        {"profile": "target-node"},
+        fetch=lambda *args, **kwargs: {"profile_sha256": "a" * 64},
+        build=fake_build,
+        assets_dir=tmp_path / "assets",
+        output_dir=tmp_path / "output",
+    )
+    assert result["image_url"] == "https://images.example.test/boot/target-node.qcow2"
+    assert (publish / "target-node.qcow2").is_file()
+
+
 def test_build_rejects_incomplete_publish_configuration() -> None:
     with pytest.raises(OsImageBuildError) as error:
         validate_request(

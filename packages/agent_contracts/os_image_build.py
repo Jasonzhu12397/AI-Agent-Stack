@@ -74,6 +74,43 @@ def _optional_file(payload: dict[str, Any], key: str) -> str | None:
     return str(path)
 
 
+def _environment_dir(key: str) -> str | None:
+    value = os.environ.get(key, "").strip()
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute() or not path.is_dir():
+        raise OsImageBuildError(f"OS_IMAGE_BUILD_{key.lower()}_INVALID")
+    return str(path)
+
+
+def _environment_url(key: str) -> str | None:
+    value = os.environ.get(key, "").strip()
+    if not value:
+        return None
+    parsed = urlsplit(value)
+    insecure = parsed.username or parsed.password
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or insecure:
+        raise OsImageBuildError(f"OS_IMAGE_BUILD_{key.lower()}_INVALID")
+    return value.rstrip("/")
+
+
+def _publish_location(
+    publish_dir: str | None, public_base_url: str | None
+) -> tuple[str | None, str | None]:
+    if publish_dir or public_base_url:
+        publish_dir = publish_dir or _environment_dir("OS_IMAGE_PUBLISH_DIR")
+        public_base_url = public_base_url or _environment_url("OS_IMAGE_PUBLIC_BASE_URL")
+        if not publish_dir or not public_base_url:
+            raise OsImageBuildError("OS_IMAGE_BUILD_PUBLISH_INCOMPLETE")
+        return publish_dir, public_base_url
+    environment_dir = _environment_dir("OS_IMAGE_PUBLISH_DIR")
+    environment_url = _environment_url("OS_IMAGE_PUBLIC_BASE_URL")
+    if environment_dir and environment_url:
+        return environment_dir, environment_url
+    return None, None
+
+
 def validate_request(role: str, payload: dict[str, Any]) -> dict[str, Any]:
     if role not in {"eph", "target"}:
         raise OsImageBuildError("OS_IMAGE_BUILD_ROLE_INVALID")
@@ -84,8 +121,7 @@ def validate_request(role: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise OsImageBuildError("OS_IMAGE_BUILD_PROFILE_ROLE_MISMATCH")
     publish_dir = _optional_dir(payload, "publish_dir")
     public_base_url = _optional_url(payload, "public_base_url")
-    if bool(publish_dir) != bool(public_base_url):
-        raise OsImageBuildError("OS_IMAGE_BUILD_PUBLISH_INCOMPLETE")
+    publish_dir, public_base_url = _publish_location(publish_dir, public_base_url)
     return {
         "profile": profile,
         "node_files_dir": _optional_dir(payload, "node_files_dir"),

@@ -3,6 +3,7 @@ use ai_agent_stack_api::identity::session_token_hash;
 use ai_agent_stack_api::proxy::{router, AppState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use base64::Engine;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -114,4 +115,39 @@ async fn rejects_overlapping_control_and_data_cidrs() {
     let (status, body) = call(&state, "PUT", Some(payload)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["detail"], "INFRA_NETWORK_CIDR_OVERLAP");
+}
+
+#[tokio::test]
+async fn imports_xlsx_lld_through_the_http_contract() {
+    let state = state().await;
+    let encoded = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!("fixtures/lld-networks.xlsx"));
+    let payload = json!({
+        "mode": "lld",
+        "format": "xlsx",
+        "content_base64": encoded,
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/tenants/tenant/projects/project/infrastructure-networks/lld/")
+        .header("content-type", "application/json")
+        .header(
+            "cookie",
+            "sessionid=session-1; csrftoken=0123456789abcdef0123456789abcdef",
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let response = router(state).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["profile"]["networks"].as_array().unwrap().len(), 3);
+    assert_eq!(body["profile"]["networks"][0]["name"], "management");
+    assert_eq!(body["source"], "lld");
 }

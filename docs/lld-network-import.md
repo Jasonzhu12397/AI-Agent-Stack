@@ -1,7 +1,7 @@
 # LLD network import
 
-The LLD importer accepts a YAML, JSON or CSV network section and normalizes it
-into the infrastructure network profile contract. It does not invent hardware
+The LLD importer accepts an XLSX worksheet, YAML, JSON or CSV network section
+and normalizes it into the infrastructure network profile contract. It does not invent hardware
 facts: bond member names, VLAN IDs and IP ranges come from the LLD unless the
 operator explicitly chooses the built-in default profile.
 
@@ -58,6 +58,21 @@ pool from `.10` to `.250` inside that CIDR and skips the gateway. At least one
 control network, one data network and one network carrying the `storage` host
 role are required by the deployment contract.
 
+## Accepted XLSX shape
+
+Choose the `.xlsx` file directly in the Infrastructure console. The first
+worksheet must contain a header row; the same column names as CSV are accepted.
+Cell values are converted to text, whole-number VLAN IDs stay integers, and
+empty trailing cells are ignored. The upload is base64-encoded by the browser,
+limited to a 4 MiB workbook, 128 columns and 256 data rows, and parsed on the API with
+`calamine`; no Excel application is required. If the workbook contains several
+sheets, the first one is used.
+
+The API contract is `{"mode":"lld","format":"xlsx","content_base64":"..."}` on
+`POST /api/v1/tenants/{tenant}/projects/{project}/infrastructure-networks/lld/`.
+The LLD route accepts an 8 MiB request body so a 4 MiB workbook fits together
+with its base64 and JSON envelope.
+
 ## Accepted CSV shape
 
 Export the network sheet from the site LLD as CSV with a header row. Supported
@@ -69,7 +84,8 @@ interface,bond_name,bond_interfaces,bond_mode,default_route,host_roles,dns_serve
 ```
 
 `bond_interfaces` and `host_roles` are comma-separated inside quoted cells. If
-the spreadsheet contains multiple sheets, export the network sheet separately.
+the spreadsheet contains multiple sheets and you export CSV manually, export
+the network sheet separately. Direct XLSX import always reads the first sheet.
 
 ## Default VLAN profile
 
