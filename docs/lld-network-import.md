@@ -77,3 +77,11 @@ When no LLD is available, `mode=default` returns the built-in profile documented
 in `docs/metal3-one-click-deploy.md`. It is a working starting point, not a
 replacement for site wiring validation: confirm the default NIC names and
 switch VLANs before the first real deployment.
+
+## Optional storage network
+
+A site LLD may omit `storage-internal` when the cluster does not run Ceph.
+The importer now validates only networks the LLD actually declares: a
+control/data-only design renders without a storage role, while a declared
+storage network still requires a `storage` host binding. The built-in default
+profile keeps storage because it targets a self-contained deployment.

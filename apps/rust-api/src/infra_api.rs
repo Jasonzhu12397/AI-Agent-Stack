@@ -22,6 +22,7 @@ const ROLES: [&str; 6] = [
     "sriov",
     "provisioning",
 ];
+
 const HOST_ROLES: [&str; 3] = ["control_plane", "worker", "storage"];
 
 #[derive(Clone)]
@@ -516,7 +517,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
             }
         }
     }
-    for host_role in HOST_ROLES {
+    for host_role in ["control_plane", "worker"] {
         if !parsed
             .iter()
             .any(|network| network.host_roles.iter().any(|role| role == host_role))
@@ -526,6 +527,20 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
                 host_role.to_uppercase()
             ));
         }
+    }
+    // Storage is optional: a site LLD may intentionally deploy without Ceph.
+    // Bind the storage role only when the profile actually declares a storage
+    // network, so a control/data-only LLD is deployable instead of failing on
+    // a role that no network uses.
+    let storage_declared = parsed
+        .iter()
+        .any(|network| network.role.starts_with("storage-"));
+    if storage_declared
+        && !parsed
+            .iter()
+            .any(|network| network.host_roles.iter().any(|role| role == "storage"))
+    {
+        return Err("INFRA_NETWORK_STORAGE_ROLE_UNBOUND".into());
     }
     if !parsed.iter().any(|network| {
         network.role == "control"
@@ -851,6 +866,22 @@ fn role_network_data(plan: &Value, host_role: &str) -> Result<Value, String> {
 pub(crate) fn render(plan: &Value) -> Result<Value, String> {
     let mut role_data = Map::new();
     for role in HOST_ROLES {
+        let bound = plan
+            .get("networks")
+            .and_then(Value::as_array)
+            .map(|networks| {
+                networks.iter().any(|network| {
+                    network
+                        .get("host_roles")
+                        .and_then(Value::as_array)
+                        .map(|items| items.iter().any(|item| item.as_str() == Some(role)))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        if !bound {
+            continue;
+        }
         role_data.insert(role.into(), role_network_data(plan, role)?);
     }
     let mut pools = Vec::new();
@@ -1672,6 +1703,39 @@ networks:
             .as_array()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn control_and_data_only_lld_is_deployable_without_storage() {
+        let yaml = r#"
+networks:
+  - name: control
+    role: control
+    cidr: 192.168.20.0/24
+    gateway: 192.168.20.1
+    bond: bond_control
+    members: [eno1, eno2]
+    host_roles: [control_plane]
+  - name: data
+    role: data
+    cidr: 10.40.0.0/24
+    bond: bond_data
+    members: [ens1f0, ens1f1]
+    host_roles: [worker]
+"#;
+        let parsed = parse_lld(yaml, "auto").expect("yaml");
+        let profile = normalize_lld(&parsed).expect("normalize");
+        let planned = plan(&profile).expect("plan without storage");
+        render(&planned).expect("render without storage");
+        let roles: Vec<&str> = planned["networks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["role"].as_str())
+            .collect();
+        assert!(roles.contains(&"control"));
+        assert!(roles.contains(&"data"));
+        assert!(!roles.iter().any(|role| role.starts_with("storage-")));
     }
 
     #[test]
