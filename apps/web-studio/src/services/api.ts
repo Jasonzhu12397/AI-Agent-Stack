@@ -1561,6 +1561,30 @@ export function revokeAgentNode(nodeId: string): Promise<AgentNode> {
   });
 }
 
+export type BuiltOsImage = {
+  command_id: string;
+  node_id: string;
+  command_type: string;
+  profile: string;
+  image_url: string;
+  artifact: Record<string, unknown>;
+  manifest_path: string | null;
+  created_at: string;
+};
+
+export function getOsImages(
+  tenantId: string,
+  projectId: string,
+): Promise<{ count: number; results: BuiltOsImage[] }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/os-images/",
+  );
+}
+
 export function getAgentCommands(
   nodeId: string,
 ): Promise<{ count: number; results: AgentCommand[] }> {

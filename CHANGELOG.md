@@ -9,6 +9,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 ### Added
 
 - Metal3 deployment accepts a site LLD network design (YAML, JSON or CSV), normalizes it server-side, and falls back to a built-in VLAN profile when no LLD exists.
+- Image Management now exposes the built target OS images as a project catalog; the deploy wizard selects a published image URL and passes it as `image_url`, closing the CAPI boot-image gap.
 - Metal3 deploy wizard now reads saved network, NTP, Ironic and eligible-fleet defaults from a native server endpoint instead of reconstructing them in the browser.
 - Offline OS image factory: `deploy/os-image/profiles.json` defines Ubuntu
   24.04 LTS profiles for EPH live ISO, bare-metal Target nodes, KubeVirt Target

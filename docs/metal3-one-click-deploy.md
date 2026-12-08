@@ -5,8 +5,12 @@ operator never edits a CAPI, Metal3 or Ironic manifest by hand.
 
 ## Four steps
 
-1. **Cluster** — cluster name, Kubernetes version, control-plane count and
-   worker count. Ubuntu 24.04 LTS and the platform baseline are fixed.
+1. **Cluster** — cluster name, Kubernetes version, target OS image, control-plane
+   count and worker count. Ubuntu 24.04 LTS and the platform baseline are fixed.
+   The target OS image comes from the Image Management catalog: a successful
+   `target.os_image.build` records the published `http/https` URL supplied when
+   the image was built, and the wizard sends that URL as `image_url` so the
+   CAPI `Metal3MachineTemplate` can boot the image.
 2. **Infrastructure** — choose an online EPH Agent, review the saved project
    network profile and enter the two NTP sources. The browser asks the
    `cluster-deployments/defaults/` endpoint for the saved profile, the last

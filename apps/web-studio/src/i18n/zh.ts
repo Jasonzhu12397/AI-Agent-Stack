@@ -2219,4 +2219,10 @@ export const zhCN: Record<string, string> = {
   "No file selected": "未选择文件",
   "Or paste the LLD network section here (YAML, JSON or CSV).": "或在此粘贴 LLD 的网络部分（YAML、JSON 或 CSV）。",
   "Paste the LLD network section here (YAML, JSON or CSV).": "在此粘贴 LLD 的网络部分（YAML、JSON 或 CSV）。",
+  "Target OS image": "目标 OS 镜像",
+  "A published target OS image URL is required. Build it in Image Management or paste the URL.": "必须提供目标 OS 镜像的公开发布 URL。请在镜像管理中心构建，或直接粘贴 URL。",
+  "Select a built image or paste its published http/https URL": "选择已构建镜像，或粘贴其 http/https 发布地址",
+  "Published boot image URL (http/https) used by cluster deployment": "供集群部署使用的启动镜像发布 URL（http/https）",
+  "Publish URL must be an http or https URL with a host.": "发布 URL 必须是带主机名的 http 或 https 地址。",
+  "Enter a valid cluster name, Kubernetes version, target OS image and control-plane count.": "请输入有效的集群名称、Kubernetes 版本、目标 OS 镜像和控制面数量。",
 };

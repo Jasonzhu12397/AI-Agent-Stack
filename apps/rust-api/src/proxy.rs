@@ -610,6 +610,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::get(crate::agent_runtime_api::list_project_commands),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/os-images/",
+                axum::routing::get(crate::agent_runtime_api::list_project_os_images),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/privacy/deletion-requests/",
                 axum::routing::get(crate::privacy_api::deletion_requests)
                     .post(crate::privacy_api::deletion_requests),

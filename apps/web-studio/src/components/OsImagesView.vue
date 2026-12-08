@@ -20,6 +20,7 @@ const error = ref("");
 const ephNodeId = ref("");
 const targetNodeId = ref("");
 const targetProfile = ref("target-node");
+const targetImageUrl = ref("");
 const nodeFilesDir = ref("");
 const registryBundle = ref("");
 const signingKey = ref("");
@@ -107,11 +108,18 @@ async function build(role: "eph" | "target"): Promise<void> {
   busy.value = role;
   error.value = "";
   try {
+    if (role === "target" && targetImageUrl.value.trim()) {
+      const parsed = new URL(targetImageUrl.value.trim());
+      if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+        throw new Error(t("Publish URL must be an http or https URL with a host."));
+      }
+    }
     const payload: Record<string, unknown> = {
       profile: role === "eph" ? "eph-live" : targetProfile.value,
     };
     if (nodeFilesDir.value.trim()) payload.node_files_dir = nodeFilesDir.value.trim();
     if (role === "eph" && registryBundle.value.trim()) payload.registry_bundle = registryBundle.value.trim();
+    if (role === "target" && targetImageUrl.value.trim()) payload.image_url = targetImageUrl.value.trim();
     if (signingKey.value.trim()) payload.signing_key = signingKey.value.trim();
     const commandType = role === "eph" ? "eph.os_image.build" : "target.os_image.build";
     const created = await createAgentCommand(nodeId, commandType, payload);
@@ -188,6 +196,11 @@ async function build(role: "eph" | "target"): Promise<void> {
           />
         </el-select>
         <el-input v-model="nodeFilesDir" :placeholder="t('Optional reviewed node-files directory')" clearable />
+        <el-input
+          v-model="targetImageUrl"
+          :placeholder="t('Published boot image URL (http/https) used by cluster deployment')"
+          clearable
+        />
         <el-button type="primary" :loading="busy === 'target'" :disabled="!targetNodes.length" @click="build('target')">
           {{ t("Build Target image") }}
         </el-button>

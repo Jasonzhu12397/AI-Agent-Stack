@@ -2146,6 +2146,93 @@ async fn load_nodes(
     Ok(rows.iter().map(node_json).collect())
 }
 
+pub async fn list_project_os_images(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    if let Err(response) = tenant_project_scope(pool, &tenant_id, &project_id, user.id).await {
+        return response;
+    }
+    let ts = if is_postgres(&state) {
+        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS created_at"
+    } else {
+        "strftime('%Y-%m-%d %H:%M:%S', created_at) AS created_at"
+    };
+    let sql = format!(
+        "SELECT CAST(id AS TEXT) AS id, CAST(node_id AS TEXT) AS node_id, command_type,          CAST(payload AS TEXT) AS payload_text, CAST(result AS TEXT) AS result_text, {ts}          FROM core_agentcommand WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?          AND command_type IN ('target.os_image.build', 'eph.os_image.build') AND status = 'succeeded'          ORDER BY created_at DESC, CAST(id AS TEXT) DESC LIMIT 200"
+    );
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(&tenant_id)
+        .bind(&project_id)
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return database_error(error.to_string()),
+    };
+    let mut results = Vec::new();
+    for row in rows {
+        let payload: Value = row
+            .try_get::<Option<String>, _>("payload_text")
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        let result: Value = row
+            .try_get::<Option<String>, _>("result_text")
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        let profile = payload
+            .get("profile")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if profile != "target-node" {
+            continue;
+        }
+        let image_url = payload
+            .get("image_url")
+            .and_then(Value::as_str)
+            .or_else(|| result.get("image_url").and_then(Value::as_str))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if image_url.is_empty() {
+            continue;
+        }
+        let valid_url = url::Url::parse(&image_url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        });
+        if !valid_url {
+            continue;
+        }
+        let artifact = result.get("artifact").cloned().unwrap_or(Value::Null);
+        results.push(json!({
+            "command_id": row.try_get::<String, _>("id").unwrap_or_default(),
+            "node_id": row.try_get::<String, _>("node_id").unwrap_or_default(),
+            "command_type": row.try_get::<String, _>("command_type").unwrap_or_default(),
+            "profile": profile,
+            "image_url": image_url,
+            "artifact": artifact,
+            "manifest_path": result.get("manifest_path").cloned().unwrap_or(Value::Null),
+            "created_at": row.try_get::<String, _>("created_at").unwrap_or_default(),
+        }));
+    }
+    Json(json!({"count": results.len(), "results": results})).into_response()
+}
+
 pub async fn list_project_commands(
     State(state): State<AppState>,
     headers: HeaderMap,

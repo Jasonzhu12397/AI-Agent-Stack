@@ -7,6 +7,7 @@ import {
   getClusterDeployDefaults,
   getClusterDeployments,
   getFleetMachines,
+  getOsImages,
   parseInfraNetworkLld,
   getProjectAgentCommands,
   saveInfraNetworkProfile,
@@ -14,6 +15,7 @@ import {
   type AgentCommand,
   type AgentNode,
   type ClusterDeployment,
+  type BuiltOsImage,
   type FleetMachine,
   type InfraNetworkProfile,
 } from "../services/api";
@@ -37,6 +39,8 @@ const lldOpen = ref(false);
 const lldText = ref("");
 const lldFormat = ref<"auto" | "json" | "yaml" | "csv">("auto");
 const lldInput = ref<HTMLInputElement | null>(null);
+const osImages = ref<BuiltOsImage[]>([]);
+const imageUrl = ref("");
 const creating = ref(false);
 const error = ref("");
 const createdDeployment = ref<ClusterDeployment | null>(null);
@@ -112,8 +116,21 @@ const ironicReady = computed(() =>
   ),
 );
 
+const imageReady = computed(() => {
+  const value = imageUrl.value.trim();
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+});
 const step0Ready = computed(
-  () => clusterNameValid.value && kubernetesVersion.value.trim() && controlPlaneReplicas.value > 0,
+  () =>
+    clusterNameValid.value &&
+    kubernetesVersion.value.trim() &&
+    controlPlaneReplicas.value > 0 &&
+    imageReady.value,
 );
 const step1Ready = computed(
   () => Boolean(ephNodeId.value) && profileReady.value && ntpReady.value && ironicReady.value,
@@ -303,14 +320,19 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const [nodePage, machinePage, defaults, commandPage] = await Promise.all([
+    const [nodePage, machinePage, defaults, commandPage, imagePage] = await Promise.all([
       getAgentNodes(props.tenantId, props.projectId),
       getFleetMachines(props.tenantId, props.projectId, { limit: 500 }),
       getClusterDeployDefaults(props.tenantId, props.projectId),
       getProjectAgentCommands(props.tenantId, props.projectId, { limit: 100 }),
+      getOsImages(props.tenantId, props.projectId),
     ]);
     nodes.value = nodePage.results;
     machines.value = machinePage.results;
+    osImages.value = imagePage.results;
+    if (!imageReady.value && osImages.value.length) {
+      imageUrl.value = osImages.value[0].image_url;
+    }
     profile.value = "networks" in defaults.network_profile
       ? (defaults.network_profile as InfraNetworkProfile)
       : { networks: [] };
@@ -356,7 +378,7 @@ function close(): void {
 
 function next(): void {
   if (step.value === 0 && !step0Ready.value) {
-    error.value = t("Enter a valid cluster name, version and control-plane count.");
+    error.value = t("Enter a valid cluster name, Kubernetes version, target OS image and control-plane count.");
     return;
   }
   if (step.value === 1 && !step1Ready.value) {
@@ -380,6 +402,7 @@ function specPayload(): Record<string, unknown> {
   const spec: Record<string, unknown> = {
     cluster_name: clusterName.value.trim(),
     kubernetes_version: kubernetesVersion.value.trim(),
+    image_url: imageUrl.value.trim(),
     control_plane_replicas: controlPlaneReplicas.value,
     worker_replicas: workerReplicas.value,
   };
@@ -527,6 +550,24 @@ onUnmounted(() => {
             <el-select v-model="kubernetesVersion" style="width: 100%">
               <el-option v-for="version in SUPPORTED_KUBERNETES_VERSIONS" :key="version" :label="version" :value="version" />
             </el-select>
+          </label>
+          <label>{{ t("Target OS image") }}
+            <el-select
+              v-model="imageUrl"
+              filterable
+              allow-create
+              default-first-option
+              style="width: 100%"
+              :placeholder="t('Select a built image or paste its published http/https URL')"
+            >
+              <el-option
+                v-for="image in osImages"
+                :key="image.command_id"
+                :label="`${image.profile} · ${image.image_url}`"
+                :value="image.image_url"
+              />
+            </el-select>
+            <small v-if="!imageReady">{{ t("A published target OS image URL is required. Build it in Image Management or paste the URL.") }}</small>
           </label>
           <label>{{ t("Control-plane nodes") }}
             <el-select v-model="controlPlaneReplicas" style="width: 100%">
