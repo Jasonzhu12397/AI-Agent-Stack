@@ -1244,11 +1244,37 @@ fn parse_lld_xlsx(encoded: &str) -> Result<Value, String> {
     }
     let mut workbook: Xlsx<_> =
         open_workbook_from_rs(Cursor::new(bytes)).map_err(|_| "LLD_XLSX_INVALID".to_string())?;
-    let range = workbook
-        .worksheet_range_at(0)
-        .ok_or_else(|| "LLD_XLSX_WORKSHEET_REQUIRED".to_string())?
-        .map_err(|_| "LLD_XLSX_INVALID".to_string())?;
+    if workbook.sheet_names().is_empty() {
+        return Err("LLD_XLSX_WORKSHEET_REQUIRED".into());
+    }
 
+    // Site workbooks routinely start with a cover sheet or a title row, so
+    // inspect every sheet for a recognizable network header instead of
+    // assuming the first worksheet and its first row.
+    let mut saw_header = false;
+    for index in 0..workbook.sheet_names().len() {
+        let Some(range) = workbook.worksheet_range_at(index) else {
+            continue;
+        };
+        let range = match range {
+            Ok(range) => range,
+            Err(_) => return Err("LLD_XLSX_INVALID".into()),
+        };
+        let (header_seen, networks) = parse_lld_xlsx_sheet(&range)?;
+        saw_header |= header_seen;
+        if let Some(networks) = networks {
+            return Ok(json!({ "networks": networks }));
+        }
+    }
+    if saw_header {
+        return Err("LLD_XLSX_ROWS_REQUIRED".into());
+    }
+    Err("LLD_XLSX_HEADER_REQUIRED".into())
+}
+
+fn parse_lld_xlsx_sheet(
+    range: &calamine::Range<Data>,
+) -> Result<(bool, Option<Vec<Value>>), String> {
     let mut header: Option<Vec<String>> = None;
     let mut rows = Vec::new();
     for row in range.rows() {
@@ -1260,10 +1286,12 @@ fn parse_lld_xlsx(encoded: &str) -> Result<Value, String> {
             continue;
         }
         if header.is_none() {
-            if values.len() > 128 {
-                return Err("LLD_XLSX_COLUMNS_INVALID".into());
+            if lld_xlsx_header_score(&values) >= 2 {
+                if values.len() > 128 {
+                    return Err("LLD_XLSX_COLUMNS_INVALID".into());
+                }
+                header = Some(values);
             }
-            header = Some(values);
             continue;
         }
         let columns = header.as_ref().expect("header");
@@ -1285,13 +1313,60 @@ fn parse_lld_xlsx(encoded: &str) -> Result<Value, String> {
             rows.push(Value::Object(object));
         }
     }
-    if header.is_none() {
-        return Err("LLD_XLSX_HEADER_REQUIRED".into());
-    }
+    let header_seen = header.is_some();
     if rows.is_empty() {
-        return Err("LLD_XLSX_ROWS_REQUIRED".into());
+        return Ok((header_seen, None));
     }
-    Ok(json!({ "networks": rows }))
+    Ok((header_seen, Some(rows)))
+}
+
+fn lld_xlsx_header_score(values: &[String]) -> usize {
+    const ROLE_HEADERS: &[&str] = &["role", "type", "network_role", "purpose"];
+    const NAME_HEADERS: &[&str] = &["name", "network", "segment", "vlan_name", "network_name"];
+    const CIDR_HEADERS: &[&str] = &["cidr", "network_cidr", "ipv4_cidr", "subnet"];
+    const OTHER_HEADERS: &[&str] = &[
+        "vlan",
+        "vlan_id",
+        "vlanid",
+        "gateway",
+        "gateway_ipv4",
+        "gw",
+        "interface",
+        "nic",
+        "physical_interface",
+        "ifname",
+        "mtu",
+        "host_roles",
+    ];
+    let normalized: Vec<String> = values
+        .iter()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .collect();
+    let mut score = 0;
+    if normalized
+        .iter()
+        .any(|value| ROLE_HEADERS.contains(&value.as_str()))
+    {
+        score += 2;
+    }
+    if normalized
+        .iter()
+        .any(|value| NAME_HEADERS.contains(&value.as_str()))
+    {
+        score += 1;
+    }
+    if normalized
+        .iter()
+        .any(|value| CIDR_HEADERS.contains(&value.as_str()))
+    {
+        score += 1;
+    }
+    score
+        + usize::from(
+            normalized
+                .iter()
+                .any(|value| OTHER_HEADERS.contains(&value.as_str())),
+        )
 }
 
 fn lld_xlsx_cell(cell: &Data) -> String {
@@ -1854,6 +1929,18 @@ networks:
         assert_eq!(profile["networks"][1]["role"], "data");
         assert_eq!(profile["networks"][2]["role"], "storage-internal");
         render(&plan(&profile).expect("plan xlsx")).expect("render xlsx");
+    }
+
+    #[test]
+    fn parses_xlsx_lld_after_a_cover_sheet_and_a_title_row() {
+        let encoded = base64::engine::general_purpose::STANDARD
+            .encode(include_bytes!("../tests/fixtures/lld-networks-cover.xlsx"));
+        let parsed = parse_lld_xlsx(&encoded).expect("xlsx");
+        assert_eq!(parsed["networks"].as_array().unwrap().len(), 3);
+        let profile = normalize_lld(&parsed).expect("normalize xlsx");
+        assert_eq!(profile["networks"][0]["name"], "management");
+        assert_eq!(profile["networks"][1]["role"], "data");
+        assert_eq!(profile["networks"][2]["role"], "storage-internal");
     }
 
     #[test]

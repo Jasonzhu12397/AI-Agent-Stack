@@ -60,13 +60,16 @@ role are required by the deployment contract.
 
 ## Accepted XLSX shape
 
-Choose the `.xlsx` file directly in the Infrastructure console. The first
-worksheet must contain a header row; the same column names as CSV are accepted.
-Cell values are converted to text, whole-number VLAN IDs stay integers, and
-empty trailing cells are ignored. The upload is base64-encoded by the browser,
-limited to a 4 MiB workbook, 128 columns and 256 data rows, and parsed on the API with
-`calamine`; no Excel application is required. If the workbook contains several
-sheets, the first one is used.
+Choose the `.xlsx` file directly in the Infrastructure console. Every
+worksheet is inspected and the importer uses the first sheet that contains a
+recognizable network header, so a cover sheet or a title row above the header
+does not break the import. The same column names as CSV are accepted. Cell
+values are converted to text, whole-number VLAN IDs stay integers, and empty
+trailing cells are ignored. The upload is base64-encoded by the browser, limited
+to a 4 MiB workbook, 128 columns and 256 data rows, and parsed on the API with
+`calamine`; no Excel application is required. A header needs at least the
+`role` column plus one of `network`/`name`, `cidr`/`subnet`, `vlan` or
+`gateway`, which keeps unrelated sheets from being mistaken for the LLD.
 
 The API contract is `{"mode":"lld","format":"xlsx","content_base64":"..."}` on
 `POST /api/v1/tenants/{tenant}/projects/{project}/infrastructure-networks/lld/`.

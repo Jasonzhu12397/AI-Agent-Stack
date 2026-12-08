@@ -2214,7 +2214,7 @@ export const zhCN: Record<string, string> = {
   "Unable to load the system default network profile.": "无法加载系统默认网络配置。",
   "Import site LLD": "导入现场 LLD",
   "XLSX": "XLSX",
-  "Upload XLSX, YAML, JSON or CSV exported from the site LLD. The server normalizes VLANs, CIDRs, bonds, IP pools and host roles, then validates the profile before saving. With no LLD, use the built-in VLAN profile.": "上传从现场 LLD 导出的 XLSX、YAML、JSON 或 CSV。服务端会归一化 VLAN、CIDR、bond、IP 地址池和主机角色，校验通过后保存。没有 LLD 时可直接使用内置 VLAN 配置。",
+  "Upload XLSX, YAML, JSON or CSV exported from the site LLD. The server normalizes VLANs, CIDRs, bonds, IP pools and host roles, then validates the profile before saving. With no LLD, use the built-in VLAN profile.": "上传从现场 LLD 导出的 XLSX、YAML、JSON 或 CSV。XLSX 会自动跳过封面页和标题行，选择包含网络表头的工作表；服务端会归一化 VLAN、CIDR、bond、IP 地址池和主机角色，校验通过后保存。没有 LLD 时可直接使用内置 VLAN 配置。",
   "LLD / default VLAN": "LLD / 默认 VLAN",
   "Choose LLD file": "选择 LLD 文件",
   "Or paste the LLD network section here (YAML, JSON or CSV). XLSX must be chosen as a file.": "或在此粘贴 LLD 网络配置（YAML、JSON 或 CSV）。XLSX 请通过文件选择导入。",
