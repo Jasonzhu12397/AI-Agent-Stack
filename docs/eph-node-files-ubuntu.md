@@ -14,6 +14,12 @@ configuration and systemd units. Copying those scripts would pass a filename
 check and fail at boot, so the bundle is rebuilt against the Ubuntu image
 contract instead.
 
+The NoCloud seed still owns first boot: it writes the kubeadm config, runs
+`kubeadm init`, preloads the local registry and starts the EPH Agent. The
+node-files stages are idempotent and detect that state, so they are safe to run
+from `eph.node_files.execute` for recovery, audit and re-application instead of
+fighting the seed.
+
 ## Inputs
 
 The bundle is data-driven through environment variables supplied by the

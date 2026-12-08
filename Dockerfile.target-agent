@@ -11,9 +11,17 @@ RUN test -n "$KUBECTL_VERSION" && \
     echo "${CHECKSUM}  /usr/local/bin/kubectl" | sha256sum -c - && chmod 0755 /usr/local/bin/kubectl
 COPY pyproject.toml README.md ./
 COPY packages ./packages
+COPY deploy/os-image ./deploy/os-image
+COPY deploy/offline/images.json ./deploy/offline/images.json
+COPY deploy/node-files ./deploy/node-files
 COPY apps/__init__.py ./apps/__init__.py
 COPY apps/target_agent ./apps/target_agent
 COPY apps/dev_agent ./apps/dev_agent
 RUN pip install --no-cache-dir "httpx>=0.27,<1.0" "pydantic>=2.8,<3.0" "psycopg[binary]>=3.2,<4.0" "PyYAML>=6.0,<7.0"
+RUN mkdir -p /var/lib/ai-agent-stack/os-image/assets /var/lib/ai-agent-stack/os-image/output && \
+    chown -R 10001:10001 /var/lib/ai-agent-stack
+ENV OS_IMAGE_ASSETS_DIR=/var/lib/ai-agent-stack/os-image/assets \
+    OS_IMAGE_OUTPUT_DIR=/var/lib/ai-agent-stack/os-image/output
+
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "apps.target_agent.main"]
