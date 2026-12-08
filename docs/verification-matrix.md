@@ -9,7 +9,7 @@
 
 ## Current baseline
 
-Commit `37c7bc4a` on `main`, CI run `48067142238`: every required job passed
+Commit `fc55f0d7` on `main`, CI run `48080479411`: every required job passed
 (Compose and mTLS ingress, Rust platform API, static analysis, Web unit tests
 and build, studio image, Metal3/SR-IOV CRD integration, agent images, Compose
 smoke, required quality gate).
