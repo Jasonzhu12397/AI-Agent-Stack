@@ -2225,4 +2225,5 @@ export const zhCN: Record<string, string> = {
   "Published boot image URL (http/https) used by cluster deployment": "供集群部署使用的启动镜像发布 URL（http/https）",
   "Publish URL must be an http or https URL with a host.": "发布 URL 必须是带主机名的 http 或 https 地址。",
   "Enter a valid cluster name, Kubernetes version, target OS image and control-plane count.": "请输入有效的集群名称、Kubernetes 版本、目标 OS 镜像和控制面数量。",
+  "Published URL": "发布 URL",
 };

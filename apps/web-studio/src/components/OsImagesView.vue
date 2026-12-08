@@ -44,6 +44,12 @@ function resultValue(command: AgentCommand, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
+function publishedUrl(command: AgentCommand): string {
+  const payload = command.payload ?? {};
+  const value = payload.image_url;
+  return typeof value === "string" ? value : "";
+}
+
 function artifactDigest(command: AgentCommand): string {
   const artifact = (command.result ?? {}).artifact;
   if (!artifact || typeof artifact !== "object") return "";
@@ -235,6 +241,9 @@ async function build(role: "eph" | "target"): Promise<void> {
         </el-table-column>
         <el-table-column :label="t('Artifact SHA-256')" min-width="280" show-overflow-tooltip>
           <template #default="{ row }">{{ artifactDigest(row) || '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('Published URL')" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">{{ publishedUrl(row) || '—' }}</template>
         </el-table-column>
         <el-table-column :label="t('Manifest')" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ resultValue(row, 'manifest_path') || '—' }}</template>
