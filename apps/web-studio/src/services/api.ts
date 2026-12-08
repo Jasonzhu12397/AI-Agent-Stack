@@ -1958,6 +1958,30 @@ export function getClusterDeployments(
   );
 }
 
+export type ClusterDeploymentStage = {
+  id: string;
+  title: string;
+  status: string;
+  actions: string[];
+  commands: AgentCommand[];
+};
+
+export type ClusterDeploymentProgress = {
+  deployment_id: string;
+  status: string;
+  deployment_status: string;
+  percent: number;
+  completed: boolean;
+  current_stage: string | null;
+  stages: ClusterDeploymentStage[];
+};
+
+export function getClusterDeploymentProgress(
+  deploymentId: string,
+): Promise<ClusterDeploymentProgress> {
+  return request("/api/v1/cluster-deployments/" + deploymentId + "/progress/");
+}
+
 export type ClusterDeployDefaults = {
   network_profile: InfraNetworkProfile | Record<string, never>;
   network_ready: boolean;

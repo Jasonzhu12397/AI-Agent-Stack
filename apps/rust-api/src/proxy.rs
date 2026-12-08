@@ -488,6 +488,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::post(crate::cluster_api::verify_network_evidence),
             )
             .route(
+                "/api/v1/cluster-deployments/{deployment_id}/progress/",
+                axum::routing::get(crate::cluster_api::get_deployment_progress),
+            )
+            .route(
                 "/api/v1/cluster-deployments/{deployment_id}/",
                 axum::routing::get(crate::cluster_api::get_deployment),
             )

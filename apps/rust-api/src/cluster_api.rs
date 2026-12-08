@@ -10,6 +10,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use sqlx::Row;
+use std::collections::HashMap;
 
 use crate::proxy::AppState;
 
@@ -312,6 +313,244 @@ pub async fn get_deployment(
         "started_at": row.try_get::<Option<String>, _>("started").ok().flatten(),
         "finished_at": row.try_get::<Option<String>, _>("finished").ok().flatten(),
         "network_evidence_status": evidence_status,
+    }))
+    .into_response()
+}
+
+const DEPLOYMENT_STAGES: [(&str, &str, &[&str]); 8] = [
+    ("preflight", "Environment preflight", &["eph.preflight"]),
+    (
+        "eph-control-plane",
+        "EPH single-node ready",
+        &["eph.controlstack.apply"],
+    ),
+    (
+        "metal3-bmh",
+        "Metal3 / BMH registered",
+        &["eph.metal3.bmh.apply", "eph.metal3.bmh.wait_ready"],
+    ),
+    (
+        "target-control-plane",
+        "Target control plane ready",
+        &["eph.capi.cluster.apply", "eph.capi.cluster.wait_ready"],
+    ),
+    (
+        "pivot-cleanup",
+        "Pivot and EPH cleanup",
+        &[
+            "eph.target.agent.bootstrap",
+            "target.capi.pivot",
+            "target.metal3.verify_ownership",
+            "target.eph.cleanup",
+        ],
+    ),
+    (
+        "workers",
+        "Workers provisioned",
+        &["target.worker.provision", "target.handoff.evaluate"],
+    ),
+    (
+        "network-addons",
+        "Network and addons ready",
+        &["target.network.apply"],
+    ),
+    ("complete", "Deployment complete", &[]),
+];
+
+/// `GET /api/v1/cluster-deployments/{deployment_id}/progress/`
+///
+/// The server owns stage ordering and completion. The browser used to derive
+/// all eight stages from a command page, which could label a deployment
+/// complete from stale or partially loaded rows.
+pub async fn get_deployment_progress(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(deployment_id): Path<String>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "UNAVAILABLE",
+            "Database unavailable.",
+        );
+    };
+    let scope = sqlx::query(
+        "SELECT CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, status \
+         FROM core_clusterdeployment WHERE CAST(id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(&deployment_id)
+    .fetch_optional(pool)
+    .await;
+    let (tenant_id, project_id, deployment_status) = match scope {
+        Ok(Some(row)) => (
+            row.try_get::<String, _>("tenant_id").unwrap_or_default(),
+            row.try_get::<String, _>("project_id").unwrap_or_default(),
+            row.try_get::<String, _>("status").unwrap_or_default(),
+        ),
+        Ok(None) => return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Not found."),
+        Err(error) => {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DATABASE_ERROR",
+                &error.to_string(),
+            )
+        }
+    };
+    match crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return fail(
+                StatusCode::FORBIDDEN,
+                "PERMISSION_DENIED",
+                "Project membership required.",
+            )
+        }
+        Err(error) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "DATABASE_ERROR", &error),
+    }
+    crate::cluster_sync_api::reconcile_deployment(
+        &state,
+        pool,
+        &deployment_id,
+        &tenant_id,
+        &project_id,
+    )
+    .await;
+
+    let created = column(&state, "command", "created_at");
+    let started = column(&state, "command", "started_at");
+    let finished = column(&state, "command", "finished_at");
+    let sql = format!(
+        "SELECT command_type, status, {created} AS created, {started} AS started, \
+         {finished} AS finished FROM core_agentcommand command \
+         WHERE CAST(deployment_id AS TEXT) = ? ORDER BY created_at DESC, id DESC LIMIT 200"
+    );
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(&deployment_id)
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "DATABASE_ERROR",
+                &error.to_string(),
+            )
+        }
+    };
+    let mut latest: HashMap<String, Value> = HashMap::new();
+    for row in &rows {
+        let command_type = row.try_get::<String, _>("command_type").unwrap_or_default();
+        latest.entry(command_type).or_insert_with(|| {
+            json!({
+                "command_type": row.try_get::<String, _>("command_type").unwrap_or_default(),
+                "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                "created_at": row.try_get::<Option<String>, _>("created").ok().flatten(),
+                "started_at": row.try_get::<Option<String>, _>("started").ok().flatten(),
+                "finished_at": row.try_get::<Option<String>, _>("finished").ok().flatten(),
+            })
+        });
+    }
+
+    let network = latest.get("target.network.apply");
+    let handoff = latest.get("target.handoff.evaluate");
+    let network_done = network.is_some_and(|item| item["status"] == "succeeded");
+    let network_at = network
+        .and_then(|item| {
+            item["finished_at"]
+                .as_str()
+                .or_else(|| item["created_at"].as_str())
+        })
+        .unwrap_or("");
+    let handoff_done = handoff.is_some_and(|item| {
+        item["status"] == "succeeded"
+            && item["finished_at"]
+                .as_str()
+                .or_else(|| item["created_at"].as_str())
+                .is_some_and(|at| at > network_at)
+    });
+    let terminal_success = ["ready", "completed", "succeeded", "active"]
+        .contains(&deployment_status.to_lowercase().as_str());
+    let completed = terminal_success || (network_done && handoff_done);
+    let terminal_failure = ["failed", "error"].contains(&deployment_status.to_lowercase().as_str());
+
+    let mut stage_values = Vec::new();
+    let mut succeeded_count = 0usize;
+    let mut current_stage: Option<String> = None;
+    for (id, title, actions) in DEPLOYMENT_STAGES {
+        let commands: Vec<Value> = actions
+            .iter()
+            .filter_map(|action| latest.get(*action).cloned())
+            .collect();
+        let failed = commands.iter().any(|command| command["status"] == "failed");
+        let active = commands.iter().any(|command| {
+            matches!(
+                command["status"].as_str(),
+                Some("queued" | "running" | "waiting_approval")
+            )
+        });
+        let all_succeeded = !actions.is_empty()
+            && actions.iter().all(|action| {
+                latest
+                    .get(*action)
+                    .is_some_and(|command| command["status"] == "succeeded")
+            });
+        let status = if completed {
+            "succeeded"
+        } else if failed {
+            "failed"
+        } else if active {
+            "running"
+        } else if all_succeeded {
+            "succeeded"
+        } else if !commands.is_empty() || (id == "complete" && network_done) {
+            "running"
+        } else {
+            "queued"
+        };
+        if status == "succeeded" {
+            succeeded_count += 1;
+        }
+        if matches!(status, "running" | "failed") && current_stage.is_none() {
+            current_stage = Some(id.to_string());
+        }
+        stage_values.push(json!({
+            "id": id,
+            "title": title,
+            "status": status,
+            "actions": actions,
+            "commands": commands,
+        }));
+    }
+    let percent = if completed {
+        100
+    } else {
+        ((succeeded_count * 100 + DEPLOYMENT_STAGES.len() / 2) / DEPLOYMENT_STAGES.len()) as u16
+    };
+    let overall = if completed {
+        "succeeded"
+    } else if terminal_failure || stage_values.iter().any(|stage| stage["status"] == "failed") {
+        "failed"
+    } else if stage_values
+        .iter()
+        .any(|stage| stage["status"] == "running")
+    {
+        "running"
+    } else {
+        "queued"
+    };
+    Json(json!({
+        "deployment_id": deployment_id,
+        "status": overall,
+        "deployment_status": deployment_status,
+        "percent": percent,
+        "completed": completed,
+        "current_stage": current_stage,
+        "stages": stage_values,
     }))
     .into_response()
 }

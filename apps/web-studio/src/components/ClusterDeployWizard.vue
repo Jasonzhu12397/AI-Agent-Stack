@@ -5,6 +5,7 @@ import {
   createClusterDeployment,
   getAgentNodes,
   getClusterDeployDefaults,
+  getClusterDeploymentProgress,
   getClusterDeployments,
   getFleetMachines,
   getOsImages,
@@ -15,6 +16,7 @@ import {
   type AgentCommand,
   type AgentNode,
   type ClusterDeployment,
+  type ClusterDeploymentProgress,
   type BuiltOsImage,
   type FleetMachine,
   type InfraNetworkProfile,
@@ -48,6 +50,7 @@ const nodes = ref<AgentNode[]>([]);
 const machines = ref<FleetMachine[]>([]);
 const profile = ref<InfraNetworkProfile>({ networks: [] });
 const recentCommands = ref<AgentCommand[]>([]);
+const serverProgress = ref<ClusterDeploymentProgress | null>(null);
 let pollTimer: number | undefined;
 
 const clusterName = ref("");
@@ -167,6 +170,7 @@ const deploymentCommands = computed(() => {
   return recentCommands.value.filter((command) => command.deployment_id === createdDeployment.value?.id);
 });
 const isCompleted = computed(() => {
+  if (serverProgress.value) return serverProgress.value.completed;
   const status = createdDeployment.value?.status?.toLowerCase() ?? "";
   if (["ready", "completed", "succeeded", "active"].includes(status)) return true;
   const commands = deploymentCommands.value;
@@ -188,11 +192,18 @@ const networkStageDone = computed(() =>
   ),
 );
 const isFailed = computed(() => {
+  if (serverProgress.value) return serverProgress.value.status === "failed";
   const status = createdDeployment.value?.status?.toLowerCase() ?? "";
   return ["failed", "error"].includes(status) || Boolean(createdDeployment.value?.error);
 });
-const lifecycle = computed(() =>
-  lifecycleStages.map((stage, index) => {
+const lifecycle = computed(() => {
+  if (serverProgress.value && serverProgress.value.stages.length === lifecycleStages.length) {
+    return lifecycleStages.map((stage, index) => ({
+      ...stage,
+      status: serverProgress.value?.stages[index]?.status ?? "queued",
+    }));
+  }
+  return lifecycleStages.map((stage, index) => {
     if (isCompleted.value) return { ...stage, status: "succeeded" };
     if (isFailed.value) {
       const failedIndex = Math.max(
@@ -216,9 +227,10 @@ const lifecycle = computed(() =>
       return { ...stage, status: "running" };
     }
     return { ...stage, status: "queued" };
-  }),
-);
+  });
+});
 const progressPercent = computed(() => {
+  if (serverProgress.value) return serverProgress.value.percent;
   if (isCompleted.value) return 100;
   const succeeded = lifecycle.value.filter((stage) => stage.status === "succeeded").length;
   return Math.round((succeeded / lifecycleStages.length) * 100);
@@ -229,6 +241,7 @@ function reset(): void {
   error.value = "";
   createdDeployment.value = null;
   recentCommands.value = [];
+  serverProgress.value = null;
   const stamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 12);
   clusterName.value = `metal3-${stamp}`;
   kubernetesVersion.value = SUPPORTED_KUBERNETES_VERSIONS.at(-1) ?? "v1.36";
@@ -463,12 +476,13 @@ async function create(): Promise<void> {
 async function refreshProgress(): Promise<void> {
   if (!createdDeployment.value || !props.tenantId || !props.projectId) return;
   try {
-    const [deploymentPage, commandPage] = await Promise.all([
+    const [deploymentPage, progress] = await Promise.all([
       getClusterDeployments(props.tenantId, props.projectId),
-      getProjectAgentCommands(props.tenantId, props.projectId, { limit: 100 }),
+      getClusterDeploymentProgress(createdDeployment.value.id),
     ]);
     createdDeployment.value = deploymentPage.results.find((item) => item.id === createdDeployment.value?.id) ?? createdDeployment.value;
-    recentCommands.value = commandPage.results;
+    serverProgress.value = progress;
+    recentCommands.value = progress.stages.flatMap((stage) => stage.commands);
   } catch {
     // Keep the last known state; the next poll can recover.
   }
