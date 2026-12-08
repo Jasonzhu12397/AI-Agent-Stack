@@ -1934,6 +1934,30 @@ export function getClusterDeployments(
   );
 }
 
+export type ClusterDeployDefaults = {
+  network_profile: InfraNetworkProfile | Record<string, never>;
+  network_ready: boolean;
+  latest: {
+    ntp: Record<string, unknown> | null;
+    ironic: Record<string, unknown> | null;
+    infra_network_profile: Record<string, unknown> | null;
+  };
+  fleet: { eligible: number; total: number; skipped: string[] };
+};
+
+export function getClusterDeployDefaults(
+  tenantId: string,
+  projectId: string,
+): Promise<ClusterDeployDefaults> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/cluster-deployments/defaults/",
+  );
+}
+
 export type NetworkReadinessReport = {
   required_control_plane: number;
   required_worker: number;

@@ -8,10 +8,11 @@ operator never edits a CAPI, Metal3 or Ironic manifest by hand.
 1. **Cluster** — cluster name, Kubernetes version, control-plane count and
    worker count. Ubuntu 24.04 LTS and the platform baseline are fixed.
 2. **Infrastructure** — choose an online EPH Agent, review the saved project
-   network profile and enter the two NTP sources. Time and Ironic values are
-   prefilled from the last successful deployment; the Ironic workload editor is
-   collapsed under Advanced and is only required when no existing workload CR
-   applies.
+   network profile and enter the two NTP sources. The browser asks the
+   `cluster-deployments/defaults/` endpoint for the saved profile, the last
+   deployment's NTP/Ironic values and the eligible fleet count; it does not
+   derive these defaults locally. The Ironic workload editor is collapsed under
+   Advanced and is only required when no existing workload CR applies.
 3. **Nodes** — confirm that the project has enough BMH records for the selected
    control-plane and worker counts. The table shows BMC readiness and leaves
    reserve machines unassigned.

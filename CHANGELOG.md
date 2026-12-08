@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Metal3 deploy wizard now reads saved network, NTP, Ironic and eligible-fleet defaults from a native server endpoint instead of reconstructing them in the browser.
+
 All notable changes to AI Agent Stack are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

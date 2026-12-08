@@ -4,9 +4,9 @@ import { ElMessage } from "element-plus";
 import {
   createClusterDeployment,
   getAgentNodes,
+  getClusterDeployDefaults,
   getClusterDeployments,
   getFleetMachines,
-  getInfraNetworkProfile,
   getProjectAgentCommands,
   SUPPORTED_KUBERNETES_VERSIONS,
   type AgentCommand,
@@ -229,27 +229,20 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    const [nodePage, machinePage, profileResponse, deploymentPage, commandPage] = await Promise.all([
+    const [nodePage, machinePage, defaults, commandPage] = await Promise.all([
       getAgentNodes(props.tenantId, props.projectId),
       getFleetMachines(props.tenantId, props.projectId, { limit: 500 }),
-      getInfraNetworkProfile(props.tenantId, props.projectId),
-      getClusterDeployments(props.tenantId, props.projectId),
+      getClusterDeployDefaults(props.tenantId, props.projectId),
       getProjectAgentCommands(props.tenantId, props.projectId, { limit: 100 }),
     ]);
     nodes.value = nodePage.results;
     machines.value = machinePage.results;
-    profile.value = "networks" in profileResponse.profile
-      ? (profileResponse.profile as InfraNetworkProfile)
+    profile.value = "networks" in defaults.network_profile
+      ? (defaults.network_profile as InfraNetworkProfile)
       : { networks: [] };
-    const latest = deploymentPage.results
-      .slice()
-      .sort((left, right) => right.created_at.localeCompare(left.created_at))[0];
-    const latestSpec = latest?.spec ?? {};
-    const latestNtp = latestSpec.ntp && typeof latestSpec.ntp === "object" ? latestSpec.ntp as Record<string, unknown> : {};
-    const latestIronic = latestSpec.ironic && typeof latestSpec.ironic === "object" ? latestSpec.ironic as Record<string, unknown> : null;
-    const latestNetwork = latestSpec.infra_network_profile && typeof latestSpec.infra_network_profile === "object"
-      ? latestSpec.infra_network_profile as Record<string, unknown>
-      : null;
+    const latestNtp = defaults.latest.ntp ?? {};
+    const latestIronic = defaults.latest.ironic;
+    const latestNetwork = defaults.latest.infra_network_profile;
     if (!profile.value.networks?.length && latestNetwork?.networks && Array.isArray(latestNetwork.networks)) {
       profile.value = { networks: latestNetwork.networks as InfraNetworkProfile["networks"], dns_servers: latestNetwork.dns_servers as string[] | undefined };
     }
@@ -276,9 +269,6 @@ async function load(): Promise<void> {
     ephNodeId.value = onlineEphNodes.value[0]?.id ?? "";
     workerReplicas.value = Math.max(0, Math.min(workerReplicas.value, spareMachines.value));
     recentCommands.value = commandPage.results;
-    if (createdDeployment.value) {
-      createdDeployment.value = deploymentPage.results.find((item) => item.id === createdDeployment.value?.id) ?? createdDeployment.value;
-    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t("Unable to load deployment defaults.");
   } finally {

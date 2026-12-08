@@ -479,3 +479,127 @@ pub async fn verify_network_evidence(
             .into_response()
     }
 }
+
+fn network_profile_ready(profile: &Value) -> bool {
+    let networks = profile
+        .get("networks")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    ["control", "provisioning"].iter().all(|role| {
+        networks.iter().any(|network| {
+            network.get("role").and_then(Value::as_str) == Some(*role)
+                && network.get("enabled").and_then(Value::as_bool) != Some(false)
+                && network
+                    .get("cidr")
+                    .and_then(Value::as_str)
+                    .is_some_and(|cidr| !cidr.trim().is_empty())
+        })
+    })
+}
+
+/// `GET /api/v1/tenants/{tenant}/projects/{project}/cluster-deployments/defaults/`
+///
+/// Read-only defaults for the one-click deploy wizard. The server, not the
+/// browser, owns the saved network profile, the last deployment's NTP/Ironic
+/// values and the count of fleet records that currently pass boot-NIC checks.
+pub async fn deployment_defaults(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "UNAVAILABLE",
+            "Database unavailable.",
+        );
+    };
+    if !matches!(
+        crate::tenancy::project_access(pool, &tenant_id, &project_id, user.id).await,
+        Ok(true)
+    ) {
+        return fail(StatusCode::NOT_FOUND, "NOT_FOUND", "Project not found.");
+    }
+    let profile = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT CAST(profile AS TEXT) FROM core_infrastructurenetworkprofile \
+         WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? LIMIT 1",
+    )
+    .bind(&tenant_id)
+    .bind(&project_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    .filter(Value::is_object)
+    .unwrap_or(Value::Null);
+    let latest = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT CAST(spec AS TEXT) FROM core_clusterdeployment \
+         WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(&tenant_id)
+    .bind(&project_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    .unwrap_or(Value::Null);
+    let network_ready = network_profile_ready(&profile);
+    let ports = crate::cloud_dispatch::pxe_ports(&json!({"infra_network_profile": profile}));
+    let fleet = match crate::cloud_dispatch::load_fleet(pool, &project_id, &ports).await {
+        Ok((fleet, skipped)) => json!({
+            "eligible": fleet.len(),
+            "total": fleet.len() + skipped.len(),
+            "skipped": skipped,
+        }),
+        Err(error) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "DATABASE_ERROR", &error),
+    };
+    Json(json!({
+        "network_profile": profile,
+        "network_ready": network_ready,
+        "latest": {
+            "ntp": latest.get("ntp").cloned().unwrap_or(Value::Null),
+            "ironic": latest.get("ironic").cloned().unwrap_or(Value::Null),
+            "infra_network_profile": latest
+                .get("infra_network_profile")
+                .cloned()
+                .unwrap_or(Value::Null),
+        },
+        "fleet": fleet,
+    }))
+    .into_response()
+}
+
+#[cfg(test)]
+mod deployment_default_tests {
+    use super::network_profile_ready;
+    use serde_json::json;
+
+    #[test]
+    fn requires_enabled_control_and_provisioning_networks_with_cidrs() {
+        let profile = json!({"networks": [
+            {"role": "control", "enabled": true, "cidr": "10.0.0.0/24"},
+            {"role": "provisioning", "enabled": true, "cidr": "10.1.0.0/24"}
+        ]});
+        assert!(network_profile_ready(&profile));
+        let disabled = json!({"networks": [
+            {"role": "control", "enabled": true, "cidr": "10.0.0.0/24"},
+            {"role": "provisioning", "enabled": false, "cidr": "10.1.0.0/24"}
+        ]});
+        assert!(!network_profile_ready(&disabled));
+        let missing_cidr = json!({"networks": [
+            {"role": "control", "ivp4": "10.0.0.0/24"},
+            {"role": "provisioning", "cidr": " "}
+        ]});
+        assert!(!network_profile_ready(&missing_cidr));
+    }
+}

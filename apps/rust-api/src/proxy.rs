@@ -529,6 +529,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::get(crate::registry_api::events),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/cluster-deployments/defaults/",
+                axum::routing::get(crate::cluster_api::deployment_defaults),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/cluster-deployments/ironic-template/",
                 axum::routing::post(crate::cluster_sync_api::ironic_template),
             )
