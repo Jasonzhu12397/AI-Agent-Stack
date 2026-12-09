@@ -28,6 +28,8 @@ import {
   verifyFleetMachineNetwork,
   getProjectAgentCommands,
   getAgentCommands,
+  approveAgentCommand,
+  cancelAgentCommand,
   getOfflineRepoBundle,
   getWorkloadPoolDefinitions,
   createWorkloadPoolDefinition,
@@ -441,16 +443,48 @@ async function runKubevirtCommand(
   try {
     const submitted = await createAgentCommand(agent.id, action, payload);
     const deadline = Date.now() + timeoutMs;
+    const approvalPrompted = new Set<string>();
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const page = await getAgentCommands(agent.id);
       const command = page.results.find((entry) => entry.id === submitted.id);
       if (!command) continue;
+      if (command.status === "waiting_approval") {
+        if (approvalPrompted.has(command.id)) continue;
+        approvalPrompted.add(command.id);
+        try {
+          await ElMessageBox.confirm(
+            tf("Approve command plan {0}?", command.plan_hash),
+            t("Command approval required"),
+            { type: "warning" },
+          );
+        } catch {
+          try {
+            await cancelAgentCommand(command.id);
+          } catch {
+            // The command is already terminal or was claimed concurrently.
+          }
+          kubevirtError.value = t("Command approval declined.");
+          return null;
+        }
+        try {
+          await approveAgentCommand(command.id, command.plan_hash);
+          ElMessage.success(t("Command approved; waiting for the Target Agent."));
+        } catch (cause) {
+          kubevirtError.value = cause instanceof Error ? cause.message : String(cause);
+          return null;
+        }
+        continue;
+      }
       if (command.status === "failed" || command.status === "blocked") {
         const error = command.error as Record<string, unknown> | null;
         kubevirtError.value = String(
           error?.code ?? error?.error_code ?? error?.detail ?? t("The KubeVirt action failed."),
         );
+        return null;
+      }
+      if (command.status === "cancelled" || command.status === "expired") {
+        kubevirtError.value = t("The command was cancelled before it ran.");
         return null;
       }
       if (command.status !== "succeeded") continue;
