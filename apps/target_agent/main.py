@@ -98,6 +98,7 @@ from .kubeovn_ops import (
     create_attachment,
     create_subnet,
     create_vpc,
+    delete_attachment,
 )
 from .kubernetes_rollback_exec import RollbackExecutionError, RollbackExecutor
 from .kubernetes_upgrade_exec import UpgradeExecutionError, UpgradeExecutor
@@ -171,6 +172,7 @@ CAPABILITIES = [
     "target.kubeovn.create_vpc",
     "target.kubeovn.create_subnet",
     "target.kubeovn.create_attachment",
+    "target.kubeovn.delete_attachment",
     "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
@@ -1333,6 +1335,7 @@ def execute(
         "target.kubeovn.create_vpc",
         "target.kubeovn.create_subnet",
         "target.kubeovn.create_attachment",
+        "target.kubeovn.delete_attachment",
     ):
         payload = command.get("payload") or {}
         try:
@@ -1342,6 +1345,9 @@ def execute(
             elif action == "target.kubeovn.create_attachment":
                 output = create_attachment(payload)
                 error_code = "TARGET_KUBEOVN_CREATE_ATTACHMENT_FAILED"
+            elif action == "target.kubeovn.delete_attachment":
+                output = delete_attachment(payload)
+                error_code = "TARGET_KUBEOVN_DELETE_ATTACHMENT_FAILED"
             else:
                 output = create_subnet(payload)
                 error_code = "TARGET_KUBEOVN_CREATE_SUBNET_FAILED"

@@ -50,17 +50,45 @@ WORKLOADS = [
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": {"name": "kube-ovn-controller", "namespace": "kube-system"},
-        "spec": {"replicas": 1},
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {
+                    "containers": [
+                        {"name": "controller", "args": ["--network-type=geneve"]}
+                    ]
+                }
+            },
+        },
     },
     {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
         "metadata": {"name": "ovs-ovn", "namespace": "kube-system"},
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "ovs-ovn",
+                            "env": [{"name": "TUNNEL_TYPE", "value": "geneve"}],
+                        }
+                    ]
+                }
+            }
+        },
     },
     {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
         "metadata": {"name": "kube-ovn-cni", "namespace": "kube-system"},
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": [{"name": "cni", "args": ["--network-type=geneve"]}]
+                }
+            }
+        },
     },
 ]
 
@@ -274,10 +302,24 @@ def test_vxlan_is_selected_consistently_across_the_data_plane() -> None:
         assert args and all(arg == "--network-type=vxlan" for arg in args)
 
 
-def test_tunnel_type_defaults_to_geneve_and_rejects_unknown_values() -> None:
+def test_geneve_can_still_be_selected_explicitly() -> None:
+    cluster = FakeCluster()
+    result = execute_kubeovn_operator(
+        {"enabled": True, "tunnel_type": "geneve"},
+        runner=cluster.runner,
+        manifest=_manifest(),
+    )
+    assert result["kubeovn_tunnel_type"] == "geneve"
+    docs = cluster.applied[0] + cluster.applied[1]
+    ovs = next(doc for doc in docs if doc.get("metadata", {}).get("name") == "ovs-ovn")
+    env = ovs["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert next(item for item in env if item["name"] == "TUNNEL_TYPE")["value"] == "geneve"
+
+
+def test_tunnel_type_defaults_to_vxlan_and_rejects_unknown_values() -> None:
     cluster = FakeCluster()
     result = execute_kubeovn_operator(True, runner=cluster.runner, environ={})
-    assert result["kubeovn_tunnel_type"] == "geneve"
+    assert result["kubeovn_tunnel_type"] == "vxlan"
     with pytest.raises(KubeOvnOperatorError) as raised:
         execute_kubeovn_operator(
             {"enabled": True, "tunnel_type": "stt"},

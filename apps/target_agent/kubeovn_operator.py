@@ -35,7 +35,7 @@ REQUIRED_CRDS = (
 REQUIRED_DEPLOYMENTS = ("ovn-central", "kube-ovn-controller")
 REQUIRED_DAEMONSETS = ("ovs-ovn", "kube-ovn-cni")
 TUNNEL_TYPES = ("geneve", "vxlan")
-DEFAULT_TUNNEL_TYPE = "geneve"
+DEFAULT_TUNNEL_TYPE = "vxlan"
 
 
 class KubeOvnOperatorError(ValueError):
@@ -379,13 +379,11 @@ def _configure_tunnel_type(
 ) -> list[dict[str, Any]]:
     """Rewrite the three Kube-OVN tunnel settings before apply.
 
-    Kube-OVN defaults to Geneve. VXLAN must be selected consistently in
+    The requested tunnel, VXLAN by default, must be selected consistently in
     ``ovs-ovn`` (``TUNNEL_TYPE``), the controller and the CNI server, otherwise
     the control plane and the data plane create different tunnel interfaces.
     """
 
-    if tunnel_type == DEFAULT_TUNNEL_TYPE:
-        return documents
     ovs_ok = False
     controller_ok = False
     cni_ok = False

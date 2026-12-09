@@ -105,6 +105,38 @@ def test_attachment_stops_before_the_subnet_when_the_nad_is_rejected(monkeypatch
     assert len(calls) == 1
 
 
+def test_delete_attachment_removes_the_nad_before_the_subnet(monkeypatch):
+    calls = []
+
+    def fake_delete(arguments, timeout=60):
+        calls.append(arguments)
+        return {"available": True, "output": "deleted"}
+
+    monkeypatch.setattr(ops, "_delete", fake_delete)
+    result = ops.delete_attachment({"name": "vnf-net", "namespace": "tenant-a"})
+    assert result["available"] is True
+    assert result["operation"] == "delete_attachment"
+    assert result["subnet"] == "vnf-net-tenant-a"
+    assert calls == [
+        ["networkattachmentdefinition", "vnf-net", "-n", "tenant-a"],
+        ["subnet", "vnf-net-tenant-a"],
+    ]
+
+
+def test_delete_attachment_stops_when_the_nad_cannot_be_deleted(monkeypatch):
+    calls = []
+
+    def fake_delete(arguments, timeout=60):
+        calls.append(arguments)
+        return {"available": False, "error": "forbidden"}
+
+    monkeypatch.setattr(ops, "_delete", fake_delete)
+    result = ops.delete_attachment({"name": "vnf-net", "namespace": "tenant-a"})
+    assert result["available"] is False
+    assert result["stage"] == "network_attachment"
+    assert len(calls) == 1
+
+
 def test_attachment_requires_a_namespace_and_a_dns_label():
     with pytest.raises(ops.KubeOvnOperationError):
         ops.attachment_manifests(

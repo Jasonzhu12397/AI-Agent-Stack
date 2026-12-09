@@ -156,6 +156,56 @@ def create_subnet(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def delete_attachment(payload: dict[str, Any]) -> dict[str, Any]:
+    """Delete the NAD first, then its matching attachment subnet."""
+
+    name = _name(_text(payload, "name", required=True), "name")
+    namespace = _name(_text(payload, "namespace", required=True), "namespace")
+    subnet_name = f"{name}-{namespace}"
+    if len(subnet_name) > DNS_LABEL_MAX:
+        raise KubeOvnOperationError("name and namespace must fit a unique subnet name")
+    attachment_result = _delete(
+        ["networkattachmentdefinition", name, "-n", namespace]
+    )
+    if not attachment_result["available"]:
+        return {
+            "available": False,
+            "operation": "delete_attachment",
+            "name": name,
+            "namespace": namespace,
+            "subnet": subnet_name,
+            "stage": "network_attachment",
+            "error": attachment_result.get("error"),
+            "output": attachment_result.get("output", ""),
+        }
+    subnet_result = _delete(["subnet", subnet_name])
+    return {
+        "available": subnet_result["available"],
+        "operation": "delete_attachment",
+        "name": name,
+        "namespace": namespace,
+        "subnet": subnet_name,
+        "stage": "subnet",
+        "error": None if subnet_result["available"] else subnet_result.get("error"),
+        "output": subnet_result.get("output", ""),
+    }
+
+
+def _delete(arguments: list[str], timeout: int = 60) -> dict[str, Any]:
+    result = run_kubectl(
+        ["delete", *arguments, "--ignore-not-found"],
+        timeout=timeout,
+        max_output_bytes=4 * 1024 * 1024,
+    )
+    if not result.get("available"):
+        return {
+            "available": False,
+            "error": result.get("error") or result.get("stderr") or "kubectl failed",
+            "output": result.get("stdout", ""),
+        }
+    return {"available": True, "output": result.get("stdout", "")}
+
+
 def attachment_manifests(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Render the NAD and Subnet pair a KubeVirt NIC needs.
 

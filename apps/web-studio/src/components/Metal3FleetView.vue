@@ -609,6 +609,39 @@ async function createKubeOvnSubnet(): Promise<void> {
     kubeOvnActionBusy.value = "";
   }
 }
+async function deleteKubeOvnNetwork(row: {
+  name: string;
+  namespace: string;
+  provider?: string;
+}): Promise<void> {
+  if (!row.provider) return;
+  try {
+    await ElMessageBox.confirm(
+      t("Delete this VM network and its OVN subnet?"),
+      t("Delete VM network"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  kubeOvnActionBusy.value = `delete:${row.provider}`;
+  kubeOvnError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.kubeovn.delete_attachment", {
+      name: row.name,
+      namespace: row.namespace,
+    });
+    if (result) {
+      ElMessage.success(t("Kube-OVN VM network deleted."));
+      await inspectKubeOvn();
+    } else {
+      kubeOvnError.value = kubevirtError.value;
+    }
+  } finally {
+    kubeOvnActionBusy.value = "";
+  }
+}
+
 const offlineBundle = ref<OfflineReproBundle | null>(null);
 const offlineBusy = ref(false);
 const offlineError = ref("");
@@ -3041,6 +3074,18 @@ onUnmounted(() => {
           <el-table-column prop="vpc" :label="t('VPC')" min-width="160" />
           <el-table-column prop="cidr" :label="t('CIDR')" min-width="160" />
           <el-table-column prop="namespace" :label="t('Namespace')" width="140" />
+          <el-table-column v-if="kubeOvnAttachments.length" :label="t('VM network')" width="130">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.provider"
+                size="small"
+                type="danger"
+                link
+                :loading="kubeOvnActionBusy === `delete:${row.provider}`"
+                @click="deleteKubeOvnNetwork(row)"
+              >{{ t("Delete") }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <p v-if="!kubeOvnBusy && !kubeOvnError && !kubeOvnVpcs.length && !kubeOvnSubnets.length" class="fleet-hint">
           {{ t("Run an inventory to list Kube-OVN VPCs and subnets.") }}

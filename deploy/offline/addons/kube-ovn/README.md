@@ -23,18 +23,16 @@ opts out with `{"kube_ovn": {"enabled": false}}`.
 
 ## Overlay tunnel type
 
-The vendored manifest uses Geneve, the Kube-OVN default. Set
-`{"kube_ovn": {"enabled": true, "tunnel_type": "vxlan"}}` to switch the
-overlay to VXLAN; `KUBE_OVN_TUNNEL_TYPE=vxlan` provides the same default for
-the Target Agent process. The installer rewrites `TUNNEL_TYPE` on `ovs-ovn`
-and `--network-type` on both the controller and CNI server, so the control and
-data planes agree. VXLAN is a valid OVN tunnel for the KubeVirt OVN subnet
-interface; it caps OVN datapaths at 4096 and does not support `inport`-based
-ACLs, while Geneve remains the recommended default for larger VPC counts.
+The stack defaults to VXLAN so KubeVirt VM networks run over a VXLAN overlay.
+Set `{"kube_ovn": {"enabled": true, "tunnel_type": "geneve"}}` to switch back;
+`KUBE_OVN_TUNNEL_TYPE` overrides the default for the Target Agent process. The
+installer rewrites `TUNNEL_TYPE` on `ovs-ovn` and `--network-type` on both the
+controller and CNI server, so the control and data planes agree. VXLAN caps
+OVN datapaths at 4096 and does not support `inport`-based ACLs; Geneve remains
+available when a larger VPC count matters more than the VXLAN requirement.
 
-VPC and subnet creation is exposed in the Metal3 Kube-OVN console. A subnet
-created with provider `ovn` gets a Kube-OVN NetworkAttachmentDefinition that a
-KubeVirt VM can attach by subnet name.
+The console no longer treats a bare `provider: ovn` subnet as a VM NIC. Create
+a VM network instead, which pairs a namespace-local NAD with its own subnet.
 
 For KubeVirt, create a **VM network** in the same namespace as the VM. The
 Target Agent applies a `NetworkAttachmentDefinition` named `<name>` with
@@ -42,4 +40,5 @@ Target Agent applies a `NetworkAttachmentDefinition` named `<name>` with
 the NAD can allocate an overlay address instead of merely naming an existing
 subnet. `target.kubeovn.create_attachment` is the corresponding approval-gated
 action. The VM's `multus.networkName` is the NAD name, not the Kube-OVN subnet
-name. KubeVirt resolves the NAD in the VM namespace.
+name. KubeVirt resolves the NAD in the VM namespace. Deleting a VM network
+removes the NAD first and then its subnet; both deletes are idempotent.

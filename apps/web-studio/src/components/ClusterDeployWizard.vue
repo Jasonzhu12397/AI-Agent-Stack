@@ -41,7 +41,7 @@ const lldOpen = ref(false);
 const lldText = ref("");
 const lldBase64 = ref("");
 const lldFormat = ref<"auto" | "json" | "yaml" | "csv" | "xlsx">("auto");
-const kubeOvnTunnel = ref<"geneve" | "vxlan">("geneve");
+const kubeOvnTunnel = ref<"geneve" | "vxlan">("vxlan");
 const lldInput = ref<HTMLInputElement | null>(null);
 const osImages = ref<BuiltOsImage[]>([]);
 const imageUrl = ref("");
@@ -732,12 +732,12 @@ onUnmounted(() => {
           <label class="wizard-overlay-select">
             {{ t("Kube-OVN overlay tunnel") }}
             <el-select v-model="kubeOvnTunnel" size="small">
-              <el-option label="Geneve" value="geneve" />
               <el-option label="VXLAN" value="vxlan" />
+              <el-option label="Geneve" value="geneve" />
             </el-select>
           </label>
           <p class="wizard-footnote">
-            {{ t("VXLAN carries KubeVirt VM subnets over the node underlay; Geneve remains the default for larger VPC counts.") }}
+            {{ t("VXLAN carries KubeVirt VM subnets over the node underlay and is the default for this stack.") }}
           </p>
         </div>
 

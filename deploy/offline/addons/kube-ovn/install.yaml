@@ -3490,7 +3490,7 @@ spec:
             - name: HW_OFFLOAD
               value: "false"
             - name: TUNNEL_TYPE
-              value: "geneve"
+              value: "vxlan"
             - name: KUBE_NODE_NAME
               valueFrom:
                 fieldRef:
@@ -3684,7 +3684,7 @@ spec:
           - --default-exclude-ips=
           - --node-switch-cidr=100.64.0.0/16
           - --service-cluster-ip-range=10.96.0.0/12
-          - --network-type=geneve
+          - --network-type=vxlan
           - --default-interface-name=
           - --default-exchange-link-name=false
           - --default-vlan-id=100
@@ -3886,7 +3886,7 @@ spec:
           - --service-cluster-ip-range=10.96.0.0/12
           - --iface=
           - --dpdk-tunnel-iface=br-phy
-          - --network-type=geneve
+          - --network-type=vxlan
           - --default-interface-name=
           - --logtostderr=false
           - --alsologtostderr=true
