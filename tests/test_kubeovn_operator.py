@@ -302,6 +302,30 @@ def test_vxlan_is_selected_consistently_across_the_data_plane() -> None:
         assert args and all(arg == "--network-type=vxlan" for arg in args)
 
 
+def test_vendored_manifest_defaults_to_vxlan() -> None:
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "deploy"
+        / "offline"
+        / "addons"
+        / "kube-ovn"
+        / "install.yaml"
+    )
+    documents = [
+        item
+        for item in yaml.safe_load_all(path.read_text(encoding="utf-8"))
+        if isinstance(item, dict)
+    ]
+    ovs = next(item for item in documents if item.get("metadata", {}).get("name") == "ovs-ovn")
+    env = ovs["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert next(item for item in env if item["name"] == "TUNNEL_TYPE")["value"] == "vxlan"
+    controller = next(
+        item for item in documents if item.get("metadata", {}).get("name") == "kube-ovn-controller"
+    )
+    args = controller["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--network-type=vxlan" in args
+
+
 def test_geneve_can_still_be_selected_explicitly() -> None:
     cluster = FakeCluster()
     result = execute_kubeovn_operator(
