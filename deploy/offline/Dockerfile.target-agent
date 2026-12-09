@@ -5,6 +5,7 @@ WORKDIR /workspace
 COPY deploy/offline/assets/wheels /opt/offline-wheels
 COPY deploy/offline/assets/bin/kubectl /usr/local/bin/kubectl
 COPY deploy/offline/assets/bin/clusterctl /usr/local/bin/clusterctl
+COPY deploy/offline/addons/control-stack /opt/addons/control-stack
 COPY deploy/offline/addons/rook-ceph /opt/addons/rook-ceph
 COPY deploy/offline/addons/sriov-network-operator /opt/addons/sriov-network-operator
 COPY deploy/offline/addons/kubevirt /opt/addons/kubevirt

@@ -53,7 +53,15 @@
     "network-resources-injector": "ghcr.io/k8snetworkplumbingwg/network-resources-injector:v1.8.0",
     "sriov-network-operator-webhook": "ghcr.io/k8snetworkplumbingwg/sriov-network-operator-webhook:v1.6.0",
     "sriov-network-metrics-exporter": "ghcr.io/k8snetworkplumbingwg/sriov-network-metrics-exporter:v1.2.0",
-    "kube-rbac-proxy": "gcr.io/kubebuilder/kube-rbac-proxy:v0.15.0"
+    "kube-rbac-proxy": "gcr.io/kubebuilder/kube-rbac-proxy:v0.15.0",
+    "cert-manager-controller": "quay.io/jetstack/cert-manager-controller:v1.16.3",
+    "cert-manager-webhook": "quay.io/jetstack/cert-manager-webhook:v1.16.3",
+    "cert-manager-cainjector": "quay.io/jetstack/cert-manager-cainjector:v1.16.3",
+    "kyverno": "ghcr.io/kyverno/kyverno:v1.13.2",
+    "kyverno-pre": "ghcr.io/kyverno/kyvernopre:v1.13.2",
+    "kyverno-background-controller": "ghcr.io/kyverno/background-controller:v1.13.2",
+    "kyverno-cleanup-controller": "ghcr.io/kyverno/cleanup-controller:v1.13.2",
+    "kyverno-reports-controller": "ghcr.io/kyverno/reports-controller:v1.13.2"
   },
   "binaries": {
     "clusterctl": {

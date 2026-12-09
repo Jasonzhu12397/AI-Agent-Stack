@@ -1,8 +1,9 @@
 # Control-stack offline manifests
 
-Vendored multi-document release manifests for the EPH bootstrap cluster. The
-EPH Agent applies them in `apps/eph_agent/control_stack.py` install order; file
-names must equal the component names in that plan.
+Vendored multi-document release manifests for the EPH bootstrap cluster and
+the Target cluster control stack. The Target Agent applies them through
+`target.control_stack.apply` in dependency order; file names must equal the
+component names in that plan.
 
 | Component | File | Version | SHA256 | Namespace / controller |
 | --- | --- | --- | --- | --- |
@@ -14,6 +15,7 @@ names must equal the component names in that plan.
 | BareMetal Operator | `baremetal-operator.yaml` | v0.14.3 | `02e04382640c5cfa3bdb74d924aa3ba5baf3c5c60f1b9f4fae26df1c72e6afc7` | baremetal-operator-system / baremetal-operator-controller-manager |
 | Ironic Standalone Operator | `ironic.yaml` | v0.12.0 | `c3c60c4d1cd37ba8d8f0874ffb520d4a64b17f57923b16d578b8399c3d28c67c` | ironic-standalone-operator-system / ironic-standalone-operator-controller-manager |
 | CAPM3 | `capm3.yaml` | v1.14.3 | `e7758abda9c60eb02609743a2ffd99d06e64316b36b7f4953c48505af683b667` | capm3-system / capm3-controller-manager |
+| Kyverno | `kyverno.yaml` | v1.13.2 | `862fe8c431e58334e28e99daf003f74a6da850b1dc4fb542576d226c26d30949` | kyverno / kyverno-admission-controller |
 
 Sources:
 
@@ -23,6 +25,7 @@ Sources:
 - BareMetal Operator: `https://github.com/metal3-io/baremetal-operator/releases/download/v0.14.3/baremetal-operator.yaml`
 - Ironic Standalone Operator: `https://github.com/metal3-io/ironic-standalone-operator/releases/download/v0.12.0/install.yaml`
 - CAPM3: `https://github.com/metal3-io/cluster-api-provider-metal3/releases/download/v1.14.3/infrastructure-components.yaml`
+- Kyverno: `https://github.com/kyverno/kyverno/releases/download/v1.13.2/install.yaml`
 
 All manifests are Apache-2.0 and byte-identical to their published release
 artifacts; the SHA256 column is the upstream checksum and

@@ -284,6 +284,8 @@ const vmActionBusy = ref("");
 const kubeOvnBusy = ref(false);
 const kubeOvnError = ref("");
 const kubeOvnTunnelType = ref("");
+const controlStackBusy = ref(false);
+const controlStackComponents = ref<{ name: string; action: string }[]>([]);
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -414,6 +416,7 @@ async function inspectWorkloadPools(): Promise<void> {
 async function runKubevirtCommand(
   action: string,
   payload: Record<string, unknown>,
+  timeoutMs = 45000,
 ): Promise<Record<string, unknown> | null> {
   const agent = nodes.value.find(
     (node) => node.id === kubevirtAgentId.value && node.node_type === "target_cluster",
@@ -426,7 +429,7 @@ async function runKubevirtCommand(
   kubevirtError.value = "";
   try {
     const submitted = await createAgentCommand(agent.id, action, payload);
-    const deadline = Date.now() + 45000;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const page = await getAgentCommands(agent.id);
@@ -537,6 +540,24 @@ async function kubevirtMigrate(vm: KubevirtVm): Promise<void> {
   });
   if (result) ElMessage.success(t("Live migration requested."));
   vmActionBusy.value = "";
+}
+
+async function installTargetControlStack(): Promise<void> {
+  controlStackBusy.value = true;
+  kubevirtError.value = "";
+  try {
+    const result = await runKubevirtCommand(
+      "target.control_stack.apply",
+      {},
+      15 * 60 * 1000,
+    );
+    if (!result) return;
+    controlStackComponents.value =
+      (result.components as typeof controlStackComponents.value) ?? [];
+    ElMessage.success(t("Target control stack installed and ready."));
+  } finally {
+    controlStackBusy.value = false;
+  }
 }
 
 async function inspectKubeOvn(): Promise<void> {
@@ -2953,9 +2974,24 @@ onUnmounted(() => {
             >
               {{ t("Inspect KubeVirt") }}
             </el-button>
+            <el-button
+              size="small"
+              :loading="controlStackBusy"
+              :disabled="!kubevirtAgentId"
+              @click="installTargetControlStack"
+            >
+              {{ t("Install target control stack") }}
+            </el-button>
           </div>
         </div>
         <el-alert v-if="kubevirtError" :title="kubevirtError" type="error" show-icon :closable="false" />
+        <p v-else-if="controlStackBusy" class="fleet-hint">
+          {{ t("Applying cert-manager, Cluster API, Metal3 and Kyverno manifests; this can take several minutes.") }}
+        </p>
+        <el-table v-if="controlStackComponents.length" :data="controlStackComponents" size="small">
+          <el-table-column prop="name" :label="t('Component')" min-width="180" />
+          <el-table-column prop="action" :label="t('Action')" width="160" />
+        </el-table>
         <p v-else-if="!targetAgents.length" class="fleet-hint">
           {{ t("No Target Agent is enrolled in this project yet.") }}
         </p>

@@ -78,6 +78,7 @@ from packages.agent_transport import (
 from .capi_pivot import execute_capi_pivot
 from .cluster_repair import ClusterRepairExecutionError, execute_cluster_repair
 from .cluster_scale import ClusterScaleError, ClusterScaleExecutionError, execute_cluster_scale
+from .control_stack_install import ControlStackInstallError, install_control_stack
 from .eph_cleanup import EphCleanupError, execute_eph_cleanup
 from .etcd_backup_exec import EtcdBackupExecutor
 from .handoff import (
@@ -157,6 +158,7 @@ from .write_permissions import WritePermissionError, verify_write_permissions
 LOG = logging.getLogger("target-agent")
 CAPABILITIES = [
     "target.cluster.observe",
+    "target.control_stack.apply",
     "target.capi.observe",
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
@@ -1402,6 +1404,33 @@ def execute(
             "error_code": None if result["available"] else "TARGET_METAL3_OBSERVE_FAILED",
             "output": result,
             "side_effects": False,
+        }
+    if action == "target.control_stack.apply":
+        payload = command.get("payload") or {}
+        try:
+            evidence = install_control_stack(
+                payload,
+                lease_lost_event=lease_lost_event,
+            )
+        except ControlStackInstallError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        except (TypeError, AttributeError, OSError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "CONTROL_STACK_APPLY_FAILED",
+                "output": {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded" if evidence["available"] else "blocked",
+            "error_code": None if evidence["available"] else "CONTROL_STACK_COMPONENT_FAILED",
+            "output": evidence,
+            "side_effects": evidence.get("side_effects", False),
         }
     if action == "target.network.apply":
         checkpoint = command.get("deployment_checkpoint", {})
