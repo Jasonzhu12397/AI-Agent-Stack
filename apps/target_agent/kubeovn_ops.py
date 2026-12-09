@@ -191,6 +191,47 @@ def delete_attachment(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def delete_vpc(payload: dict[str, Any]) -> dict[str, Any]:
+    """Delete an unused VPC; refuse the default VPC and any VPC with subnets."""
+
+    name = _name(_text(payload, "name", required=True), "name")
+    if name == _DEFAULT_VPC:
+        raise KubeOvnOperationError("KUBE_OVN_DEFAULT_VPC_PROTECTED")
+    inventory = run_kubectl(
+        ["get", "subnets", "-A", "-o", "json"],
+        timeout=60,
+        max_output_bytes=4 * 1024 * 1024,
+    )
+    if not inventory.get("available"):
+        return {
+            "available": False,
+            "operation": "delete_vpc",
+            "name": name,
+            "stage": "subnet_check",
+            "error": inventory.get("error") or inventory.get("stderr") or "kubectl failed",
+            "output": inventory.get("stdout", ""),
+        }
+    try:
+        document = json.loads(inventory.get("stdout") or "{}")
+    except ValueError as exc:
+        raise KubeOvnOperationError("KUBE_OVN_SUBNET_INVENTORY_INVALID") from exc
+    for item in document.get("items", []) if isinstance(document, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        spec = item.get("spec") or {}
+        if spec.get("vpc") == name:
+            raise KubeOvnOperationError("KUBE_OVN_VPC_IN_USE")
+    result = _delete(["vpc", name])
+    return {
+        "available": result["available"],
+        "operation": "delete_vpc",
+        "name": name,
+        "stage": "vpc",
+        "error": None if result["available"] else result.get("error"),
+        "output": result.get("output", ""),
+    }
+
+
 def _delete(arguments: list[str], timeout: int = 60) -> dict[str, Any]:
     result = run_kubectl(
         ["delete", *arguments, "--ignore-not-found"],

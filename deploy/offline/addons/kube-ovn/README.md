@@ -33,6 +33,8 @@ available when a larger VPC count matters more than the VXLAN requirement.
 
 The console no longer treats a bare `provider: ovn` subnet as a VM NIC. Create
 a VM network instead, which pairs a namespace-local NAD with its own subnet.
+A VPC can be deleted only when no subnet references it and it is not the default
+`ovn-cluster` VPC.
 
 For KubeVirt, create a **VM network** in the same namespace as the VM. The
 Target Agent applies a `NetworkAttachmentDefinition` named `<name>` with

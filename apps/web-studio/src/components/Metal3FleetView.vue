@@ -611,6 +611,33 @@ async function createKubeOvnSubnet(): Promise<void> {
     kubeOvnActionBusy.value = "";
   }
 }
+async function deleteKubeOvnVpc(row: { name: string }): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      t("Delete this VPC? VPCs that still contain subnets are refused."),
+      t("Delete VPC"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  kubeOvnActionBusy.value = `vpc:${row.name}`;
+  kubeOvnError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.kubeovn.delete_vpc", {
+      name: row.name,
+    });
+    if (result) {
+      ElMessage.success(t("Kube-OVN VPC deleted."));
+      await inspectKubeOvn();
+    } else {
+      kubeOvnError.value = kubevirtError.value;
+    }
+  } finally {
+    kubeOvnActionBusy.value = "";
+  }
+}
+
 async function deleteKubeOvnNetwork(row: {
   name: string;
   namespace: string;
@@ -3080,6 +3107,17 @@ onUnmounted(() => {
           <el-table-column prop="name" :label="t('VPC')" min-width="180" />
           <el-table-column prop="namespace" :label="t('Namespace')" width="160" />
           <el-table-column prop="cidr" :label="t('CIDR')" min-width="160" />
+          <el-table-column :label="t('Actions')" width="100">
+            <template #default="{ row }">
+              <el-button
+                size="small"
+                type="danger"
+                link
+                :loading="kubeOvnActionBusy === `vpc:${row.name}`"
+                @click="deleteKubeOvnVpc(row)"
+              >{{ t("Delete") }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <el-table v-if="kubeOvnSubnets.length" :data="kubeOvnSubnets" size="small">
           <el-table-column prop="name" :label="t('Subnet')" min-width="180" />

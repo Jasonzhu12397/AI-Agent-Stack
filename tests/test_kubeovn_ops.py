@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 import apps.target_agent.kubeovn_ops as ops
@@ -103,6 +105,62 @@ def test_attachment_stops_before_the_subnet_when_the_nad_is_rejected(monkeypatch
     assert result["available"] is False
     assert result["stage"] == "network_attachment"
     assert len(calls) == 1
+
+
+def test_delete_vpc_refuses_the_default_and_an_in_use_vpc(monkeypatch):
+    with pytest.raises(ops.KubeOvnOperationError) as protected:
+        ops.delete_vpc({"name": "ovn-cluster"})
+    assert str(protected.value) == "KUBE_OVN_DEFAULT_VPC_PROTECTED"
+
+    monkeypatch.setattr(
+        ops,
+        "run_kubectl",
+        lambda arguments, timeout=60, max_output_bytes=0: {
+            "available": True,
+            "stdout": json.dumps(
+                {"items": [{"spec": {"vpc": "vnf-vpc"}}]}
+            ),
+        },
+    )
+    with pytest.raises(ops.KubeOvnOperationError) as in_use:
+        ops.delete_vpc({"name": "vnf-vpc"})
+    assert str(in_use.value) == "KUBE_OVN_VPC_IN_USE"
+
+
+def test_delete_vpc_deletes_an_unused_vpc(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        ops,
+        "run_kubectl",
+        lambda arguments, timeout=60, max_output_bytes=0: {
+            "available": True,
+            "stdout": json.dumps({"items": []}),
+        },
+    )
+    monkeypatch.setattr(
+        ops,
+        "_delete",
+        lambda arguments, timeout=60: calls.append(arguments)
+        or {"available": True, "output": "deleted"},
+    )
+    result = ops.delete_vpc({"name": "vnf-vpc"})
+    assert result["available"] is True
+    assert result["operation"] == "delete_vpc"
+    assert calls == [["vpc", "vnf-vpc"]]
+
+
+def test_delete_vpc_reports_an_unreadable_subnet_inventory(monkeypatch):
+    monkeypatch.setattr(
+        ops,
+        "run_kubectl",
+        lambda arguments, timeout=60, max_output_bytes=0: {
+            "available": False,
+            "error": "forbidden",
+        },
+    )
+    result = ops.delete_vpc({"name": "vnf-vpc"})
+    assert result["available"] is False
+    assert result["stage"] == "subnet_check"
 
 
 def test_delete_attachment_removes_the_nad_before_the_subnet(monkeypatch):
