@@ -9,7 +9,7 @@ An explicit `OS_IMAGE_NODE_FILES` still overrides the default directory.
 
 `deploy/node-files/eph` is the reviewed EPH management-cluster bundle baked at
 `/node_files`. It is Ubuntu 24.04 LTS only and is intentionally not a copy of
-the SUSE CCD scripts found on reference appliances.
+vendor appliance scripts found on reference appliances.
 
 Stages, in order:
 
@@ -56,7 +56,7 @@ Stages, in order:
    `/var/lib/ai-agent-stack/node-files/target-ready.json`.
 
 Every script is pinned by SHA-256 in `manifest.yaml`. The bundle is a
-clean-room Ubuntu implementation and deliberately does not copy the SUSE CCD
+clean-room Ubuntu implementation and deliberately does not copy vendor
 scripts or the `nodeagent~uds` FlexVolume from the reference host.
 
 KubeVirt profiles still use a provided bundle through `OS_IMAGE_NODE_FILES`.

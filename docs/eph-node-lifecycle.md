@@ -140,8 +140,8 @@ declare it (`INFRA_NETWORK_DEFAULT_ROUTE_DUPLICATE`), it must have a gateway
 (`INFRA_NETWORK_DEFAULT_ROUTE_GATEWAY_REQUIRED`) and it cannot be an SR-IOV
 network. The rendered document then routes `0.0.0.0/0` through that network's
 interface instead of the control link, which is what the lab reference does
-(`ccd_om` VLAN 3200 carries the default route, `sdi_semc` VLAN 70 carries a
-segment route and `bond_control` stays untagged). Without that flag the default
+(`management` VLAN 3200 carries the default route, `provisioning` VLAN 70
+carries a segment route and `bond_control` stays untagged). Without that flag the default
 route falls back to the control/provisioning gateway. A VLAN network may omit
 both `bond` and `interface`: it then inherits its base link from its own data
 bond or from the primary link, so a storage VLAN no longer has to repeat the

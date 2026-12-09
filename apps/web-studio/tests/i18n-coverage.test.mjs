@@ -58,7 +58,7 @@ function templateLiterals(source) {
 // Sample values typed into inputs, not copy the translator is expected to own.
 const SAMPLE_VALUES = new Set([
   "bond_data",
-  "ccd-data",
+  "data-network",
   "ens1f0,ens1f1",
   "ironic-auth",
   "optional, 1-4094",

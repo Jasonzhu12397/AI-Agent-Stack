@@ -1464,7 +1464,7 @@ onUnmounted(() => {
         <div class="infra-form">
           <div class="replica-fields">
             <label>Network name
-              <el-input v-model="networkDraft.name" placeholder="ccd-data" />
+              <el-input v-model="networkDraft.name" placeholder="data-network" />
             </label>
             <label>Network role
               <el-select v-model="networkDraft.role">

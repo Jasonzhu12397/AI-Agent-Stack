@@ -95,7 +95,7 @@ because the platform cannot see GitHub secrets.
 
 The reference lab reaches every machine over one bonded control path. `bond_control`
 carries the untagged control address (management, BMC virtual media, the Live ISO
-and the control plane), and VLAN 70 (`sdi_semc`) stacks on that same bond as the
+and the control plane), and VLAN 70 (`provisioning`) stacks on that same bond as the
 provisioning network. Everything the firmware and the installer touch therefore
 rides the control members; the data bond is a separate fabric for storage and
 tenant traffic.

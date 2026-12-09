@@ -315,8 +315,8 @@ A declared base always wins. Both the nmstate document and the Metal3
 control planes share one link stack.
 
 Host link names may be `pci@0000:3b:00.0` and segment/bond names may carry
-underscores (`bond_control`, `sdi_semc`). Kubernetes object names are derived
-with `dns_name` (`sdi_semc` → `sdi-semc`) and that derived name is used
+underscores (`bond_control`, `management_vlan`). Kubernetes object names are derived
+with `dns_name` (`management_vlan` → `management-vlan`) and that derived name is used
 consistently for the IPPool, `ipAddressFromIPPool` and SR-IOV policy names.
 
 A physical EPH has bonds and VLAN sub-interfaces, not bridges, so the host check

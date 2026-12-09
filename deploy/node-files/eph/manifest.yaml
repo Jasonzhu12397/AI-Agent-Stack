@@ -2,7 +2,7 @@
 #
 # The EPH Live ISO receives this directory at /node_files. The EPH Agent runs
 # the stages through eph.node_files.execute; nothing is downloaded at boot.
-# This bundle is Ubuntu-only and intentionally does not carry the SUSE CCD
+# This bundle is Ubuntu-only and intentionally does not carry vendor appliance
 # node-files scripts from the reference host.
 bundle_dir: /node_files
 preflight:

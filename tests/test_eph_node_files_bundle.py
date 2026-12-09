@@ -101,7 +101,7 @@ def test_every_script_is_executable_and_digest_pinned() -> None:
         assert (BUNDLE / stage["script"]).is_file()
 
 
-def test_bundle_is_ubuntu_only_and_does_not_copy_suse_ccd_scripts() -> None:
+def test_bundle_is_ubuntu_only_and_does_not_copy_vendor_specific_scripts() -> None:
     for script in BUNDLE.glob("*.sh"):
         body = script.read_text(encoding="utf-8")
         for token in FORBIDDEN_SUSE_TOKENS:

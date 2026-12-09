@@ -19,7 +19,7 @@ import re
 from typing import Any
 
 #: Segment and bond names may carry underscores (``bond_control``,
-#: ``sdi_semc``); Kubernetes object names are derived from them by ``dns_name``.
+#: ``management_vlan``); Kubernetes object names are derived from them by ``dns_name``.
 _NAME = re.compile(r"^[a-z0-9](?:[-_a-z0-9]*[a-z0-9])?$")
 #: Some hosts name NICs ``pci@0000:3b:00.0``; the kernel accepts that, so do we.
 _INTERFACE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")
@@ -55,7 +55,7 @@ def dns_name(name: str) -> str:
 
     IPPool names, ``ipAddressFromIPPool`` references and SR-IOV policy names all
     have to be DNS-1123 names, while the operator writes segment names such as
-    ``sdi_semc``. The mapping is deterministic: lower case, underscores become
+    ``management_vlan``. The mapping is deterministic: lower case, underscores become
     hyphens and anything else outside ``[a-z0-9-]`` is dropped.
     """
 

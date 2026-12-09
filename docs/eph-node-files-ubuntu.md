@@ -1,7 +1,7 @@
 # EPH Ubuntu node-files bundle
 
 `deploy/node-files/eph` is the reviewed bootstrap bundle installed by the
-`eph-live` OS image at `/node_files`. It replaces the SUSE CCD scripts found on
+`eph-live` OS image at `/node_files`. It replaces vendor appliance scripts found on
 reference EPH appliances; it is not a byte-for-byte copy and does not install
 `nodeagent~uds`.
 

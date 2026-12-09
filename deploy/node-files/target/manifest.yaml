@@ -4,7 +4,7 @@
 # Agent runs the stages through target.node_files.execute; the bundle configures
 # the host and waits for CAPI to perform kubeadm join. It never runs kubeadm
 # init, rewrites netplan or downloads a script at boot. This is a clean-room
-# Ubuntu implementation and does not carry the SUSE CCD scripts from the
+# Ubuntu implementation and does not carry vendor appliance scripts from the
 # reference appliance.
 bundle_dir: /node_files
 preflight:
