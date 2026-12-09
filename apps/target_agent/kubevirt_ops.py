@@ -506,15 +506,38 @@ def migrate_vm(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _kubeovn_tunnel_type() -> str:
+    document = _object_json(
+        ["get", "daemonset", "ovs-ovn", "-n", "kube-system", "-o", "json"]
+    )
+    if not document:
+        return ""
+    containers = document.get("spec", {}).get("template", {}).get("spec", {}).get(
+        "containers", []
+    )
+    for container in containers if isinstance(containers, list) else []:
+        for item in container.get("env", []) if isinstance(container, dict) else []:
+            if isinstance(item, dict) and item.get("name") == "TUNNEL_TYPE":
+                return str(item.get("value") or "")
+    return ""
+
+
 def observe_kube_ovn() -> dict[str, Any]:
     result = _run(["get", "vpcs,subnets", "-A", "-o", "json"], timeout=30)
     if not result["available"]:
-        return {"available": False, "error": result.get("error"), "vpcs": [], "subnets": []}
+        return {
+            "available": False,
+            "tunnel_type": "",
+            "error": result.get("error"),
+            "vpcs": [],
+            "subnets": [],
+        }
     try:
         document = json.loads(result["output"] or "{}")
     except ValueError:
         return {
             "available": True,
+            "tunnel_type": "",
             "vpcs": [],
             "subnets": [],
             "error": "Kube-OVN inventory is not valid JSON",
@@ -537,7 +560,13 @@ def observe_kube_ovn() -> dict[str, Any]:
             vpcs.append(entry)
         elif kind == "subnet":
             subnets.append(entry)
-    return {"available": True, "vpcs": vpcs, "subnets": subnets, "error": None}
+    return {
+        "available": True,
+        "tunnel_type": _kubeovn_tunnel_type(),
+        "vpcs": vpcs,
+        "subnets": subnets,
+        "error": None,
+    }
 
 
 def _workload_items(

@@ -283,6 +283,7 @@ const vmForm = ref({
 const vmActionBusy = ref("");
 const kubeOvnBusy = ref(false);
 const kubeOvnError = ref("");
+const kubeOvnTunnelType = ref("");
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -556,6 +557,7 @@ async function inspectKubeOvn(): Promise<void> {
     }
     kubeOvnVpcs.value = (result.vpcs as typeof kubeOvnVpcs.value) ?? [];
     kubeOvnSubnets.value = (result.subnets as typeof kubeOvnSubnets.value) ?? [];
+    kubeOvnTunnelType.value = String(result.tunnel_type ?? "");
   } finally {
     kubeOvnBusy.value = false;
   }
@@ -3033,6 +3035,16 @@ onUnmounted(() => {
           </div>
         </div>
         <el-alert v-if="kubeOvnError" :title="kubeOvnError" type="error" show-icon :closable="false" />
+        <el-alert
+          v-if="kubeOvnTunnelType && kubeOvnTunnelType !== 'vxlan'"
+          :title="tf('Kube-OVN is using {0}; redeploy the target network with tunnel_type vxlan before creating VM networks.', kubeOvnTunnelType)"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
+        <p v-else-if="kubeOvnTunnelType" class="fleet-hint">
+          {{ tf("Kube-OVN overlay tunnel: {0}", kubeOvnTunnelType) }}
+        </p>
         <div class="kubevirt-summary">
           <span><strong>{{ kubeOvnVpcs.length }}</strong> {{ t("VPCs") }}</span>
           <span><strong>{{ kubeOvnSubnets.length }}</strong> {{ t("Subnets") }}</span>

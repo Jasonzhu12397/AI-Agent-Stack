@@ -2055,6 +2055,8 @@ export const zhCN: Record<string, string> = {
   "Delete VM network": "删除虚拟机网络",
   "Delete this VM network and its OVN subnet?": "确定删除该虚拟机网络及其 OVN 子网吗？",
   "Kube-OVN VM network deleted.": "Kube-OVN 虚拟机网络已删除。",
+  "Kube-OVN is using {0}; redeploy the target network with tunnel_type vxlan before creating VM networks.": "Kube-OVN 当前使用 {0}；创建虚拟机网络前请以 tunnel_type vxlan 重新部署目标网络。",
+  "Kube-OVN overlay tunnel: {0}": "Kube-OVN 覆盖隧道：{0}",
   "New VPC name": "新 VPC 名称",
   "Create VPC": "创建 VPC",
   "New subnet name": "新子网名称",

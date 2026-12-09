@@ -39,6 +39,7 @@ Target Agent applies a `NetworkAttachmentDefinition` named `<name>` with
 `provider: <name>.<namespace>.ovn` and a `Subnet` carrying the same provider, so
 the NAD can allocate an overlay address instead of merely naming an existing
 subnet. `target.kubeovn.create_attachment` is the corresponding approval-gated
-action. The VM's `multus.networkName` is the NAD name, not the Kube-OVN subnet
+action. The inventory reads `ovs-ovn` `TUNNEL_TYPE` and the console warns when
+the live cluster is not on VXLAN. The VM's `multus.networkName` is the NAD name, not the Kube-OVN subnet
 name. KubeVirt resolves the NAD in the VM namespace. Deleting a VM network
 removes the NAD first and then its subnet; both deletes are idempotent.

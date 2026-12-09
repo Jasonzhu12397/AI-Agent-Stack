@@ -1,3 +1,5 @@
+import json
+
 from apps.target_agent.kubevirt_ops import KubeVirtOperationError, _vm_manifest
 
 
@@ -74,6 +76,48 @@ def test_pool_inventory_groups_vm_and_pod_namespaces(monkeypatch):
     assert result["available"] is True
     roles = {pool["name"]: pool["role"] for pool in result["pools"]}
     assert roles == {"pool1": "VNF_VM", "pool2": "CNF_POD"}
+
+
+def test_observe_kube_ovn_reports_the_vxlan_tunnel(monkeypatch):
+    import apps.target_agent.kubevirt_ops as ops
+
+    monkeypatch.setattr(
+        ops,
+        "_run",
+        lambda arguments, timeout=60: {
+            "available": True,
+            "output": json.dumps(
+                {
+                    "items": [
+                        {
+                            "kind": "Subnet",
+                            "metadata": {"name": "vnf-net-tenant-a"},
+                            "spec": {},
+                        }
+                    ]
+                }
+            ),
+        },
+    )
+    monkeypatch.setattr(
+        ops,
+        "_object_json",
+        lambda arguments, timeout=30: {
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"env": [{"name": "TUNNEL_TYPE", "value": "vxlan"}]}
+                        ]
+                    }
+                }
+            }
+        },
+    )
+    result = ops.observe_kube_ovn()
+    assert result["available"] is True
+    assert result["tunnel_type"] == "vxlan"
+    assert result["subnets"][0]["name"] == "vnf-net-tenant-a"
 
 
 def test_delete_vm_uses_idempotent_kubernetes_delete(monkeypatch):
