@@ -110,6 +110,26 @@ def _deployment(name, replicas):
     }
 
 
+def test_observe_pools_returns_real_names_and_replica_counts():
+    runner = FakeRunner(
+        deployments=[
+            _deployment("pool-b", 2),
+            _deployment("pool-a", 4),
+        ]
+    )
+    result = lifecycle.observe_cluster_pools(
+        {"namespace": "default", "cluster_name": "cluster-a"}, runner
+    )
+    assert result["operation"] == "observe_cluster_pools"
+    assert [pool["name"] for pool in result["pools"]] == ["pool-a", "pool-b"]
+    assert {pool["name"]: pool["replicas"] for pool in result["pools"]} == {
+        "pool-a": 4,
+        "pool-b": 2,
+    }
+    assert result["side_effects"] is False
+    assert not [call for call in runner.calls if call[0] in ("patch", "annotate")]
+
+
 def test_scale_pools_skips_an_already_matching_pool_and_scales_another():
     runner = FakeRunner(
         deployments=[_deployment("pool-a", 4), _deployment("pool-b", 0)]

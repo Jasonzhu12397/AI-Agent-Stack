@@ -1497,6 +1497,7 @@ export type AgentCommand = {
     | "running"
     | "succeeded"
     | "failed"
+    | "blocked"
     | "cancelled"
     | "expired";
   plan_hash: string;

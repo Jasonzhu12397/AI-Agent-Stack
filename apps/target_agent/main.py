@@ -150,6 +150,7 @@ from .ntp_policy import (
 )
 from .post_pivot_lifecycle import (
     ClusterLifecycleError,
+    observe_cluster_pools,
     recycle_cluster,
     scale_cluster_pools,
 )
@@ -168,6 +169,7 @@ CAPABILITIES = [
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
     "target.cluster.recycle",
+    "target.cluster.pools.observe",
     "target.cluster.scale_pools",
     "target.metal3.observe",
     "target.kubevirt.observe",
@@ -1458,6 +1460,26 @@ def execute(
             "error_code": None if evidence["available"] else "CONTROL_STACK_COMPONENT_FAILED",
             "output": evidence,
             "side_effects": evidence.get("side_effects", False),
+        }
+    if action == "target.cluster.pools.observe":
+        try:
+            evidence = observe_cluster_pools(
+                command.get("payload") or {},
+                _kubectl,
+                lease_lost_event,
+            )
+        except ClusterLifecycleError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": False,
         }
     if action == "target.cluster.recycle":
         try:

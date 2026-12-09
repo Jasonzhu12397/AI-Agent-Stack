@@ -286,6 +286,16 @@ const kubeOvnError = ref("");
 const kubeOvnTunnelType = ref("");
 const controlStackBusy = ref(false);
 const controlStackComponents = ref<{ name: string; action: string }[]>([]);
+const postPivotNamespace = ref("default");
+const postPivotClusterName = ref("");
+const postPivotBmhNames = ref("");
+const postPivotBusy = ref("");
+const postPivotError = ref("");
+const postPivotResult = ref<Record<string, unknown> | null>(null);
+const postPivotPools = ref<
+  { name: string; previous_replicas: number; desired_replicas: number; action: string }[]
+>([]);
+const postPivotPoolRows = ref<{ name: string; replicas: number }[]>([{ name: "", replicas: 1 }]);
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -417,6 +427,7 @@ async function runKubevirtCommand(
   action: string,
   payload: Record<string, unknown>,
   timeoutMs = 45000,
+  requireAvailable = true,
 ): Promise<Record<string, unknown> | null> {
   const agent = nodes.value.find(
     (node) => node.id === kubevirtAgentId.value && node.node_type === "target_cluster",
@@ -435,14 +446,16 @@ async function runKubevirtCommand(
       const page = await getAgentCommands(agent.id);
       const command = page.results.find((entry) => entry.id === submitted.id);
       if (!command) continue;
-      if (command.status === "failed") {
+      if (command.status === "failed" || command.status === "blocked") {
         const error = command.error as Record<string, unknown> | null;
-        kubevirtError.value = String(error?.code ?? error?.detail ?? t("The KubeVirt action failed."));
+        kubevirtError.value = String(
+          error?.code ?? error?.error_code ?? error?.detail ?? t("The KubeVirt action failed."),
+        );
         return null;
       }
       if (command.status !== "succeeded") continue;
       const result = command.result as Record<string, unknown> | null;
-      if (!result?.available) {
+      if (requireAvailable && !result?.available) {
         kubevirtError.value =
           result?.error === "kube_ovn_network_attachment_not_found"
             ? t("The selected VM network is missing from the VM namespace. Create it first.")
@@ -557,6 +570,147 @@ async function installTargetControlStack(): Promise<void> {
     ElMessage.success(t("Target control stack installed and ready."));
   } finally {
     controlStackBusy.value = false;
+  }
+}
+
+const postPivotJson = computed(() =>
+  postPivotResult.value ? JSON.stringify(postPivotResult.value, null, 2) : "",
+);
+
+function postPivotTarget(): { namespace: string; cluster_name: string } | null {
+  const namespace = postPivotNamespace.value.trim();
+  const clusterName = postPivotClusterName.value.trim();
+  if (!namespace || !clusterName) {
+    postPivotError.value = t("Enter the namespace and CAPI cluster name first.");
+    return null;
+  }
+  return { namespace, cluster_name: clusterName };
+}
+
+function addPoolRow(): void {
+  postPivotPoolRows.value.push({ name: "", replicas: 1 });
+}
+
+function removePoolRow(index: number): void {
+  if (postPivotPoolRows.value.length > 1) postPivotPoolRows.value.splice(index, 1);
+}
+
+async function loadTargetPools(): Promise<void> {
+  const target = postPivotTarget();
+  if (!target) return;
+  postPivotBusy.value = "pools";
+  postPivotError.value = "";
+  try {
+    const result = await runKubevirtCommand(
+      "target.cluster.pools.observe",
+      target,
+      120000,
+      false,
+    );
+    if (!result) {
+      postPivotError.value = kubevirtError.value;
+      return;
+    }
+    const pools = (result.pools as { name: string; replicas: number }[]) ?? [];
+    postPivotPoolRows.value = pools.length
+      ? pools.map((pool) => ({ name: pool.name, replicas: pool.replicas }))
+      : [{ name: "", replicas: 1 }];
+    postPivotResult.value = result;
+    ElMessage.success(tf("Loaded {0} worker pool(s).", String(pools.length)));
+  } finally {
+    postPivotBusy.value = "";
+  }
+}
+
+async function recycleTargetHosts(): Promise<void> {
+  const target = postPivotTarget();
+  if (!target) return;
+  try {
+    await ElMessageBox.confirm(
+      tf("Unpause BareMetalHosts for cluster {0}?", target.cluster_name),
+      t("Confirm post-pivot action"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  postPivotBusy.value = "recycle";
+  postPivotError.value = "";
+  postPivotResult.value = null;
+  postPivotPools.value = [];
+  try {
+    const names = postPivotBmhNames.value
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+    const payload: Record<string, unknown> = { ...target };
+    if (names.length) payload.bmh_names = names;
+    const result = await runKubevirtCommand(
+      "target.cluster.recycle",
+      payload,
+      15 * 60 * 1000,
+      false,
+    );
+    if (result) {
+      postPivotResult.value = result;
+      ElMessage.success(t("BareMetalHosts recycled and settled."));
+    } else {
+      postPivotError.value = kubevirtError.value;
+    }
+  } finally {
+    postPivotBusy.value = "";
+  }
+}
+
+async function scaleTargetPools(): Promise<void> {
+  const target = postPivotTarget();
+  if (!target) return;
+  const replicas: Record<string, number> = {};
+  for (const row of postPivotPoolRows.value) {
+    const name = row.name.trim();
+    if (!name) {
+      postPivotError.value = t("Add at least one worker pool name.");
+      return;
+    }
+    if (name in replicas) {
+      postPivotError.value = tf("Worker pool {0} is listed twice.", name);
+      return;
+    }
+    if (!Number.isInteger(row.replicas) || row.replicas < 0) {
+      postPivotError.value = t("Pool replicas must be non-negative integers.");
+      return;
+    }
+    replicas[name] = row.replicas;
+  }
+  try {
+    await ElMessageBox.confirm(
+      tf("Scale {0} worker pool(s) for cluster {1}?", String(Object.keys(replicas).length), target.cluster_name),
+      t("Confirm post-pivot action"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  postPivotBusy.value = "scale";
+  postPivotError.value = "";
+  postPivotResult.value = null;
+  postPivotPools.value = [];
+  try {
+    const result = await runKubevirtCommand(
+      "target.cluster.scale_pools",
+      { ...target, pool_replicas: replicas },
+      20 * 60 * 1000,
+      false,
+    );
+    if (result) {
+      postPivotPools.value = (result.pools as typeof postPivotPools.value) ?? [];
+      postPivotResult.value = result;
+      ElMessage.success(t("Worker pools scaled and ready."));
+    } else {
+      postPivotError.value = kubevirtError.value;
+    }
+  } finally {
+    postPivotBusy.value = "";
   }
 }
 
@@ -2992,7 +3146,70 @@ onUnmounted(() => {
           <el-table-column prop="name" :label="t('Component')" min-width="180" />
           <el-table-column prop="action" :label="t('Action')" width="160" />
         </el-table>
-        <p v-else-if="!targetAgents.length" class="fleet-hint">
+        <div class="target-lifecycle">
+          <h4>{{ t("Post-pivot lifecycle") }}</h4>
+          <p class="fleet-hint">
+            {{ t("After a verified CAPI pivot, unpause the cluster's BareMetalHosts and restore worker pool replicas.") }}
+          </p>
+          <div class="vm-create-grid">
+            <el-input v-model="postPivotNamespace" :placeholder="t('Namespace')" />
+            <el-input v-model="postPivotClusterName" :placeholder="t('Cluster name')" />
+            <el-input v-model="postPivotBmhNames" :placeholder="t('BMH names (optional, comma separated)')" />
+          </div>
+          <div class="kubevirt-actions">
+            <el-button
+              size="small"
+              :loading="postPivotBusy === 'recycle'"
+              :disabled="!kubevirtAgentId || postPivotBusy !== ''"
+              @click="recycleTargetHosts"
+            >
+              {{ t("Recycle BareMetalHosts") }}
+            </el-button>
+          </div>
+          <h5>{{ t("Worker pools") }}</h5>
+          <div v-for="(row, index) in postPivotPoolRows" :key="index" class="lifecycle-pool-row">
+            <el-input v-model="row.name" :placeholder="t('Pool name')" />
+            <el-input-number v-model="row.replicas" :min="0" :max="2500" :controls="false" />
+            <el-button link :disabled="postPivotPoolRows.length === 1" @click="removePoolRow(index)">
+              {{ t("Remove") }}
+            </el-button>
+          </div>
+          <div class="kubevirt-actions">
+            <el-button
+              size="small"
+              :loading="postPivotBusy === 'pools'"
+              :disabled="!kubevirtAgentId || postPivotBusy !== ''"
+              @click="loadTargetPools"
+            >
+              {{ t("Load worker pools") }}
+            </el-button>
+            <el-button size="small" @click="addPoolRow">{{ t("Add pool") }}</el-button>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="postPivotBusy === 'scale'"
+              :disabled="!kubevirtAgentId || postPivotBusy !== ''"
+              @click="scaleTargetPools"
+            >
+              {{ t("Scale worker pools") }}
+            </el-button>
+          </div>
+          <el-alert
+            v-if="postPivotError"
+            :title="postPivotError"
+            type="error"
+            show-icon
+            :closable="false"
+          />
+          <el-table v-if="postPivotPools.length" :data="postPivotPools" size="small">
+            <el-table-column prop="name" :label="t('Pool')" min-width="180" />
+            <el-table-column prop="previous_replicas" :label="t('Previous')" width="110" />
+            <el-table-column prop="desired_replicas" :label="t('Desired')" width="110" />
+            <el-table-column prop="action" :label="t('Action')" width="150" />
+          </el-table>
+          <pre v-if="postPivotJson" class="lifecycle-result">{{ postPivotJson }}</pre>
+        </div>
+        <p v-if="!targetAgents.length" class="fleet-hint">
           {{ t("No Target Agent is enrolled in this project yet.") }}
         </p>
         <div v-if="kubevirtCount || kubevirtVms.length" class="kubevirt-summary">
@@ -3829,6 +4046,10 @@ onUnmounted(() => {
 .vm-create { margin: 14px 0; display: flex; flex-direction: column; gap: 10px; }
 .vm-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; align-items: center; }
 .kubevirt-actions { display: flex; align-items: center; gap: 8px; }
+.target-lifecycle { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 10px; }
+.target-lifecycle h4, .target-lifecycle h5 { margin: 0; color: var(--text-strong); }
+.lifecycle-pool-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: center; }
+.lifecycle-result { max-height: 240px; overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); font-size: 11px; white-space: pre-wrap; }
 .kubevirt-summary { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0; font-size: 12px; color: var(--text-muted); }
 .kubevirt-summary strong { color: var(--text-strong); }
 .eph-node-header { display: flex; justify-content: space-between; align-items: flex-start; }

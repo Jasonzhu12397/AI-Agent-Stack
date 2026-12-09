@@ -762,6 +762,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
     "target.cluster.recycle",
+    "target.cluster.pools.observe",
     "target.cluster.scale_pools",
     "target.metal3.observe",
     "target.kubevirt.observe",

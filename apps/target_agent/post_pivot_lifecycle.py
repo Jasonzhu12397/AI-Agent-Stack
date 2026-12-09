@@ -239,9 +239,55 @@ def recycle_cluster(
     raise ClusterLifecycleError("CLUSTER_LIFECYCLE_BMH_SETTLE_TIMEOUT", True)
 
 
-def _pools_payload(payload: dict[str, Any]) -> tuple[str, str, dict[str, int]]:
+def _scope(payload: dict[str, Any]) -> tuple[str, str]:
     namespace = _name(payload.get("namespace") or "default", "NAMESPACE")
     cluster_name = _name(payload.get("cluster_name"), "CLUSTER_NAME")
+    return namespace, cluster_name
+
+
+def observe_cluster_pools(
+    payload: dict[str, Any],
+    runner: Callable[..., dict[str, Any]],
+    lease_lost_event: Any = None,
+) -> dict[str, Any]:
+    """Return the MachineDeployments that belong to one CAPI cluster.
+
+    The read-only inventory lets an operator populate the scale form with the
+    real pool names and current replica counts instead of typing them by hand.
+    """
+
+    namespace, cluster_name = _scope(payload)
+    _cluster_exists(runner, namespace, cluster_name, lease_lost_event)
+    deployments = _machine_deployments(runner, namespace, cluster_name, lease_lost_event)
+    pools: list[dict[str, Any]] = []
+    for name in sorted(deployments):
+        document = deployments[name]
+        spec = document.get("spec", {})
+        status = document.get("status", {})
+        replicas = spec.get("replicas") if isinstance(spec, dict) else None
+        if isinstance(replicas, bool) or not isinstance(replicas, int):
+            raise ClusterLifecycleError("CLUSTER_LIFECYCLE_MACHINE_DEPLOYMENT_SPEC_INVALID")
+        ready = status.get("readyReplicas", 0) if isinstance(status, dict) else 0
+        updated = status.get("updatedReplicas", 0) if isinstance(status, dict) else 0
+        pools.append(
+            {
+                "name": name,
+                "replicas": replicas,
+                "ready_replicas": ready if isinstance(ready, int) else 0,
+                "updated_replicas": updated if isinstance(updated, int) else 0,
+            }
+        )
+    return {
+        "operation": "observe_cluster_pools",
+        "namespace": namespace,
+        "cluster_name": cluster_name,
+        "pools": pools,
+        "side_effects": False,
+    }
+
+
+def _pools_payload(payload: dict[str, Any]) -> tuple[str, str, dict[str, int]]:
+    namespace, cluster_name = _scope(payload)
     raw = payload.get("pool_replicas")
     if not isinstance(raw, dict) or not raw:
         raise ClusterLifecycleError("CLUSTER_LIFECYCLE_POOL_REPLICAS_INVALID")
