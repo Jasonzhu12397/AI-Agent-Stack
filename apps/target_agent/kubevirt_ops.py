@@ -509,6 +509,7 @@ def observe_kube_ovn() -> dict[str, Any]:
             "cidr": spec.get("cidrBlock") or spec.get("cidr") or "",
             "vpc": spec.get("vpc") or "",
             "protocol": spec.get("protocol") or "",
+            "provider": spec.get("provider") or "",
         }
         if kind == "vpc":
             vpcs.append(entry)

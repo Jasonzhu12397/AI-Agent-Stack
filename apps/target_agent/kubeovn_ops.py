@@ -20,6 +20,7 @@ from .kubectl_runner import run_kubectl
 
 _NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 _DEFAULT_VPC = "ovn-cluster"
+DNS_LABEL_MAX = 63
 FIELD_MANAGER = "ai-agent-target-agent-kubeovn"
 
 
@@ -35,7 +36,7 @@ def _text(payload: dict[str, Any], key: str, *, required: bool = False) -> str:
 
 
 def _name(value: str, field: str) -> str:
-    if not _NAME.fullmatch(value) or len(value) > 63:
+    if not _NAME.fullmatch(value) or len(value) > DNS_LABEL_MAX:
         raise KubeOvnOperationError(f"{field} must be a DNS label")
     return value
 
@@ -152,4 +153,90 @@ def create_subnet(payload: dict[str, Any]) -> dict[str, Any]:
         "cidr": manifest["spec"]["cidrBlock"],
         "error": None if result["available"] else result.get("error"),
         "output": result.get("output", ""),
+    }
+
+
+def attachment_manifests(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Render the NAD and Subnet pair a KubeVirt NIC needs.
+
+    KubeVirt attaches a Multus network by NetworkAttachmentDefinition name, not
+    by Kube-OVN subnet name. The NAD must live in the VM namespace and its
+    ``provider`` must be ``<name>.<namespace>.ovn``; the matching subnet must
+    use the same provider so Kube-OVN can allocate an overlay address.
+    """
+
+    name = _name(_text(payload, "name", required=True), "name")
+    namespace = _name(_text(payload, "namespace", required=True), "namespace")
+    cidr = _cidr(_text(payload, "cidr", required=True))
+    protocol = "IPv6" if ipaddress.ip_network(cidr).version == 6 else "IPv4"
+    provider = f"{name}.{namespace}.ovn"
+    subnet_name = f"{name}-{namespace}"
+    if len(subnet_name) > DNS_LABEL_MAX:
+        raise KubeOvnOperationError("name and namespace must fit a unique subnet name")
+    config = {
+        "cniVersion": "0.3.0",
+        "type": "kube-ovn",
+        "server_socket": "/run/openvswitch/kube-ovn-daemon.sock",
+        "provider": provider,
+    }
+    subnet_spec: dict[str, Any] = {
+        "protocol": protocol,
+        "provider": provider,
+        "cidrBlock": cidr,
+    }
+    gateway = _text(payload, "gateway")
+    if gateway:
+        try:
+            address = ipaddress.ip_address(gateway)
+        except ValueError as exc:
+            raise KubeOvnOperationError("gateway must be an IP address") from exc
+        network = ipaddress.ip_network(cidr)
+        if address.version != network.version:
+            raise KubeOvnOperationError("gateway address family must match cidr")
+        if address not in network:
+            raise KubeOvnOperationError("gateway must be inside cidr")
+        subnet_spec["gateway"] = str(address)
+    attachment = {
+        "apiVersion": "k8s.cni.cncf.io/v1",
+        "kind": "NetworkAttachmentDefinition",
+        "metadata": {"name": name, "namespace": namespace},
+        "spec": {"config": json.dumps(config, separators=(",", ":"))},
+    }
+    subnet = {
+        "apiVersion": "kubeovn.io/v1",
+        "kind": "Subnet",
+        "metadata": {"name": subnet_name},
+        "spec": subnet_spec,
+    }
+    return attachment, subnet
+
+
+def create_attachment(payload: dict[str, Any]) -> dict[str, Any]:
+    attachment, subnet = attachment_manifests(payload)
+    attachment_result = _apply(attachment)
+    if not attachment_result["available"]:
+        return {
+            "available": False,
+            "operation": "create_attachment",
+            "name": attachment["metadata"]["name"],
+            "namespace": attachment["metadata"]["namespace"],
+            "subnet": subnet["metadata"]["name"],
+            "provider": subnet["spec"]["provider"],
+            "stage": "network_attachment",
+            "error": attachment_result.get("error"),
+            "output": attachment_result.get("output", ""),
+        }
+    subnet_result = _apply(subnet)
+    return {
+        "available": subnet_result["available"],
+        "operation": "create_attachment",
+        "name": attachment["metadata"]["name"],
+        "namespace": attachment["metadata"]["namespace"],
+        "subnet": subnet["metadata"]["name"],
+        "provider": subnet["spec"]["provider"],
+        "cidr": subnet["spec"]["cidrBlock"],
+        "vpc": subnet["spec"].get("vpc", _DEFAULT_VPC),
+        "stage": "subnet",
+        "error": None if subnet_result["available"] else subnet_result.get("error"),
+        "output": subnet_result.get("output", ""),
     }

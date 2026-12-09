@@ -59,3 +59,73 @@ def test_create_vpc_is_a_noop_spec_object(monkeypatch):
     result = ops.create_vpc({"name": "vnf-vpc"})
     assert result["available"] is True
     assert calls[0]["spec"] == {}
+
+
+def test_attachment_pairs_a_namespaced_nad_with_a_matching_subnet(monkeypatch):
+    calls = []
+
+    def fake_apply(manifest, timeout=90):
+        calls.append(manifest)
+        return {"available": True, "output": "configured"}
+
+    monkeypatch.setattr(ops, "_apply", fake_apply)
+    result = ops.create_attachment(
+        {
+            "name": "vnf-net",
+            "namespace": "tenant-a",
+            "cidr": "10.66.0.0/24",
+            "gateway": "10.66.0.1",
+        }
+    )
+    assert result["available"] is True
+    assert result["provider"] == "vnf-net.tenant-a.ovn"
+    attachment, subnet = calls
+    assert attachment["kind"] == "NetworkAttachmentDefinition"
+    assert attachment["metadata"] == {"name": "vnf-net", "namespace": "tenant-a"}
+    assert '"provider":"vnf-net.tenant-a.ovn"' in attachment["spec"]["config"]
+    assert subnet["kind"] == "Subnet"
+    assert subnet["metadata"]["name"] == "vnf-net-tenant-a"
+    assert subnet["spec"]["provider"] == "vnf-net.tenant-a.ovn"
+    assert subnet["spec"]["cidrBlock"] == "10.66.0.0/24"
+
+
+def test_attachment_stops_before_the_subnet_when_the_nad_is_rejected(monkeypatch):
+    calls = []
+
+    def fake_apply(manifest, timeout=90):
+        calls.append(manifest)
+        return {"available": False, "error": "no CRD"}
+
+    monkeypatch.setattr(ops, "_apply", fake_apply)
+    result = ops.create_attachment(
+        {"name": "vnf-net", "namespace": "tenant-a", "cidr": "10.66.0.0/24"}
+    )
+    assert result["available"] is False
+    assert result["stage"] == "network_attachment"
+    assert len(calls) == 1
+
+
+def test_attachment_requires_a_namespace_and_a_dns_label():
+    with pytest.raises(ops.KubeOvnOperationError):
+        ops.attachment_manifests(
+            {"name": "vnf-net", "namespace": "Tenant_A", "cidr": "10.66.0.0/24"}
+        )
+    with pytest.raises(ops.KubeOvnOperationError):
+        ops.attachment_manifests({"name": "vnf-net", "cidr": "10.66.0.0/24"})
+
+
+def test_attachment_subnet_names_do_not_collide_across_namespaces():
+    first, _ = ops.attachment_manifests(
+        {"name": "vnf-net", "namespace": "tenant-a", "cidr": "10.66.0.0/24"}
+    )
+    second, subnet = ops.attachment_manifests(
+        {"name": "vnf-net", "namespace": "tenant-b", "cidr": "10.67.0.0/24"}
+    )
+    assert first["metadata"]["name"] == second["metadata"]["name"] == "vnf-net"
+    assert subnet["metadata"]["name"] == "vnf-net-tenant-b"
+    assert subnet["spec"]["provider"] == "vnf-net.tenant-b.ovn"
+
+
+def test_attachment_rejects_a_subnet_name_that_cannot_be_unique():
+    with pytest.raises(ops.KubeOvnOperationError):
+        ops.attachment_manifests({"name": "n" * 40, "namespace": "t" * 30, "cidr": "10.66.0.0/24"})

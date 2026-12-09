@@ -772,6 +772,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.kubeovn.deploy",
     "target.kubeovn.create_vpc",
     "target.kubeovn.create_subnet",
+    "target.kubeovn.create_attachment",
     "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
@@ -836,6 +837,7 @@ const APPROVAL_REQUIRED_COMMANDS: &[&str] = &[
     "target.kubevirt.delete",
     "target.kubeovn.create_vpc",
     "target.kubeovn.create_subnet",
+    "target.kubeovn.create_attachment",
 ];
 
 pub(crate) fn command_surface(node_type: &str) -> &'static [&'static str] {

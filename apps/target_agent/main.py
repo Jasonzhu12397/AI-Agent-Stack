@@ -95,6 +95,7 @@ from .kubectl_runner import run_kubectl as _kubectl
 from .kubeovn_operator import KubeOvnOperatorError, execute_kubeovn_operator
 from .kubeovn_ops import (
     KubeOvnOperationError,
+    create_attachment,
     create_subnet,
     create_vpc,
 )
@@ -169,6 +170,7 @@ CAPABILITIES = [
     "target.kubeovn.deploy",
     "target.kubeovn.create_vpc",
     "target.kubeovn.create_subnet",
+    "target.kubeovn.create_attachment",
     "target.workload.observe",
     "target.metal3.verify_ownership",
     "target.worker.ntp.validate",
@@ -1330,12 +1332,16 @@ def execute(
     if action in (
         "target.kubeovn.create_vpc",
         "target.kubeovn.create_subnet",
+        "target.kubeovn.create_attachment",
     ):
         payload = command.get("payload") or {}
         try:
             if action == "target.kubeovn.create_vpc":
                 output = create_vpc(payload)
                 error_code = "TARGET_KUBEOVN_CREATE_VPC_FAILED"
+            elif action == "target.kubeovn.create_attachment":
+                output = create_attachment(payload)
+                error_code = "TARGET_KUBEOVN_CREATE_ATTACHMENT_FAILED"
             else:
                 output = create_subnet(payload)
                 error_code = "TARGET_KUBEOVN_CREATE_SUBNET_FAILED"

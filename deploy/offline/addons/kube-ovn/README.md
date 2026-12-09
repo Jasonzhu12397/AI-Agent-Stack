@@ -35,3 +35,11 @@ ACLs, while Geneve remains the recommended default for larger VPC counts.
 VPC and subnet creation is exposed in the Metal3 Kube-OVN console. A subnet
 created with provider `ovn` gets a Kube-OVN NetworkAttachmentDefinition that a
 KubeVirt VM can attach by subnet name.
+
+For KubeVirt, create a **VM network** in the same namespace as the VM. The
+Target Agent applies a `NetworkAttachmentDefinition` named `<name>` with
+`provider: <name>.<namespace>.ovn` and a `Subnet` carrying the same provider, so
+the NAD can allocate an overlay address instead of merely naming an existing
+subnet. `target.kubeovn.create_attachment` is the corresponding approval-gated
+action. The VM's `multus.networkName` is the NAD name, not the Kube-OVN subnet
+name. KubeVirt resolves the NAD in the VM namespace.
