@@ -933,6 +933,26 @@ def _revoke_source_operator_secret(
     return True
 
 
+POST_PIVOT_PHASES = frozenset(
+    {
+        HandoffPhase.CAPI_PIVOT_VERIFIED.value,
+        HandoffPhase.BMH_REGISTRY_MIGRATED.value,
+        HandoffPhase.EPH_CLEANUP_VERIFIED.value,
+        HandoffPhase.WORKER_PROVISIONING.value,
+        HandoffPhase.WORKERS_READY.value,
+        HandoffPhase.NETWORK_READY.value,
+        HandoffPhase.COMPLETED.value,
+    }
+)
+
+
+def _require_post_pivot_checkpoint(command: dict[str, Any]) -> None:
+    checkpoint = command.get("deployment_checkpoint")
+    phase = checkpoint.get("phase") if isinstance(checkpoint, dict) else None
+    if phase not in POST_PIVOT_PHASES:
+        raise HandoffError("CLUSTER_LIFECYCLE_CAPI_PIVOT_CHECKPOINT_REQUIRED")
+
+
 def _require_worker_provisioning_checkpoint(command: dict[str, Any]) -> None:
     checkpoint = command.get("deployment_checkpoint")
     if (
@@ -1441,6 +1461,7 @@ def execute(
         }
     if action == "target.cluster.recycle":
         try:
+            _require_post_pivot_checkpoint(command)
             evidence = recycle_cluster(
                 command.get("payload") or {},
                 _kubectl,
@@ -1461,6 +1482,7 @@ def execute(
         }
     if action == "target.cluster.scale_pools":
         try:
+            _require_post_pivot_checkpoint(command)
             evidence = scale_cluster_pools(
                 command.get("payload") or {},
                 _kubectl,
