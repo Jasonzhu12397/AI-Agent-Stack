@@ -8,6 +8,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Kube-OVN overlay tunnel type is selectable: `tunnel_type: vxlan` (or `KUBE_OVN_TUNNEL_TYPE=vxlan`) rewrites `TUNNEL_TYPE` on `ovs-ovn` and `--network-type` on the controller and CNI server, so KubeVirt VMs can attach an OVN subnet over VXLAN instead of the default Geneve. The Metal3 Kube-OVN tab can create VPCs and subnets and the VM form selects a discovered subnet.
 - Metal3 deployment accepts a site LLD network design (YAML, JSON or CSV), normalizes it server-side, and falls back to a built-in VLAN profile when no LLD exists.
 - Image Management now exposes the built target OS images as a project catalog; the deploy wizard selects a published image URL and passes it as `image_url`, closing the CAPI boot-image gap.
 - Cluster deployment creation now validates `image_url` server-side and rejects missing or credential-bearing boot URLs before queueing work.

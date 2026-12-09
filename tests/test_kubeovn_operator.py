@@ -238,3 +238,50 @@ def test_vendored_manifest_contains_the_required_workloads() -> None:
     assert ("Deployment", "kube-ovn-controller") in kinds
     assert ("DaemonSet", "ovs-ovn") in kinds
     assert ("DaemonSet", "kube-ovn-cni") in kinds
+
+
+def test_vxlan_is_selected_consistently_across_the_data_plane() -> None:
+    cluster = FakeCluster()
+    result = execute_kubeovn_operator(
+        {"enabled": True, "tunnel_type": "vxlan"},
+        runner=cluster.runner,
+        environ={},
+    )
+    assert result["kubeovn_tunnel_type"] == "vxlan"
+    docs = cluster.applied[0] + cluster.applied[1]
+    ovs = next(
+        doc for doc in docs if doc.get("metadata", {}).get("name") == "ovs-ovn"
+    )
+    env = ovs["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert next(item for item in env if item["name"] == "TUNNEL_TYPE")["value"] == "vxlan"
+    for name, kind in (
+        ("kube-ovn-controller", "Deployment"),
+        ("kube-ovn-cni", "DaemonSet"),
+    ):
+        document = next(
+            doc
+            for doc in docs
+            if doc.get("kind") == kind
+            and doc.get("metadata", {}).get("name") == name
+        )
+        containers = document["spec"]["template"]["spec"]["containers"]
+        args = [
+            arg
+            for container in containers
+            for arg in container.get("args", [])
+            if isinstance(arg, str) and arg.startswith("--network-type=")
+        ]
+        assert args and all(arg == "--network-type=vxlan" for arg in args)
+
+
+def test_tunnel_type_defaults_to_geneve_and_rejects_unknown_values() -> None:
+    cluster = FakeCluster()
+    result = execute_kubeovn_operator(True, runner=cluster.runner, environ={})
+    assert result["kubeovn_tunnel_type"] == "geneve"
+    with pytest.raises(KubeOvnOperatorError) as raised:
+        execute_kubeovn_operator(
+            {"enabled": True, "tunnel_type": "stt"},
+            runner=cluster.runner,
+            environ={},
+        )
+    assert raised.value.code == "KUBE_OVN_TUNNEL_TYPE_INVALID"

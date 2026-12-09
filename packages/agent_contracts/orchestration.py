@@ -338,6 +338,8 @@ def build_payload(
         "eph_network",
         "network_defaults",
         "eph_network_addresses",
+        "kube_ovn",
+        "kubevirt",
     ):
         value = spec.get(field_name)
         if isinstance(value, dict):

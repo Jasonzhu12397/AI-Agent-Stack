@@ -86,9 +86,9 @@ name,role,vlan,mtu,cidr,gateway,ip_pool_start,ip_pool_end,prefix,
 interface,bond_name,bond_interfaces,bond_mode,default_route,host_roles,dns_servers
 ```
 
-`bond_interfaces` and `host_roles` are comma-separated inside quoted cells. If
-the spreadsheet contains multiple sheets and you export CSV manually, export
-the network sheet separately. Direct XLSX import always reads the first sheet.
+`bond_interfaces` and `host_roles` are comma-separated inside quoted cells. Direct
+XLSX import finds the network sheet automatically, so a manual CSV export is
+only needed for legacy tools that cannot read modern workbooks.
 
 ## Default VLAN profile
 

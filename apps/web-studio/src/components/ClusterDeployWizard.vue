@@ -39,7 +39,9 @@ const loading = ref(false);
 const lldBusy = ref(false);
 const lldOpen = ref(false);
 const lldText = ref("");
-const lldFormat = ref<"auto" | "json" | "yaml" | "csv">("auto");
+const lldBase64 = ref("");
+const lldFormat = ref<"auto" | "json" | "yaml" | "csv" | "xlsx">("auto");
+const kubeOvnTunnel = ref<"geneve" | "vxlan">("geneve");
 const lldInput = ref<HTMLInputElement | null>(null);
 const osImages = ref<BuiltOsImage[]>([]);
 const imageUrl = ref("");
@@ -290,20 +292,37 @@ async function useDefaultNetwork(): Promise<void> {
 }
 
 async function importLld(): Promise<void> {
-  if (!lldText.value.trim()) {
+  if (lldFormat.value === "xlsx") {
+    if (!lldBase64.value) {
+      error.value = t("Choose an XLSX workbook before importing.");
+      return;
+    }
+  } else if (!lldText.value.trim()) {
     error.value = t("Paste or choose an LLD file before importing.");
     return;
   }
   lldBusy.value = true;
   try {
-    const parsed = await parseInfraNetworkLld(props.tenantId, props.projectId, {
-      mode: "lld",
-      content: lldText.value,
-      format: lldFormat.value,
-    });
+    const parsed = await parseInfraNetworkLld(
+      props.tenantId,
+      props.projectId,
+      lldFormat.value === "xlsx"
+        ? {
+            mode: "lld",
+            format: "xlsx",
+            content_base64: lldBase64.value,
+          }
+        : {
+            mode: "lld",
+            content: lldText.value,
+            format: lldFormat.value,
+          },
+    );
     await applyImportedNetwork(parsed);
     lldOpen.value = false;
     lldText.value = "";
+    lldBase64.value = "";
+    lldFormat.value = "auto";
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t("Unable to import the LLD network profile.");
   } finally {
@@ -311,19 +330,38 @@ async function importLld(): Promise<void> {
   }
 }
 
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Unable to read the LLD file."));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function chooseLldFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
   const lower = file.name.toLowerCase();
-  lldFormat.value = lower.endsWith(".json")
-    ? "json"
-    : lower.endsWith(".csv")
-      ? "csv"
-      : lower.endsWith(".yaml") || lower.endsWith(".yml")
-        ? "yaml"
-        : "auto";
-  lldText.value = await file.text();
+  lldText.value = "";
+  lldBase64.value = "";
+  if (lower.endsWith(".xlsx")) {
+    lldFormat.value = "xlsx";
+    lldBase64.value = await readFileAsBase64(file);
+  } else {
+    lldFormat.value = lower.endsWith(".json")
+      ? "json"
+      : lower.endsWith(".csv")
+        ? "csv"
+        : lower.endsWith(".yaml") || lower.endsWith(".yml")
+          ? "yaml"
+          : "auto";
+    lldText.value = await file.text();
+  }
   input.value = "";
   lldOpen.value = true;
 }
@@ -429,6 +467,10 @@ function specPayload(): Record<string, unknown> {
     control_plane_upstream_sources: [ntpUpstream.value.trim()],
     worker_ironic_sources: [ntpInternal.value.trim()],
     worker_networks: workerNetworks.value,
+    kube_ovn: {
+      enabled: true,
+      tunnel_type: kubeOvnTunnel.value,
+    },
   };
   if (ironicEnabled.value) {
     spec.ironic = {
@@ -651,7 +693,7 @@ onUnmounted(() => {
                 ref="lldInput"
                 class="wizard-file-input"
                 type="file"
-                accept=".json,.yaml,.yml,.csv,.txt"
+                accept=".json,.yaml,.yml,.csv,.txt,.xlsx"
                 @change="chooseLldFile"
               />
               <el-button size="small" plain :loading="lldBusy" @click="lldInput?.click()">
@@ -670,8 +712,13 @@ onUnmounted(() => {
                 <el-option label="YAML" value="yaml" />
                 <el-option label="JSON" value="json" />
                 <el-option label="CSV" value="csv" />
+                <el-option label="XLSX" value="xlsx" />
               </el-select>
+              <p v-if="lldFormat === 'xlsx'" class="wizard-footnote">
+                {{ t("The workbook is parsed on the server; cover sheets and title rows above the network header are skipped.") }}
+              </p>
               <el-input
+                v-else
                 v-model="lldText"
                 type="textarea"
                 :rows="5"
@@ -682,6 +729,16 @@ onUnmounted(() => {
               </el-button>
             </template>
           </div>
+          <label class="wizard-overlay-select">
+            {{ t("Kube-OVN overlay tunnel") }}
+            <el-select v-model="kubeOvnTunnel" size="small">
+              <el-option label="Geneve" value="geneve" />
+              <el-option label="VXLAN" value="vxlan" />
+            </el-select>
+          </label>
+          <p class="wizard-footnote">
+            {{ t("VXLAN carries KubeVirt VM subnets over the node underlay; Geneve remains the default for larger VPC counts.") }}
+          </p>
         </div>
 
         <div class="wizard-advanced">
@@ -856,6 +913,8 @@ onUnmounted(() => {
 .wizard-counters span, .wizard-counters small { display: block; color: #64748b; font-size: 11px; }
 .wizard-counters strong { display: block; color: #0f172a; font-size: 26px; line-height: 1.3; }
 .wizard-footnote { margin-top: 12px; color: #64748b; font-size: 12px; line-height: 1.55; }
+.wizard-overlay-select { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: #334155; }
+.wizard-overlay-select .el-select { width: 130px; }
 .wizard-review { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
 .wizard-review > div { display: flex; justify-content: space-between; gap: 14px; padding: 10px 12px; border-radius: 9px; background: #f8fafc; }
 .wizard-review span { color: #64748b; font-size: 12px; }

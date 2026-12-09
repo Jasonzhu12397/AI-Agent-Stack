@@ -34,6 +34,8 @@ REQUIRED_CRDS = (
 )
 REQUIRED_DEPLOYMENTS = ("ovn-central", "kube-ovn-controller")
 REQUIRED_DAEMONSETS = ("ovs-ovn", "kube-ovn-cni")
+TUNNEL_TYPES = ("geneve", "vxlan")
+DEFAULT_TUNNEL_TYPE = "geneve"
 
 
 class KubeOvnOperatorError(ValueError):
@@ -333,6 +335,84 @@ def _render_node_ips(value: Any, node_ips: str) -> Any:
     return value
 
 
+def _tunnel_type(
+    configuration: dict[str, Any],
+    environ: dict[str, str] | None,
+) -> str:
+    env = os.environ if environ is None else environ
+    requested = configuration.get("tunnel_type")
+    if requested is None:
+        requested = env.get("KUBE_OVN_TUNNEL_TYPE", DEFAULT_TUNNEL_TYPE)
+    if not isinstance(requested, str):
+        raise KubeOvnOperatorError("KUBE_OVN_TUNNEL_TYPE_INVALID")
+    value = requested.strip().lower()
+    if value not in TUNNEL_TYPES:
+        raise KubeOvnOperatorError("KUBE_OVN_TUNNEL_TYPE_INVALID")
+    return value
+
+
+def _containers(document: dict[str, Any]) -> list[dict[str, Any]]:
+    containers = (
+        document.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("containers")
+    )
+    return containers if isinstance(containers, list) else []
+
+
+def _replace_tunnel_arg(containers: list[dict[str, Any]], tunnel_type: str) -> bool:
+    replaced = False
+    for container in containers:
+        args = container.get("args")
+        if not isinstance(args, list):
+            continue
+        for index, arg in enumerate(args):
+            if isinstance(arg, str) and arg.startswith("--network-type="):
+                args[index] = f"--network-type={tunnel_type}"
+                replaced = True
+    return replaced
+
+
+def _configure_tunnel_type(
+    documents: list[dict[str, Any]], tunnel_type: str
+) -> list[dict[str, Any]]:
+    """Rewrite the three Kube-OVN tunnel settings before apply.
+
+    Kube-OVN defaults to Geneve. VXLAN must be selected consistently in
+    ``ovs-ovn`` (``TUNNEL_TYPE``), the controller and the CNI server, otherwise
+    the control plane and the data plane create different tunnel interfaces.
+    """
+
+    if tunnel_type == DEFAULT_TUNNEL_TYPE:
+        return documents
+    ovs_ok = False
+    controller_ok = False
+    cni_ok = False
+    for document in documents:
+        name = document.get("metadata", {}).get("name")
+        containers = _containers(document)
+        if name == "ovs-ovn" and document.get("kind") == "DaemonSet":
+            for container in containers:
+                env = container.get("env")
+                if not isinstance(env, list):
+                    continue
+                for item in env:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("name") == "TUNNEL_TYPE"
+                    ):
+                        item["value"] = tunnel_type
+                        ovs_ok = True
+        if name == "kube-ovn-controller" and document.get("kind") == "Deployment":
+            controller_ok = _replace_tunnel_arg(containers, tunnel_type)
+        if name == "kube-ovn-cni" and document.get("kind") == "DaemonSet":
+            cni_ok = _replace_tunnel_arg(containers, tunnel_type)
+    if not (ovs_ok and controller_ok and cni_ok):
+        raise KubeOvnOperatorError("KUBE_OVN_TUNNEL_TYPE_UNSUPPORTED")
+    return documents
+
+
 def execute_kubeovn_operator(
     config: Any,
     *,
@@ -377,6 +457,7 @@ def execute_kubeovn_operator(
         or not 60 <= timeout_seconds <= 1800
     ):
         raise KubeOvnOperatorError("KUBE_OVN_TIMEOUT_INVALID")
+    tunnel_type = _tunnel_type(configuration, environ)
     docs = _load_manifest(manifest, environ=environ)
     crds = [doc for doc in docs if doc.get("kind") == "CustomResourceDefinition"]
     rest = [doc for doc in docs if doc.get("kind") != "CustomResourceDefinition"]
@@ -388,6 +469,7 @@ def execute_kubeovn_operator(
     _label_control_plane(runner, lease_lost_event)
     node_ips = _node_ips(runner, configuration.get("node_ips"))
     rest = [_render_node_ips(doc, node_ips) for doc in rest]
+    rest = _configure_tunnel_type(rest, tunnel_type)
     _apply_documents(rest, runner, lease_lost_event)
     _wait_workloads(
         runner,
@@ -401,6 +483,7 @@ def execute_kubeovn_operator(
         "kubeovn_operator_installed": True,
         "kubeovn_operator_ready": True,
         "kubeovn_namespace": NAMESPACE,
+        "kubeovn_tunnel_type": tunnel_type,
         "kubeovn_node_ips": node_ips,
         "kubeovn_crds": list(REQUIRED_CRDS),
         "kubeovn_workloads": [

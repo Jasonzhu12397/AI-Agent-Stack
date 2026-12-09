@@ -285,6 +285,15 @@ const kubeOvnBusy = ref(false);
 const kubeOvnError = ref("");
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<{ name: string; namespace: string; cidr: string; vpc: string }[]>([]);
+const kubeOvnVpcForm = ref({ name: "" });
+const kubeOvnSubnetForm = ref({
+  name: "",
+  vpc: "",
+  cidr: "",
+  gateway: "",
+  provider: "ovn",
+});
+const kubeOvnActionBusy = ref("");
 type WorkloadPool = {
   name: string;
   role: string;
@@ -542,6 +551,53 @@ async function inspectKubeOvn(): Promise<void> {
     kubeOvnSubnets.value = (result.subnets as typeof kubeOvnSubnets.value) ?? [];
   } finally {
     kubeOvnBusy.value = false;
+  }
+}
+
+async function createKubeOvnVpc(): Promise<void> {
+  const name = kubeOvnVpcForm.value.name.trim();
+  if (!name) return;
+  kubeOvnActionBusy.value = "vpc";
+  kubeOvnError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.kubeovn.create_vpc", { name });
+    if (result) {
+      ElMessage.success(t("Kube-OVN VPC created."));
+      kubeOvnVpcForm.value.name = "";
+      await inspectKubeOvn();
+    } else {
+      kubeOvnError.value = kubevirtError.value;
+    }
+  } finally {
+    kubeOvnActionBusy.value = "";
+  }
+}
+
+async function createKubeOvnSubnet(): Promise<void> {
+  const form = kubeOvnSubnetForm.value;
+  if (!form.name.trim() || !form.cidr.trim()) return;
+  kubeOvnActionBusy.value = "subnet";
+  kubeOvnError.value = "";
+  try {
+    const payload: Record<string, unknown> = {
+      name: form.name.trim(),
+      cidr: form.cidr.trim(),
+      provider: form.provider,
+    };
+    if (form.vpc.trim()) payload.vpc = form.vpc.trim();
+    if (form.gateway.trim()) payload.gateway = form.gateway.trim();
+    const result = await runKubevirtCommand("target.kubeovn.create_subnet", payload);
+    if (result) {
+      ElMessage.success(t("Kube-OVN subnet created and ready for a VM interface."));
+      kubeOvnSubnetForm.value.name = "";
+      kubeOvnSubnetForm.value.cidr = "";
+      kubeOvnSubnetForm.value.gateway = "";
+      await inspectKubeOvn();
+    } else {
+      kubeOvnError.value = kubevirtError.value;
+    }
+  } finally {
+    kubeOvnActionBusy.value = "";
   }
 }
 const offlineBundle = ref<OfflineReproBundle | null>(null);
@@ -2854,7 +2910,20 @@ onUnmounted(() => {
               <el-option label="2Mi" value="2Mi" />
             </el-select>
             <el-input v-model="vmForm.sriov_network" :placeholder="t('SR-IOV network attachment')" />
-            <el-input v-model="vmForm.kube_ovn_subnet" :placeholder="t('Kube-OVN subnet')" />
+            <el-select
+              v-model="vmForm.kube_ovn_subnet"
+              filterable
+              allow-create
+              clearable
+              :placeholder="t('Kube-OVN subnet')"
+            >
+              <el-option
+                v-for="subnet in kubeOvnSubnets"
+                :key="`${subnet.vpc}/${subnet.name}`"
+                :label="`${subnet.vpc}/${subnet.name} · ${subnet.cidr}`"
+                :value="subnet.name"
+              />
+            </el-select>
             <el-input v-model="vmForm.pool" :placeholder="t('Pool label (defaults to namespace)')" />
             <el-input
               v-model="vmForm.cloud_init_user_data"
@@ -2925,6 +2994,34 @@ onUnmounted(() => {
         <div class="kubevirt-summary">
           <span><strong>{{ kubeOvnVpcs.length }}</strong> {{ t("VPCs") }}</span>
           <span><strong>{{ kubeOvnSubnets.length }}</strong> {{ t("Subnets") }}</span>
+        </div>
+        <div class="vm-create">
+          <h4>{{ t("Create a Kube-OVN overlay network") }}</h4>
+          <div class="vm-create-grid">
+            <el-input v-model="kubeOvnVpcForm.name" :placeholder="t('New VPC name')" />
+            <el-button
+              type="primary"
+              :loading="kubeOvnActionBusy === 'vpc'"
+              :disabled="!kubeOvnVpcForm.name.trim() || !kubevirtAgentId"
+              @click="createKubeOvnVpc"
+            >{{ t("Create VPC") }}</el-button>
+          </div>
+          <div class="vm-create-grid">
+            <el-input v-model="kubeOvnSubnetForm.name" :placeholder="t('New subnet name')" />
+            <el-input v-model="kubeOvnSubnetForm.vpc" :placeholder="t('VPC (default: ovn-cluster)')" />
+            <el-input v-model="kubeOvnSubnetForm.cidr" :placeholder="t('Subnet CIDR (e.g. 10.66.0.0/24)')" />
+            <el-input v-model="kubeOvnSubnetForm.gateway" :placeholder="t('Gateway (optional)')" />
+            <el-select v-model="kubeOvnSubnetForm.provider">
+              <el-option :label="t('OVN overlay')" value="ovn" />
+              <el-option label="Multus" value="multus" />
+            </el-select>
+            <el-button
+              type="primary"
+              :loading="kubeOvnActionBusy === 'subnet'"
+              :disabled="!kubeOvnSubnetForm.name.trim() || !kubeOvnSubnetForm.cidr.trim() || !kubevirtAgentId"
+              @click="createKubeOvnSubnet"
+            >{{ t("Create subnet") }}</el-button>
+          </div>
         </div>
         <el-table v-if="kubeOvnVpcs.length" :data="kubeOvnVpcs" size="small">
           <el-table-column prop="name" :label="t('VPC')" min-width="180" />

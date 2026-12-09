@@ -20,3 +20,18 @@ left for the Target Agent to fill at install time:
 `target.network.apply` deploys this addon by default, and
 `target.kubeovn.deploy` exposes the same installer with approval. A caller
 opts out with `{"kube_ovn": {"enabled": false}}`.
+
+## Overlay tunnel type
+
+The vendored manifest uses Geneve, the Kube-OVN default. Set
+`{"kube_ovn": {"enabled": true, "tunnel_type": "vxlan"}}` to switch the
+overlay to VXLAN; `KUBE_OVN_TUNNEL_TYPE=vxlan` provides the same default for
+the Target Agent process. The installer rewrites `TUNNEL_TYPE` on `ovs-ovn`
+and `--network-type` on both the controller and CNI server, so the control and
+data planes agree. VXLAN is a valid OVN tunnel for the KubeVirt OVN subnet
+interface; it caps OVN datapaths at 4096 and does not support `inport`-based
+ACLs, while Geneve remains the recommended default for larger VPC counts.
+
+VPC and subnet creation is exposed in the Metal3 Kube-OVN console. A subnet
+created with provider `ovn` gets a Kube-OVN NetworkAttachmentDefinition that a
+KubeVirt VM can attach by subnet name.
