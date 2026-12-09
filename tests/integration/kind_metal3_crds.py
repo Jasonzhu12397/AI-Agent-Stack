@@ -362,7 +362,10 @@ def main() -> None:
         for manifest in sorted(CONTROL_STACK_DIR.glob("*.yaml")):
             print(f"  {manifest.name}")
             expand_manifest(manifest, expanded)
-            kubectl("apply", "--server-side", "--dry-run=server", "-f", str(expanded))
+            kubectl(
+                "apply", "--server-side", "--force-conflicts", "--dry-run=server",
+                "-f", str(expanded),
+            )
         print("All control-stack manifests are accepted by the API server")
 
         print("CRD-schema validation of the platform-rendered Ironic CR")

@@ -178,6 +178,7 @@ def _apply(path: Path, lease_lost_event: Any) -> dict[str, Any]:
         [
             "apply",
             "--server-side",
+            "--force-conflicts",
             f"--field-manager={FIELD_MANAGER}",
             "-f",
             str(path),
