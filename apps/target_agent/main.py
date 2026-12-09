@@ -148,6 +148,11 @@ from .ntp_policy import (
     validate_control_plane_ntp_profile,
     validate_worker_ntp_sources,
 )
+from .post_pivot_lifecycle import (
+    ClusterLifecycleError,
+    recycle_cluster,
+    scale_cluster_pools,
+)
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
@@ -162,6 +167,8 @@ CAPABILITIES = [
     "target.capi.observe",
     "target.capi.pivot.dry_run",
     "target.capi.pivot",
+    "target.cluster.recycle",
+    "target.cluster.scale_pools",
     "target.metal3.observe",
     "target.kubevirt.observe",
     "target.kubevirt.deploy",
@@ -1431,6 +1438,46 @@ def execute(
             "error_code": None if evidence["available"] else "CONTROL_STACK_COMPONENT_FAILED",
             "output": evidence,
             "side_effects": evidence.get("side_effects", False),
+        }
+    if action == "target.cluster.recycle":
+        try:
+            evidence = recycle_cluster(
+                command.get("payload") or {},
+                _kubectl,
+                lease_lost_event,
+            )
+        except ClusterLifecycleError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
+        }
+    if action == "target.cluster.scale_pools":
+        try:
+            evidence = scale_cluster_pools(
+                command.get("payload") or {},
+                _kubectl,
+                lease_lost_event,
+            )
+        except ClusterLifecycleError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": exc.side_effects,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
         }
     if action == "target.network.apply":
         checkpoint = command.get("deployment_checkpoint", {})
