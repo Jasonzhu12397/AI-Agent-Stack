@@ -348,6 +348,13 @@ def _wait_for_vm(
     }
 
 
+def _attachment_probe(name: str, namespace: str) -> bool:
+    document = _object_json(
+        ["get", "networkattachmentdefinition", name, "-n", namespace, "-o", "json"]
+    )
+    return document is not None
+
+
 def create_vm(
     payload: dict[str, Any],
     *,
@@ -357,6 +364,21 @@ def create_vm(
     manifest = _vm_manifest(payload)
     name = manifest["metadata"]["name"]
     namespace = manifest["metadata"]["namespace"]
+    ovn_network = _text(payload, "kube_ovn_subnet")
+    if ovn_network and not _attachment_probe(ovn_network, namespace):
+        return {
+            "available": False,
+            "operation": "create",
+            "name": name,
+            "namespace": namespace,
+            "started": False,
+            "data_volume": None,
+            "ready": False,
+            "data_volume_ready": False,
+            "guest_agent_connected": False,
+            "error": "kube_ovn_network_attachment_not_found",
+            "output": "",
+        }
     root_disk = _root_disk(payload, name)
     data_volume = root_disk["volume_name"] if root_disk else None
     started = bool(payload.get("start", True))

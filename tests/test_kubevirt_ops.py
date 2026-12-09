@@ -155,6 +155,49 @@ def test_root_disk_rejects_an_insecure_http_url():
     raise AssertionError("plain HTTP must be rejected")
 
 
+def test_create_vm_refuses_a_missing_kube_ovn_network_attachment(monkeypatch):
+    import apps.target_agent.kubevirt_ops as ops
+
+    applied = []
+    monkeypatch.setattr(ops, "_apply", lambda manifest: applied.append(manifest))
+    monkeypatch.setattr(ops, "_attachment_probe", lambda name, namespace: False)
+    result = ops.create_vm(
+        {
+            "name": "vnf-01",
+            "namespace": "tenant-a",
+            "image": "registry.example/vnf:1",
+            "kube_ovn_subnet": "vnf-net",
+        }
+    )
+    assert result["available"] is False
+    assert result["error"] == "kube_ovn_network_attachment_not_found"
+    assert applied == []
+
+
+def test_create_vm_applies_once_the_network_attachment_exists(monkeypatch):
+    import apps.target_agent.kubevirt_ops as ops
+
+    applied = []
+    monkeypatch.setattr(
+        ops,
+        "_apply",
+        lambda manifest: applied.append(manifest) or {"available": True, "output": "applied"},
+    )
+    monkeypatch.setattr(ops, "_attachment_probe", lambda name, namespace: True)
+    result = ops.create_vm(
+        {
+            "name": "vnf-01",
+            "namespace": "tenant-a",
+            "image": "registry.example/vnf:1",
+            "kube_ovn_subnet": "vnf-net",
+        }
+    )
+    assert result["available"] is True
+    assert len(applied) == 1
+    networks = applied[0]["spec"]["template"]["spec"]["networks"]
+    assert networks[1]["multus"]["networkName"] == "vnf-net"
+
+
 def test_create_vm_waits_for_data_volume_and_guest_agent(monkeypatch):
     import apps.target_agent.kubevirt_ops as ops
 

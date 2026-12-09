@@ -439,7 +439,10 @@ async function runKubevirtCommand(
       if (command.status !== "succeeded") continue;
       const result = command.result as Record<string, unknown> | null;
       if (!result?.available) {
-        kubevirtError.value = String(result?.error ?? t("The KubeVirt action was rejected."));
+        kubevirtError.value =
+          result?.error === "kube_ovn_network_attachment_not_found"
+            ? t("The selected VM network is missing from the VM namespace. Create it first.")
+            : String(result?.error ?? t("The KubeVirt action was rejected."));
         return null;
       }
       return result;

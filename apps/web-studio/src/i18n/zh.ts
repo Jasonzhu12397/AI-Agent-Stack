@@ -2050,6 +2050,7 @@ export const zhCN: Record<string, string> = {
   "VM namespace": "虚拟机命名空间",
   "Create VM network": "创建虚拟机网络",
   "Kube-OVN VM network created; select it when creating a VM.": "Kube-OVN 虚拟机网络已创建，创建虚拟机时可选择它。",
+  "The selected VM network is missing from the VM namespace. Create it first.": "所选虚拟机网络不在该虚拟机命名空间中，请先创建。",
   "New VPC name": "新 VPC 名称",
   "Create VPC": "创建 VPC",
   "New subnet name": "新子网名称",
