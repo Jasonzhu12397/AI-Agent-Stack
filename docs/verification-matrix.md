@@ -9,7 +9,9 @@
 
 ## Current baseline
 
-Commit `66be40c8` on `main`, CI run `48115990283`: every required job passed
+Commit `d62913a1` on `main`: the GitHub Actions run for this commit is the
+current baseline. The historical rows below predate it and are not current
+evidence.
 (Compose and mTLS ingress, Rust platform API, static analysis, Web unit tests
 and build, studio image, Metal3/SR-IOV CRD integration, agent images, Compose
 smoke, required quality gate).

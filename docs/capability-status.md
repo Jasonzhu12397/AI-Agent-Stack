@@ -11,8 +11,8 @@ a CI run; a file existing is not proof of behaviour.
 | TESTED | Automated tests cover the behaviour |
 | VERIFIED | Exercised against the real integration, production or hardware |
 
-This snapshot records the code on `main` at commit `66be40c8` on 2026-12-08.
-CI run `48115990283` completed successfully for that commit. Evidence in this
+This snapshot records the code on `main` at commit `d62913a1` on 2026-12-10.
+The GitHub Actions run for that commit is the CI evidence for this baseline. Evidence in this
 document is tied to that baseline; older rows retain their original evidence
 until they are re-audited. It separates local automated evidence from
 real-environment verification; a passing unit test is never a hardware or
@@ -22,6 +22,7 @@ live-provider result.
 
 | Capability | Status | Evidence and remaining gap |
 |---|---|---|
+| Authentication and sessions | TESTED | Browser sign-in uses the server's HttpOnly, SameSite=Lax session cookie; the console keeps the fallback session key in memory only and deletes any token persisted by older builds, so localStorage no longer exposes a long-lived credential to XSS. Login throttling reserves the attempt atomically in `rust_login_throttle` with one upsert-and-return statement per username/IP key, so concurrent API replicas cannot all pass a separate check and overshoot the limit; a successful login clears the reservation. Password change verifies the current credential, stores a new PBKDF2 hash and atomically revokes every other session and activity row while keeping the current device signed in. Users can revoke all other devices, staff can revoke every session of a user, and every request re-reads `is_active` and `revoked_at`, so disabled accounts and revoked sessions lose access immediately. A router-level tenant guard rejects any non-member request under `/api/v1/tenants/` with a generic 404 before the handler runs, while signed provider callbacks are exempt. Integration tests cover the login throttle, password rotation, self-service and staff revocation, and non-member access; a full resource-by-resource cross-tenant matrix and live PostgreSQL concurrency run remain outstanding. |
 | Rust API replaces Django | VERIFIED | No `manage.py`, Django settings or ASGI/WSGI entry remains; `apps/rust-api` is the only HTTP API and owns its SQL migrations. CI static analysis fails on a retired Python web runtime. Python remains only in the agent processes by design. |
 | SQL migrations (SQLite + PostgreSQL) | TESTED | Startup ledger test pins every migration and proves a second startup is idempotent; Compose smoke runs PostgreSQL. Upgrade rollback on PostgreSQL is still unexercised. |
 | Project create, persist, switch, reload | TESTED | Tenancy integration tests create projects and memberships, persist the selected template, expose the four server-owned templates and enforce tenant roles. Templates record the intended capability preset; they do not fabricate connectors or connected resources. |
