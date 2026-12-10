@@ -1,0 +1,307 @@
+"""Bind the rendered node user-data document to a Metal3 BareMetalHost.
+
+Ironic reads ``BareMetalHost.spec.userData`` as a reference to a Secret whose
+``userData`` key is handed to cloud-init in the config drive. This module turns
+one project-owned document per host into that Secret and patches the BMH, so the
+OS actually receives the account, time sources and first-boot assertions that
+``target.os.user_data.render`` produced.
+
+Writes are scoped by namespace and explicit BMH names. Each host is read first;
+an already-bound host with the same document digest is skipped instead of
+rewritten. The Secret name is deterministic, derived from the BMH name and a
+hash suffix so it stays a valid DNS label even for a 63 character host.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from packages.agent_contracts.os_user_data import OsUserDataError, render_user_data
+
+Runner = Callable[..., dict[str, Any]]
+
+FIELD_MANAGER = "ai-agent-target-agent"
+MANAGED_BY_LABEL = "ai-agent-stack.io/managed-by"
+DIGEST_ANNOTATION = "ai-agent-stack.io/user-data-sha256"
+MAX_HOSTS = 250
+_NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$")
+
+
+class UserDataBindingError(ValueError):
+    def __init__(self, code: str, side_effects: bool = False) -> None:
+        super().__init__(code)
+        self.code = code
+        self.side_effects = side_effects
+
+
+def _namespace(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 63 or not _NAME.fullmatch(value):
+        raise UserDataBindingError("USER_DATA_BINDING_NAMESPACE_INVALID")
+    return value
+
+
+def _hosts(value: Any) -> list[str]:
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_HOSTS:
+        raise UserDataBindingError("USER_DATA_BINDING_HOSTS_REQUIRED")
+    names: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or len(item) > 63 or not _NAME.fullmatch(item):
+            raise UserDataBindingError("USER_DATA_BINDING_HOST_NAME_INVALID")
+        if item not in names:
+            names.append(item)
+    return names
+
+
+def _payload(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise UserDataBindingError("USER_DATA_BINDING_PAYLOAD_INVALID")
+    return dict(value)
+
+
+def secret_name(host: str) -> str:
+    """Return the deterministic Secret name for one BMH (always <= 63 chars)."""
+
+    suffix = hashlib.sha256(host.encode("utf-8")).hexdigest()[:8]
+    return f"{host[:50]}-ud-{suffix}"
+
+
+def _kubectl(
+    runner: Runner,
+    arguments: list[str],
+    timeout: int,
+    lease_lost_event: Any,
+) -> dict[str, Any]:
+    return runner(arguments, timeout=timeout, lease_lost_event=lease_lost_event)
+
+
+def _read_host(
+    runner: Runner,
+    namespace: str,
+    host: str,
+    lease_lost_event: Any,
+) -> dict[str, Any]:
+    result = _kubectl(
+        runner,
+        ["get", "baremetalhosts.metal3.io", host, "--namespace", namespace, "-o", "json"],
+        30,
+        lease_lost_event,
+    )
+    if not result.get("available"):
+        raise UserDataBindingError(
+            f"USER_DATA_BINDING_HOST_READ_FAILED:{host}:{result.get('error', '')}".rstrip(":")
+        )
+    try:
+        document = json.loads(result.get("stdout", ""))
+    except ValueError as exc:
+        raise UserDataBindingError(f"USER_DATA_BINDING_HOST_JSON_INVALID:{host}") from exc
+    if not isinstance(document, dict) or document.get("kind") != "BareMetalHost":
+        raise UserDataBindingError(f"USER_DATA_BINDING_HOST_JSON_INVALID:{host}")
+    return document
+
+
+def _read_secret(
+    runner: Runner,
+    namespace: str,
+    name: str,
+    lease_lost_event: Any,
+) -> dict[str, Any] | None:
+    result = _kubectl(
+        runner,
+        ["get", "secret", name, "--namespace", namespace, "-o", "json"],
+        30,
+        lease_lost_event,
+    )
+    if result.get("available"):
+        try:
+            document = json.loads(result.get("stdout", ""))
+        except ValueError as exc:
+            raise UserDataBindingError(f"USER_DATA_BINDING_SECRET_JSON_INVALID:{name}") from exc
+        return document if isinstance(document, dict) else None
+    message = str(result.get("stderr", "") or result.get("error", ""))
+    if "NotFound" in message or "not found" in message.lower():
+        return None
+    raise UserDataBindingError(f"USER_DATA_BINDING_SECRET_READ_FAILED:{name}")
+
+
+def _secret_document(
+    namespace: str,
+    name: str,
+    content: str,
+    digest: str,
+    host: str,
+) -> dict[str, Any]:
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                MANAGED_BY_LABEL: "target-agent",
+                "ai-agent-stack.io/bmh": host,
+            },
+            "annotations": {DIGEST_ANNOTATION: digest},
+        },
+        "type": "Opaque",
+        "data": {"userData": base64.b64encode(content.encode("utf-8")).decode("ascii")},
+    }
+
+
+def _existing_content(secret: dict[str, Any]) -> str:
+    data = secret.get("data")
+    if not isinstance(data, dict):
+        return ""
+    encoded = data.get("userData")
+    if not isinstance(encoded, str):
+        return ""
+    try:
+        return base64.b64decode(encoded).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+
+
+def _apply_secret(
+    runner: Runner,
+    namespace: str,
+    document: dict[str, Any],
+    lease_lost_event: Any,
+) -> None:
+    path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", encoding="utf-8", delete=False
+        ) as handle:
+            json.dump(document, handle, separators=(",", ":"))
+            path = Path(handle.name)
+        result = _kubectl(
+            runner,
+            [
+                "apply",
+                "--server-side",
+                f"--field-manager={FIELD_MANAGER}",
+                "-f",
+                str(path),
+            ],
+            120,
+            lease_lost_event,
+        )
+        if not result.get("available"):
+            raise UserDataBindingError(
+                f"USER_DATA_BINDING_SECRET_APPLY_FAILED:{document['metadata']['name']}"
+            )
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+
+def _patch_host(
+    runner: Runner,
+    namespace: str,
+    host: str,
+    secret: str,
+    lease_lost_event: Any,
+) -> None:
+    body = json.dumps(
+        {"spec": {"userData": {"name": secret, "namespace": namespace}}},
+        separators=(",", ":"),
+    )
+    result = _kubectl(
+        runner,
+        [
+            "patch",
+            "baremetalhosts.metal3.io",
+            host,
+            "--namespace",
+            namespace,
+            "--type",
+            "merge",
+            "-p",
+            body,
+        ],
+        60,
+        lease_lost_event,
+    )
+    if not result.get("available"):
+        raise UserDataBindingError(f"USER_DATA_BINDING_HOST_PATCH_FAILED:{host}")
+
+
+def _reference(host_document: dict[str, Any]) -> tuple[str, str]:
+    reference = host_document.get("spec", {}).get("userData")
+    if not isinstance(reference, dict):
+        return "", ""
+    name = reference.get("name") if isinstance(reference.get("name"), str) else ""
+    namespace = (
+        reference.get("namespace") if isinstance(reference.get("namespace"), str) else ""
+    )
+    return name, namespace
+
+
+def bind_user_data(
+    payload: Any,
+    runner: Runner,
+    lease_lost_event: Any = None,
+) -> dict[str, Any]:
+    data = _payload(payload)
+    namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
+    hosts = _hosts(data.get("bmh_names"))
+    render_payload = _payload(data.get("user_data"))
+    if data.get("network_profile") is not None:
+        render_payload["network_profile"] = data["network_profile"]
+
+    bound: list[dict[str, Any]] = []
+    already_bound: list[str] = []
+    side_effects = False
+    for host in hosts:
+        document = _read_host(runner, namespace, host, lease_lost_event)
+        try:
+            rendered = render_user_data({**render_payload, "hostname": host})
+        except OsUserDataError as exc:
+            raise UserDataBindingError(exc.code) from exc
+        name = secret_name(host)
+        digest = rendered["sha256"]
+        existing = _read_secret(runner, namespace, name, lease_lost_event)
+        current_name, current_namespace = _reference(document)
+        if (
+            existing is not None
+            and _existing_content(existing) == rendered["content"]
+            and current_name == name
+            and current_namespace == namespace
+        ):
+            already_bound.append(host)
+            bound.append(
+                {
+                    "bmh_name": host,
+                    "secret_name": name,
+                    "sha256": digest,
+                    "changed": False,
+                }
+            )
+            continue
+        secret = _secret_document(namespace, name, rendered["content"], digest, host)
+        _apply_secret(runner, namespace, secret, lease_lost_event)
+        side_effects = True
+        if current_name != name or current_namespace != namespace:
+            _patch_host(runner, namespace, host, name, lease_lost_event)
+            side_effects = True
+        bound.append(
+            {
+                "bmh_name": host,
+                "secret_name": name,
+                "sha256": digest,
+                "changed": True,
+            }
+        )
+    return {
+        "operation": "target.metal3.user_data.bind",
+        "namespace": namespace,
+        "bound": bound,
+        "already_bound": already_bound,
+        "side_effects": side_effects,
+    }

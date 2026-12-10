@@ -309,6 +309,22 @@ const ntpIronicIps = ref("");
 const ntpSources = ref("");
 const ntpResult = ref<Record<string, unknown> | null>(null);
 const ntpJson = computed(() => (ntpResult.value ? JSON.stringify(ntpResult.value, null, 2) : ""));
+const userDataNamespace = ref("metal3");
+const userDataHosts = ref<string[]>([]);
+const userDataRole = ref("worker");
+const userDataAdmin = ref("aiagent");
+const userDataIpFamily = ref("ipv4");
+const userDataNtp = ref("");
+const userDataKeys = ref("");
+const userDataBusy = ref(false);
+const userDataError = ref("");
+const userDataResult = ref<Record<string, unknown> | null>(null);
+const inventoryBmhNames = computed(() =>
+  inventory.value.map((machine) => machine.bmh_name).filter(Boolean),
+);
+const userDataJson = computed(() =>
+  userDataResult.value ? JSON.stringify(userDataResult.value, null, 2) : "",
+);
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -693,6 +709,53 @@ async function validateWorkerNtp(): Promise<void> {
 const postPivotJson = computed(() =>
   postPivotResult.value ? JSON.stringify(postPivotResult.value, null, 2) : "",
 );
+
+async function bindNodeUserData(): Promise<void> {
+  const namespace = userDataNamespace.value.trim();
+  const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
+  const keys = userDataKeys.value
+    .split("\n")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (!namespace || !hosts.length) {
+    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+    return;
+  }
+  if (!keys.length) {
+    userDataError.value = t("Add at least one SSH public key for the node administrator.");
+    return;
+  }
+  const ntp = userDataNtp.value
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const userData: Record<string, unknown> = {
+    host_role: userDataRole.value,
+    admin_user: userDataAdmin.value.trim() || "aiagent",
+    ip_family: userDataIpFamily.value,
+    ssh_authorized_keys: keys,
+  };
+  if (ntp.length) userData.ntp_sources = ntp;
+  userDataBusy.value = true;
+  userDataError.value = "";
+  userDataResult.value = null;
+  try {
+    const result = await runKubevirtCommand(
+      "target.metal3.user_data.bind",
+      { namespace, bmh_names: hosts, user_data: userData },
+      5 * 60 * 1000,
+      false,
+    );
+    if (result) {
+      userDataResult.value = result;
+      ElMessage.success(t("Node user-data bound to the selected BareMetalHosts."));
+    } else {
+      userDataError.value = kubevirtError.value;
+    }
+  } finally {
+    userDataBusy.value = false;
+  }
+}
 
 function postPivotTarget(): { namespace: string; cluster_name: string } | null {
   const namespace = postPivotNamespace.value.trim();
@@ -3306,6 +3369,54 @@ onUnmounted(() => {
           </div>
           <el-alert v-if="ntpError" :title="ntpError" type="error" show-icon :closable="false" />
           <pre v-if="ntpJson" class="lifecycle-result">{{ ntpJson }}</pre>
+          <h4>{{ t("Node user-data binding") }}</h4>
+          <p class="fleet-hint">
+            {{ t("Render one cloud-config document per selected BareMetalHost, store it in a Secret and reference it from spec.userData so Ironic passes it to the OS on first boot.") }}
+          </p>
+          <div class="vm-create-grid">
+            <el-input v-model="userDataNamespace" :placeholder="t('Namespace')" />
+            <el-select
+              v-model="userDataHosts"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              style="width: 100%"
+              :placeholder="t('BareMetalHost names')"
+            >
+              <el-option v-for="name in inventoryBmhNames" :key="name" :label="name" :value="name" />
+            </el-select>
+            <el-select v-model="userDataRole" style="width: 100%">
+              <el-option :label="t('Worker')" value="worker" />
+              <el-option :label="t('Control plane')" value="control_plane" />
+              <el-option :label="t('Storage')" value="storage" />
+            </el-select>
+            <el-input v-model="userDataAdmin" :placeholder="t('Admin user')" />
+            <el-select v-model="userDataIpFamily" style="width: 100%">
+              <el-option label="IPv4" value="ipv4" />
+              <el-option label="IPv6" value="ipv6" />
+              <el-option :label="t('Dual stack')" value="dualstack" />
+            </el-select>
+            <el-input v-model="userDataNtp" :placeholder="t('Approved NTP source IPs, comma separated')" />
+          </div>
+          <el-input
+            v-model="userDataKeys"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('One SSH public key per line')"
+          />
+          <div class="kubevirt-actions">
+            <el-button
+              size="small"
+              :loading="userDataBusy"
+              :disabled="!kubevirtAgentId || userDataBusy"
+              @click="bindNodeUserData"
+            >
+              {{ t("Bind user-data to BareMetalHosts") }}
+            </el-button>
+          </div>
+          <el-alert v-if="userDataError" :title="userDataError" type="error" show-icon :closable="false" />
+          <pre v-if="userDataJson" class="lifecycle-result">{{ userDataJson }}</pre>
           <h4>{{ t("Post-pivot lifecycle") }}</h4>
           <p class="fleet-hint">
             {{ t("After a verified CAPI pivot, unpause the cluster's BareMetalHosts and restore worker pool replicas.") }}

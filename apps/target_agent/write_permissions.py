@@ -50,6 +50,15 @@ WORKER_PROVISION_PERMISSIONS: tuple[Permission, ...] = (
     Permission("patch", "configmaps"),
 )
 
+#: Resources the node user-data binder writes: one Secret and one BMH patch per host.
+USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
+    Permission("get", "baremetalhosts.metal3.io"),
+    Permission("patch", "baremetalhosts.metal3.io"),
+    Permission("get", "secrets"),
+    Permission("create", "secrets"),
+    Permission("patch", "secrets"),
+)
+
 #: Resources the network / storage / SR-IOV apply path may write. The operator
 #: bundles are vendored by the platform; this is the exact surface they use.
 NETWORK_APPLY_PERMISSIONS: tuple[Permission, ...] = (
@@ -123,6 +132,9 @@ def verify_write_permissions(
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
     elif action == "target.network.apply":
         required = NETWORK_APPLY_PERMISSIONS
+        target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
+    elif action == "target.metal3.user_data.bind":
+        required = USER_DATA_BINDING_PERMISSIONS
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
     else:
         raise WritePermissionError("TARGET_WRITE_PERMISSION_ACTION_UNKNOWN")

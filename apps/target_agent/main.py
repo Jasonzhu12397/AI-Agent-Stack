@@ -161,6 +161,7 @@ from .post_pivot_lifecycle import (
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
+from .user_data_binding import UserDataBindingError, bind_user_data
 from .worker_attestation import WorkerAttestationError, verify_worker_readiness
 from .worker_provisioning import WorkerProvisioningError, execute_worker_provisioning
 from .write_permissions import WritePermissionError, verify_write_permissions
@@ -192,6 +193,7 @@ CAPABILITIES = [
     "target.kubeovn.delete_attachment",
     "target.workload.observe",
     "target.metal3.verify_ownership",
+    "target.metal3.user_data.bind",
     "target.worker.ntp.validate",
     "target.ntp.control_plane.render",
     "target.ntp.control_plane.verify_bootstrap",
@@ -1721,6 +1723,30 @@ def execute(
                 "side_effects": False,
             }
         return outcome
+    if action == "target.metal3.user_data.bind":
+        try:
+            payload = _command_payload(command)
+            namespace = payload.get("namespace") or payload.get("target_namespace")
+            verify_write_permissions(
+                "target.metal3.user_data.bind",
+                runner=_kubectl,
+                namespace=namespace,
+                lease_lost_event=lease_lost_event,
+            )
+            evidence = bind_user_data(payload, _kubectl, lease_lost_event)
+            return {
+                "status": "succeeded",
+                "error_code": None,
+                "output": evidence,
+                "side_effects": evidence["side_effects"],
+            }
+        except (UserDataBindingError, WritePermissionError, TypeError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "USER_DATA_BINDING_FAILED",
+                "output": {},
+                "side_effects": getattr(exc, "side_effects", False),
+            }
     if action == "target.worker.provision":
         try:
             _require_worker_provisioning_checkpoint(command)
