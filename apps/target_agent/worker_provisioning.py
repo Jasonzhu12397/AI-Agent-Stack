@@ -1069,6 +1069,40 @@ def _verify_sriov_configmap_ownership(
             raise WorkerProvisioningError("SRIOV_DEVICE_PLUGIN_CONFIGMAP_OWNERSHIP_CONFLICT")
 
 
+def _bind_worker_node_user_data(
+    node_user_data: Any,
+    namespace: str,
+    runner: Callable[..., dict[str, Any]],
+    lease_lost_event: Any,
+) -> dict[str, Any] | None:
+    if node_user_data is None:
+        return None
+    if not isinstance(node_user_data, dict):
+        raise WorkerProvisioningError("WORKER_PROVISIONING_NODE_USER_DATA_INVALID")
+    # Worker BMHs are only claimed and labelled after the MachineDeployment is
+    # applied, so a cluster label lookup here would miss every future worker.
+    # The caller must name the hosts it reserved for this rollout.
+    if not node_user_data.get("bmh_names"):
+        raise WorkerProvisioningError(
+            "WORKER_PROVISIONING_NODE_USER_DATA_BMH_NAMES_REQUIRED"
+        )
+    try:
+        return bind_user_data(
+            {
+                "namespace": namespace,
+                "bmh_names": node_user_data["bmh_names"],
+                "user_data": node_user_data,
+            },
+            runner,
+            lease_lost_event,
+        )
+    except UserDataBindingError as exc:
+        raise WorkerProvisioningError(
+            f"WORKER_PROVISIONING_NODE_USER_DATA_BIND_FAILED:{exc.code}",
+            side_effects=getattr(exc, "side_effects", False),
+        ) from exc
+
+
 def execute_worker_provisioning(
     payload: dict[str, Any],
     deployment_context: dict[str, Any] | None,
@@ -1220,23 +1254,12 @@ def execute_worker_provisioning(
     if available_bmh_count < additional_workers:
         raise WorkerProvisioningError("WORKER_PROVISIONING_AVAILABLE_BMH_CAPACITY_INSUFFICIENT")
 
-    node_user_data_evidence = None
-    if payload.get("node_user_data") is not None:
-        try:
-            node_user_data_evidence = bind_user_data(
-                {
-                    "namespace": namespace,
-                    "cluster_name": cluster_name,
-                    "user_data": payload.get("node_user_data"),
-                },
-                runner,
-                lease_lost_event,
-            )
-        except UserDataBindingError as exc:
-            raise WorkerProvisioningError(
-                f"WORKER_PROVISIONING_NODE_USER_DATA_BIND_FAILED:{exc.code}",
-                side_effects=getattr(exc, "side_effects", False),
-            ) from exc
+    node_user_data_evidence = _bind_worker_node_user_data(
+        payload.get("node_user_data"),
+        namespace,
+        runner,
+        lease_lost_event,
+    )
 
     node_user_data_side_effects = bool(
         node_user_data_evidence and node_user_data_evidence.get("side_effects")
