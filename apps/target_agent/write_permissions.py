@@ -57,6 +57,7 @@ USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "secrets"),
     Permission("create", "secrets"),
     Permission("patch", "secrets"),
+    Permission("delete", "secrets"),
 )
 
 #: Resources the network / storage / SR-IOV apply path may write. The operator

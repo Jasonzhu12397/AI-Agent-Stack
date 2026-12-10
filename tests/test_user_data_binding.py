@@ -10,6 +10,7 @@ from apps.target_agent.user_data_binding import (
     UserDataBindingError,
     bind_user_data,
     secret_name,
+    unbind_user_data,
     verify_user_data,
 )
 
@@ -46,8 +47,15 @@ class FakeRunner:
         if arguments[:1] == ["patch"]:
             self.host_patches += 1
             body = json.loads(arguments[arguments.index("-p") + 1])
-            self.host["spec"].update(body["spec"])
+            for key, value in body["spec"].items():
+                if value is None:
+                    self.host["spec"].pop(key, None)
+                else:
+                    self.host["spec"][key] = value
             return {"available": True, "stdout": "host patched"}
+        if arguments[:1] == ["delete"]:
+            self.secret = None
+            return {"available": True, "stdout": "secret deleted"}
         return {"available": False, "error": "unexpected"}
 
 
@@ -162,3 +170,28 @@ def test_verify_detects_a_drifted_document():
     )
     assert result["drifted"] == [HOST]
     assert result["hosts"][0]["status"] == "drifted"
+
+def test_unbind_removes_reference_and_managed_secret():
+    runner = FakeRunner()
+    bind_user_data(_payload(), runner)
+    result = unbind_user_data(_payload(), runner)
+    assert result["side_effects"] is True
+    assert result["hosts"][0]["changed"] is True
+    assert "userData" not in runner.host["spec"]
+    assert runner.secret is None
+    again = unbind_user_data(_payload(), runner)
+    assert again["side_effects"] is False
+    assert again["hosts"][0]["changed"] is False
+
+
+def test_unbind_refuses_a_secret_it_does_not_manage():
+    runner = FakeRunner()
+    runner.host["spec"]["userData"] = {"name": "foreign", "namespace": NAMESPACE}
+    runner.secret = {
+        "metadata": {"name": "foreign", "namespace": NAMESPACE, "labels": {}},
+        "data": {"userData": "Zm9yZWlnbg=="},
+    }
+    with pytest.raises(UserDataBindingError) as raised:
+        unbind_user_data(_payload(), runner)
+    assert raised.value.code == "USER_DATA_BINDING_SECRET_NOT_MANAGED:foreign"
+    assert runner.host["spec"]["userData"] == {"name": "foreign", "namespace": NAMESPACE}

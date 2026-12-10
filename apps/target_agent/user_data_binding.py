@@ -375,3 +375,97 @@ def verify_user_data(
         "drifted": [row["bmh_name"] for row in rows if row["status"] == "drifted"],
         "side_effects": False,
     }
+
+
+def _clear_reference(
+    runner: Runner,
+    namespace: str,
+    host: str,
+    lease_lost_event: Any,
+) -> None:
+    result = _kubectl(
+        runner,
+        [
+            "patch",
+            "baremetalhosts.metal3.io",
+            host,
+            "--namespace",
+            namespace,
+            "--type",
+            "merge",
+            "-p",
+            '{"spec":{"userData":null}}',
+        ],
+        60,
+        lease_lost_event,
+    )
+    if not result.get("available"):
+        raise UserDataBindingError(f"USER_DATA_BINDING_HOST_PATCH_FAILED:{host}")
+
+
+def _delete_secret(
+    runner: Runner,
+    namespace: str,
+    name: str,
+    lease_lost_event: Any,
+) -> None:
+    result = _kubectl(
+        runner,
+        [
+            "delete",
+            "secret",
+            name,
+            "--namespace",
+            namespace,
+            "--ignore-not-found=true",
+        ],
+        60,
+        lease_lost_event,
+    )
+    if not result.get("available"):
+        raise UserDataBindingError(f"USER_DATA_BINDING_SECRET_DELETE_FAILED:{name}")
+
+
+def unbind_user_data(
+    payload: Any,
+    runner: Runner,
+    lease_lost_event: Any = None,
+) -> dict[str, Any]:
+    """Remove the reference and the managed Secret for explicit hosts only."""
+
+    data = _payload(payload)
+    namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
+    hosts = _hosts(data.get("bmh_names"))
+    rows: list[dict[str, Any]] = []
+    side_effects = False
+    for host in hosts:
+        document = _read_host(runner, namespace, host, lease_lost_event)
+        reference_name, reference_namespace = _reference(document)
+        if not reference_name:
+            rows.append({"bmh_name": host, "secret_name": "", "changed": False})
+            continue
+        secret = _read_secret(runner, namespace, reference_name, lease_lost_event)
+        labels = secret.get("metadata", {}).get("labels", {}) if secret else {}
+        managed = isinstance(labels, dict) and labels.get(MANAGED_BY_LABEL) == "target-agent"
+        if secret is not None and not managed:
+            raise UserDataBindingError(
+                f"USER_DATA_BINDING_SECRET_NOT_MANAGED:{reference_name}"
+            )
+        _clear_reference(runner, namespace, host, lease_lost_event)
+        side_effects = True
+        if secret is not None:
+            _delete_secret(runner, namespace, reference_name, lease_lost_event)
+        rows.append(
+            {
+                "bmh_name": host,
+                "secret_name": reference_name,
+                "secret_namespace": reference_namespace or namespace,
+                "changed": True,
+            }
+        )
+    return {
+        "operation": "target.metal3.user_data.unbind",
+        "namespace": namespace,
+        "hosts": rows,
+        "side_effects": side_effects,
+    }

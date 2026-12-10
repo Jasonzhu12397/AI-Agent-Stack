@@ -736,6 +736,43 @@ async function verifyNodeUserData(): Promise<void> {
   }
 }
 
+async function unbindNodeUserData(): Promise<void> {
+  const namespace = userDataNamespace.value.trim();
+  const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
+  if (!namespace || !hosts.length) {
+    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      tf("Remove the user-data reference and managed Secret from {0} BareMetalHost(s)?", String(hosts.length)),
+      t("Confirm user-data removal"),
+      { type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  userDataBusy.value = true;
+  userDataError.value = "";
+  userDataResult.value = null;
+  try {
+    const result = await runKubevirtCommand(
+      "target.metal3.user_data.unbind",
+      { namespace, bmh_names: hosts },
+      5 * 60 * 1000,
+      false,
+    );
+    if (result) {
+      userDataResult.value = result;
+      ElMessage.success(t("Node user-data binding removed."));
+    } else {
+      userDataError.value = kubevirtError.value;
+    }
+  } finally {
+    userDataBusy.value = false;
+  }
+}
+
 const postPivotJson = computed(() =>
   postPivotResult.value ? JSON.stringify(postPivotResult.value, null, 2) : "",
 );
@@ -3452,6 +3489,15 @@ onUnmounted(() => {
               @click="verifyNodeUserData"
             >
               {{ t("Verify user-data") }}
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              type="danger"
+              :disabled="!kubevirtAgentId || userDataBusy"
+              @click="unbindNodeUserData"
+            >
+              {{ t("Unbind user-data") }}
             </el-button>
           </div>
           <el-alert v-if="userDataError" :title="userDataError" type="error" show-icon :closable="false" />
