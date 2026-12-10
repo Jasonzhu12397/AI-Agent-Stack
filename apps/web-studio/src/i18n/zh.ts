@@ -2016,7 +2016,7 @@ export const zhCN: Record<string, string> = {
   "Node user-data binding": "节点 user-data 绑定",
   "Render one cloud-config document per selected BareMetalHost, store it in a Secret and reference it from spec.userData so Ironic passes it to the OS on first boot.": "为每个选中的 BareMetalHost 生成一份 cloud-config，写入 Secret，并通过 spec.userData 引用，让 Ironic 在首次启动时传给 OS。",
   "BareMetalHost names": "BareMetalHost 名称",
-  "Or bind every BMH of a CAPI cluster": "或按 CAPI 集群绑定全部 BMH",
+  "Or bind every BMH of a CAPI cluster": "或按 CAPI 集群按节点角色绑定 BMH",
   "Enter a namespace and select BareMetalHosts or a CAPI cluster.": "请输入命名空间，并选择 BareMetalHost 或填写 CAPI 集群名。",
   "Enter a namespace and select at least one BareMetalHost.": "请输入命名空间并至少选择一个 BareMetalHost。",
   "Bind user-data to BareMetalHosts": "绑定 user-data 到 BareMetalHost",
