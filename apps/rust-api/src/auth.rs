@@ -104,28 +104,32 @@ pub async fn login(
         Ok(payload) => payload,
         Err(_) => {
             let keys = crate::login_rate_limit::keys(&client_ip.to_string(), "");
-            if let Err(error) = crate::login_rate_limit::record_failure(
-                pool,
-                crate::tenancy::is_postgres(&state),
-                &keys,
-            )
-            .await
+            match crate::login_rate_limit::reserve(pool, crate::tenancy::is_postgres(&state), &keys)
+                .await
             {
-                tracing::warn!(%error, "rust auth could not record a throttle failure");
+                Ok(Some(retry_after)) => {
+                    audit_denied(&state, &headers, client_ip, "rate_limited", None).await;
+                    return rate_limited(retry_after as u64);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(%error, "rust auth could not reserve the login throttle");
+                    return unavailable("The sign-in throttle could not be read.");
+                }
             }
             audit_denied(&state, &headers, client_ip, "invalid_payload", None).await;
             return bad_request("Username and password are required.");
         }
     };
     let keys = crate::login_rate_limit::keys(&client_ip.to_string(), &payload.username);
-    match crate::login_rate_limit::check(pool, &keys).await {
+    match crate::login_rate_limit::reserve(pool, crate::tenancy::is_postgres(&state), &keys).await {
         Ok(Some(retry_after)) => {
             audit_denied(&state, &headers, client_ip, "rate_limited", None).await;
             return rate_limited(retry_after as u64);
         }
         Ok(None) => {}
         Err(error) => {
-            tracing::error!(%error, "rust auth could not read the login throttle");
+            tracing::error!(%error, "rust auth could not reserve the login throttle");
             return unavailable("The sign-in throttle could not be read.");
         }
     }
@@ -142,15 +146,6 @@ pub async fn login(
     let (user_id, username, email, encoded_password, is_active) = match user {
         Ok(Some(user)) => user,
         Ok(None) => {
-            if let Err(error) = crate::login_rate_limit::record_failure(
-                pool,
-                crate::tenancy::is_postgres(&state),
-                &keys,
-            )
-            .await
-            {
-                tracing::warn!(%error, "rust auth could not record a throttle failure");
-            }
             audit_denied(&state, &headers, client_ip, "invalid_credentials", None).await;
             return bad_request("Invalid username or password.");
         }
@@ -160,15 +155,6 @@ pub async fn login(
         }
     };
     if is_active == 0 || !verify_password(&encoded_password, &payload.password) {
-        if let Err(error) = crate::login_rate_limit::record_failure(
-            pool,
-            crate::tenancy::is_postgres(&state),
-            &keys,
-        )
-        .await
-        {
-            tracing::warn!(%error, "rust auth could not record a throttle failure");
-        }
         audit_denied(
             &state,
             &headers,
@@ -513,7 +499,7 @@ fn valid_csrf_chars(value: &str) -> bool {
     value.bytes().all(|byte| CSRF_ALLOWED.contains(&byte))
 }
 
-fn verify_password(encoded: &str, password: &str) -> bool {
+pub(crate) fn verify_password(encoded: &str, password: &str) -> bool {
     let mut parts = encoded.split('$');
     let algorithm = parts.next().unwrap_or_default();
     let iterations = parts.next().and_then(|value| value.parse::<u32>().ok());
@@ -894,7 +880,7 @@ pub async fn register(
     response
 }
 
-fn encode_password(password: &str, iterations: u32) -> String {
+pub fn encode_password(password: &str, iterations: u32) -> String {
     let salt = uuid::Uuid::new_v4().simple().to_string();
     let mut derived = vec![0u8; 32];
     pbkdf2_hmac::<Sha256>(

@@ -1,6 +1,6 @@
 import {
   SESSION_TOKEN_HEADER,
-  SESSION_TOKEN_KEY,
+  getSessionToken,
   sessionTokenHeaders,
 } from "../domain/sessionToken.ts";
 
@@ -32,15 +32,9 @@ export class ApiError extends Error {
   }
 }
 
-const SESSION_TOKEN_STORAGE_KEY = SESSION_TOKEN_KEY;
-
-/** Reads the session token persisted by `setSessionToken`; empty when storage is unavailable. */
-export function storedSessionToken(): string {
-  try {
-    return window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
+/** Reads the in-memory session token; empty after reload or sign-out. */
+function storedSessionToken(): string {
+  return getSessionToken();
 }
 
 let csrfCache: string | null = null;

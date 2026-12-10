@@ -4,6 +4,8 @@ import {
   SESSION_TOKEN_HEADER,
   SESSION_TOKEN_KEY,
   sessionTokenHeaders,
+  getSessionToken,
+  setSessionToken,
 } from "../src/domain/sessionToken.ts";
 
 test("session token header is empty without a token", () => {
@@ -17,4 +19,12 @@ test("session token header carries the stored token", () => {
     [SESSION_TOKEN_HEADER]: "abc123",
   });
   assert.equal(SESSION_TOKEN_KEY, "agent-stack-session-token");
+});
+
+
+test("session token stays in memory and is never persisted", () => {
+  setSessionToken("memory-only-token");
+  assert.equal(getSessionToken(), "memory-only-token");
+  setSessionToken("");
+  assert.equal(getSessionToken(), "");
 });

@@ -334,6 +334,90 @@ async fn peer_address_layer(
     next.run(request).await
 }
 
+async fn tenant_membership_guard(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = request.uri().path();
+    let Some(rest) = path.split_once("/api/v1/tenants/").map(|(_, rest)| rest) else {
+        return next.run(request).await;
+    };
+    // Payment and OAuth provider callbacks are authenticated by their own
+    // signed token, not by a browser session.
+    if rest.contains("/callback/") {
+        return next.run(request).await;
+    }
+    let tenant_id = rest.split('/').next().unwrap_or_default();
+    if tenant_id.is_empty() {
+        return next.run(request).await;
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({"detail": "The service is temporarily unavailable."})),
+        )
+            .into_response();
+    };
+    let user = match crate::context::authenticate(pool, request.headers()).await {
+        Ok(user) => user,
+        Err(crate::context::AuthError::Unauthenticated(message)) => {
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({"detail": message})),
+            )
+                .into_response()
+        }
+        Err(crate::context::AuthError::Unavailable(message)) => {
+            tracing::error!(%message, "tenant guard could not resolve the session");
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(
+                    serde_json::json!({"detail": "The service is temporarily unavailable."}),
+                ),
+            )
+                .into_response();
+        }
+    };
+    if user.is_staff {
+        return next.run(request).await;
+    }
+    let member = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_tenantmembership \
+         WHERE REPLACE(CAST(tenant_id AS TEXT), '-', '') = REPLACE(?, '-', '') \
+         AND user_id = ?",
+    )
+    .bind(tenant_id)
+    .bind(user.id)
+    .fetch_one(pool)
+    .await;
+    match member {
+        Ok(count) if count > 0 => next.run(request).await,
+        Ok(_) => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "error": {
+                    "code": "TENANT_NOT_FOUND",
+                    "message": "Tenant not found.",
+                    "details": {}
+                }
+            })),
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::error!(%error, "tenant guard could not read membership");
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(
+                    serde_json::json!({"detail": "The service is temporarily unavailable."}),
+                ),
+            )
+                .into_response()
+        }
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/health/live", get(edge_liveness))
@@ -1018,6 +1102,18 @@ pub fn router(state: AppState) -> Router {
                 get(crate::account_api::list_identities),
             )
             .route(
+                "/api/v1/users/me/password/",
+                axum::routing::post(crate::account_api::change_password),
+            )
+            .route(
+                "/api/v1/users/me/sessions/revoke-all/",
+                axum::routing::post(crate::account_api::revoke_all_other_sessions),
+            )
+            .route(
+                "/api/v1/admin/users/{user_id}/sessions/revoke/",
+                axum::routing::post(crate::account_api::admin_revoke_user_sessions),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/privacy/sessions/",
                 get(crate::account_api::list_privacy_sessions),
             )
@@ -1253,6 +1349,10 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(crate::metrics::track))
         .layer(axum::middleware::from_fn(peer_address_layer))
         .fallback(spa_fallback)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            tenant_membership_guard,
+        ))
         .with_state(state);
     // Route matching runs before ordinary router layers, so a tunnelled
     // PUT/PATCH/DELETE has to be rewritten around the whole router instead of

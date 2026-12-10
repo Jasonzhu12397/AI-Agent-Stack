@@ -211,6 +211,223 @@ pub async fn update_profile(
     }
 }
 
+pub async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let Json(payload) = match body {
+        Ok(body) => body,
+        Err(_) => return invalid_value("password", "A current and a new password are required."),
+    };
+    let current = payload
+        .get("current_password")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let new_password = payload
+        .get("new_password")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if new_password.len() < 8 {
+        return invalid_value("new_password", "Password must be at least 8 characters.");
+    }
+    if new_password.len() > 128 {
+        return invalid_value("new_password", "Password is too long.");
+    }
+    if current == new_password {
+        return invalid_value(
+            "new_password",
+            "The new password must differ from the current password.",
+        );
+    }
+    let encoded: Option<String> = match sqlx::query_scalar(
+        "SELECT credential_hash FROM platform_credentials WHERE user_id = ? AND credential_type = 'password'",
+    )
+    .bind(user.id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return database_error(error.to_string()),
+    };
+    let Some(encoded) = encoded else {
+        return invalid_value("password", "This account has no password credential.");
+    };
+    if !crate::auth::verify_password(&encoded, current) {
+        return invalid_value("current_password", "The current password is incorrect.");
+    }
+    let replacement = crate::auth::encode_password(new_password, 870_000);
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_credentials SET credential_hash = ? WHERE user_id = ? AND credential_type = 'password'",
+    )
+    .bind(&replacement)
+    .bind(user.id)
+    .execute(pool)
+    .await
+    {
+        return database_error(error.to_string());
+    }
+    // A password change is a security boundary: every other device loses its
+    // session atomically with the credential update. The current session stays
+    // valid so the user is not signed out of the device that made the change.
+    let revoked = sqlx::query(
+        "UPDATE rust_sessions SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    )
+    .bind(user.id)
+    .bind(crate::identity::session_token_hash(&user.session_key))
+    .execute(pool)
+    .await;
+    let revoked = match revoked {
+        Ok(result) => result.rows_affected(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_session_activity SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    )
+    .bind(user.id)
+    .bind(crate::identity::session_token_hash(&user.session_key))
+    .execute(pool)
+    .await
+    {
+        return database_error(error.to_string());
+    }
+    if let Some(database_url) = state.config.database_url.as_deref() {
+        let event = crate::audit::AuditEvent {
+            tenant_id: None,
+            project_id: None,
+            event_type: "account.password.changed",
+            resource_type: "user",
+            resource_id: &user.id.to_string(),
+            outcome: "success",
+            actor_id: Some(user.id),
+            request_id: "",
+            remote_addr: None,
+            user_agent: "",
+            metadata: json!({"revoked_other_sessions": revoked}),
+        };
+        if let Err(error) = crate::audit::record_event(pool, database_url, event).await {
+            tracing::error!(%error, "rust account api could not append the password audit event");
+        }
+    }
+    Json(json!({"changed": true, "revoked_other_sessions": revoked})).into_response()
+}
+
+pub async fn revoke_all_other_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let current_hash = crate::identity::session_token_hash(&user.session_key);
+    let revoked = sqlx::query(
+        "UPDATE rust_sessions SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    )
+    .bind(user.id)
+    .bind(&current_hash)
+    .execute(pool)
+    .await;
+    let revoked = match revoked {
+        Ok(result) => result.rows_affected(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_session_activity SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND token_hash <> ? AND revoked_at IS NULL",
+    )
+    .bind(user.id)
+    .bind(&current_hash)
+    .execute(pool)
+    .await
+    {
+        return database_error(error.to_string());
+    }
+    Json(json!({"revoked": revoked})).into_response()
+}
+
+pub async fn admin_revoke_user_sessions(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    if !user.is_staff {
+        return forbidden();
+    }
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let active: Option<i64> =
+        match sqlx::query_scalar("SELECT id FROM platform_users WHERE id = ? AND is_active = TRUE")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => return database_error(error.to_string()),
+        };
+    if active.is_none() {
+        return not_found();
+    }
+    let revoked = sqlx::query(
+        "UPDATE rust_sessions SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await;
+    let revoked = match revoked {
+        Ok(result) => result.rows_affected(),
+        Err(error) => return database_error(error.to_string()),
+    };
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_session_activity SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await
+    {
+        return database_error(error.to_string());
+    }
+    if let Some(database_url) = state.config.database_url.as_deref() {
+        let event = crate::audit::AuditEvent {
+            tenant_id: None,
+            project_id: None,
+            event_type: "admin.user.sessions.revoked",
+            resource_type: "user",
+            resource_id: &user_id.to_string(),
+            outcome: "success",
+            actor_id: Some(user.id),
+            request_id: "",
+            remote_addr: None,
+            user_agent: "",
+            metadata: json!({"revoked_sessions": revoked}),
+        };
+        if let Err(error) = crate::audit::record_event(pool, database_url, event).await {
+            tracing::error!(%error, "rust account api could not append the admin session audit event");
+        }
+    }
+    Json(json!({"revoked": revoked})).into_response()
+}
+
 pub async fn list_identities(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let user = match require_user(&state, &headers).await {
         Ok(user) => user,
@@ -475,6 +692,14 @@ async fn tenant_member(pool: &AnyPool, tenant_id: &str, user_id: i64) -> Result<
     .await
     .map_err(|error| error.to_string())?;
     Ok(count > 0)
+}
+
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error": {"code": "FORBIDDEN", "message": "Not allowed.", "details": {}}})),
+    )
+        .into_response()
 }
 
 fn not_found() -> Response {

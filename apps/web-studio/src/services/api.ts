@@ -1,5 +1,5 @@
 import { drainSseFrames, type StreamFrame } from "../domain/realtimeEvents";
-import { SESSION_TOKEN_KEY } from "../domain/sessionToken.ts";
+import { getSessionToken, setSessionToken } from "../domain/sessionToken.ts";
 
 // Empty base means same-origin: the API serves the console bundle, and the
 // dev server proxies /api, so both modes need no cross-origin configuration.
@@ -13,24 +13,11 @@ export type CurrentUser = {
   session_token?: string;
 };
 
-// Access proxies and in-app webviews can partition or drop the session cookie,
-// which turned every call after sign-in into a 401. The login response also
-// carries the server-side session key, and it is sent as a header from then on.
-export function storedSessionToken(): string {
-  try {
-    return window.localStorage.getItem(SESSION_TOKEN_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function setSessionToken(token: string): void {
-  try {
-    if (token) window.localStorage.setItem(SESSION_TOKEN_KEY, token);
-    else window.localStorage.removeItem(SESSION_TOKEN_KEY);
-  } catch {
-    // Storage can be unavailable in a private webview; cookies still work.
-  }
+// The browser relies on the HttpOnly session cookie. The login response also
+// carries the server-side session key for cookie-less transports, so keep it in
+// memory only; it is deliberately never written to localStorage.
+function storedSessionToken(): string {
+  return getSessionToken();
 }
 
 export type Tenant = { id: string; name: string; slug: string };

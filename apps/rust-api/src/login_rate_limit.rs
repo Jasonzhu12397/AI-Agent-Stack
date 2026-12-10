@@ -58,6 +58,48 @@ pub async fn check(pool: &AnyPool, keys: &[String]) -> Result<Option<i64>, sqlx:
     Ok(None)
 }
 
+/// Atomically reserve one attempt for every key before the password is checked.
+///
+/// The increment and the budget decision happen in one statement per key, so
+/// concurrent replicas can no longer all pass a separate `check()` and then
+/// overshoot the limit. A successful login clears the reservation.
+pub async fn reserve(
+    pool: &AnyPool,
+    postgres: bool,
+    keys: &[String],
+) -> Result<Option<i64>, sqlx::Error> {
+    let now = now_epoch();
+    let reset = now + WINDOW_SECONDS;
+    let current = if postgres {
+        "NOW()"
+    } else {
+        "CAST(strftime('%s','now') AS INTEGER)"
+    };
+    let sql = format!(
+        "INSERT INTO rust_login_throttle (key, failures, reset_at, updated_at)          VALUES (?, 1, ?, ?)          ON CONFLICT (key) DO UPDATE SET            failures = CASE WHEN rust_login_throttle.reset_at <= {current} THEN 1                            ELSE rust_login_throttle.failures + 1 END,            reset_at = CASE WHEN rust_login_throttle.reset_at <= {current} THEN ?                            ELSE rust_login_throttle.reset_at END,            updated_at = ?          RETURNING failures, reset_at"
+    );
+    let mut retry_after = None;
+    for key in keys {
+        let (failures, reset_at): (i64, i64) =
+            sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe((sql.clone()).to_string()))
+                .bind(key)
+                .bind(reset)
+                .bind(now)
+                .bind(reset)
+                .bind(now)
+                .fetch_one(pool)
+                .await?;
+        if reset_at > now && failures > limit_for(key) {
+            retry_after = Some((reset_at - now).max(1));
+        }
+    }
+    sqlx::query("DELETE FROM rust_login_throttle WHERE reset_at <= ?")
+        .bind(now - WINDOW_SECONDS)
+        .execute(pool)
+        .await?;
+    Ok(retry_after)
+}
+
 /// Count one failure, starting a new window when the previous one expired.
 pub async fn record_failure(
     pool: &AnyPool,
@@ -141,6 +183,24 @@ mod tests {
         assert!(check(&pool, &keys).await.unwrap().is_some());
         clear(&pool, &keys).await.unwrap();
         assert_eq!(check(&pool, &keys).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn reserve_is_atomic_and_stops_at_the_limit() {
+        let pool = pool().await;
+        let keys = keys("127.0.0.1", "alice");
+        let mut allowed = 0;
+        let mut blocked = 0;
+        for _ in 0..(USER_LIMIT + 5) {
+            let result = reserve(&pool, false, &keys).await.unwrap();
+            if result.is_some() {
+                blocked += 1;
+            } else {
+                allowed += 1;
+            }
+        }
+        assert!(allowed <= USER_LIMIT, "allowed {allowed} attempts");
+        assert!(blocked >= 5, "blocked only {blocked} attempts");
     }
 
     #[tokio::test]

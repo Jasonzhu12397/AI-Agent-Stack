@@ -17,9 +17,11 @@ async fn state() -> AppState {
     state.migrate_identity().await.unwrap();
     let pool = state.identity_pool.clone().expect("identity pool");
 
-    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1), (2, 'bob', 'bob@example.com', 0, 1)")
+    sqlx::query("INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (1, 'alice', 'alice@example.com', 0, 1), (2, 'bob', 'bob@example.com', 0, 1), (3, 'admin', 'admin@example.com', 1, 1)")
         .execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO platform_credentials (user_id, credential_type, credential_hash) VALUES (1, 'password', 'pbkdf2_sha256$demo'), (2, 'password', '!disabled')")
+    let alice_hash = ai_agent_stack_api::auth::encode_password("correct-password", 870_000);
+    sqlx::query("INSERT INTO platform_credentials (user_id, credential_type, credential_hash) VALUES (1, 'password', ?), (2, 'password', '!disabled')")
+        .bind(&alice_hash)
         .execute(&pool).await.unwrap();
 
     let session_hash = session_token_hash(SESSION);
@@ -29,6 +31,7 @@ async fn state() -> AppState {
         (session_hash.as_str(), 1_i64, 1_i64),
         (second_session_hash.as_str(), 1_i64, 2_i64),
         (bob_session_hash.as_str(), 2_i64, 3_i64),
+        (session_token_hash("admin-session").as_str(), 3_i64, 4_i64),
     ] {
         sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, datetime('now', ?), datetime('now'))")
             .bind(hash)
@@ -49,6 +52,71 @@ async fn state() -> AppState {
     sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES ('membership-1', 'privacy-tenant', 1, 'owner', datetime('now'))")
         .execute(&pool).await.unwrap();
     state
+}
+
+async fn request_path(
+    state: &AppState,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(
+            "cookie",
+            format!("sessionid={SESSION}; csrftoken=0123456789abcdef0123456789abcdef"),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        );
+    let request = match body {
+        Some(body) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn request_as(
+    state: &AppState,
+    session: &str,
+    method: &str,
+    path: &str,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(
+            "cookie",
+            format!("sessionid={session}; csrftoken=0123456789abcdef0123456789abcdef"),
+        )
+        .header(
+            "x-csrftoken",
+            format!("{}{}", "a".repeat(32), "0123456789abcdef0123456789abcdef"),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn request(state: &AppState, method: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -285,4 +353,117 @@ async fn lists_and_revokes_privacy_sessions() {
     let (status, body) = privacy_request(&state, "POST", &foreign).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn changing_the_password_revokes_other_devices() {
+    let state = state().await;
+    let (status, body) = request_path(
+        &state,
+        "POST",
+        "/api/v1/users/me/password/",
+        Some(json!({
+            "current_password": "correct-password",
+            "new_password": "replacement-password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], true);
+    assert_eq!(body["revoked_other_sessions"], 1);
+
+    let pool = state.identity_pool.clone().expect("identity pool");
+    let other_revoked: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN revoked_at IS NULL THEN 0 ELSE 1 END FROM rust_sessions \
+         WHERE token_hash = ?",
+    )
+    .bind(session_token_hash("second-session"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(other_revoked, 1);
+    let current_revoked: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN revoked_at IS NULL THEN 0 ELSE 1 END FROM rust_sessions \
+         WHERE token_hash = ?",
+    )
+    .bind(session_token_hash(SESSION))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(current_revoked, 0);
+    let bob_revoked: i64 = sqlx::query_scalar(
+        "SELECT CASE WHEN revoked_at IS NULL THEN 0 ELSE 1 END FROM rust_sessions \
+         WHERE token_hash = ?",
+    )
+    .bind(session_token_hash("bob-session"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bob_revoked, 0);
+    let replacement: String =
+        sqlx::query_scalar("SELECT credential_hash FROM platform_credentials WHERE user_id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_ne!(replacement, "pbkdf2_sha256$demo");
+}
+
+#[tokio::test]
+async fn changing_the_password_rejects_a_wrong_current_password() {
+    let state = state().await;
+    let (status, body) = request_path(
+        &state,
+        "POST",
+        "/api/v1/users/me/password/",
+        Some(json!({
+            "current_password": "wrong-password",
+            "new_password": "replacement-password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "ACCOUNT_INVALID_VALUE");
+}
+
+#[tokio::test]
+async fn revoking_all_other_sessions_keeps_the_current_one() {
+    let state = state().await;
+    let (status, body) = request_path(
+        &state,
+        "POST",
+        "/api/v1/users/me/sessions/revoke-all/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["revoked"], 1);
+}
+
+#[tokio::test]
+async fn an_admin_can_revoke_every_session_of_a_user() {
+    let state = state().await;
+    let (status, body) = request_as(
+        &state,
+        "admin-session",
+        "POST",
+        "/api/v1/admin/users/2/sessions/revoke/",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["revoked"], 1);
+    let pool = state.identity_pool.clone().expect("identity pool");
+    let bob_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rust_sessions WHERE user_id = 2 AND revoked_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bob_active, 0);
+    let admin_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM rust_sessions WHERE user_id = 3 AND revoked_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(admin_active, 1);
 }

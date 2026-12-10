@@ -269,5 +269,5 @@ async fn firmware_inventory_is_hidden_from_non_members() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["error"]["code"], "MACHINE_NOT_FOUND");
+    assert_eq!(body["error"]["code"], "TENANT_NOT_FOUND");
 }
