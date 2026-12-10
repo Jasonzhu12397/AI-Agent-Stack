@@ -40,7 +40,7 @@ requires re-sealing and an API restart. This is software key custody, not an HSM
 Read [docs/master-key-custody.md](docs/master-key-custody.md) and
 [deploy/kms/README.md](deploy/kms/README.md) before operating it.
 
-## Current delivery status (2026-12-10)
+## Current delivery status (2026-12-11)
 
 The authoritative current gap register and acceptance rules are in
 [Development Plan 2.0](docs/development-plan-2.0.zh-CN.md#2026-12-03-documentation-status-update)
