@@ -444,6 +444,10 @@ def unbind_user_data(
         if not reference_name:
             rows.append({"bmh_name": host, "secret_name": "", "changed": False})
             continue
+        if reference_namespace and reference_namespace != namespace:
+            raise UserDataBindingError(
+                f"USER_DATA_BINDING_SECRET_NOT_MANAGED:{reference_name}"
+            )
         secret = _read_secret(runner, namespace, reference_name, lease_lost_event)
         labels = secret.get("metadata", {}).get("labels", {}) if secret else {}
         managed = isinstance(labels, dict) and labels.get(MANAGED_BY_LABEL) == "target-agent"
