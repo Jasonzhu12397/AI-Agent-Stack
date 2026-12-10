@@ -298,6 +298,11 @@ const postPivotPools = ref<
   { name: string; previous_replicas: number; desired_replicas: number; action: string }[]
 >([]);
 const postPivotPoolRows = ref<{ name: string; replicas: number }[]>([{ name: "", replicas: 1 }]);
+const capiBusy = ref(false);
+const capiError = ref("");
+const capiRows = ref<
+  { kind: string; name: string; namespace: string; replicas: number | null; ready: number | null }[]
+>([]);
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -604,6 +609,45 @@ async function installTargetControlStack(): Promise<void> {
     ElMessage.success(t("Target control stack installed and ready."));
   } finally {
     controlStackBusy.value = false;
+  }
+}
+
+async function inspectTargetCapi(): Promise<void> {
+  capiBusy.value = true;
+  capiError.value = "";
+  try {
+    const result = await runKubevirtCommand("target.capi.observe", {}, 120000);
+    if (!result) {
+      capiError.value = kubevirtError.value;
+      return;
+    }
+    let document: { items?: unknown } = {};
+    try {
+      document = JSON.parse(String(result.stdout ?? "{}")) as { items?: unknown };
+    } catch {
+      capiError.value = t("The CAPI inventory is not valid JSON.");
+      return;
+    }
+    const items = Array.isArray(document.items) ? document.items : [];
+    capiRows.value = items
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => {
+        const metadata = (item.metadata as Record<string, unknown> | undefined) ?? {};
+        const spec = (item.spec as Record<string, unknown> | undefined) ?? {};
+        const status = (item.status as Record<string, unknown> | undefined) ?? {};
+        const replicas = typeof spec.replicas === "number" ? spec.replicas : null;
+        const ready = typeof status.readyReplicas === "number" ? status.readyReplicas : null;
+        return {
+          kind: String(item.kind ?? "Object"),
+          name: String(metadata.name ?? ""),
+          namespace: String(metadata.namespace ?? ""),
+          replicas,
+          ready,
+        };
+      })
+      .sort((left, right) => `${left.kind}/${left.name}`.localeCompare(`${right.kind}/${right.name}`));
+  } finally {
+    capiBusy.value = false;
   }
 }
 
@@ -3181,6 +3225,28 @@ onUnmounted(() => {
           <el-table-column prop="action" :label="t('Action')" width="160" />
         </el-table>
         <div class="target-lifecycle">
+          <h4>{{ t("CAPI inventory") }}</h4>
+          <p class="fleet-hint">
+            {{ t("Read the CAPI clusters, machines and deployments owned by the target cluster.") }}
+          </p>
+          <div class="kubevirt-actions">
+            <el-button
+              size="small"
+              :loading="capiBusy"
+              :disabled="!kubevirtAgentId || capiBusy"
+              @click="inspectTargetCapi"
+            >
+              {{ t("Inspect CAPI objects") }}
+            </el-button>
+          </div>
+          <el-alert v-if="capiError" :title="capiError" type="error" show-icon :closable="false" />
+          <el-table v-if="capiRows.length" :data="capiRows" size="small">
+            <el-table-column prop="kind" :label="t('Kind')" width="190" />
+            <el-table-column prop="name" :label="t('Name')" min-width="180" />
+            <el-table-column prop="namespace" :label="t('Namespace')" min-width="130" />
+            <el-table-column prop="replicas" :label="t('Replicas')" width="100" />
+            <el-table-column prop="ready" :label="t('Ready')" width="100" />
+          </el-table>
           <h4>{{ t("Post-pivot lifecycle") }}</h4>
           <p class="fleet-hint">
             {{ t("After a verified CAPI pivot, unpause the cluster's BareMetalHosts and restore worker pool replicas.") }}
