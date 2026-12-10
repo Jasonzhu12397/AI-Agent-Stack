@@ -303,6 +303,12 @@ const capiError = ref("");
 const capiRows = ref<
   { kind: string; name: string; namespace: string; replicas: number | null; ready: number | null }[]
 >([]);
+const ntpBusy = ref(false);
+const ntpError = ref("");
+const ntpIronicIps = ref("");
+const ntpSources = ref("");
+const ntpResult = ref<Record<string, unknown> | null>(null);
+const ntpJson = computed(() => (ntpResult.value ? JSON.stringify(ntpResult.value, null, 2) : ""));
 const kubeOvnVpcs = ref<{ name: string; namespace: string; cidr: string }[]>([]);
 const kubeOvnSubnets = ref<
   { name: string; namespace: string; cidr: string; vpc: string; provider?: string }[]
@@ -648,6 +654,39 @@ async function inspectTargetCapi(): Promise<void> {
       .sort((left, right) => `${left.kind}/${left.name}`.localeCompare(`${right.kind}/${right.name}`));
   } finally {
     capiBusy.value = false;
+  }
+}
+
+async function validateWorkerNtp(): Promise<void> {
+  const ironicIps = ntpIronicIps.value
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const sources = ntpSources.value
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (!ironicIps.length || !sources.length) {
+    ntpError.value = t("Enter the Ironic internal NTP IPs and the worker NTP sources.");
+    return;
+  }
+  ntpBusy.value = true;
+  ntpError.value = "";
+  try {
+    const result = await runKubevirtCommand(
+      "target.worker.ntp.validate",
+      { ironic_internal_ips: ironicIps, ntp_sources: sources },
+      60000,
+      false,
+    );
+    if (result) {
+      ntpResult.value = result;
+      ElMessage.success(t("Worker NTP sources validated."));
+    } else {
+      ntpError.value = kubevirtError.value;
+    }
+  } finally {
+    ntpBusy.value = false;
   }
 }
 
@@ -3247,6 +3286,26 @@ onUnmounted(() => {
             <el-table-column prop="replicas" :label="t('Replicas')" width="100" />
             <el-table-column prop="ready" :label="t('Ready')" width="100" />
           </el-table>
+          <h4>{{ t("Worker time source") }}</h4>
+          <p class="fleet-hint">
+            {{ t("Validate worker NTP sources against the Ironic internal IPs and render the pre-kubeadm chrony configuration.") }}
+          </p>
+          <div class="vm-create-grid">
+            <el-input v-model="ntpIronicIps" :placeholder="t('Ironic internal NTP IPs')" />
+            <el-input v-model="ntpSources" :placeholder="t('Worker NTP sources')" />
+          </div>
+          <div class="kubevirt-actions">
+            <el-button
+              size="small"
+              :loading="ntpBusy"
+              :disabled="!kubevirtAgentId || ntpBusy"
+              @click="validateWorkerNtp"
+            >
+              {{ t("Validate worker NTP") }}
+            </el-button>
+          </div>
+          <el-alert v-if="ntpError" :title="ntpError" type="error" show-icon :closable="false" />
+          <pre v-if="ntpJson" class="lifecycle-result">{{ ntpJson }}</pre>
           <h4>{{ t("Post-pivot lifecycle") }}</h4>
           <p class="fleet-hint">
             {{ t("After a verified CAPI pivot, unpause the cluster's BareMetalHosts and restore worker pool replicas.") }}
