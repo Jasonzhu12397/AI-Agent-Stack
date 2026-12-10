@@ -31,10 +31,14 @@ class FakeRunner:
         self.calls: list[list[str]] = []
         self.secret_writes = 0
         self.host_patches = 0
+        self.empty_list = False
 
     def __call__(self, arguments, timeout=30, lease_lost_event=None, **_kwargs):
         self.calls.append(list(arguments))
         if arguments[:1] == ["get"] and arguments[1] == "baremetalhosts.metal3.io":
+            if "-l" in arguments:
+                items = [] if self.empty_list else [self.host]
+                return {"available": True, "stdout": json.dumps({"items": items})}
             return {"available": True, "stdout": json.dumps(self.host)}
         if arguments[:1] == ["get"] and arguments[1] == "secret":
             if self.secret is None:
@@ -130,7 +134,7 @@ def test_bad_hosts_and_missing_fields_are_refused():
     runner = FakeRunner()
     with pytest.raises(UserDataBindingError) as raised:
         bind_user_data(_payload(bmh_names=[]), runner)
-    assert raised.value.code == "USER_DATA_BINDING_HOSTS_REQUIRED"
+    assert raised.value.code == "USER_DATA_BINDING_HOSTS_OR_CLUSTER_REQUIRED"
     with pytest.raises(UserDataBindingError) as raised:
         bind_user_data(_payload(bmh_names=["Target_01"]), runner)
     assert raised.value.code == "USER_DATA_BINDING_HOST_NAME_INVALID"
@@ -195,3 +199,26 @@ def test_unbind_refuses_a_secret_it_does_not_manage():
         unbind_user_data(_payload(), runner)
     assert raised.value.code == "USER_DATA_BINDING_SECRET_NOT_MANAGED:foreign"
     assert runner.host["spec"]["userData"] == {"name": "foreign", "namespace": NAMESPACE}
+
+def test_bind_can_resolve_every_host_of_a_cluster():
+    runner = FakeRunner()
+    result = bind_user_data(
+        _payload(bmh_names=None, cluster_name="target-cluster"),
+        runner,
+    )
+    assert result["bound"][0]["bmh_name"] == HOST
+    assert result["side_effects"] is True
+    list_calls = [
+        call for call in runner.calls
+        if call[:2] == ["get", "baremetalhosts.metal3.io"] and "-l" in call
+    ]
+    assert list_calls
+    assert "cluster.x-k8s.io/cluster-name=target-cluster" in list_calls[0]
+
+
+def test_empty_cluster_selection_is_refused():
+    runner = FakeRunner()
+    runner.empty_list = True
+    with pytest.raises(UserDataBindingError) as raised:
+        bind_user_data(_payload(bmh_names=None, cluster_name="empty"), runner)
+    assert raised.value.code == "USER_DATA_BINDING_NO_HOSTS_FOR_CLUSTER"

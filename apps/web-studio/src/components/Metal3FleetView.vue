@@ -311,6 +311,7 @@ const ntpResult = ref<Record<string, unknown> | null>(null);
 const ntpJson = computed(() => (ntpResult.value ? JSON.stringify(ntpResult.value, null, 2) : ""));
 const userDataNamespace = ref("metal3");
 const userDataHosts = ref<string[]>([]);
+const userDataClusterName = ref("");
 const userDataRole = ref("worker");
 const userDataAdmin = ref("aiagent");
 const userDataIpFamily = ref("ipv4");
@@ -709,17 +710,20 @@ async function validateWorkerNtp(): Promise<void> {
 async function verifyNodeUserData(): Promise<void> {
   const namespace = userDataNamespace.value.trim();
   const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
-  if (!namespace || !hosts.length) {
-    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+  const cluster = userDataClusterName.value.trim();
+  if (!namespace || (!hosts.length && !cluster)) {
+    userDataError.value = t("Enter a namespace and select BareMetalHosts or a CAPI cluster.");
     return;
   }
   userDataBusy.value = true;
   userDataError.value = "";
   userDataResult.value = null;
   try {
+    const payload: Record<string, unknown> = { namespace, bmh_names: hosts };
+    if (cluster) payload.cluster_name = cluster;
     const result = await runKubevirtCommand(
       "target.metal3.user_data.verify",
-      { namespace, bmh_names: hosts },
+      payload,
       60000,
       false,
     );
@@ -739,8 +743,9 @@ async function verifyNodeUserData(): Promise<void> {
 async function unbindNodeUserData(): Promise<void> {
   const namespace = userDataNamespace.value.trim();
   const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
-  if (!namespace || !hosts.length) {
-    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+  const cluster = userDataClusterName.value.trim();
+  if (!namespace || (!hosts.length && !cluster)) {
+    userDataError.value = t("Enter a namespace and select BareMetalHosts or a CAPI cluster.");
     return;
   }
   try {
@@ -756,9 +761,11 @@ async function unbindNodeUserData(): Promise<void> {
   userDataError.value = "";
   userDataResult.value = null;
   try {
+    const payload: Record<string, unknown> = { namespace, bmh_names: hosts };
+    if (cluster) payload.cluster_name = cluster;
     const result = await runKubevirtCommand(
       "target.metal3.user_data.unbind",
-      { namespace, bmh_names: hosts },
+      payload,
       5 * 60 * 1000,
       false,
     );
@@ -780,12 +787,13 @@ const postPivotJson = computed(() =>
 async function bindNodeUserData(): Promise<void> {
   const namespace = userDataNamespace.value.trim();
   const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
+  const cluster = userDataClusterName.value.trim();
   const keys = userDataKeys.value
     .split("\n")
     .map((value) => value.trim())
     .filter(Boolean);
-  if (!namespace || !hosts.length) {
-    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+  if (!namespace || (!hosts.length && !cluster)) {
+    userDataError.value = t("Enter a namespace and select BareMetalHosts or a CAPI cluster.");
     return;
   }
   if (!keys.length) {
@@ -807,9 +815,11 @@ async function bindNodeUserData(): Promise<void> {
   userDataError.value = "";
   userDataResult.value = null;
   try {
+    const payload: Record<string, unknown> = { namespace, bmh_names: hosts, user_data: userData };
+    if (cluster) payload.cluster_name = cluster;
     const result = await runKubevirtCommand(
       "target.metal3.user_data.bind",
-      { namespace, bmh_names: hosts, user_data: userData },
+      payload,
       5 * 60 * 1000,
       false,
     );
@@ -3453,6 +3463,7 @@ onUnmounted(() => {
             >
               <el-option v-for="name in inventoryBmhNames" :key="name" :label="name" :value="name" />
             </el-select>
+            <el-input v-model="userDataClusterName" :placeholder="t('Or bind every BMH of a CAPI cluster')" />
             <el-select v-model="userDataRole" style="width: 100%">
               <el-option :label="t('Worker')" value="worker" />
               <el-option :label="t('Control plane')" value="control_plane" />

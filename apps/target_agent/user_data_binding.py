@@ -72,6 +72,69 @@ def secret_name(host: str) -> str:
     return f"{host[:50]}-ud-{suffix}"
 
 
+def _cluster_name(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 63 or not _NAME.fullmatch(value):
+        raise UserDataBindingError("USER_DATA_BINDING_CLUSTER_NAME_INVALID")
+    return value
+
+
+def _hosts_from_cluster(
+    runner: Runner,
+    namespace: str,
+    cluster: str,
+    lease_lost_event: Any,
+) -> list[str]:
+    result = _kubectl(
+        runner,
+        [
+            "get",
+            "baremetalhosts.metal3.io",
+            "--namespace",
+            namespace,
+            "-l",
+            f"cluster.x-k8s.io/cluster-name={cluster}",
+            "-o",
+            "json",
+        ],
+        60,
+        lease_lost_event,
+    )
+    if not result.get("available"):
+        raise UserDataBindingError("USER_DATA_BINDING_CLUSTER_HOSTS_READ_FAILED")
+    try:
+        document = json.loads(result.get("stdout", ""))
+    except ValueError as exc:
+        raise UserDataBindingError("USER_DATA_BINDING_CLUSTER_HOSTS_JSON_INVALID") from exc
+    items = document.get("items") if isinstance(document, dict) else None
+    if not isinstance(items, list):
+        raise UserDataBindingError("USER_DATA_BINDING_CLUSTER_HOSTS_JSON_INVALID")
+    names = [
+        item.get("metadata", {}).get("name")
+        for item in items
+        if isinstance(item, dict)
+    ]
+    if not names:
+        raise UserDataBindingError("USER_DATA_BINDING_NO_HOSTS_FOR_CLUSTER")
+    return _hosts(names)
+
+
+def _resolve_hosts(
+    data: dict[str, Any],
+    runner: Runner,
+    namespace: str,
+    lease_lost_event: Any,
+) -> list[str]:
+    explicit = data.get("bmh_names")
+    if explicit not in (None, []):
+        return _hosts(explicit)
+    cluster = data.get("cluster_name")
+    if cluster not in (None, ""):
+        return _hosts_from_cluster(
+            runner, namespace, _cluster_name(cluster), lease_lost_event
+        )
+    raise UserDataBindingError("USER_DATA_BINDING_HOSTS_OR_CLUSTER_REQUIRED")
+
+
 def _kubectl(
     runner: Runner,
     arguments: list[str],
@@ -250,7 +313,7 @@ def bind_user_data(
 ) -> dict[str, Any]:
     data = _payload(payload)
     namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
-    hosts = _hosts(data.get("bmh_names"))
+    hosts = _resolve_hosts(data, runner, namespace, lease_lost_event)
     render_payload = _payload(data.get("user_data"))
     if data.get("network_profile") is not None:
         render_payload["network_profile"] = data["network_profile"]
@@ -328,7 +391,7 @@ def verify_user_data(
 
     data = _payload(payload)
     namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
-    hosts = _hosts(data.get("bmh_names"))
+    hosts = _resolve_hosts(data, runner, namespace, lease_lost_event)
     rows: list[dict[str, Any]] = []
     for host in hosts:
         document = _read_host(runner, namespace, host, lease_lost_event)
@@ -435,7 +498,7 @@ def unbind_user_data(
 
     data = _payload(payload)
     namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
-    hosts = _hosts(data.get("bmh_names"))
+    hosts = _resolve_hosts(data, runner, namespace, lease_lost_event)
     rows: list[dict[str, Any]] = []
     side_effects = False
     for host in hosts:
