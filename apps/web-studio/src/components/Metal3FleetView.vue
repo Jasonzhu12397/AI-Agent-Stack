@@ -748,9 +748,12 @@ async function unbindNodeUserData(): Promise<void> {
     userDataError.value = t("Enter a namespace and select BareMetalHosts or a CAPI cluster.");
     return;
   }
+  const scope = hosts.length
+    ? tf("{0} BareMetalHost(s)", String(hosts.length))
+    : tf("the BareMetalHosts of cluster {0}", cluster);
   try {
     await ElMessageBox.confirm(
-      tf("Remove the user-data reference and managed Secret from {0} BareMetalHost(s)?", String(hosts.length)),
+      tf("Remove the user-data reference and managed Secret from {0}?", scope),
       t("Confirm user-data removal"),
       { type: "warning" },
     );
