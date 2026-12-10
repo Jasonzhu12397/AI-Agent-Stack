@@ -53,6 +53,7 @@ WORKER_PROVISION_PERMISSIONS: tuple[Permission, ...] = (
 #: Resources the node user-data binder writes: one Secret and one BMH patch per host.
 USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "baremetalhosts.metal3.io"),
+    Permission("list", "baremetalhosts.metal3.io"),
     Permission("patch", "baremetalhosts.metal3.io"),
     Permission("get", "secrets"),
     Permission("create", "secrets"),
