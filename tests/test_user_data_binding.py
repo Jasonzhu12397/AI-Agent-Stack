@@ -32,12 +32,13 @@ class FakeRunner:
         self.secret_writes = 0
         self.host_patches = 0
         self.empty_list = False
+        self.extra_hosts: list[dict] = []
 
     def __call__(self, arguments, timeout=30, lease_lost_event=None, **_kwargs):
         self.calls.append(list(arguments))
         if arguments[:1] == ["get"] and arguments[1] == "baremetalhosts.metal3.io":
             if "-l" in arguments:
-                items = [] if self.empty_list else [self.host]
+                items = [] if self.empty_list else [self.host, *self.extra_hosts]
                 return {"available": True, "stdout": json.dumps({"items": items})}
             return {"available": True, "stdout": json.dumps(self.host)}
         if arguments[:1] == ["get"] and arguments[1] == "secret":
@@ -222,3 +223,46 @@ def test_empty_cluster_selection_is_refused():
     with pytest.raises(UserDataBindingError) as raised:
         bind_user_data(_payload(bmh_names=None, cluster_name="empty"), runner)
     assert raised.value.code == "USER_DATA_BINDING_NO_HOSTS_FOR_CLUSTER"
+
+
+def test_cluster_binding_skips_control_plane_hosts_for_worker_role():
+    runner = FakeRunner()
+    runner.extra_hosts = [{
+        "apiVersion": "metal3.io/v1alpha1",
+        "kind": "BareMetalHost",
+        "metadata": {
+            "name": "cp-01",
+            "namespace": NAMESPACE,
+            "labels": {"cluster.x-k8s.io/control-plane": ""},
+        },
+        "spec": {"online": True},
+    }]
+    result = bind_user_data(
+        _payload(bmh_names=None, cluster_name="target-cluster"),
+        runner,
+    )
+    assert [item["bmh_name"] for item in result["bound"]] == [HOST]
+
+
+def test_cluster_binding_keeps_control_plane_for_control_plane_role():
+    runner = FakeRunner()
+    runner.host["metadata"]["labels"] = {"cluster.x-k8s.io/control-plane": ""}
+    runner.extra_hosts = [{
+        "apiVersion": "metal3.io/v1alpha1",
+        "kind": "BareMetalHost",
+        "metadata": {"name": "worker-01", "namespace": NAMESPACE},
+        "spec": {"online": True},
+    }]
+    result = bind_user_data(
+        _payload(
+            bmh_names=None,
+            cluster_name="target-cluster",
+            user_data={
+                "host_role": "control_plane",
+                "admin_user": "aiagent",
+                "ssh_authorized_keys": [KEY],
+            },
+        ),
+        runner,
+    )
+    assert [item["bmh_name"] for item in result["bound"]] == [HOST]

@@ -78,11 +78,23 @@ def _cluster_name(value: Any) -> str:
     return value
 
 
+CONTROL_PLANE_LABEL = "cluster.x-k8s.io/control-plane"
+ROLE_LABEL = "cluster.x-k8s.io/role"
+
+
+def _is_control_plane_host(item: dict[str, Any]) -> bool:
+    labels = item.get("metadata", {}).get("labels")
+    if not isinstance(labels, dict):
+        return False
+    return CONTROL_PLANE_LABEL in labels or labels.get(ROLE_LABEL) == "control-plane"
+
+
 def _hosts_from_cluster(
     runner: Runner,
     namespace: str,
     cluster: str,
     lease_lost_event: Any,
+    host_role: str = "worker",
 ) -> list[str]:
     result = _kubectl(
         runner,
@@ -112,6 +124,7 @@ def _hosts_from_cluster(
         item.get("metadata", {}).get("name")
         for item in items
         if isinstance(item, dict)
+        and _is_control_plane_host(item) == (host_role == "control_plane")
     ]
     if not names:
         raise UserDataBindingError("USER_DATA_BINDING_NO_HOSTS_FOR_CLUSTER")
@@ -129,8 +142,18 @@ def _resolve_hosts(
         return _hosts(explicit)
     cluster = data.get("cluster_name")
     if cluster not in (None, ""):
+        user_data = data.get("user_data")
+        host_role = (
+            user_data.get("host_role", "worker")
+            if isinstance(user_data, dict)
+            else "worker"
+        )
         return _hosts_from_cluster(
-            runner, namespace, _cluster_name(cluster), lease_lost_event
+            runner,
+            namespace,
+            _cluster_name(cluster),
+            lease_lost_event,
+            host_role=host_role,
         )
     raise UserDataBindingError("USER_DATA_BINDING_HOSTS_OR_CLUSTER_REQUIRED")
 
