@@ -4288,3 +4288,129 @@ export function rejectCapabilityApproval(
     { method: "POST", body: JSON.stringify({ reason }) },
   );
 }
+
+export type CodingRepository = {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  name: string;
+  remote_url: string;
+  default_branch: string;
+  created_by_id: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CodingRepositoryCreated = CodingRepository & { runner_token: string };
+
+export type CodingRunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+export type CodingRun = {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  repository_id: string;
+  created_by_id: number;
+  objective: string;
+  base_branch: string;
+  status: CodingRunStatus;
+  runner_id: string;
+  lease_expires_at: string | null;
+  commit_sha: string;
+  pull_request_url: string;
+  diff: string;
+  test_report: string;
+  error: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  updated_at: string;
+};
+
+export type CodingRunEvent = {
+  id: string;
+  sequence: number;
+  level: "info" | "warning" | "error";
+  message: string;
+  payload: string;
+  created_at: string;
+};
+
+export function getCodingRepositories(
+  tenantId: string,
+  projectId: string,
+): Promise<{ count: number; results: CodingRepository[] }> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/repositories/`,
+  );
+}
+
+export function createCodingRepository(
+  tenantId: string,
+  projectId: string,
+  payload: { name: string; remote_url: string; default_branch: string },
+): Promise<CodingRepositoryCreated> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/repositories/`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function getCodingRuns(
+  tenantId: string,
+  projectId: string,
+  status = "",
+): Promise<{ count: number; results: CodingRun[] }> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/runs/${query}`,
+  );
+}
+
+export function createCodingRun(
+  tenantId: string,
+  projectId: string,
+  payload: {
+    repository_id: string;
+    objective: string;
+    base_branch?: string;
+  },
+): Promise<CodingRun> {
+  const idempotencyKey =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `coding-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/runs/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers: { "Idempotency-Key": idempotencyKey },
+    },
+  );
+}
+
+export function getCodingRun(runId: string): Promise<CodingRun> {
+  return request(`/api/v1/coding/runs/${runId}/`);
+}
+
+export function getCodingRunEvents(
+  runId: string,
+): Promise<{ count: number; results: CodingRunEvent[] }> {
+  return request(`/api/v1/coding/runs/${runId}/events/`);
+}
+
+export function cancelCodingRun(runId: string): Promise<CodingRun> {
+  return request(`/api/v1/coding/runs/${runId}/cancel/`, { method: "POST" });
+}
+
+export function rotateCodingRepositoryToken(
+  tenantId: string,
+  projectId: string,
+  repositoryId: string,
+): Promise<{ id: string; runner_token: string }> {
+  return request(
+    `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/repositories/${repositoryId}/rotate-token/`,
+    { method: "POST" },
+  );
+}

@@ -108,6 +108,7 @@ const navGroups = computed(() => [
     items: [
       { to: "/", label: t("Workbench"), icon: "▦" },
       { to: "/chat", label: t("Control Agent"), icon: "✧" },
+      { to: "/coding", label: t("Coding Workbench"), icon: "⌘" },
       { to: "/scheduled", label: t("Scheduled tasks"), icon: "◷" },
     ],
   },

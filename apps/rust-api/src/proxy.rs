@@ -313,6 +313,10 @@ impl AppState {
             version: "0033_plugin_concurrency",
             sql: include_str!("../migrations/0033_plugin_concurrency.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0034_coding_workbench",
+            sql: include_str!("../migrations/0034_coding_workbench.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -1341,6 +1345,39 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/knowledge-documents/{document_id}/retry/",
                 axum::routing::post(crate::knowledge_api::retry_document),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/coding/repositories/",
+                get(crate::coding_api::list_repositories)
+                    .post(crate::coding_api::create_repository),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/coding/repositories/{repository_id}/rotate-token/",
+                axum::routing::post(crate::coding_api::rotate_repository_token),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/coding/runs/",
+                get(crate::coding_api::list_runs).post(crate::coding_api::create_run),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/",
+                get(crate::coding_api::get_run),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/cancel/",
+                axum::routing::post(crate::coding_api::cancel_run),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/events/",
+                get(crate::coding_api::list_events).post(crate::coding_api::append_event),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/complete/",
+                axum::routing::post(crate::coding_api::complete_run),
+            )
+            .route(
+                "/api/v1/coding/runner/claim/",
+                axum::routing::post(crate::coding_api::claim_run),
             )
             .route("/api/v1/", get(api_root));
     }

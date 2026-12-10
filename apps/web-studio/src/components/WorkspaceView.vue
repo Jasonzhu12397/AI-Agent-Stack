@@ -10,6 +10,7 @@ import DashboardView from "./DashboardView.vue";
 import IntegrationHubView from "./IntegrationHubView.vue";
 import AgentMarketplaceView from "./AgentMarketplaceView.vue";
 import KnowledgeBaseView from "./KnowledgeBaseView.vue";
+import CodingWorkbenchView from "./CodingWorkbenchView.vue";
 import RegistryView from "./RegistryView.vue";
 import GovernanceView from "./GovernanceView.vue";
 import AuditView from "./AuditView.vue";
@@ -32,7 +33,7 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    activeSection?: "overview" | "chat" | "models" | "agents" | "teams" | "workflows" | "integrations" | "marketplace" | "knowledge" | "registry" | "governance" | "audit" | "organization" | "docs";
+    activeSection?: "overview" | "chat" | "models" | "agents" | "teams" | "coding" | "workflows" | "integrations" | "marketplace" | "knowledge" | "registry" | "governance" | "audit" | "organization" | "docs";
   }>(),
   { activeSection: "overview" },
 );
@@ -290,6 +291,11 @@ onUnmounted(() => {
         />
         <AgentTeamStudioView
           v-if="props.activeSection === 'teams'"
+          :tenant-id="selectedTenantId"
+          :project-id="selectedProjectId"
+        />
+        <CodingWorkbenchView
+          v-if="props.activeSection === 'coding'"
           :tenant-id="selectedTenantId"
           :project-id="selectedProjectId"
         />

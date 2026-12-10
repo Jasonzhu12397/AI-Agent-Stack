@@ -23,6 +23,7 @@ pub mod cloud_dispatch;
 pub mod cluster_api;
 pub mod cluster_create_api;
 pub mod cluster_sync_api;
+pub mod coding_api;
 pub mod command_contracts;
 pub mod config;
 pub mod context;

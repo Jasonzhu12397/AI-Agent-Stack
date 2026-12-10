@@ -23,6 +23,7 @@ type WorkspaceSection =
   | "models"
   | "agents"
   | "teams"
+  | "coding"
   | "workflows"
   | "external-ai"
   | "integrations"
@@ -37,6 +38,7 @@ const WORKSPACE_SECTIONS: { path: string; section: WorkspaceSection }[] = [
   { path: "/models", section: "models" },
   { path: "/agents", section: "agents" },
   { path: "/teams", section: "teams" },
+  { path: "/coding", section: "coding" },
   { path: "/workflows", section: "workflows" },
   { path: "/marketplace", section: "marketplace" },
   { path: "/knowledge", section: "knowledge" },
