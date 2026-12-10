@@ -305,3 +305,73 @@ def bind_user_data(
         "already_bound": already_bound,
         "side_effects": side_effects,
     }
+
+
+def _desired_digest(data: dict[str, Any], host: str) -> str | None:
+    render_payload = data.get("user_data")
+    if render_payload is None:
+        return None
+    if not isinstance(render_payload, dict):
+        raise UserDataBindingError("USER_DATA_BINDING_PAYLOAD_INVALID")
+    try:
+        return render_user_data({**render_payload, "hostname": host})["sha256"]
+    except OsUserDataError as exc:
+        raise UserDataBindingError(exc.code) from exc
+
+
+def verify_user_data(
+    payload: Any,
+    runner: Runner,
+    lease_lost_event: Any = None,
+) -> dict[str, Any]:
+    """Inspect the real BMH reference, Secret and document without writing."""
+
+    data = _payload(payload)
+    namespace = _namespace(data.get("namespace") or data.get("target_namespace"))
+    hosts = _hosts(data.get("bmh_names"))
+    rows: list[dict[str, Any]] = []
+    for host in hosts:
+        document = _read_host(runner, namespace, host, lease_lost_event)
+        reference_name, reference_namespace = _reference(document)
+        desired = _desired_digest(data, host)
+        row: dict[str, Any] = {
+            "bmh_name": host,
+            "reference_name": reference_name,
+            "reference_namespace": reference_namespace,
+            "secret_name": reference_name,
+            "sha256": None,
+            "managed": False,
+            "matches_desired": None,
+        }
+        if not reference_name:
+            row["status"] = "missing"
+            rows.append(row)
+            continue
+        secret = _read_secret(runner, namespace, reference_name, lease_lost_event)
+        if secret is None:
+            row["status"] = "secret_missing"
+            rows.append(row)
+            continue
+        labels = secret.get("metadata", {}).get("labels", {})
+        row["managed"] = isinstance(labels, dict) and labels.get(MANAGED_BY_LABEL) == "target-agent"
+        content = _existing_content(secret)
+        if not content.startswith("#cloud-config"):
+            row["status"] = "invalid_document"
+            rows.append(row)
+            continue
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        row["sha256"] = digest
+        if desired is not None:
+            row["matches_desired"] = digest == desired
+            row["status"] = "matches" if digest == desired else "drifted"
+        else:
+            row["status"] = "bound"
+        rows.append(row)
+    return {
+        "operation": "target.metal3.user_data.verify",
+        "namespace": namespace,
+        "hosts": rows,
+        "missing": [row["bmh_name"] for row in rows if row["status"] == "missing"],
+        "drifted": [row["bmh_name"] for row in rows if row["status"] == "drifted"],
+        "side_effects": False,
+    }

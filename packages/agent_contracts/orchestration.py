@@ -101,6 +101,7 @@ TARGET_ACTIONS: frozenset[str] = frozenset(
         "target.metal3.observe",
         "target.metal3.verify_ownership",
         "target.metal3.user_data.bind",
+        "target.metal3.user_data.verify",
         "target.worker.ntp.validate",
         "target.ntp.control_plane.render",
         "target.ntp.control_plane.verify_bootstrap",

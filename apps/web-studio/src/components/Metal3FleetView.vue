@@ -706,6 +706,36 @@ async function validateWorkerNtp(): Promise<void> {
   }
 }
 
+async function verifyNodeUserData(): Promise<void> {
+  const namespace = userDataNamespace.value.trim();
+  const hosts = userDataHosts.value.map((value) => value.trim()).filter(Boolean);
+  if (!namespace || !hosts.length) {
+    userDataError.value = t("Enter a namespace and select at least one BareMetalHost.");
+    return;
+  }
+  userDataBusy.value = true;
+  userDataError.value = "";
+  userDataResult.value = null;
+  try {
+    const result = await runKubevirtCommand(
+      "target.metal3.user_data.verify",
+      { namespace, bmh_names: hosts },
+      60000,
+      false,
+    );
+    if (result) {
+      userDataResult.value = result;
+      const missing = Array.isArray(result.missing) ? result.missing.length : 0;
+      const drifted = Array.isArray(result.drifted) ? result.drifted.length : 0;
+      ElMessage.success(tf("User-data verified: {0} missing, {1} drifted.", String(missing), String(drifted)));
+    } else {
+      userDataError.value = kubevirtError.value;
+    }
+  } finally {
+    userDataBusy.value = false;
+  }
+}
+
 const postPivotJson = computed(() =>
   postPivotResult.value ? JSON.stringify(postPivotResult.value, null, 2) : "",
 );
@@ -3413,6 +3443,15 @@ onUnmounted(() => {
               @click="bindNodeUserData"
             >
               {{ t("Bind user-data to BareMetalHosts") }}
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              :loading="userDataBusy"
+              :disabled="!kubevirtAgentId || userDataBusy"
+              @click="verifyNodeUserData"
+            >
+              {{ t("Verify user-data") }}
             </el-button>
           </div>
           <el-alert v-if="userDataError" :title="userDataError" type="error" show-icon :closable="false" />

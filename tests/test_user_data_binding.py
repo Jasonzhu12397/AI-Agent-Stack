@@ -10,6 +10,7 @@ from apps.target_agent.user_data_binding import (
     UserDataBindingError,
     bind_user_data,
     secret_name,
+    verify_user_data,
 )
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyForUnitTestsOnly user@test"
@@ -128,3 +129,36 @@ def test_bad_hosts_and_missing_fields_are_refused():
     with pytest.raises(UserDataBindingError) as raised:
         bind_user_data(_payload(user_data={"host_role": "worker"}), runner)
     assert raised.value.code == "OS_USER_DATA_SSH_KEYS_REQUIRED"
+
+def test_verify_reports_a_missing_reference():
+    runner = FakeRunner()
+    result = verify_user_data(_payload(), runner)
+    assert result["side_effects"] is False
+    assert result["missing"] == [HOST]
+    assert result["hosts"][0]["status"] == "missing"
+
+
+def test_verify_matches_the_rendered_document():
+    runner = FakeRunner()
+    bind_user_data(_payload(), runner)
+    result = verify_user_data(_payload(), runner)
+    assert result["side_effects"] is False
+    assert result["drifted"] == []
+    assert result["hosts"][0]["status"] == "matches"
+    assert result["hosts"][0]["managed"] is True
+    assert result["hosts"][0]["sha256"]
+
+
+def test_verify_detects_a_drifted_document():
+    runner = FakeRunner()
+    bind_user_data(_payload(), runner)
+    result = verify_user_data(
+        _payload(user_data={
+            "host_role": "worker",
+            "admin_user": "aiagent",
+            "ssh_authorized_keys": [KEY.replace("user@test", "other@test")],
+        }),
+        runner,
+    )
+    assert result["drifted"] == [HOST]
+    assert result["hosts"][0]["status"] == "drifted"

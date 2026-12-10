@@ -2018,6 +2018,8 @@ export const zhCN: Record<string, string> = {
   "BareMetalHost names": "BareMetalHost 名称",
   "Enter a namespace and select at least one BareMetalHost.": "请输入命名空间并至少选择一个 BareMetalHost。",
   "Bind user-data to BareMetalHosts": "绑定 user-data 到 BareMetalHost",
+  "Verify user-data": "校验 user-data",
+  "User-data verified: {0} missing, {1} drifted.": "user-data 校验完成：{0} 个缺失，{1} 个漂移。",
   "Node user-data bound to the selected BareMetalHosts.": "节点 user-data 已绑定到选中的 BareMetalHost。",
   "cloud-init": "cloud-init",
   "IPv4": "IPv4",
