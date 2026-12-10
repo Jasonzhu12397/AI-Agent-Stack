@@ -328,6 +328,12 @@ def build_payload(
     if isinstance(worker_config, dict):
         payload["worker_provisioning"] = worker_config
 
+    node_user_data = spec.get("node_user_data")
+    if not isinstance(node_user_data, dict) and isinstance(worker_config, dict):
+        node_user_data = worker_config.get("node_user_data")
+    if isinstance(node_user_data, dict):
+        payload["node_user_data"] = node_user_data
+
     for field_name in (
         "data_template",
         "worker_data_template",
