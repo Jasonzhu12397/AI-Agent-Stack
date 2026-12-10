@@ -1,0 +1,97 @@
+# Example only. Replace the SSH key and values before use.
+# The real document is rendered by `target.os.user_data.render`.
+#cloud-config
+hostname: target-01
+preserve_hostname: false
+growpart:
+  mode: 'off'
+users:
+- name: aiagent
+  gecos: AI Agent Stack node administrator
+  groups:
+  - adm
+  - systemd-journal
+  shell: /bin/bash
+  sudo: ALL=(ALL) NOPASSWD:ALL
+  ssh_authorized_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyReplaceWithYourKey admin@example.test
+  lock_passwd: true
+write_files:
+- path: /etc/ai-agent-studio/node/identity.json
+  owner: root:root
+  permissions: '0644'
+  content: "{\n  \"admin_user\": \"aiagent\",\n  \"expected_links\": [\n    \"bond_control\"\
+    ,\n    \"bond_data\"\n  ],\n  \"gro\": {},\n  \"host_role\": \"worker\",\n  \"\
+    hostname\": \"target-01\",\n  \"ip_family\": \"dualstack\",\n  \"ntp_sources\"\
+    : [\n    \"10.0.0.1\"\n  ]\n}\n"
+- path: /etc/sysctl.d/99-ai-agent-node.conf
+  owner: root:root
+  permissions: '0644'
+  content: 'net.ipv4.ip_forward=1
+
+    net.bridge.bridge-nf-call-iptables=1
+
+    net.bridge.bridge-nf-call-ip6tables=1
+
+    net.ipv6.conf.all.forwarding=1
+
+    '
+- path: /usr/local/sbin/ai-agent-node-first-boot
+  owner: root:root
+  permissions: '0755'
+  content: "#!/usr/bin/python3\n\"\"\"Assert the node contract declared by the OS\
+    \ user-data document.\"\"\"\n\nfrom __future__ import annotations\n\nimport ipaddress\n\
+    import json\nimport os\nimport subprocess\nimport sys\n\nIDENTITY = \"/etc/ai-agent-studio/node/identity.json\"\
+    \nSTATUS = \"/var/lib/ai-agent-studio/first-boot.json\"\nSYSCTL = \"/etc/sysctl.d/99-ai-agent-node.conf\"\
+    \nCHRONY = \"/etc/chrony/conf.d/99-ai-agent-node.conf\"\n\n\ndef run(argv):\n\
+    \    try:\n        return subprocess.run(\n            argv, check=False, capture_output=True,\
+    \ text=True, timeout=30\n        )\n    except (OSError, subprocess.SubprocessError)\
+    \ as exc:\n        return type(\"Result\", (), {\"returncode\": 1, \"stdout\"\
+    : \"\", \"stderr\": str(exc)})()\n\n\ndef load_identity():\n    with open(IDENTITY,\
+    \ encoding=\"utf-8\") as handle:\n        return json.load(handle)\n\n\ndef link_names():\n\
+    \    result = run([\"ip\", \"-json\", \"link\", \"show\"])\n    if result.returncode\
+    \ != 0:\n        return set()\n    try:\n        return {item.get(\"ifname\")\
+    \ for item in json.loads(result.stdout)}\n    except (TypeError, ValueError):\n\
+    \        return set()\n\n\ndef apply_sysctl():\n    if not os.path.isfile(SYSCTL):\n\
+    \        return []\n    result = run([\"sysctl\", \"--system\"])\n    return []\
+    \ if result.returncode == 0 else [\"SYSCTL_APPLY_FAILED\"]\n\n\ndef apply_gro(gro):\n\
+    \    failures = []\n    for interface, enabled in gro.items():\n        value\
+    \ = \"on\" if enabled else \"off\"\n        result = run([\"ethtool\", \"-K\"\
+    , interface, \"gro\", value])\n        if result.returncode != 0:\n          \
+    \  failures.append(\"GRO_FAILED:\" + interface)\n    return failures\n\n\ndef\
+    \ configure_hosts(hostname):\n    line = \"127.0.1.1\\t\" + hostname\n    path\
+    \ = \"/etc/hosts\"\n    try:\n        with open(path, encoding=\"utf-8\") as handle:\n\
+    \            lines = handle.read().splitlines()\n    except OSError:\n       \
+    \ return [\"ETC_HOSTS_READ_FAILED\"]\n    kept = [item for item in lines if not\
+    \ item.startswith(\"127.0.1.1\")]\n    kept.append(line)\n    try:\n        with\
+    \ open(path, \"w\", encoding=\"utf-8\") as handle:\n            handle.write(\"\
+    \\n\".join(kept) + \"\\n\")\n    except OSError:\n        return [\"ETC_HOSTS_WRITE_FAILED\"\
+    ]\n    return []\n\n\ndef main():\n    failures = []\n    identity = load_identity()\n\
+    \    hostname = identity[\"hostname\"]\n    failures.extend(configure_hosts(hostname))\n\
+    \    failures.extend(apply_sysctl())\n    expected = identity.get(\"expected_links\"\
+    ) or []\n    if expected:\n        present = link_names()\n        for link in\
+    \ expected:\n            if link not in present:\n                failures.append(\"\
+    LINK_MISSING:\" + link)\n    failures.extend(apply_gro(identity.get(\"gro\") or\
+    \ {}))\n    status = {\n        \"hostname\": hostname,\n        \"host_role\"\
+    : identity.get(\"host_role\"),\n        \"expected_links\": expected,\n      \
+    \  \"failures\": failures,\n        \"status\": \"failed\" if failures else \"\
+    ready\",\n    }\n    os.makedirs(os.path.dirname(STATUS), exist_ok=True)\n   \
+    \ with open(STATUS, \"w\", encoding=\"utf-8\") as handle:\n        json.dump(status,\
+    \ handle, indent=2, sort_keys=True)\n        handle.write(\"\\n\")\n    if failures:\n\
+    \        print(\"OS_USER_DATA_FIRST_BOOT_FAILED:\" + \",\".join(failures))\n \
+    \       return 1\n    print(\"OS_USER_DATA_FIRST_BOOT_READY\")\n    return 0\n\
+    \n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+- path: /etc/chrony/conf.d/99-ai-agent-node.conf
+  owner: root:root
+  permissions: '0644'
+  content: '# Managed by AI-Agent-Stack OS user-data. Do not edit by hand.
+
+    server 10.0.0.1 iburst
+
+    driftfile /var/lib/chrony/ai-agent-drift
+
+    '
+runcmd:
+- - python3
+  - /usr/local/sbin/ai-agent-node-first-boot
+final_message: AI Agent Stack node target-01 finished cloud-init

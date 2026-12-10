@@ -799,6 +799,7 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.memory.import",
     "target.network.apply",
     "target.os_image.build",
+    "target.os.user_data.render",
     "target.pod_image.build",
     "cluster.scale",
     "cluster.worker.repair",

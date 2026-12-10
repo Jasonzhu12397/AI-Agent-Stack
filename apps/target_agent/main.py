@@ -57,6 +57,10 @@ from packages.agent_contracts.os_image_build import (
     OsImageBuildError,
     execute_os_image_build,
 )
+from packages.agent_contracts.os_user_data import (
+    OsUserDataError,
+    render_user_data,
+)
 from packages.agent_contracts.outcomes import is_retryable_outcome
 from packages.agent_contracts.pod_image_build import (
     PodImageBuildError,
@@ -197,6 +201,7 @@ CAPABILITIES = [
     "target.worker.provision",
     "target.network.apply",
     "target.os_image.build",
+    "target.os.user_data.render",
     "target.pod_image.build",
     "target.network.upgrade",
     "target.network.rollback",
@@ -1140,6 +1145,22 @@ def execute(
             "status": "succeeded",
             "error_code": None,
             "output": observation,
+            "side_effects": False,
+        }
+    if action == "target.os.user_data.render":
+        try:
+            rendered = render_user_data(command.get("payload") or {})
+        except OsUserDataError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": rendered,
             "side_effects": False,
         }
     if action == "target.cluster.observe":
