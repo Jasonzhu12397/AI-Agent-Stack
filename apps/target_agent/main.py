@@ -1808,6 +1808,13 @@ def execute(
                 namespace=payload.get("target_namespace"),
                 lease_lost_event=lease_lost_event,
             )
+            if payload.get("node_user_data") is not None:
+                verify_write_permissions(
+                    "target.metal3.user_data.bind",
+                    runner=_kubectl,
+                    namespace=payload.get("target_namespace"),
+                    lease_lost_event=lease_lost_event,
+                )
             evidence = _execute_worker_provisioning(
                 payload,
                 command.get("deployment_context"),

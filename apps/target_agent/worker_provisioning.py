@@ -24,6 +24,7 @@ from .ntp_policy import (
     normalize_ironic_ntp_sources,
     render_worker_chrony_pre_kubeadm_command,
 )
+from .user_data_binding import UserDataBindingError, bind_user_data
 
 MAX_WORKERS = 2500
 FIELD_MANAGER = "ai-agent-target-agent"
@@ -1219,6 +1220,27 @@ def execute_worker_provisioning(
     if available_bmh_count < additional_workers:
         raise WorkerProvisioningError("WORKER_PROVISIONING_AVAILABLE_BMH_CAPACITY_INSUFFICIENT")
 
+    node_user_data_evidence = None
+    if payload.get("node_user_data") is not None:
+        try:
+            node_user_data_evidence = bind_user_data(
+                {
+                    "namespace": namespace,
+                    "cluster_name": cluster_name,
+                    "user_data": payload.get("node_user_data"),
+                },
+                runner,
+                lease_lost_event,
+            )
+        except UserDataBindingError as exc:
+            raise WorkerProvisioningError(
+                f"WORKER_PROVISIONING_NODE_USER_DATA_BIND_FAILED:{exc.code}",
+                side_effects=getattr(exc, "side_effects", False),
+            ) from exc
+
+    node_user_data_side_effects = bool(
+        node_user_data_evidence and node_user_data_evidence.get("side_effects")
+    )
     applied_output = []
     with tempfile.TemporaryDirectory(prefix="target-worker-plan-", dir="/tmp") as workdir:
         manifest_path = Path(workdir) / "worker-plan.yaml"
@@ -1247,7 +1269,7 @@ def execute_worker_provisioning(
             if lease_lost_event is not None and lease_lost_event.is_set():
                 raise WorkerProvisioningError(
                     "WORKER_PROVISIONING_COMMAND_LEASE_LOST",
-                    side_effects=bool(applied_output),
+                    side_effects=(bool(applied_output) or node_user_data_side_effects),
                 )
             resource_path = Path(workdir) / f"resource-{index}.yaml"
             resource_path.write_text(
@@ -1275,7 +1297,7 @@ def execute_worker_provisioning(
         if lease_lost_event is not None and lease_lost_event.is_set():
             raise WorkerProvisioningError(
                 "WORKER_PROVISIONING_COMMAND_LEASE_LOST",
-                side_effects=bool(applied_output),
+                side_effects=(bool(applied_output) or node_user_data_side_effects),
             )
 
     md_name = machine_deployment["metadata"]["name"]
@@ -1284,7 +1306,7 @@ def execute_worker_provisioning(
         if lease_lost_event is not None and lease_lost_event.is_set():
             raise WorkerProvisioningError(
                 "WORKER_PROVISIONING_COMMAND_LEASE_LOST",
-                side_effects=bool(applied_output),
+                side_effects=(bool(applied_output) or node_user_data_side_effects),
             )
         try:
             md_result = _run(
@@ -1302,14 +1324,14 @@ def execute_worker_provisioning(
                 max_output_bytes=4 * 1024 * 1024,
             )
         except WorkerProvisioningError as exc:
-            exc.side_effects = bool(applied_output)
+            exc.side_effects = (bool(applied_output) or node_user_data_side_effects)
             raise
         try:
             observed = json.loads(md_result.get("stdout", ""))
         except (TypeError, ValueError) as exc:
             raise WorkerProvisioningError(
                 "WORKER_PROVISIONING_MACHINE_DEPLOYMENT_JSON_INVALID",
-                side_effects=bool(applied_output),
+                side_effects=(bool(applied_output) or node_user_data_side_effects),
             ) from exc
         observed_metadata = observed.get("metadata", {})
         generation = observed_metadata.get("generation", 0)
@@ -1336,7 +1358,7 @@ def execute_worker_provisioning(
     else:
         raise WorkerProvisioningError(
             "WORKER_PROVISIONING_MACHINE_DEPLOYMENT_REPLICAS_NOT_RECONCILED",
-            side_effects=bool(applied_output),
+            side_effects=(bool(applied_output) or node_user_data_side_effects),
         )
     observed_spec = observed.get("spec", {})
     desired = observed_spec.get("replicas")
@@ -1348,7 +1370,7 @@ def execute_worker_provisioning(
     ):
         raise WorkerProvisioningError(
             "WORKER_PROVISIONING_MACHINE_DEPLOYMENT_SPEC_INVALID",
-            side_effects=bool(applied_output),
+            side_effects=(bool(applied_output) or node_user_data_side_effects),
         )
     try:
         daemonset_names = sorted({
@@ -1360,7 +1382,7 @@ def execute_worker_provisioning(
             if lease_lost_event is not None and lease_lost_event.is_set():
                 raise WorkerProvisioningError(
                     "WORKER_PROVISIONING_COMMAND_LEASE_LOST",
-                    side_effects=bool(applied_output),
+                    side_effects=(bool(applied_output) or node_user_data_side_effects),
                 )
             try:
                 rollout_result = _run(
@@ -1400,7 +1422,7 @@ def execute_worker_provisioning(
             lease_lost_event,
         )
     except WorkerProvisioningError as exc:
-        exc.side_effects = bool(applied_output)
+        exc.side_effects = (bool(applied_output) or node_user_data_side_effects)
         raise
     return {
         "worker_provisioning_resources_applied": True,
@@ -1432,6 +1454,7 @@ def execute_worker_provisioning(
         "sriov_device_plugin_pools_ready": sriov_device_plugin_ready_evidence,
         "sriov_node_resources_verified": sriov_node_resource_evidence,
         "worker_ip_pools_verified": ip_pool_references,
+        "node_user_data_binding": node_user_data_evidence,
         "target_cluster_uid": target_uid,
         "deployment_id": deployment_id,
         "target_cluster_name": cluster_name,
