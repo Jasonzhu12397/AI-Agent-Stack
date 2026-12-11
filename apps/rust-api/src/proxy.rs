@@ -426,6 +426,45 @@ async fn tenant_membership_guard(
     }
 }
 
+/// Reject a cookie-authenticated state change that did not present the masked
+/// CSRF token. Bearer callbacks, agents, runners and webhooks carry no session
+/// cookie and stay exempt. The Django-style admin forms submit the token as a
+/// hidden field, so their handlers keep verifying it themselves.
+async fn csrf_guard(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) {
+        return next.run(request).await;
+    }
+    if request.uri().path().starts_with("/admin/") {
+        return next.run(request).await;
+    }
+    let session_cookie = request
+        .headers()
+        .get(axum::http::header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value.split(';').any(|part| {
+                part.trim()
+                    .split_once('=')
+                    .map(|(name, _)| name.trim() == "sessionid")
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    if !session_cookie {
+        return next.run(request).await;
+    }
+    if let Err(response) = crate::auth::enforce_csrf(request.headers()) {
+        return *response;
+    }
+    next.run(request).await
+}
+
 pub fn router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/health/live", get(edge_liveness))
@@ -1402,6 +1441,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             tenant_membership_guard,
         ))
+        .layer(axum::middleware::from_fn(csrf_guard))
         .with_state(state);
     // Route matching runs before ordinary router layers, so a tunnelled
     // PUT/PATCH/DELETE has to be rewritten around the whole router instead of
