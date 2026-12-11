@@ -218,7 +218,7 @@ async fn concurrent_postgres_reservations_cannot_both_pass_the_budget() {
         "first={first:?} second={second:?}"
     );
     let used: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(CAST(reserved_tokens AS BIGINT)), 0) \
+        "SELECT CAST(COALESCE(SUM(reserved_tokens), 0) AS BIGINT) \
          FROM core_tenanttokenusage WHERE status = 'reserved'",
     )
     .fetch_one(&pool)
