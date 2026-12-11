@@ -147,11 +147,7 @@ fn docx_text(bytes: &[u8]) -> Result<String, String> {
             },
             Ok(Event::End(event)) => match event.local_name().as_ref() {
                 "t" => in_text = false,
-                "p" => {
-                    if !text.ends_with('\n') && !text.is_empty() {
-                        text.push('\n');
-                    }
-                }
+                "p" if !text.ends_with('\n') && !text.is_empty() => text.push('\n'),
                 _ => {}
             },
             Ok(Event::Text(value)) if in_text => {
