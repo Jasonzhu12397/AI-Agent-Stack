@@ -276,4 +276,15 @@ mod tests {
         assert_eq!(extracted.content, "Hello\nWorld");
         assert_eq!(extracted.title_hint, "report");
     }
+
+    #[test]
+    fn pdf_text_is_extracted_from_a_real_document() {
+        let bytes = include_bytes!("../tests/fixtures/knowledge-sample.pdf");
+        let extracted = extract("runbook.pdf", bytes).unwrap();
+        assert!(extracted.content.contains("Quarterly runbook"));
+        assert!(extracted
+            .content
+            .contains("Rotate the signing keys before the audit window."));
+        assert_eq!(extracted.metadata["format"], "pdf");
+    }
 }
