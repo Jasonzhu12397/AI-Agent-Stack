@@ -1361,6 +1361,7 @@ fn repository_from_row(row: &sqlx::any::AnyRow) -> RunnerRepository {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn append_event_row(
     pool: &AnyPool,
     run_id: &str,
