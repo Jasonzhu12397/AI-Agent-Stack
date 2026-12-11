@@ -321,6 +321,12 @@ impl AppState {
             version: "0035_coding_review_and_retry",
             sql: include_str!("../migrations/0035_coding_review_and_retry.sql"),
         });
+        if !sqlite {
+            migrations.push(crate::schema_migrations::Migration {
+                version: "0036_coding_text_timestamps",
+                sql: include_str!("../migrations/0036_coding_text_timestamps.sql"),
+            });
+        }
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
