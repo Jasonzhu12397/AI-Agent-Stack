@@ -10,6 +10,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Security
 
+- A PostgreSQL token-budget test now starts two 80-token reservations at once against a 100-token daily limit and asserts exactly one succeeds, the other receives `TENANT_TOKEN_BUDGET_EXCEEDED`, and the reserved total remains 80.
 - Tenancy tests now exercise a workflow id across tenants: detail, draft update, validate, publish and run listing all answer 404 to an owner of a different tenant, while that owner can still list the workflows of their own tenant.
 - Every cookie-authenticated unsafe request now passes a router-level CSRF guard before any handler runs. A `sessionid` cookie without a matching masked `x-csrftoken` is refused with `403`, while bearer-only callbacks, agents, runners and webhooks carry no session cookie and stay exempt. Admin forms keep their hidden-field check. Tests cover a missing header, a valid masked token and a bearer request without a session cookie.
 - External AI probes, OAuth token exchange, A2A polling and delegation now connect to the exact public addresses validated for the URL. `safe_http::PublicTarget` pins the hostname with `ClientBuilder::resolve_to_addrs`, refuses redirects and ignores proxies, closing the DNS-rebinding window between validation and connection. OAuth token endpoints get their own pinned client.

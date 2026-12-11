@@ -176,3 +176,61 @@ async fn reserves_tokens_and_enforces_budget_on_postgres() {
         .unwrap();
     admin.close().await;
 }
+
+#[tokio::test]
+async fn concurrent_postgres_reservations_cannot_both_pass_the_budget() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let schema = format!("token_guard_concurrent_{}", uuid::Uuid::new_v4().simple());
+    let pool = schema_pool(&url, &schema).await;
+    create_tables(&pool).await;
+    let tenant = "44444444-4444-4444-4444-444444444444";
+    sqlx::query(
+        "INSERT INTO core_tenanttokenbudget (tenant_id, daily_limit, monthly_limit, created_at, updated_at) \
+         VALUES (?, 100, 100, NOW(), NOW())",
+    )
+    .bind(tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let request = |task: &'static str, step: &'static str| ReservationRequest {
+        tenant_id: tenant,
+        task_id: task,
+        agent_run_id: None,
+        workflow_run_id: None,
+        run_id: task,
+        step,
+        lease_token: step,
+        requested_tokens: 80,
+    };
+    let first = reserve(&pool, true, request(TASK, "first"));
+    let second = reserve(
+        &pool,
+        true,
+        request("55555555-5555-5555-5555-555555555555", "second"),
+    );
+    let (first, second) = tokio::join!(first, second);
+    assert_eq!(
+        usize::from(first.is_ok()) + usize::from(second.is_ok()),
+        1,
+        "first={first:?} second={second:?}"
+    );
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(CAST(reserved_tokens AS BIGINT)), 0) \
+         FROM core_tenanttokenusage WHERE status = 'reserved'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(used, 80);
+
+    pool.close().await;
+    let admin = AnyPool::connect(&url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}
