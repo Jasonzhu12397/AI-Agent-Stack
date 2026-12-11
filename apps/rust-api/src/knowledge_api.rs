@@ -1,7 +1,7 @@
 #![allow(clippy::result_large_err)]
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -440,6 +440,128 @@ pub async fn create_document(
         },
         Err(error) => database_error(error),
     }
+}
+
+/// `POST /api/v1/knowledge-bases/{knowledge_base_id}/upload/`
+///
+/// Accepts a multipart upload with a `file` part and an optional `title` part.
+/// Text is extracted from the file, then the normal document contract performs
+/// authorization, validation, checksum and ingestion queueing.
+pub async fn upload_document(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(knowledge_base_id): Path<String>,
+    multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
+) -> Response {
+    let mut multipart = match multipart {
+        Ok(multipart) => multipart,
+        Err(_) => {
+            return legacy_error(
+                "Expected a multipart upload with a file part.",
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+            )
+        }
+    };
+    let mut filename = String::new();
+    let mut file: Option<Bytes> = None;
+    let mut title: Option<String> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(_) => {
+                return legacy_error(
+                    "The multipart upload could not be read.",
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_REQUEST",
+                )
+            }
+        };
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "file" => {
+                if file.is_some() {
+                    return legacy_error(
+                        "Only one file part is accepted.",
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_REQUEST",
+                    );
+                }
+                filename = field.file_name().unwrap_or("").to_string();
+                let bytes = match field.bytes().await {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        return legacy_error(
+                            "The uploaded file could not be read.",
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "INVALID_REQUEST",
+                        )
+                    }
+                };
+                if bytes.len() > crate::knowledge_files::MAX_FILE_BYTES {
+                    return legacy_error(
+                        "The uploaded file is larger than 8 MB.",
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "INVALID_REQUEST",
+                    );
+                }
+                file = Some(bytes);
+            }
+            "title" => {
+                let value = match field.text().await {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return legacy_error(
+                            "title could not be read.",
+                            StatusCode::BAD_REQUEST,
+                            "INVALID_REQUEST",
+                        )
+                    }
+                };
+                if !value.trim().is_empty() {
+                    title = Some(value.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(bytes) = file else {
+        return legacy_error(
+            "A file part is required.",
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        );
+    };
+    if filename.trim().is_empty() {
+        return legacy_error(
+            "The file part needs a filename with a supported extension.",
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        );
+    }
+    let extracted = match crate::knowledge_files::extract(&filename, &bytes) {
+        Ok(extracted) => extracted,
+        Err(message) => {
+            return legacy_error(
+                &message,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "INVALID_REQUEST",
+            )
+        }
+    };
+    let body = json!({
+        "title": title.unwrap_or(extracted.title_hint),
+        "content": extracted.content,
+        "metadata": extracted.metadata,
+    });
+    create_document(
+        State(state),
+        headers,
+        Path(knowledge_base_id),
+        Bytes::from(body.to_string()),
+    )
+    .await
 }
 
 /// One shared vault per project. Knowledge bases are storage shards, not

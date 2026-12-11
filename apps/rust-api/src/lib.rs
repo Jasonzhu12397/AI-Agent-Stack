@@ -44,6 +44,7 @@ pub mod inbox_api;
 pub mod infra_api;
 pub mod ironic_spec;
 pub mod knowledge_api;
+pub mod knowledge_files;
 pub mod knowledge_ops;
 pub mod lab_api;
 pub mod local_kms;

@@ -1388,6 +1388,14 @@ pub fn router(state: AppState) -> Router {
                     .post(crate::knowledge_api::create_document),
             )
             .route(
+                "/api/v1/knowledge-bases/{knowledge_base_id}/upload/",
+                axum::routing::post(crate::knowledge_api::upload_document).layer(
+                    axum::extract::DefaultBodyLimit::max(
+                        crate::knowledge_files::MAX_FILE_BYTES + 1024 * 1024,
+                    ),
+                ),
+            )
+            .route(
                 "/api/v1/knowledge-documents/{document_id}/",
                 axum::routing::delete(crate::knowledge_api::delete_document),
             )

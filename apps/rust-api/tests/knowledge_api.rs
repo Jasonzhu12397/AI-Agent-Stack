@@ -371,3 +371,71 @@ async fn exposes_one_shared_vault_and_accepts_agent_notes() {
     assert_eq!(recent[0]["source"], "agent");
     assert_eq!(recent[0]["title"], "Architecture note");
 }
+
+#[tokio::test]
+async fn uploads_a_markdown_file_and_queues_ingestion() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/");
+    let (_, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({"name": "Uploads", "slug": "uploads", "embedding_model_id": EMBEDDING})),
+    )
+    .await;
+    let kb = body["id"].as_str().unwrap().to_string();
+    let boundary = "doubao-knowledge-boundary";
+    let payload = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"runbook.md\"\r\nContent-Type: text/markdown\r\n\r\n# Runbook\r\nRestart the edge.\r\n--{boundary}--\r\n"
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/knowledge-bases/{kb}/upload/"))
+        .header("x-session-token", SESSION)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(payload))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["title"], "runbook");
+    assert_eq!(body["metadata"]["format"], "text");
+    assert_eq!(body["metadata"]["filename"], "runbook.md");
+    assert_eq!(body["status"], "pending");
+}
+
+#[tokio::test]
+async fn refuses_an_unsupported_upload_format() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/");
+    let (_, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({"name": "Bad", "slug": "bad", "embedding_model_id": EMBEDDING})),
+    )
+    .await;
+    let kb = body["id"].as_str().unwrap().to_string();
+    let boundary = "doubao-bad-boundary";
+    let payload = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"payload.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\u{0}\u{1}\r\n--{boundary}--\r\n"
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/knowledge-bases/{kb}/upload/"))
+        .header("x-session-token", SESSION)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(payload))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}

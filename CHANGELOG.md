@@ -8,6 +8,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+- Knowledge bases accept real file uploads at `POST /api/v1/knowledge-bases/{id}/upload/`. A multipart `file` part up to 8 MB is converted to text before the existing document transaction: UTF-8 text/markdown/CSV/JSON/YAML are read directly, DOCX is parsed from `word/document.xml`, XLSX/XLS/ODS sheets become tab-separated text, and PDF text extraction runs behind `catch_unwind`. Unknown binary formats are refused, and the extracted title, format and original filename are carried in document metadata.
+
 ### Fixed
 
 - Coding Workbench reads and writes failed on PostgreSQL because `sqlx::Any` cannot decode `TIMESTAMPTZ` and rejects text binds into it. A new PostgreSQL migration converts the repository, run and run-event timestamp columns to RFC 3339 text with a `USING` conversion that preserves existing rows; the API keeps its string binds, and a PostgreSQL integration test creates a repository, queues and claims a run, appends an event and reads the stored timestamp.

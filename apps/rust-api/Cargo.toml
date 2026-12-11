@@ -19,7 +19,7 @@ hmac = "0.12"
 ipnet = "2"
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "sqlite-bundled", "postgres", "any"] }
-axum = { version = "0.8", features = ["http1", "tokio", "ws"] }
+axum = { version = "0.8", features = ["http1", "multipart", "tokio", "ws"] }
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream", "json", "multipart", "blocking"] }
 http-body-util = "0.1"
@@ -33,6 +33,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "v5"] }
 url = "2"
+zip = "4.6.1"
+quick-xml = "0.38.4"
+pdf-extract = "0.12.1"
 
 [dev-dependencies]
 rand = "0.10"
