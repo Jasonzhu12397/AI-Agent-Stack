@@ -214,7 +214,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = tunnelled ? "POST" : requested;
   const headers = new Headers(init.headers);
   if (tunnelled) headers.set("X-HTTP-Method-Override", requested);
-  if (init.body && !headers.has("Content-Type")) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const sessionToken = storedSessionToken();
@@ -2416,6 +2416,21 @@ export function createKnowledgeDocument(
   return request("/api/v1/knowledge-bases/" + knowledgeBaseId + "/documents/", {
     method: "POST",
     body: JSON.stringify({ title, content, metadata }),
+  });
+}
+
+export function uploadKnowledgeDocument(
+  knowledgeBaseId: string,
+  file: File,
+  title?: string,
+): Promise<KnowledgeDocument> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const trimmed = title?.trim();
+  if (trimmed) form.append("title", trimmed);
+  return request("/api/v1/knowledge-bases/" + knowledgeBaseId + "/upload/", {
+    method: "POST",
+    body: form,
   });
 }
 

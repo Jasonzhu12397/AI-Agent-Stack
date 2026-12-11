@@ -8,6 +8,7 @@ import {
   getKnowledgeDocuments,
   getKnowledgeVault,
   searchKnowledge,
+  uploadKnowledgeDocument,
   getModelConfigs,
   getModelProviders,
   retryKnowledgeDocument,
@@ -34,6 +35,11 @@ const content = ref("");
 const error = ref("");
 const busy = ref(false);
 const deletingDocumentId = ref("");
+const fileInput = ref<HTMLInputElement | null>(null);
+const uploadFile = ref<File | null>(null);
+const uploadTitle = ref("");
+const uploading = ref(false);
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 let timer: number | undefined;
 const retrievalQuery = ref("");
 const retrievalHits = ref<KnowledgeSearchHit[]>([]);
@@ -134,6 +140,42 @@ async function addDocument(): Promise<void> {
 }
 
 
+
+function chooseUploadFile(): void {
+  fileInput.value?.click();
+}
+
+function onUploadFilePicked(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const picked = input.files?.[0] ?? null;
+  error.value = "";
+  if (picked && picked.size > MAX_UPLOAD_BYTES) {
+    error.value = "Files must be 8 MB or smaller.";
+    uploadFile.value = null;
+    uploadTitle.value = "";
+    input.value = "";
+    return;
+  }
+  uploadFile.value = picked;
+  uploadTitle.value = picked ? picked.name.replace(/\.[^.]+$/, "") : "";
+}
+
+async function uploadDocument(): Promise<void> {
+  if (!baseId.value || !uploadFile.value) return;
+  uploading.value = true;
+  error.value = "";
+  try {
+    await uploadKnowledgeDocument(baseId.value, uploadFile.value, uploadTitle.value);
+    uploadFile.value = null;
+    uploadTitle.value = "";
+    if (fileInput.value) fileInput.value.value = "";
+    await loadDocs();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to upload the document.";
+  } finally {
+    uploading.value = false;
+  }
+}
 
 async function retryDocument(document: KnowledgeDocument): Promise<void> {
   if (busy.value || deletingDocumentId.value || document.status !== "failed") return;
@@ -269,6 +311,30 @@ onUnmounted(() => {
             @click="addDocument"
           >Queue ingestion</el-button>
         </div>
+        <div class="agent-builder-form">
+          <h4>Upload a file</h4>
+          <el-select v-model="baseId" placeholder="Knowledge base" class="full-width">
+            <el-option v-for="item in bases" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+          <input
+            ref="fileInput"
+            type="file"
+            class="hidden-file-input"
+            accept=".txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.log,.pdf,.docx,.xlsx,.xls,.ods"
+            @change="onUploadFilePicked"
+          />
+          <el-button :disabled="!baseId || uploading" @click="chooseUploadFile">
+            {{ uploadFile ? uploadFile.name : "Choose a file (8 MB max)" }}
+          </el-button>
+          <el-input v-model="uploadTitle" placeholder="Document title (defaults to the file name)" />
+          <el-button
+            type="success"
+            :disabled="!baseId || !uploadFile"
+            :loading="uploading"
+            @click="uploadDocument"
+          >Upload and ingest</el-button>
+          <small class="upload-hint">Text, Markdown, CSV, JSON, YAML, PDF, DOCX, XLSX, XLS and ODS are extracted before ingestion.</small>
+        </div>
       </div>
       <h4>Documents</h4>
       <el-table v-if="docs.length" :data="docs" size="small">
@@ -347,6 +413,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.hidden-file-input { display: none; }
+.upload-hint { color: #8d99b8; font-size: 12px; line-height: 1.5; }
 .vault-hero {
   border: 1px solid rgba(124, 92, 255, 0.28);
   border-radius: 14px;
