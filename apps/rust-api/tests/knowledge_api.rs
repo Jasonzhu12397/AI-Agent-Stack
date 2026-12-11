@@ -411,6 +411,52 @@ async fn uploads_a_markdown_file_and_queues_ingestion() {
 }
 
 #[tokio::test]
+async fn uploads_a_pdf_and_uses_the_explicit_title() {
+    let state = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/");
+    let (_, body) = call(
+        &state,
+        "POST",
+        &collection,
+        Some(json!({"name": "PDF", "slug": "pdf", "embedding_model_id": EMBEDDING})),
+    )
+    .await;
+    let kb = body["id"].as_str().unwrap().to_string();
+    let boundary = "doubao-pdf-boundary";
+    let mut payload = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"runbook.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"
+    )
+    .into_bytes();
+    payload.extend_from_slice(include_bytes!("fixtures/knowledge-sample.pdf"));
+    payload.extend_from_slice(
+        format!(
+            "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nAudit runbook\r\n--{boundary}--\r\n"
+        )
+        .as_bytes(),
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/knowledge-bases/{kb}/upload/"))
+        .header("x-session-token", SESSION)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(payload))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["title"], "Audit runbook");
+    assert_eq!(body["metadata"]["format"], "pdf");
+    assert_eq!(body["metadata"]["filename"], "runbook.pdf");
+    assert_eq!(body["status"], "pending");
+}
+
+#[tokio::test]
 async fn refuses_an_unsupported_upload_format() {
     let state = state().await;
     let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/knowledge-bases/");
