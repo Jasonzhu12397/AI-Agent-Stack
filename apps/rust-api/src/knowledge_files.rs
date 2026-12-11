@@ -140,14 +140,14 @@ fn docx_text(bytes: &[u8]) -> Result<String, String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(event)) => match event.local_name().as_ref() {
-                b"t" => in_text = true,
-                b"tab" => text.push('\t'),
-                b"br" | b"cr" => text.push('\n'),
+                "t" => in_text = true,
+                "tab" => text.push('\t'),
+                "br" | "cr" => text.push('\n'),
                 _ => {}
             },
             Ok(Event::End(event)) => match event.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"p" => {
+                "t" => in_text = false,
+                "p" => {
                     if !text.ends_with('\n') && !text.is_empty() {
                         text.push('\n');
                     }
@@ -155,10 +155,7 @@ fn docx_text(bytes: &[u8]) -> Result<String, String> {
                 _ => {}
             },
             Ok(Event::Text(value)) if in_text => {
-                let decoded = value
-                    .decode()
-                    .map_err(|_| "The docx text is not valid XML text.")?;
-                text.push_str(&decoded);
+                text.push_str(value.xml10_content().as_ref());
             }
             Ok(Event::Eof) => break,
             Err(error) => return Err(format!("The docx XML could not be read: {error}")),
