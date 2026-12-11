@@ -10,6 +10,7 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   OAUTH_CODE_MISSING: "授权回调缺少授权码。",
   OAUTH_EXCHANGE_REFUSED: "服务商拒绝了授权码兑换。",
   OAUTH_EXCHANGE_UNREACHABLE: "无法连接服务商的授权接口。",
+  OAUTH_EXCHANGE_BODY_FAILED: "读取服务商授权响应失败，请重试。",
   OAUTH_KEY_MISSING: "缺少 OAuth 应用密钥。",
   OAUTH_STATE_EXPIRED: "授权会话已过期，请重新发起。",
   OAUTH_STATE_INVALID: "授权状态校验失败。",
