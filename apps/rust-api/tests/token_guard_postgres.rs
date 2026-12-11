@@ -198,7 +198,7 @@ async fn concurrent_postgres_reservations_cannot_both_pass_the_budget() {
     let request = |task: &'static str, step: &'static str| ReservationRequest {
         tenant_id: tenant,
         task_id: task,
-        agent_run_id: None,
+        agent_run_id: Some(task),
         workflow_run_id: None,
         run_id: task,
         step,
