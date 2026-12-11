@@ -57,7 +57,7 @@ The adapter must pin images/charts, validate rendered manifests, use server-side
 
 ### 2. Day-2 lifecycle
 
-The current worker path fails closed on unsafe scale-down. A drain executor and disruption-aware workflow are still required before enabling scale-down. Upgrade, repair, replacement, and rollback workflows also need complete state machines and end-to-end tests.
+Worker scale-down now drains the exact workers the controller is about to delete: it binds CAPI Machines to Node names, refuses control-plane nodes, cordons and drains each node with `kubectl drain --ignore-daemonsets --delete-emptydir-data`, and only patches replicas after every drain succeeds. A failed drain uncordons earlier nodes and never patches, so a partial eviction cannot silently return a node to service. Upgrade, repair and replacement state machines exist; disruption-aware eviction retries and hardware acceptance remain.
 
 ### 3. Physical infrastructure acceptance
 

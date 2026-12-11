@@ -87,6 +87,7 @@ def simulation_plan(request: dict[str, Any], *, current_workers: int, available_
         "bmh_capacity_sufficient": capacity_ok,
         "execution_mode": request["execution_mode"],
         "approval_required": True,
+        "drain_required": delta < 0,
         "scale_simulated": True,
         "scale_performed": False,
         "side_effects": False,

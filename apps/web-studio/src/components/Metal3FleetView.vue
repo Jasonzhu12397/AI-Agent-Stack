@@ -2063,7 +2063,7 @@ async function applyWorkerScale(deployment: ClusterDeployment): Promise<void> {
     });
     scaleMessages.value[deployment.id] =
       scaleMode(deployment) === "execute"
-        ? "Scale to " + desired + " workers requested (" + command.status + "); approval is required before replicas change."
+        ? "Scale to " + desired + " workers requested (" + command.status + "); approval is required and scale-down drains selected workers before replicas shrink."
         : "Scale plan for " + desired + " workers created (" + command.status + "); approval is required and no replicas change in simulation.";
     await refreshData();
   } catch (cause) {

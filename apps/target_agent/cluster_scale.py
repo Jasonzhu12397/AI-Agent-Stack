@@ -21,12 +21,14 @@ from packages.agent_contracts.cluster_scale import (
     validate_request,
 )
 
+MACHINE_DEPLOYMENT_LABEL = "cluster.x-k8s.io/deployment-name"
 MANAGED_BY_LABEL = "ai-agent-stack.io/managed-by"
 DEPLOYMENT_ID_LABEL = "ai-agent-stack.io/deployment-id"
 TARGET_CLUSTER_UID_ANNOTATION = "ai-agent-stack.io/target-cluster-uid"
 CLUSTER_NAME_LABEL = "cluster.x-k8s.io/cluster-name"
 RECONCILE_ATTEMPTS = 40
 RECONCILE_INTERVAL_SECONDS = 3
+DRAIN_TIMEOUT_SECONDS = 600
 
 
 class ClusterScaleExecutionError(ClusterScaleError):
@@ -129,6 +131,120 @@ def _discover_machine_deployment(runner, namespace: str, cluster_name: str, leas
             f"Specify machine_deployment because the cluster has {len(items)} MachineDeployments.",
         )
     return items[0]
+
+
+def _deployment_machines(
+    runner, namespace: str, machine_deployment: str, lease_lost_event
+) -> list[dict[str, Any]]:
+    result = _run(
+        runner,
+        [
+            "get",
+            "machines",
+            "--namespace",
+            namespace,
+            "-l",
+            f"{MACHINE_DEPLOYMENT_LABEL}={machine_deployment}",
+            "-o",
+            "json",
+        ],
+        lease_lost_event=lease_lost_event,
+    )
+    document = _document(result, "CLUSTER_SCALE_MACHINE_INVENTORY_INVALID")
+    items = document.get("items")
+    if not isinstance(items, list):
+        raise ClusterScaleExecutionError(
+            "CLUSTER_SCALE_MACHINE_INVENTORY_INVALID",
+            "The Machine list is malformed.",
+        )
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _machine_node_name(machine: dict[str, Any]) -> str | None:
+    status = machine.get("status")
+    node_ref = status.get("nodeRef") if isinstance(status, dict) else None
+    name = node_ref.get("name") if isinstance(node_ref, dict) else None
+    if not isinstance(name, str) or not name:
+        name = machine.get("spec", {}).get("nodeName")
+    return name if isinstance(name, str) and name else None
+
+
+def _verify_worker_node(runner, node: str, lease_lost_event) -> None:
+    result = _run(
+        runner,
+        ["get", "node", node, "-o", "json"],
+        lease_lost_event=lease_lost_event,
+    )
+    document = _document(result, "CLUSTER_SCALE_NODE_JSON_INVALID")
+    labels = document.get("metadata", {}).get("labels", {})
+    if not isinstance(labels, dict):
+        raise ClusterScaleExecutionError(
+            "CLUSTER_SCALE_NODE_JSON_INVALID", "The Node has no label map."
+        )
+    if "node-role.kubernetes.io/control-plane" in labels:
+        raise ClusterScaleExecutionError(
+            "CLUSTER_SCALE_DRAIN_CONTROL_PLANE_REFUSED",
+            f"Node {node} is a control-plane node and cannot be drained for worker scale-down.",
+        )
+
+
+def _drain_workers(
+    runner,
+    namespace: str,
+    machine_deployment: str,
+    count: int,
+    lease_lost_event,
+) -> list[str]:
+    """Cordon and drain the workers that the controller is about to delete.
+
+    Draining before the replica patch keeps workloads off nodes that are about
+    to disappear. Only nodes already cordoned by the drain are uncordoned on a
+    failure, so a partially evicted node is not silently returned to service.
+    """
+    machines = _deployment_machines(runner, namespace, machine_deployment, lease_lost_event)
+    node_names: list[str] = []
+    for machine in machines:
+        node = _machine_node_name(machine)
+        if node:
+            node_names.append(node)
+    node_names = sorted(set(node_names))
+    if len(node_names) < count:
+        raise ClusterScaleExecutionError(
+            "CLUSTER_SCALE_DRAIN_NODES_INSUFFICIENT",
+            f"Scale-down needs {count} worker nodes to drain but only "
+            f"{len(node_names)} are reported.",
+        )
+    selected = node_names[:count]
+    for node in selected:
+        _verify_worker_node(runner, node, lease_lost_event)
+    drained: list[str] = []
+    try:
+        for node in selected:
+            _run(
+                runner,
+                [
+                    "drain",
+                    node,
+                    "--ignore-daemonsets",
+                    "--delete-emptydir-data",
+                    f"--timeout={DRAIN_TIMEOUT_SECONDS}s",
+                ],
+                lease_lost_event=lease_lost_event,
+                timeout=DRAIN_TIMEOUT_SECONDS + 30,
+            )
+            drained.append(node)
+    except ClusterScaleExecutionError:
+        _uncordon_workers(runner, drained)
+        raise
+    return drained
+
+
+def _uncordon_workers(runner, nodes: list[str]) -> None:
+    for node in nodes:
+        try:
+            _run(runner, ["uncordon", node], timeout=60)
+        except ClusterScaleExecutionError:
+            continue
 
 
 def _available_bmh_count(runner, namespace: str, lease_lost_event) -> int:
@@ -274,21 +390,38 @@ def execute_cluster_scale(
             "scale_simulated": False,
             "scale_performed": False,
             "side_effects": False,
+            "drained_nodes": [],
         }
-    result = _run(
-        runner,
-        [
-            "patch",
-            "machinedeployments",
-            request["machine_deployment"],
-            "--namespace",
+    drained: list[str] = []
+    if delta < 0:
+        drained = _drain_workers(
+            runner,
             namespace,
-            "--type=merge",
-            "-p",
-            json.dumps({"spec": {"replicas": request["desired_workers"]}}, separators=(",", ":")),
-        ],
-        lease_lost_event=lease_lost_event,
-    )
+            request["machine_deployment"],
+            abs(delta),
+            lease_lost_event,
+        )
+    try:
+        result = _run(
+            runner,
+            [
+                "patch",
+                "machinedeployments",
+                request["machine_deployment"],
+                "--namespace",
+                namespace,
+                "--type=merge",
+                "-p",
+                json.dumps(
+                    {"spec": {"replicas": request["desired_workers"]}},
+                    separators=(",", ":"),
+                ),
+            ],
+            lease_lost_event=lease_lost_event,
+        )
+    except ClusterScaleExecutionError:
+        _uncordon_workers(runner, drained)
+        raise
     observed = _wait_for_replicas(
         runner,
         namespace,
@@ -303,6 +436,7 @@ def execute_cluster_scale(
         "scale_performed": True,
         "side_effects": True,
         "previous_workers": current,
+        "drained_nodes": drained,
         "controller_replicas": _replicas(observed),
         "controller_status": {
             "replicas": observed.get("status", {}).get("replicas"),
