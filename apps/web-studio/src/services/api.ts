@@ -4321,6 +4321,11 @@ export type CodingRun = {
   diff: string;
   test_report: string;
   error: string;
+  retry_of: string | null;
+  review_status: "pending" | "approved" | "rejected";
+  reviewed_by_id: number | null;
+  reviewed_at: string | null;
+  review_note: string;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -4398,6 +4403,21 @@ export function getCodingRunEvents(
   runId: string,
 ): Promise<{ count: number; results: CodingRunEvent[] }> {
   return request(`/api/v1/coding/runs/${runId}/events/`);
+}
+
+export function reviewCodingRun(
+  runId: string,
+  decision: "approve" | "reject",
+  note: string,
+): Promise<CodingRun> {
+  return request(`/api/v1/coding/runs/${runId}/review/`, {
+    method: "POST",
+    body: JSON.stringify({ decision, note }),
+  });
+}
+
+export function retryCodingRun(runId: string): Promise<CodingRun> {
+  return request(`/api/v1/coding/runs/${runId}/retry/`, { method: "POST" });
 }
 
 export function cancelCodingRun(runId: string): Promise<CodingRun> {

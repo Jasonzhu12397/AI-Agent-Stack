@@ -214,6 +214,192 @@ async fn coding_run_lifecycle_claims_logs_and_completes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["status"], "succeeded");
+    assert_eq!(fetched["review_status"], "pending");
+
+    let (status, reviewed) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/review/"),
+        Some(json!({"decision": "approve", "note": "Tests and diff reviewed."})),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reviewed["review_status"], "approved");
+    assert_eq!(reviewed["review_note"], "Tests and diff reviewed.");
+
+    let (status, _) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/review/"),
+        Some(json!({"decision": "reject"})),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, listed) = request(
+        &state,
+        "GET",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/coding/runs/"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["results"][0]["diff"], "");
+    assert_eq!(listed["results"][0]["review_status"], "approved");
+}
+
+async fn claim_and_complete(
+    state: &AppState,
+    token: &str,
+    run_id: &str,
+    status: &str,
+) -> (StatusCode, Value) {
+    let claim = Request::builder()
+        .method("POST")
+        .uri("/api/v1/coding/runner/claim/")
+        .header("x-coding-runner-token", token)
+        .header("x-coding-runner-id", "pi-agent")
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(claim).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    request_raw_with_token(
+        state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/complete/"),
+        Some(json!({
+            "status": status,
+            "diff": "diff --git a/a b/a",
+            "test_report": "cargo test: failed",
+            "error": if status == "failed" { "test failed" } else { "" }
+        })),
+        token,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_rejected_run_can_be_retried_once() {
+    let state = state().await;
+    let (status, repository) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/coding/repositories/"),
+        Some(json!({
+            "name": "Retryable",
+            "remote_url": "https://github.com/example/retryable.git"
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let repository_id = repository["id"].as_str().unwrap().to_string();
+    let token = repository["runner_token"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/coding/runs/");
+    let (status, run) = request(
+        &state,
+        "POST",
+        &path,
+        Some(json!({"repository_id": repository_id, "objective": "Retry me."})),
+        &[("idempotency-key", "retry-source")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let run_id = run["id"].as_str().unwrap().to_string();
+    let (status, completed) = claim_and_complete(&state, &token, &run_id, "failed").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(completed["status"], "failed");
+
+    let (status, retried) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/retry/"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(retried["status"], "queued");
+    assert_eq!(retried["retry_of"], run_id);
+    assert_eq!(retried["objective"], "Retry me.");
+
+    let (status, again) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/retry/"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["id"], retried["id"]);
+}
+
+#[tokio::test]
+async fn a_rejected_run_is_retryable_but_approved_run_is_not() {
+    let state = state().await;
+    let (status, repository) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/coding/repositories/"),
+        Some(json!({
+            "name": "Review",
+            "remote_url": "https://github.com/example/review.git"
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let repository_id = repository["id"].as_str().unwrap().to_string();
+    let token = repository["runner_token"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/coding/runs/");
+    let (status, run) = request(
+        &state,
+        "POST",
+        &path,
+        Some(json!({"repository_id": repository_id, "objective": "Review me."})),
+        &[("idempotency-key", "review-source")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let run_id = run["id"].as_str().unwrap().to_string();
+    let (status, _) = claim_and_complete(&state, &token, &run_id, "succeeded").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/retry/"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, reviewed) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/review/"),
+        Some(json!({"decision": "reject", "note": "Regenerate the migration."})),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reviewed["review_status"], "rejected");
+
+    let (status, retried) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/coding/runs/{run_id}/retry/"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(retried["retry_of"], run_id);
 }
 
 async fn request_raw_with_token(

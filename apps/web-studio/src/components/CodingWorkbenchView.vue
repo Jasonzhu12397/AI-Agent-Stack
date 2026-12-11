@@ -7,6 +7,8 @@ import {
   getCodingRepositories,
   getCodingRunEvents,
   getCodingRuns,
+  retryCodingRun,
+  reviewCodingRun,
   rotateCodingRepositoryToken,
   type CodingRepository,
   type CodingRun,
@@ -21,6 +23,7 @@ const runs = ref<CodingRun[]>([]);
 const events = ref<CodingRunEvent[]>([]);
 const repositoryId = ref("");
 const selectedRunId = ref("");
+const reviewNote = ref("");
 const objective = ref("");
 const baseBranch = ref("");
 const repositoryName = ref("");
@@ -182,6 +185,40 @@ async function cancel(run: CodingRun): Promise<void> {
   }
 }
 
+async function review(decision: "approve" | "reject"): Promise<void> {
+  const run = selectedRun.value;
+  if (!run || busy.value) return;
+  if (decision === "reject" && !window.confirm(t("Reject this run and allow a retry?"))) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const updated = await reviewCodingRun(run.id, decision, reviewNote.value.trim());
+    runs.value = runs.value.map((item) => (item.id === updated.id ? updated : item));
+    await loadEvents(updated.id);
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to review coding run.";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function retry(run: CodingRun): Promise<void> {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const created = await retryCodingRun(run.id);
+    runs.value = [created, ...runs.value.filter((item) => item.id !== created.id)];
+    selectedRunId.value = created.id;
+    await loadEvents(created.id);
+    notice.value = t("Retry queued. A runner can now claim it.");
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to retry coding run.";
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function rotateToken(): Promise<void> {
   if (!repositoryId.value || busy.value) return;
   if (!window.confirm(t("Rotate the runner token? The current runner will lose access immediately."))) return;
@@ -338,10 +375,31 @@ onUnmounted(() => {
             >
               {{ t("Cancel run") }}
             </el-button>
+            <template v-if="selectedRun.status === 'succeeded' && selectedRun.review_status === 'pending'">
+              <el-input v-model="reviewNote" size="small" :placeholder="t('Review note')" />
+              <el-button size="small" type="success" :loading="busy" @click="review('approve')">
+                {{ t("Approve run") }}
+              </el-button>
+              <el-button size="small" type="danger" plain :loading="busy" @click="review('reject')">
+                {{ t("Reject run") }}
+              </el-button>
+            </template>
+            <el-button
+              v-if="selectedRun.status === 'failed' || selectedRun.status === 'cancelled' || (selectedRun.status === 'succeeded' && selectedRun.review_status === 'rejected')"
+              size="small"
+              :loading="busy"
+              @click="retry(selectedRun)"
+            >
+              {{ t("Retry run") }}
+            </el-button>
             <a v-if="selectedRun.pull_request_url" :href="selectedRun.pull_request_url" target="_blank" rel="noopener">
               {{ t("Open pull request") }} ↗
             </a>
           </div>
+          <el-alert v-if="selectedRun.review_status !== 'pending'" :title="t('Review') + ': ' + t('review ' + selectedRun.review_status)" :type="selectedRun.review_status === 'approved' ? 'success' : 'warning'" :closable="false">
+            <span v-if="selectedRun.review_note">{{ selectedRun.review_note }}</span>
+            <span v-if="selectedRun.retry_of"> · {{ t("Retry of") }} {{ selectedRun.retry_of.slice(0, 8) }}</span>
+          </el-alert>
           <el-alert v-if="selectedRun.error" :title="selectedRun.error" type="error" :closable="false" />
           <div v-if="selectedRun.commit_sha" class="evidence-row">
             <span>{{ t("Commit") }}</span>

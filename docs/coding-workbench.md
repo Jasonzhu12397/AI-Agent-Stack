@@ -46,6 +46,8 @@ Authenticated, project-editor surfaces:
 | GET | `/api/v1/coding/runs/{run_id}/` |
 | GET | `/api/v1/coding/runs/{run_id}/events/` |
 | POST | `/api/v1/coding/runs/{run_id}/cancel/` |
+| POST | `/api/v1/coding/runs/{run_id}/review/` |
+| POST | `/api/v1/coding/runs/{run_id}/retry/` |
 
 Runner surfaces, authenticated by `X-Coding-Runner-Token` plus a stable
 `X-Coding-Runner-Id`:
@@ -55,6 +57,24 @@ Runner surfaces, authenticated by `X-Coding-Runner-Token` plus a stable
 | POST | `/api/v1/coding/runner/claim/` | Lease one queued run; `204` when idle |
 | POST | `/api/v1/coding/runs/{run_id}/events/` | Append a log line and renew the lease |
 | POST | `/api/v1/coding/runs/{run_id}/complete/` | Report `succeeded` or `failed` with evidence |
+
+## Review gate
+
+A succeeded run is not automatically accepted. It enters `review_status =
+pending`, and a project editor decides `approve` or `reject` with an optional
+note of up to 2000 characters. The decision is one-shot: a second review on the
+same run returns `409`, so a later reviewer cannot overwrite the first
+decision's audit record. Approval means the evidence is ready to merge;
+rejection means the objective must be regenerated.
+
+## Retry
+
+Retry queues a new run and never edits the source evidence. Only `failed`,
+`cancelled`, or `succeeded + rejected` runs are retryable; anything else
+returns `409`. The new run copies the repository, objective and base branch and
+records `retry_of` pointing at the source. Its derived idempotency key
+(`retry:{source_run_id}`) allows exactly one retry per source run: repeating the
+call returns the existing retry with `200` instead of queueing a duplicate.
 
 Creating a run requires `Idempotency-Key`. Reusing the key with the same
 repository, objective and base branch returns the original run; a different

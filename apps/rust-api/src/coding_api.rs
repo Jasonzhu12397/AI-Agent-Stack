@@ -36,7 +36,7 @@ const MAX_TEST_REPORT: usize = 512 * 1024;
 const MAX_EVENT_MESSAGE: usize = 2000;
 const MAX_EVENT_PAYLOAD: usize = 64 * 1024;
 const RUN_LEASE_MINUTES: i64 = 15;
-const STATUSES: [&str; 4] = ["queued", "running", "succeeded", "failed"];
+const STATUSES: [&str; 5] = ["queued", "running", "succeeded", "failed", "cancelled"];
 
 #[derive(Deserialize, Default)]
 pub struct PageQuery {
@@ -295,11 +295,14 @@ pub async fn list_runs(
     };
     let status = query.status.as_deref().unwrap_or("").trim();
     if !status.is_empty() && !STATUSES.contains(&status) {
-        return bad_request("status must be queued, running, succeeded or failed.");
+        return bad_request("status must be queued, running, succeeded, failed or cancelled.");
     }
     let rows = if status.is_empty() {
         sqlx::query(
-            "SELECT * FROM core_codingrun \
+            "SELECT id, tenant_id, project_id, repository_id, created_by_id, objective, \
+             base_branch, status, runner_id, lease_expires_at, commit_sha, pull_request_url, \
+             error, retry_of, review_status, reviewed_by_id, reviewed_at, review_note, \
+             created_at, started_at, finished_at, updated_at FROM core_codingrun \
              WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
              ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )
@@ -311,7 +314,10 @@ pub async fn list_runs(
         .await
     } else {
         sqlx::query(
-            "SELECT * FROM core_codingrun \
+            "SELECT id, tenant_id, project_id, repository_id, created_by_id, objective, \
+             base_branch, status, runner_id, lease_expires_at, commit_sha, pull_request_url, \
+             error, retry_of, review_status, reviewed_by_id, reviewed_at, review_note, \
+             created_at, started_at, finished_at, updated_at FROM core_codingrun \
              WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? AND status = ? \
              ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )
@@ -901,6 +907,242 @@ pub async fn complete_run(
     }
 }
 
+/// `POST /api/v1/coding/runs/{run_id}/review/`
+///
+/// A succeeded run still needs a human decision. Approval is one-shot: a second
+/// reviewer cannot overwrite the first decision, and a rejected run can be
+/// retried without editing its original evidence.
+pub async fn review_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let Some((tenant_id, project_id)) = run_scope(pool, &run_id).await else {
+        return not_found("No coding run matches the given query.");
+    };
+    if !editor(pool, &tenant_id, &project_id, user.id).await {
+        return not_found("No coding run matches the given query.");
+    }
+    let payload = match json_object(&body) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let decision = payload
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !matches!(decision, "approve" | "reject") {
+        return bad_request("decision must be approve or reject.");
+    }
+    let note = payload
+        .get("note")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if note.chars().count() > 2000 {
+        return bad_request("note is at most 2000 characters.");
+    }
+    let review_status = if decision == "approve" {
+        "approved"
+    } else {
+        "rejected"
+    };
+    let now = timestamp();
+    let update = sqlx::query(
+        "UPDATE core_codingrun SET review_status = ?, reviewed_by_id = ?, reviewed_at = ?, \
+         review_note = ?, updated_at = ? \
+         WHERE id = ? AND status = 'succeeded' AND review_status = 'pending'",
+    )
+    .bind(review_status)
+    .bind(user.id)
+    .bind(&now)
+    .bind(&note)
+    .bind(&now)
+    .bind(&run_id)
+    .execute(pool)
+    .await;
+    match update {
+        Ok(result) if result.rows_affected() == 0 => {
+            conflict("Only a succeeded run with a pending review can be decided.")
+        }
+        Ok(_) => {
+            if let Err(error) = append_event_row(
+                pool,
+                &run_id,
+                &tenant_id,
+                &project_id,
+                if review_status == "approved" {
+                    "info"
+                } else {
+                    "warning"
+                },
+                if review_status == "approved" {
+                    "Run approved for merge."
+                } else {
+                    "Run rejected by a reviewer."
+                },
+                "",
+            )
+            .await
+            {
+                return database_error_message(error);
+            }
+            if let Err(error) = audit(
+                pool,
+                &state,
+                &headers,
+                &tenant_id,
+                &project_id,
+                "coding.run.reviewed",
+                &run_id,
+                user.id,
+                json!({"decision": decision}),
+            )
+            .await
+            {
+                return database_error_message(error);
+            }
+            match fetch_run(pool, &run_id).await {
+                Ok(Some(run)) => Json(run).into_response(),
+                Ok(None) => unavailable(),
+                Err(error) => database_error_message(error),
+            }
+        }
+        Err(error) => database_error(error),
+    }
+}
+
+/// `POST /api/v1/coding/runs/{run_id}/retry/`
+///
+/// Retry never mutates the failed evidence. It queues a new run linked by
+/// `retry_of`, reusing the same repository, objective and base branch. The
+/// derived idempotency key permits exactly one retry per source run.
+pub async fn retry_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(run_id): Path<String>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return unavailable();
+    };
+    let Some((tenant_id, project_id)) = run_scope(pool, &run_id).await else {
+        return not_found("No coding run matches the given query.");
+    };
+    if !editor(pool, &tenant_id, &project_id, user.id).await {
+        return not_found("No coding run matches the given query.");
+    }
+    let source = sqlx::query(
+        "SELECT repository_id, base_branch, objective, status, review_status \
+         FROM core_codingrun WHERE id = ?",
+    )
+    .bind(&run_id)
+    .fetch_optional(pool)
+    .await;
+    let source = match source {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found("No coding run matches the given query."),
+        Err(error) => return database_error(error),
+    };
+    let status = column_text(&source, "status");
+    let review_status = column_text(&source, "review_status");
+    let retryable = status == "failed"
+        || status == "cancelled"
+        || (status == "succeeded" && review_status == "rejected");
+    if !retryable {
+        return conflict("Only a failed, cancelled or rejected run can be retried.");
+    }
+    if let Ok(Some(existing)) = find_retry(pool, &run_id).await {
+        return (StatusCode::OK, Json(existing)).into_response();
+    }
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    let now = timestamp();
+    let key = format!("retry:{run_id}");
+    let insert = sqlx::query(
+        "INSERT INTO core_codingrun \
+         (id, tenant_id, project_id, repository_id, created_by_id, objective, base_branch, \
+          status, idempotency_key, runner_id, lease_expires_at, commit_sha, pull_request_url, \
+          diff, test_report, error, retry_of, review_status, reviewed_by_id, reviewed_at, \
+          review_note, created_at, started_at, finished_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', NULL, '', '', '', '', '', ?, 'pending', \
+          NULL, NULL, '', ?, NULL, NULL, ?)",
+    )
+    .bind(&retry_id)
+    .bind(&tenant_id)
+    .bind(&project_id)
+    .bind(column_text(&source, "repository_id"))
+    .bind(user.id)
+    .bind(column_text(&source, "objective"))
+    .bind(column_text(&source, "base_branch"))
+    .bind(&key)
+    .bind(&run_id)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await;
+    if let Err(error) = insert {
+        if let Ok(Some(existing)) = find_retry(pool, &run_id).await {
+            return (StatusCode::OK, Json(existing)).into_response();
+        }
+        return database_error(error);
+    }
+    if let Err(error) = append_event_row(
+        pool,
+        &run_id,
+        &tenant_id,
+        &project_id,
+        "info",
+        &format!("Retry queued as {retry_id}."),
+        "",
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = audit(
+        pool,
+        &state,
+        &headers,
+        &tenant_id,
+        &project_id,
+        "coding.run.retried",
+        &run_id,
+        user.id,
+        json!({"retry_id": retry_id}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    match fetch_run(pool, &retry_id).await {
+        Ok(Some(run)) => (StatusCode::CREATED, Json(run)).into_response(),
+        Ok(None) => unavailable(),
+        Err(error) => database_error_message(error),
+    }
+}
+
+async fn find_retry(pool: &AnyPool, run_id: &str) -> Result<Option<Value>, String> {
+    sqlx::query("SELECT * FROM core_codingrun WHERE retry_of = ? ORDER BY created_at ASC LIMIT 1")
+        .bind(run_id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.as_ref().map(run_json))
+        .map_err(|error| error.to_string())
+}
+
 fn runner_id(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-coding-runner-id")
@@ -965,6 +1207,11 @@ fn run_json(row: &sqlx::any::AnyRow) -> Value {
         "diff": column_text(row, "diff"),
         "test_report": column_text(row, "test_report"),
         "error": column_text(row, "error"),
+        "retry_of": column_text(row, "retry_of"),
+        "review_status": column_text(row, "review_status"),
+        "reviewed_by_id": row.try_get::<Option<i64>, _>("reviewed_by_id").ok().flatten(),
+        "reviewed_at": optional_time(row, "reviewed_at"),
+        "review_note": column_text(row, "review_note"),
         "created_at": normalize(column_text(row, "created_at")),
         "started_at": optional_time(row, "started_at"),
         "finished_at": optional_time(row, "finished_at"),

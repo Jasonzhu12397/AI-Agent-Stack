@@ -317,6 +317,10 @@ impl AppState {
             version: "0034_coding_workbench",
             sql: include_str!("../migrations/0034_coding_workbench.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0035_coding_review_and_retry",
+            sql: include_str!("../migrations/0035_coding_review_and_retry.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -1374,6 +1378,14 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/coding/runs/{run_id}/complete/",
                 axum::routing::post(crate::coding_api::complete_run),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/review/",
+                axum::routing::post(crate::coding_api::review_run),
+            )
+            .route(
+                "/api/v1/coding/runs/{run_id}/retry/",
+                axum::routing::post(crate::coding_api::retry_run),
             )
             .route(
                 "/api/v1/coding/runner/claim/",
