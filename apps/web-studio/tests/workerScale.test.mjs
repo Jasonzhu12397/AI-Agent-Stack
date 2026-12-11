@@ -19,7 +19,8 @@ test("the fleet console offers approved worker scaling", () => {
 test("worker scaling is blocked when the agent is offline or the count is invalid", () => {
   assert.match(component, /!targetAgentOnline\(scope\.row\) \|\| !desiredWorkerCount\(scope\.row\)/);
   assert.match(component, /value >= 1 && value <= 2500/);
-  assert.match(component, /approval is required before replicas change/);
+  assert.match(component, /approval is required/);
+  assert.match(component, /scale-down drains selected workers before replicas shrink/);
 });
 
 test("the fleet console requests repair through the approved agent command", () => {
