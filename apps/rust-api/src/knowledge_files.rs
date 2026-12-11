@@ -12,6 +12,8 @@ use quick_xml::events::Event;
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EXTRACTED_CHARS: usize = 1_000_000;
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 20_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -118,7 +120,27 @@ fn pdf_text(bytes: &[u8]) -> Result<String, String> {
         .map_err(|error| format!("The PDF could not be parsed: {error}"))
 }
 
+fn validate_zip(bytes: &[u8]) -> Result<(), String> {
+    let mut archive =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "The file is not a readable zip.")?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err("The office archive has too many entries.".into());
+    }
+    let mut total = 0_u64;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index_raw(index)
+            .map_err(|_| "The office archive is unreadable.".to_string())?;
+        total = total.saturating_add(entry.size());
+        if total > MAX_UNCOMPRESSED_BYTES {
+            return Err("The office archive expands beyond 32 MB.".into());
+        }
+    }
+    Ok(())
+}
+
 fn docx_text(bytes: &[u8]) -> Result<String, String> {
+    validate_zip(bytes)?;
     let mut archive =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "The docx is not a readable zip.")?;
     let mut entry = archive
@@ -165,6 +187,9 @@ fn docx_text(bytes: &[u8]) -> Result<String, String> {
 }
 
 fn spreadsheet_text(bytes: &[u8]) -> Result<String, String> {
+    if bytes.starts_with(b"PK\x03\x04") {
+        validate_zip(bytes)?;
+    }
     let mut workbook = calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec()))
         .map_err(|error| format!("The spreadsheet could not be read: {error}"))?;
     let mut out = String::new();
