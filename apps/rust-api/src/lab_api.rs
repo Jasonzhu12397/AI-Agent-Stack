@@ -73,6 +73,8 @@ async fn fetch_last_run(repository: &str, token: &str) -> Option<Value> {
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .build()
         .ok()?;
     let encoded = WORKFLOW_PATH.replace('/', "%2F");
@@ -87,7 +89,10 @@ async fn fetch_last_run(repository: &str, token: &str) -> Option<Value> {
         .send()
         .await
         .ok()?;
-    let payload: Value = response.json().await.ok()?;
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 256 * 1024)
+        .await
+        .ok()?;
+    let payload: Value = serde_json::from_slice(&bytes).ok()?;
     let run = payload.get("workflow_runs")?.as_array()?.first()?.clone();
     Some(json!({
         "status": run.get("status").cloned().unwrap_or(Value::Null),

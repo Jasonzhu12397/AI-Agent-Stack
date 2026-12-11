@@ -8,7 +8,6 @@
 //! passes an SSRF guard because the URL comes from a tenant, not from us.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -20,12 +19,15 @@ use serde_json::{json, Value};
 use sqlx::{AnyPool, Row};
 
 use crate::proxy::AppState;
+use crate::safe_http::{
+    read_response_limited, validate_public_https, BodyLimitError, PublicTarget,
+};
 
 const SCOPE: &str = "external-agent";
 const PROTOCOLS: [&str; 4] = ["openai_compatible", "a2a", "mcp", "rest"];
 const AUTH_TYPES: [&str; 3] = ["none", "api_key", "oauth_client_credentials"];
 const OAUTH_TOKEN_MAX_BYTES: usize = 65_536;
-pub(crate) const MAX_RESPONSE_BYTES: u64 = 65_536;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 65_536;
 
 fn error(status: StatusCode, code: &str, message: &str, details: Value) -> Response {
     (
@@ -46,60 +48,10 @@ fn text(row: &sqlx::any::AnyRow, column: &str) -> String {
         .unwrap_or_default()
 }
 
-fn usable_ip(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(value) => {
-            !(value.is_private()
-                || value.is_loopback()
-                || value.is_link_local()
-                || value.is_broadcast()
-                || value.is_unspecified()
-                || value.is_multicast()
-                || (value.octets()[0] == 100 && (64..=127).contains(&value.octets()[1])))
-        }
-        IpAddr::V6(value) => {
-            !(value.is_loopback()
-                || value.is_unspecified()
-                || value.is_multicast()
-                || value.is_unique_local()
-                || value.is_unicast_link_local())
-        }
-    }
-}
-
-/// Reject anything that could reach loopback, a private network or the cloud
-/// metadata endpoints. Hostnames must resolve, and every answer must be public,
-/// which closes the DNS-rebinding window between validation and connection.
-pub(crate) async fn validate_target(raw: &str) -> Result<reqwest::Url, &'static str> {
-    let url = reqwest::Url::parse(raw).map_err(|_| "EXTERNAL_AGENT_URL_INVALID")?;
-    if url.scheme() != "https" {
-        return Err("EXTERNAL_AGENT_URL_NOT_HTTPS");
-    }
-    if url.username() != "" || url.password().is_some() || url.fragment().is_some() {
-        return Err("EXTERNAL_AGENT_URL_INVALID");
-    }
-    let host = url.host_str().ok_or("EXTERNAL_AGENT_URL_INVALID")?;
-    if let Ok(address) = host.parse::<IpAddr>() {
-        if !usable_ip(address) {
-            return Err("EXTERNAL_AGENT_URL_PRIVATE_ADDRESS");
-        }
-        return Ok(url);
-    }
-    let port = url.port_or_known_default().unwrap_or(443);
-    let lookup = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|_| "EXTERNAL_AGENT_URL_UNRESOLVED")?;
-    let mut any = false;
-    for address in lookup {
-        any = true;
-        if !usable_ip(address.ip()) {
-            return Err("EXTERNAL_AGENT_URL_PRIVATE_ADDRESS");
-        }
-    }
-    if !any {
-        return Err("EXTERNAL_AGENT_URL_UNRESOLVED");
-    }
-    Ok(url)
+/// Validate an outbound HTTPS URL and keep the resolved addresses so callers
+/// can pin the connection to them.
+pub(crate) async fn validate_target(raw: &str) -> Result<PublicTarget, &'static str> {
+    validate_public_https(raw).await
 }
 
 fn oauth_cache() -> &'static Mutex<HashMap<String, (String, Instant)>> {
@@ -112,7 +64,6 @@ fn oauth_cache() -> &'static Mutex<HashMap<String, (String, Instant)>> {
 /// cache it until shortly before expiry. The token endpoint is held to the same
 /// public-HTTPS SSRF policy as the agent base URL.
 pub(crate) async fn agent_bearer_token(
-    client: &reqwest::Client,
     auth_type: &str,
     sealed: &str,
     platform_secret: Option<&str>,
@@ -145,7 +96,10 @@ pub(crate) async fn agent_bearer_token(
     if token_url.is_empty() || client_id.is_empty() || client_secret.is_empty() {
         return Err("EXTERNAL_AGENT_OAUTH_CONFIG_INVALID");
     }
-    validate_target(token_url).await?;
+    let target = validate_target(token_url).await?;
+    let client = target
+        .client(Duration::from_secs(12))
+        .map_err(|_| "EXTERNAL_AGENT_CLIENT_FAILED")?;
     let cache_key = format!("{token_url}:{client_id}:{scope}:{}", sealed);
     if let Ok(cache) = oauth_cache().lock() {
         if let Some((token, expires)) = cache.get(&cache_key) {
@@ -163,7 +117,7 @@ pub(crate) async fn agent_bearer_token(
         form.push(("scope", scope));
     }
     let response = client
-        .post(token_url)
+        .post(target.url.clone())
         .form(&form)
         .send()
         .await
@@ -180,13 +134,12 @@ pub(crate) async fn agent_bearer_token(
     if response.content_length().unwrap_or(0) as usize > OAUTH_TOKEN_MAX_BYTES {
         return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
     }
-    let bytes = response
-        .bytes()
+    let bytes = read_response_limited(response, OAUTH_TOKEN_MAX_BYTES)
         .await
-        .map_err(|_| "EXTERNAL_AGENT_OAUTH_BODY_FAILED")?;
-    if bytes.len() > OAUTH_TOKEN_MAX_BYTES {
-        return Err("EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE");
-    }
+        .map_err(|error| match error {
+            BodyLimitError::TooLarge => "EXTERNAL_AGENT_OAUTH_RESPONSE_TOO_LARGE",
+            BodyLimitError::Read(_) => "EXTERNAL_AGENT_OAUTH_BODY_FAILED",
+        })?;
     let body: Value =
         serde_json::from_slice(&bytes).map_err(|_| "EXTERNAL_AGENT_OAUTH_RESPONSE_INVALID")?;
     let token = body
@@ -700,12 +653,7 @@ pub async fn test_connection(
             return invalid("INVALID_URL", code, json!({}));
         }
     };
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-    {
+    let client = match target.client(Duration::from_secs(12)) {
         Ok(client) => client,
         Err(_) => {
             update_test_result(pool, &agent_id, "failed", "EXTERNAL_AGENT_CLIENT_FAILED").await;
@@ -719,7 +667,6 @@ pub async fn test_connection(
     };
     if protocol == "mcp" {
         let token = match agent_bearer_token(
-            &client,
             &auth_type,
             &sealed,
             state.config.platform_secret_key.as_deref(),
@@ -737,7 +684,8 @@ pub async fn test_connection(
                 );
             }
         };
-        return match crate::external_ai_mcp::probe(&client, target.clone(), token.as_deref()).await
+        return match crate::external_ai_mcp::probe(&client, target.url.clone(), token.as_deref())
+            .await
         {
             Ok((tools, security)) => {
                 let blocked = security
@@ -780,9 +728,8 @@ pub async fn test_connection(
             }
         };
     }
-    let mut builder = client.get(target.clone());
+    let mut builder = client.get(target.url.clone());
     match agent_bearer_token(
-        &client,
         &auth_type,
         &sealed,
         state.config.platform_secret_key.as_deref(),
@@ -828,7 +775,7 @@ pub async fn test_connection(
             json!({}),
         );
     }
-    if response.content_length().unwrap_or(0) > MAX_RESPONSE_BYTES {
+    if response.content_length().unwrap_or(0) as usize > MAX_RESPONSE_BYTES {
         update_test_result(
             pool,
             &agent_id,
@@ -844,7 +791,34 @@ pub async fn test_connection(
         );
     }
     let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let bytes = match read_response_limited(response, MAX_RESPONSE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(BodyLimitError::TooLarge) => {
+            update_test_result(
+                pool,
+                &agent_id,
+                "failed",
+                "EXTERNAL_AGENT_RESPONSE_TOO_LARGE",
+            )
+            .await;
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "EXTERNAL_AGENT_RESPONSE_TOO_LARGE",
+                "The external agent answered with an oversized body.",
+                json!({}),
+            );
+        }
+        Err(BodyLimitError::Read(cause)) => {
+            update_test_result(pool, &agent_id, "failed", "EXTERNAL_AGENT_BODY_FAILED").await;
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "EXTERNAL_AGENT_BODY_FAILED",
+                "The external agent response could not be read.",
+                json!({"reason": cause}),
+            );
+        }
+    };
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let reachable = status.is_success() || status.as_u16() == 401 || status.as_u16() == 403;
     let (state_label, code) = if reachable && status.is_success() {
         ("online", "")
@@ -974,7 +948,7 @@ async fn update_test_result(pool: &AnyPool, agent_id: &str, status: &str, code: 
 
 #[cfg(test)]
 mod tests {
-    use super::usable_ip;
+    use crate::safe_http::usable_ip;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     #[test]

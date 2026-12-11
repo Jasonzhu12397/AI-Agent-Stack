@@ -1754,12 +1754,13 @@ pub async fn oauth_exchange(
             StatusCode::BAD_REQUEST,
         );
     }
-    let document: Value = match response.json().await {
-        Ok(document) => document,
+    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 1024 * 1024).await;
+    let document: Value = match bytes {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         Err(_) => {
             return oauth_error(
-                "OAUTH_KEY_MISSING",
-                "The platform did not return a key for this authorization.",
+                "OAUTH_EXCHANGE_BODY_FAILED",
+                "The authorization response could not be read.",
                 StatusCode::BAD_GATEWAY,
             )
         }
@@ -2253,7 +2254,9 @@ async fn verify_account_credential(
                 }));
             }
             if status.is_success() {
-                if let Ok(bytes) = response.bytes().await {
+                if let Ok(bytes) =
+                    crate::plugin_host_guard::read_limited_bytes(response, 1024 * 1024).await
+                {
                     if let Ok(document) = serde_json::from_slice::<Value>(&bytes) {
                         available = chat_model_names(&document);
                     }

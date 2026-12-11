@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{AnyPool, Row};
 
 use crate::proxy::AppState;
+use crate::safe_http::{read_response_limited, BodyLimitError};
 
 const DELEGATE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 262_144;
@@ -243,10 +244,12 @@ async fn a2a_poll(
         if response.content_length().unwrap_or(0) as usize > MAX_RESPONSE_BYTES {
             return Err("tasks/get answered an oversized body.".into());
         }
-        let bytes = response.bytes().await.map_err(|cause| cause.to_string())?;
-        if bytes.len() > MAX_RESPONSE_BYTES {
-            return Err("tasks/get answered an oversized body.".into());
-        }
+        let bytes = read_response_limited(response, MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|error| match error {
+                BodyLimitError::TooLarge => "tasks/get answered an oversized body.".to_string(),
+                BodyLimitError::Read(cause) => cause,
+            })?;
         let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         match body.pointer("/result/status/state").and_then(Value::as_str) {
             Some("completed") => return Ok(body),
@@ -412,21 +415,6 @@ pub async fn delegate(
         }));
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(DELEGATE_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-    {
-        Ok(client) => client,
-        Err(cause) => {
-            return Err(DelegateError::new(
-                StatusCode::BAD_GATEWAY,
-                "EXTERNAL_AGENT_CLIENT_FAILED",
-                format!("Could not build the HTTP client: {cause}"),
-            ));
-        }
-    };
     let task_id = uuid::Uuid::new_v4().to_string();
     let deadline = (Utc::now() + ChronoDuration::seconds(TASK_DEADLINE_SECONDS))
         .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
@@ -523,9 +511,19 @@ pub async fn delegate(
                 continue;
             }
         };
+        let client = match target.client(DELEGATE_TIMEOUT) {
+            Ok(client) => client,
+            Err(cause) => {
+                last_failure = Some(AttemptFailure {
+                    code: "EXTERNAL_AGENT_CLIENT_FAILED".to_string(),
+                    message: "Could not build a pinned HTTP client.",
+                    detail: cause.to_string(),
+                });
+                continue;
+            }
+        };
         let started = std::time::Instant::now();
         let auth_key = match crate::external_ai_api::agent_bearer_token(
-            &client,
             &agent.auth_type,
             &agent.sealed,
             state.config.platform_secret_key.as_deref(),
@@ -545,7 +543,7 @@ pub async fn delegate(
         if agent.protocol == "mcp" {
             match crate::external_ai_mcp::delegate(
                 &client,
-                target.clone(),
+                target.url.clone(),
                 auth_key.as_deref(),
                 &agent.tool_name,
                 &prompt,
@@ -567,7 +565,7 @@ pub async fn delegate(
                 }
             }
         }
-        let mut outbound = client.post(target.clone()).json(&body);
+        let mut outbound = client.post(target.url.clone()).json(&body);
         if let Some(key) = auth_key.as_deref() {
             outbound = outbound.bearer_auth(key);
         }
@@ -604,25 +602,25 @@ pub async fn delegate(
             });
             continue;
         }
-        let bytes = match response.bytes().await {
+        let bytes = match read_response_limited(response, MAX_RESPONSE_BYTES).await {
             Ok(bytes) => bytes,
-            Err(cause) => {
+            Err(BodyLimitError::TooLarge) => {
+                last_failure = Some(AttemptFailure {
+                    code: "EXTERNAL_AGENT_RESPONSE_TOO_LARGE".to_string(),
+                    message: "The external agent answered with an oversized body.",
+                    detail: String::new(),
+                });
+                continue;
+            }
+            Err(BodyLimitError::Read(cause)) => {
                 last_failure = Some(AttemptFailure {
                     code: "EXTERNAL_AGENT_BODY_FAILED".to_string(),
                     message: "The external agent response could not be read.",
-                    detail: cause.to_string(),
+                    detail: cause,
                 });
                 continue;
             }
         };
-        if bytes.len() > MAX_RESPONSE_BYTES {
-            last_failure = Some(AttemptFailure {
-                code: "EXTERNAL_AGENT_RESPONSE_TOO_LARGE".to_string(),
-                message: "The external agent answered with an oversized body.",
-                detail: String::new(),
-            });
-            continue;
-        }
         let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let latency_ms = started.elapsed().as_millis() as u64;
         if !status.is_success() {
@@ -634,7 +632,7 @@ pub async fn delegate(
             continue;
         }
         let parsed = if agent.protocol == "a2a" && a2a_is_pending(&parsed) {
-            match a2a_poll(&client, target.as_str(), auth_key.as_deref(), &parsed).await {
+            match a2a_poll(&client, target.url.as_str(), auth_key.as_deref(), &parsed).await {
                 Ok(parsed) => parsed,
                 Err(cause) => {
                     last_failure = Some(AttemptFailure {

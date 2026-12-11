@@ -8,6 +8,7 @@ description = "Rust Axum API for AI Agent Stack"
 [dependencies]
 aes-gcm = "0.10"
 base64 = "0.22"
+bytes = "1"
 calamine = "0.40.0"
 chrono = { version = "0.4", features = ["clock"] }
 hex = "0.4"
