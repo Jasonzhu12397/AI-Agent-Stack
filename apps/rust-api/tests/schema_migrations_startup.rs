@@ -75,6 +75,8 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0031_capability_approval_arguments",
             "0032_mcp_security",
             "0033_plugin_concurrency",
+            "0034_coding_workbench",
+            "0035_coding_review_and_retry",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));
