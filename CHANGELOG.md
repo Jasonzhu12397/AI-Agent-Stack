@@ -10,6 +10,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Fixed
 
+- Coding Workbench reads and writes failed on PostgreSQL because `sqlx::Any` cannot decode `TIMESTAMPTZ` and rejects text binds into it. A new PostgreSQL migration converts the repository, run and run-event timestamp columns to RFC 3339 text with a `USING` conversion that preserves existing rows; the API keeps its string binds, and a PostgreSQL integration test creates a repository, queues and claims a run, appends an event and reads the stored timestamp.
 - Workflow run-log inserts bound an RFC 3339 string to a `TIMESTAMP` column. SQLite accepted it, PostgreSQL rejected the statement, and the error was discarded, so `core_workflowrunlog` stayed empty on PostgreSQL even though the console polls it. The insert now uses `CURRENT_TIMESTAMP`, which both backends type correctly, and a failed append is logged instead of silently ignored. A PostgreSQL integration test inserts a log and reads the stored timestamp back.
 
 ### Security
