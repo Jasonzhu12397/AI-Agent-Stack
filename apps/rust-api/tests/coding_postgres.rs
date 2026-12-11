@@ -132,6 +132,9 @@ async fn request(
 
 #[tokio::test]
 async fn coding_lifecycle_writes_timestamptz_on_postgres() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .try_init();
     let Some(url) = database_url() else {
         return;
     };
