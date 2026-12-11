@@ -13,6 +13,7 @@
 //! works in its own checkout, and reports back. That keeps arbitrary command
 //! execution outside the control plane and makes the runner replaceable.
 
+use crate::sqldialect::timestamp as ts_bind;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -142,12 +143,15 @@ pub async fn create_repository(
     );
     let token_hash = crate::identity::session_token_hash(&runner_token);
     let now = timestamp();
-    let insert = sqlx::query(
+    let pg = crate::tenancy::is_postgres(&state);
+    let insert = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO core_codingrepository \
          (id, tenant_id, project_id, name, remote_url, default_branch, runner_token_hash, \
           created_by_id, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, {}, {})",
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&repository_id)
     .bind(&tenant_id)
     .bind(&project_id)
@@ -235,10 +239,12 @@ pub async fn rotate_repository_token(
     );
     let token_hash = crate::identity::session_token_hash(&runner_token);
     let now = timestamp();
-    let update = sqlx::query(
-        "UPDATE core_codingrepository SET runner_token_hash = ?, updated_at = ? \
+    let pg = crate::tenancy::is_postgres(&state);
+    let update = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_codingrepository SET runner_token_hash = ?, updated_at = {} \
          WHERE id = ? AND CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ?",
-    )
+        ts_bind(pg)
+    )))
     .bind(&token_hash)
     .bind(&now)
     .bind(&repository_id)
@@ -416,13 +422,16 @@ pub async fn create_run(
 
     let run_id = uuid::Uuid::new_v4().to_string();
     let now = timestamp();
-    let insert = sqlx::query(
+    let pg = crate::tenancy::is_postgres(&state);
+    let insert = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO core_codingrun \
          (id, tenant_id, project_id, repository_id, created_by_id, objective, base_branch, \
           status, idempotency_key, runner_id, lease_expires_at, commit_sha, pull_request_url, \
           diff, test_report, error, created_at, started_at, finished_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', NULL, '', '', '', '', '', ?, NULL, NULL, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', NULL, '', '', '', '', '', {}, NULL, NULL, {})",
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&run_id)
     .bind(&tenant_id)
     .bind(&project_id)
@@ -552,10 +561,13 @@ pub async fn cancel_run(
         return not_found("No coding run matches the given query.");
     }
     let now = timestamp();
-    let update = sqlx::query(
-        "UPDATE core_codingrun SET status = 'cancelled', finished_at = ?, updated_at = ? \
+    let pg = crate::tenancy::is_postgres(&state);
+    let update = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_codingrun SET status = 'cancelled', finished_at = {}, updated_at = {} \
          WHERE id = ? AND status IN ('queued', 'running')",
-    )
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&now)
     .bind(&now)
     .bind(&run_id)
@@ -571,6 +583,7 @@ pub async fn cancel_run(
                 "warning",
                 "Run cancelled by the operator.",
                 "",
+                crate::tenancy::is_postgres(&state),
             )
             .await
             {
@@ -609,11 +622,14 @@ pub async fn claim_run(State(state): State<AppState>, headers: HeaderMap) -> Res
     // lease is the only truth: once it expires the run returns to the queue and
     // the previous runner can no longer append events or complete it.
     let now_text = timestamp();
-    let requeue = sqlx::query(
+    let pg = crate::tenancy::is_postgres(&state);
+    let requeue = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE core_codingrun SET status = 'queued', runner_id = '', lease_expires_at = NULL, \
-         updated_at = ? WHERE repository_id = ? AND status = 'running' \
-         AND lease_expires_at IS NOT NULL AND lease_expires_at < ?",
-    )
+         updated_at = {} WHERE repository_id = ? AND status = 'running' \
+         AND lease_expires_at IS NOT NULL AND lease_expires_at < {}",
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&now_text)
     .bind(&repository.id)
     .bind(&now_text)
@@ -639,11 +655,14 @@ pub async fn claim_run(State(state): State<AppState>, headers: HeaderMap) -> Res
     let now = Utc::now();
     let lease =
         (now + Duration::minutes(RUN_LEASE_MINUTES)).to_rfc3339_opts(SecondsFormat::Micros, false);
-    let update = sqlx::query(
-        "UPDATE core_codingrun SET status = 'running', runner_id = ?, lease_expires_at = ?, \
-         started_at = COALESCE(started_at, ?), updated_at = ? \
+    let update = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_codingrun SET status = 'running', runner_id = ?, lease_expires_at = {}, \
+         started_at = COALESCE(started_at, {}), updated_at = {} \
          WHERE id = ? AND status = 'queued'",
-    )
+        ts_bind(pg),
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&runner_id)
     .bind(&lease)
     .bind(timestamp())
@@ -664,6 +683,7 @@ pub async fn claim_run(State(state): State<AppState>, headers: HeaderMap) -> Res
                 "info",
                 &format!("Run claimed by {runner_id}."),
                 "",
+                crate::tenancy::is_postgres(&state),
             )
             .await
             {
@@ -750,6 +770,7 @@ pub async fn append_event(
         &level,
         &message,
         &extra_text,
+        crate::tenancy::is_postgres(&state),
     )
     .await
     {
@@ -757,13 +778,17 @@ pub async fn append_event(
     }
     let lease = (Utc::now() + Duration::minutes(RUN_LEASE_MINUTES))
         .to_rfc3339_opts(SecondsFormat::Micros, false);
-    if let Err(error) =
-        sqlx::query("UPDATE core_codingrun SET lease_expires_at = ?, updated_at = ? WHERE id = ?")
-            .bind(&lease)
-            .bind(timestamp())
-            .bind(&run_id)
-            .execute(pool)
-            .await
+    let pg = crate::tenancy::is_postgres(&state);
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_codingrun SET lease_expires_at = {}, updated_at = {} WHERE id = ?",
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
+    .bind(&lease)
+    .bind(timestamp())
+    .bind(&run_id)
+    .execute(pool)
+    .await
     {
         return database_error(error);
     }
@@ -853,11 +878,15 @@ pub async fn complete_run(
         return bad_request("error is at most 4000 characters.");
     }
     let now = timestamp();
-    let update = sqlx::query(
+    let pg = crate::tenancy::is_postgres(&state);
+    let update = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE core_codingrun SET status = ?, commit_sha = ?, pull_request_url = ?, diff = ?, \
-         test_report = ?, error = ?, finished_at = ?, updated_at = ? \
-         WHERE id = ? AND status = 'running' AND runner_id = ? AND lease_expires_at >= ?",
-    )
+         test_report = ?, error = ?, finished_at = {}, updated_at = {} \
+         WHERE id = ? AND status = 'running' AND runner_id = ? AND lease_expires_at >= {}",
+        ts_bind(pg),
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(status)
     .bind(&commit_sha)
     .bind(&pull_request_url)
@@ -892,6 +921,7 @@ pub async fn complete_run(
                     "Runner reported a failed coding run."
                 },
                 "",
+                crate::tenancy::is_postgres(&state),
             )
             .await
             {
@@ -958,11 +988,14 @@ pub async fn review_run(
         "rejected"
     };
     let now = timestamp();
-    let update = sqlx::query(
-        "UPDATE core_codingrun SET review_status = ?, reviewed_by_id = ?, reviewed_at = ?, \
-         review_note = ?, updated_at = ? \
+    let pg = crate::tenancy::is_postgres(&state);
+    let update = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core_codingrun SET review_status = ?, reviewed_by_id = ?, reviewed_at = {}, \
+         review_note = ?, updated_at = {} \
          WHERE id = ? AND status = 'succeeded' AND review_status = 'pending'",
-    )
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(review_status)
     .bind(user.id)
     .bind(&now)
@@ -992,6 +1025,7 @@ pub async fn review_run(
                     "Run rejected by a reviewer."
                 },
                 "",
+                crate::tenancy::is_postgres(&state),
             )
             .await
             {
@@ -1071,15 +1105,18 @@ pub async fn retry_run(
     let retry_id = uuid::Uuid::new_v4().to_string();
     let now = timestamp();
     let key = format!("retry:{run_id}");
-    let insert = sqlx::query(
+    let pg = crate::tenancy::is_postgres(&state);
+    let insert = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO core_codingrun \
          (id, tenant_id, project_id, repository_id, created_by_id, objective, base_branch, \
           status, idempotency_key, runner_id, lease_expires_at, commit_sha, pull_request_url, \
           diff, test_report, error, retry_of, review_status, reviewed_by_id, reviewed_at, \
           review_note, created_at, started_at, finished_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', NULL, '', '', '', '', '', ?, 'pending', \
-          NULL, NULL, '', ?, NULL, NULL, ?)",
-    )
+          NULL, NULL, '', {}, NULL, NULL, {})",
+        ts_bind(pg),
+        ts_bind(pg)
+    )))
     .bind(&retry_id)
     .bind(&tenant_id)
     .bind(&project_id)
@@ -1107,6 +1144,7 @@ pub async fn retry_run(
         "info",
         &format!("Retry queued as {retry_id}."),
         "",
+        crate::tenancy::is_postgres(&state),
     )
     .await
     {
@@ -1331,6 +1369,7 @@ async fn append_event_row(
     level: &str,
     message: &str,
     payload: &str,
+    postgres: bool,
 ) -> Result<(), String> {
     let sequence = sqlx::query_scalar::<_, i64>(
         "SELECT COALESCE(MAX(sequence), 0) + 1 FROM core_codingrunevent WHERE run_id = ?",
@@ -1339,11 +1378,12 @@ async fn append_event_row(
     .fetch_one(pool)
     .await
     .map_err(|error| error.to_string())?;
-    sqlx::query(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO core_codingrunevent \
          (id, run_id, tenant_id, project_id, sequence, level, message, payload, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, {})",
+        ts_bind(postgres)
+    )))
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(run_id)
     .bind(tenant_id)
