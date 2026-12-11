@@ -278,6 +278,25 @@ mod tests {
     }
 
     #[test]
+    fn office_archives_that_expand_too_far_are_refused() {
+        use std::io::Write;
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            writer
+                .start_file(
+                    "word/document.xml",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+            writer.write_all(&vec![b'a'; 33 * 1024 * 1024]).unwrap();
+            writer.finish().unwrap();
+        }
+        let error = extract("bomb.docx", buffer.get_ref()).unwrap_err();
+        assert!(error.contains("expands beyond"));
+    }
+
+    #[test]
     fn pdf_text_is_extracted_from_a_real_document() {
         let bytes = include_bytes!("../tests/fixtures/knowledge-sample.pdf");
         let extracted = extract("runbook.pdf", bytes).unwrap();
