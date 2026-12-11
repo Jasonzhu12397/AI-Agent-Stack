@@ -11,6 +11,9 @@ const TENANT: &str = "11111111-1111-1111-1111-111111111111";
 const PROJECT: &str = "22222222-2222-2222-2222-222222222222";
 const OWNER_SESSION: &str = "owner-session";
 const VIEWER_SESSION: &str = "viewer-session";
+const OUTSIDER_SESSION: &str = "outsider-session";
+const OTHER_TENANT: &str = "33333333-3333-3333-3333-333333333333";
+const OTHER_PROJECT: &str = "44444444-4444-4444-4444-444444444444";
 
 async fn state() -> (AppState, String) {
     let path =
@@ -43,7 +46,7 @@ async fn state() -> (AppState, String) {
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
-    for (id, username) in [(1, "alice"), (2, "carol")] {
+    for (id, username) in [(1, "alice"), (2, "carol"), (3, "mallory")] {
         sqlx::query(
             "INSERT INTO platform_users (id, username, email, is_staff, is_active) VALUES (?, ?, ?, 0, 1)",
         )
@@ -85,7 +88,15 @@ async fn state() -> (AppState, String) {
             .await
             .unwrap();
     }
-    for (session, user) in [(OWNER_SESSION, 1), (VIEWER_SESSION, 2)] {
+    sqlx::query("INSERT INTO core_tenant (id, name, slug, created_at) VALUES (?, 'Other', 'other', datetime('now'))").bind(OTHER_TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) VALUES (?, ?, 3, 'owner', datetime('now'))").bind(uuid::Uuid::new_v4().to_string()).bind(OTHER_TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_project (id, tenant_id, name, slug, created_at) VALUES (?, ?, 'Other', 'other', datetime('now'))").bind(OTHER_PROJECT).bind(OTHER_TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES (?, ?, 3, 'admin', datetime('now'))").bind(uuid::Uuid::new_v4().to_string()).bind(OTHER_PROJECT).execute(&pool).await.unwrap();
+    for (session, user) in [
+        (OWNER_SESSION, 1),
+        (VIEWER_SESSION, 2),
+        (OUTSIDER_SESSION, 3),
+    ] {
         let data = session_token_hash(session);
         sqlx::query("INSERT INTO rust_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, datetime('now', '+1 day'), CURRENT_TIMESTAMP)").bind(&data).bind(user).execute(&pool).await.unwrap();
     }
@@ -149,6 +160,61 @@ async fn creates_and_reads_workflow_drafts() {
     let (status, body) = call(&state, "GET", &detail, VIEWER_SESSION, json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["id"], workflow_id);
+}
+
+#[tokio::test]
+async fn a_workflow_id_does_not_cross_tenants() {
+    let (state, _path) = state().await;
+    let collection = format!("/api/v1/tenants/{TENANT}/projects/{PROJECT}/workflows/");
+    let (status, body) = call(
+        &state,
+        "POST",
+        &collection,
+        OWNER_SESSION,
+        json!({"name": "Private", "slug": "private", "draft_definition": {"nodes": [], "edges": []}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let workflow_id = body["id"].as_str().unwrap();
+    for (method, path, payload) in [
+        (
+            "GET",
+            format!("/api/v1/workflows/{workflow_id}/"),
+            json!({}),
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/workflows/{workflow_id}/"),
+            json!({"name": "Stolen"}),
+        ),
+        (
+            "POST",
+            format!("/api/v1/workflows/{workflow_id}/publish/"),
+            json!({}),
+        ),
+        (
+            "GET",
+            format!("/api/v1/workflows/{workflow_id}/runs/"),
+            json!({}),
+        ),
+        (
+            "POST",
+            format!("/api/v1/workflows/{workflow_id}/validate/"),
+            json!({}),
+        ),
+    ] {
+        let (status, body) = call(&state, method, &path, OUTSIDER_SESSION, payload).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {body}");
+    }
+    let (status, _) = call(
+        &state,
+        "GET",
+        &format!("/api/v1/tenants/{OTHER_TENANT}/projects/{OTHER_PROJECT}/workflows/"),
+        OUTSIDER_SESSION,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
