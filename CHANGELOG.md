@@ -8,6 +8,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ### Added
 
+### Fixed
+
+- Workflow run-log inserts bound an RFC 3339 string to a `TIMESTAMP` column. SQLite accepted it, PostgreSQL rejected the statement, and the error was discarded, so `core_workflowrunlog` stayed empty on PostgreSQL even though the console polls it. The insert now uses `CURRENT_TIMESTAMP`, which both backends type correctly, and a failed append is logged instead of silently ignored. A PostgreSQL integration test inserts a log and reads the stored timestamp back.
+
 ### Security
 
 - A PostgreSQL token-budget test now starts two 80-token reservations at once against a 100-token daily limit and asserts exactly one succeeds, the other receives `TENANT_TOKEN_BUDGET_EXCEEDED`, and the reserved total remains 80.

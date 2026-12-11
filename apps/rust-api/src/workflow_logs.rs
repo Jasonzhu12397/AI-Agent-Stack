@@ -11,7 +11,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value};
 use sqlx::{AnyPool, Row};
 
@@ -28,11 +27,10 @@ pub async fn append(
     metadata: Value,
 ) {
     let id = uuid::Uuid::new_v4().to_string();
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
-    let _ = sqlx::query(
+    if let Err(error) = sqlx::query(
         "INSERT INTO core_workflowrunlog \
          (id, workflow_run_id, level, message, node_id, metadata, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
     )
     .bind(&id)
     .bind(run_id)
@@ -40,9 +38,11 @@ pub async fn append(
     .bind(message)
     .bind(node_id)
     .bind(metadata.to_string())
-    .bind(&now)
     .execute(pool)
-    .await;
+    .await
+    {
+        tracing::warn!(%error, run_id, "could not append a workflow run log");
+    }
 }
 
 async fn run_workflow_id(pool: &AnyPool, run_id: &str) -> Result<Option<String>, String> {
