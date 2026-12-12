@@ -712,7 +712,7 @@ fn validate_config(
             .and_then(Value::as_object)
             .ok_or_else(|| format!("Loop node {node_id} requires an inline body object."))?;
         let body_type = body.get("type").and_then(Value::as_str).unwrap_or("");
-        if !["llm", "tool", "knowledge_search", "agent"].contains(&body_type) {
+        if !["llm", "tool", "knowledge_search", "agent", "http"].contains(&body_type) {
             return Err(format!("Loop node {node_id} body type is not supported."));
         }
         let body_config = match body.get("config") {
@@ -1265,6 +1265,28 @@ fn capability_risk_level(declaration: &Value) -> String {
 #[cfg(test)]
 mod risk_tests {
     use super::*;
+
+    #[test]
+    fn loops_can_poll_an_http_endpoint() {
+        let definition = json!({
+            "nodes": [
+                {"id": "start", "type": "start", "config": {}},
+                {"id": "poll", "type": "loop", "config": {
+                    "max_iterations": 3,
+                    "body": {"type": "http", "config": {
+                        "url": "https://status.example.com/jobs/42",
+                        "method": "GET"
+                    }}
+                }},
+                {"id": "end", "type": "end", "config": {"source_node": "poll"}}
+            ],
+            "edges": [
+                {"source": "start", "target": "poll"},
+                {"source": "poll", "target": "end"}
+            ]
+        });
+        assert!(validate(&definition).is_ok());
+    }
 
     #[test]
     fn unknown_capability_risk_values_fail_closed() {

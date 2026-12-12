@@ -1664,7 +1664,7 @@ async fn execute_node_inner(
                 let output = Box::pin(execute_node(ctx, graph, &body_node, run_state, run)).await?;
                 outputs.push(output.clone());
                 current = output;
-                if current.get("continue").and_then(Value::as_bool) == Some(false) {
+                if !loop_continues(&current) {
                     break;
                 }
             }
@@ -1678,11 +1678,27 @@ async fn execute_node_inner(
                 json!({node.id.clone(): {"outputs": outputs.clone()}}),
             );
             Ok(
-                json!({"iterations": outputs.len(), "outputs": outputs, "output": outputs.last().cloned().unwrap_or(Value::Null), "stopped_early": outputs.last().and_then(|value| value.get("continue")).and_then(Value::as_bool) == Some(false)}),
+                json!({"iterations": outputs.len(), "outputs": outputs, "output": outputs.last().cloned().unwrap_or(Value::Null), "stopped_early": outputs.last().is_some_and(|value| !loop_continues(value))}),
             )
         }
         other => Err(format!("Unsupported workflow node type: {other}")),
     }
+}
+
+/// A loop body may answer `continue` directly or inside an HTTP node's parsed
+/// `json` body. Anything else keeps polling, so a malformed response cannot
+/// silently stop a loop that is meant to wait for completion.
+fn loop_continues(value: &Value) -> bool {
+    value
+        .get("continue")
+        .and_then(Value::as_bool)
+        .or_else(|| {
+            value
+                .get("json")
+                .and_then(|json| json.get("continue"))
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(true)
 }
 
 fn bump_usage(state: &mut Map<String, Value>, input: i64, output: i64) {
@@ -2577,5 +2593,19 @@ mod parallel_batch_tests {
             node_token_ceiling(500, 100, 600, 50).unwrap_err(),
             "WORKFLOW_NODE_TOKEN_BUDGET_EXHAUSTED"
         );
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::loop_continues;
+    use serde_json::json;
+
+    #[test]
+    fn http_loop_reads_continue_from_the_parsed_body() {
+        assert!(!loop_continues(&json!({"json": {"continue": false}})));
+        assert!(loop_continues(&json!({"json": {"continue": true}})));
+        assert!(loop_continues(&json!({"json": {"status": "running"}})));
+        assert!(!loop_continues(&json!({"continue": false})));
     }
 }
