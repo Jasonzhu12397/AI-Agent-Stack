@@ -304,6 +304,15 @@ export function getCurrentUser(): Promise<CurrentUser> {
   return request<CurrentUser>("/api/v1/auth/me/");
 }
 
+export interface SsoStatus {
+  enabled: boolean;
+  start: string;
+}
+
+export function getSsoStatus(): Promise<SsoStatus> {
+  return request<SsoStatus>("/api/v1/auth/oidc/status/");
+}
+
 export async function login(
   username: string,
   password: string,

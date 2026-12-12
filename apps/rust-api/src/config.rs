@@ -15,6 +15,20 @@ pub struct Config {
     pub worker_poll_seconds: u64,
     pub connector_rate_limit_per_minute: u64,
     pub trusted_proxy_cidrs: Vec<ipnet::IpNet>,
+    pub oidc: Option<OidcConfig>,
+}
+
+/// OpenID Connect discovery and authorization-code settings. Keeping them in
+/// the typed config means a route cannot accidentally read a half-configured
+/// provider from the environment.
+#[derive(Clone, Debug)]
+pub struct OidcConfig {
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub redirect_uri: String,
+    pub scopes: String,
+    pub allow_http: bool,
 }
 
 const SECRET_FILE_LIMIT: u64 = 4096;
@@ -223,6 +237,7 @@ impl Config {
             worker_poll_seconds: 2,
             connector_rate_limit_per_minute: 120,
             trusted_proxy_cidrs: Vec::new(),
+            oidc: None,
         }
     }
 
@@ -306,6 +321,8 @@ impl Config {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        let oidc = load_oidc(production)?;
+
         Ok(Self {
             listen,
             database_url: Some(database_url),
@@ -328,6 +345,7 @@ impl Config {
                 .filter(|value| (1..=60).contains(value))
                 .unwrap_or(2),
             trusted_proxy_cidrs,
+            oidc,
         })
     }
 }
@@ -336,6 +354,90 @@ impl Config {
 /// preview bundle and the Rust test harness, never for a deployed API.
 fn database_url_acceptable(production: bool, url: &str) -> bool {
     !production || url.starts_with("postgres://") || url.starts_with("postgresql://")
+}
+
+fn load_oidc(production: bool) -> Result<Option<OidcConfig>, String> {
+    let issuer = env::var("OIDC_ISSUER")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let client_id = env::var("OIDC_CLIENT_ID")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let client_secret = env::var("OIDC_CLIENT_SECRET")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let redirect_uri = env::var("OIDC_REDIRECT_URI")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if issuer.is_none() && client_id.is_none() && client_secret.is_none() && redirect_uri.is_none()
+    {
+        return Ok(None);
+    }
+    let (Some(issuer), Some(client_id), Some(client_secret), Some(redirect_uri)) =
+        (issuer, client_id, client_secret, redirect_uri)
+    else {
+        return Err(
+            "OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_REDIRECT_URI must be set together"
+                .to_string(),
+        );
+    };
+    let allow_http = parse_bool("OIDC_ALLOW_HTTP", false)?;
+    if production && allow_http {
+        return Err("OIDC_ALLOW_HTTP is not allowed when APP_ENV=production".to_string());
+    }
+    validate_oidc_url(&issuer, "OIDC_ISSUER", allow_http)?;
+    validate_oidc_url(&redirect_uri, "OIDC_REDIRECT_URI", allow_http)?;
+    if client_id.len() > 255 || client_secret.len() > 512 || redirect_uri.len() > 900 {
+        return Err("OIDC client settings are too long".to_string());
+    }
+    let scopes = env::var("OIDC_SCOPES")
+        .unwrap_or_else(|_| "openid email profile".to_string())
+        .split_whitespace()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if !scopes.iter().any(|scope| scope == "openid") {
+        return Err("OIDC_SCOPES must include openid".to_string());
+    }
+    if scopes.len() > 10 || scopes.iter().any(|scope| scope.len() > 64) {
+        return Err("OIDC_SCOPES contains too many or too long values".to_string());
+    }
+    Ok(Some(OidcConfig {
+        issuer: issuer.trim_end_matches('/').to_string(),
+        client_id,
+        client_secret,
+        redirect_uri,
+        scopes: scopes.join(" "),
+        allow_http,
+    }))
+}
+
+fn validate_oidc_url(value: &str, name: &str, allow_http: bool) -> Result<(), String> {
+    let parsed = url::Url::parse(value).map_err(|_| format!("{name} must be an absolute URL"))?;
+    if parsed.username() != "" || parsed.password().is_some() || parsed.fragment().is_some() {
+        return Err(format!("{name} must not contain credentials or a fragment"));
+    }
+    if parsed.query().is_some() {
+        return Err(format!("{name} must not contain a query string"));
+    }
+    let loopback = parsed
+        .host_str()
+        .and_then(|host| {
+            host.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .ok()
+        })
+        .is_some_and(|address| address.is_loopback());
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if allow_http && loopback => Ok(()),
+        _ => Err(format!(
+            "{name} must use HTTPS; insecure HTTP is only allowed for a loopback test provider with OIDC_ALLOW_HTTP=1"
+        )),
+    }
 }
 
 fn parse_bool(name: &str, default: bool) -> Result<bool, String> {

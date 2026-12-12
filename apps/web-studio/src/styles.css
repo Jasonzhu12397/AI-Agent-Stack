@@ -243,6 +243,22 @@ h2 { margin: 0; font-size: calc(25px * var(--app-font-scale, 1)); letter-spacing
 .login-card .el-input__wrapper { background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
 .login-card .el-input__inner { color: var(--text-strong); }
 .login-submit { width: 100%; margin-top: 20px; }
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 2px;
+  color: var(--muted, #8a94a6);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border, #e5e8ef);
+}
 .login-footnote { margin: 22px 0 0; color: var(--text-muted); font-size: calc(11px * var(--app-font-scale, 1)); text-align: center; }
 footer { display: flex; justify-content: space-between; padding: 22px 0 30px; border-top: 1px solid var(--hairline); color: var(--text-muted); font-size: calc(12px * var(--app-font-scale, 1)); }
 .muted { color: var(--text-muted); }

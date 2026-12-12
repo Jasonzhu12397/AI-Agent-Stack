@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { login, type CurrentUser } from "../services/api";
+import { getSsoStatus, login, type CurrentUser } from "../services/api";
 
 const route = useRoute();
 
@@ -10,6 +10,20 @@ const username = ref("");
 const password = ref("");
 const error = ref("");
 const submitting = ref(false);
+const ssoEnabled = ref(false);
+
+function startSso(): void {
+  const next = typeof route.query.next === "string" ? route.query.next : "/";
+  window.location.assign(`/api/v1/auth/oidc/start/?next=${encodeURIComponent(next)}`);
+}
+
+onMounted(async () => {
+  try {
+    ssoEnabled.value = (await getSsoStatus()).enabled;
+  } catch {
+    ssoEnabled.value = false;
+  }
+});
 
 async function submit(): Promise<void> {
   error.value = "";
@@ -66,6 +80,12 @@ async function submit(): Promise<void> {
           Sign in
         </el-button>
       </el-form>
+      <template v-if="ssoEnabled">
+        <div class="login-divider"><span>or</span></div>
+        <el-button class="login-submit" size="large" @click="startSso">
+          Sign in with SSO
+        </el-button>
+      </template>
       <p class="login-footnote">
         New here?
         <router-link :to="{ path: '/register', query: route.query }">Create an account</router-link>

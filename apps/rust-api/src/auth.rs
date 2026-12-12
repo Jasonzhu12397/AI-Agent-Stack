@@ -56,7 +56,7 @@ pub async fn csrf(State(state): State<AppState>, headers: HeaderMap) -> Response
     response
 }
 
-fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+pub(crate) fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
     trusted_client_ip(peer, headers, &state.config.trusted_proxy_cidrs)
 }
 
@@ -169,46 +169,20 @@ pub async fn login(
         tracing::warn!(%error, "rust auth could not clear the login throttle");
     }
 
-    let session_key = new_session_key();
-    let request_id = header_string(&headers, "x-request-id");
-    let remote = client_ip.to_string();
-    let user_agent = header_string(&headers, "user-agent");
-    let audit = AuthAudit {
-        event_type: "auth.login.succeeded",
-        outcome: "success",
-        reason: "authenticated",
-        actor_id: Some(user_id),
-        request_id: &request_id,
-        remote_addr: Some(&remote),
-        user_agent: &user_agent,
-    };
-    if let Err(error) = persist_session(&state, pool, user_id, &session_key).await {
-        tracing::error!(%error, "rust auth could not persist the session");
-        return unavailable("The session could not be created.");
-    }
-    record_session_activity(
+    let session_key = match issue_session(
+        &state,
         pool,
         user_id,
-        &session_key,
-        database_url(&state).starts_with("postgres"),
+        &headers,
+        client_ip,
+        "auth.login.succeeded",
+        "authenticated",
     )
-    .await;
-
-    if let Err(error) = record_auth_event(pool, database_url(&state), audit).await {
-        tracing::error!(%error, "rust auth could not append the login audit event");
-        if let Err(cleanup_error) = sqlx::query("DELETE FROM rust_sessions WHERE token_hash = ?")
-            .bind(session_token_hash(&session_key))
-            .execute(pool)
-            .await
-        {
-            tracing::error!(%cleanup_error, "rust auth could not clean up an unaudited login session");
-        }
-        return unavailable("The login audit event could not be recorded.");
-    }
-    let _ = sqlx::query("UPDATE platform_users SET last_login = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-        .bind(user_id)
-        .execute(pool)
-        .await;
+    .await
+    {
+        Ok(session_key) => session_key,
+        Err(message) => return unavailable(&message),
+    };
 
     let mut response = Json(json!({
         "id": user_id,
@@ -222,6 +196,60 @@ pub async fn login(
         &session_cookie(&session_key, state.config.secure_cookies),
     );
     response
+}
+
+/// Issue one durable browser session and audit it before returning the bearer
+/// value. Both password and federated login go through this single path so a
+/// future login method cannot create an unaudited or non-revocable session.
+pub(crate) async fn issue_session(
+    state: &AppState,
+    pool: &sqlx::AnyPool,
+    user_id: i64,
+    headers: &HeaderMap,
+    client_ip: IpAddr,
+    event_type: &str,
+    reason: &str,
+) -> Result<String, String> {
+    let session_key = new_session_key();
+    let request_id = header_string(headers, "x-request-id");
+    let remote = client_ip.to_string();
+    let user_agent = header_string(headers, "user-agent");
+    let audit = AuthAudit {
+        event_type,
+        outcome: "success",
+        reason,
+        actor_id: Some(user_id),
+        request_id: &request_id,
+        remote_addr: Some(&remote),
+        user_agent: &user_agent,
+    };
+    if let Err(error) = persist_session(state, pool, user_id, &session_key).await {
+        tracing::error!(%error, "rust auth could not persist the session");
+        return Err("The session could not be created.".to_string());
+    }
+    record_session_activity(
+        pool,
+        user_id,
+        &session_key,
+        database_url(state).starts_with("postgres"),
+    )
+    .await;
+    if let Err(error) = record_auth_event(pool, database_url(state), audit).await {
+        tracing::error!(%error, "rust auth could not append the login audit event");
+        if let Err(cleanup_error) = sqlx::query("DELETE FROM rust_sessions WHERE token_hash = ?")
+            .bind(session_token_hash(&session_key))
+            .execute(pool)
+            .await
+        {
+            tracing::error!(%cleanup_error, "rust auth could not clean up an unaudited login session");
+        }
+        return Err("The login audit event could not be recorded.".to_string());
+    }
+    let _ = sqlx::query("UPDATE platform_users SET last_login = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(user_id)
+        .execute(pool)
+        .await;
+    Ok(session_key)
 }
 
 async fn record_session_activity(
@@ -542,7 +570,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
-fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -564,7 +592,7 @@ fn header_string(headers: &HeaderMap, name: &str) -> String {
         .collect()
 }
 
-fn session_cookie(session_key: &str, secure: bool) -> String {
+pub(crate) fn session_cookie(session_key: &str, secure: bool) -> String {
     format!(
         "sessionid={session_key}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}",
         session_age_seconds(),
@@ -587,7 +615,7 @@ fn secure_flag(secure: bool) -> &'static str {
     }
 }
 
-fn append_cookie(response: &mut Response, cookie: &str) {
+pub(crate) fn append_cookie(response: &mut Response, cookie: &str) {
     if let Ok(value) = HeaderValue::from_str(cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }

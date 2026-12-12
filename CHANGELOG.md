@@ -9,6 +9,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 ### Added
 - The system overview now reports a redacted MCP Streamable-HTTP session pool snapshot (enabled, TTL, entries and capacity) and the backend console shows it next to the MCP protocol version.
 
+### Added
+- OpenID Connect SSO with authorization code + PKCE. Discovery, JWKS and token endpoints use the shared public-target policy; state is a single-use database row bound to an HttpOnly cookie; RS256 ID tokens require issuer, audience, expiry, nonce and verified email; existing active users are linked by verified email and SSO sessions go through the same audited session issuer as password login. The console exposes the SSO button only when OIDC is configured.
+
 ### Security
 - Public-target SSRF checks now have one implementation. `plugin_host_guard::is_global_ip` delegates to `safe_http::usable_ip`, so plugin registration and invocation inherit the same IPv4-mapped, RFC 6052 NAT64, documentation, discard and reserved-prefix rules instead of maintaining a second predicate that had already drifted and still accepted `64:ff9b::a00:1` and `64:ff9b::7f00:1`.
 

@@ -60,6 +60,7 @@ pub mod node_bundle_api;
 pub mod notification_api;
 pub mod oauth_refresh_lock;
 pub mod offline_repo_api;
+pub mod oidc;
 pub mod open_data;
 pub mod openapi_import;
 pub mod ops_cli;

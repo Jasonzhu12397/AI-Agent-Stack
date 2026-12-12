@@ -327,6 +327,10 @@ impl AppState {
                 sql: include_str!("../migrations/0036_coding_text_timestamps.sql"),
             });
         }
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0037_oidc_login",
+            sql: include_str!("../migrations/0037_oidc_login.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -501,6 +505,9 @@ pub fn router(state: AppState) -> Router {
             .route("/api/v1/auth/register/", post(crate::auth::register))
             .route("/api/v1/auth/login/", post(crate::auth::login))
             .route("/api/v1/auth/logout/", post(crate::auth::logout))
+            .route("/api/v1/auth/oidc/status/", get(crate::oidc::status))
+            .route("/api/v1/auth/oidc/start/", get(crate::oidc::start))
+            .route("/api/v1/auth/oidc/callback/", get(crate::oidc::callback))
             .route("/api/v1/auth/me/", get(crate::native::current_user))
             .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/execution-targets/",
