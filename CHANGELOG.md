@@ -12,6 +12,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 - Connector `multipart/form-data` operations now accept one base64 file object per field (`{"filename":"...","content_type":"...","base64":"..."}`) up to 384 KiB decoded, reject path separators, control characters, non-plain MIME types and oversized parts, and the console renders a file picker for those arguments. OpenAPI `format: binary` properties are imported as this object schema instead of an unusable string.
 
+- Workflow loop nodes now accept an HTTP body, so a run can poll an endpoint up to ten times. The loop stops early when the HTTP response's parsed JSON body carries `continue: false`; missing or malformed flags keep polling rather than ending the loop silently.
+
 ### Fixed
 
 - Coding Workbench reads and writes failed on PostgreSQL because `sqlx::Any` cannot decode `TIMESTAMPTZ` and rejects text binds into it. A new PostgreSQL migration converts the repository, run and run-event timestamp columns to RFC 3339 text with a `USING` conversion that preserves existing rows; the API keeps its string binds, and a PostgreSQL integration test creates a repository, queues and claims a run, appends an event and reads the stored timestamp.
