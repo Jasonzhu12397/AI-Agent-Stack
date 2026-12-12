@@ -1265,6 +1265,8 @@ pub async fn delete_project_member(
 }
 
 const INVITATION_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+
+type InvitationListRow = (String, String, String, i64, i64, Option<i64>);
 const INVITATION_MAX_PER_TENANT: i64 = 100;
 
 fn normalize_invitation_email(value: &str) -> Option<String> {
@@ -1528,7 +1530,7 @@ pub async fn list_tenant_invitations(
             StatusCode::FORBIDDEN,
         );
     }
-    let rows: Result<Vec<(String, String, String, i64, i64, Option<i64>)>, _> = sqlx::query_as(
+    let rows: Result<Vec<InvitationListRow>, _> = sqlx::query_as(
         "SELECT id, email, role, created_at, expires_at, accepted_at \
          FROM platform_tenant_invitation WHERE CAST(tenant_id AS TEXT) = ? \
          ORDER BY created_at DESC LIMIT 100",

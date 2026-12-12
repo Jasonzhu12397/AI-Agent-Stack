@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 //! OpenID Connect authorization-code login with PKCE.
 //!
 //! Password login and SSO share the same session issuer. A login starts by
