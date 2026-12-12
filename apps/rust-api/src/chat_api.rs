@@ -3005,6 +3005,16 @@ fn multipart_file(content_type: &str, body: &[u8]) -> Result<Option<MultipartFil
     else {
         return Err("the multipart boundary is missing");
     };
+    // RFC 2046 caps a boundary at 70 characters. A huge boundary would make
+    // every delimiter scan compare thousands of bytes across the whole body.
+    if boundary.is_empty()
+        || boundary.len() > 70
+        || boundary
+            .chars()
+            .any(|character| character.is_control() || character == ' ')
+    {
+        return Err("the multipart boundary is invalid");
+    }
     let delimiter = format!("--{boundary}").into_bytes();
     let mut cursor = 0;
     while let Some(start) = find_bytes(body, &delimiter, cursor) {
@@ -3497,6 +3507,13 @@ mod multipart_tests {
             .expect("file part is present");
         assert_eq!(part.filename, "empty.txt");
         assert!(part.bytes.is_empty());
+    }
+
+    #[test]
+    fn an_oversized_boundary_is_refused() {
+        let boundary = "b".repeat(71);
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        assert!(multipart_file(&content_type, b"body").is_err());
     }
 
     #[test]
