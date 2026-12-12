@@ -63,7 +63,87 @@ fn form_pairs(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
     Ok(pairs)
 }
 
-fn multipart_fields(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
+enum MultipartPart {
+    Text(String),
+    File {
+        filename: String,
+        content_type: String,
+        bytes: Vec<u8>,
+    },
+}
+
+const MAX_MULTIPART_FILE_BYTES: usize = 384 * 1024;
+
+fn multipart_file(value: &Map<String, Value>) -> Result<(String, String, Vec<u8>), HttpFault> {
+    const ALLOWED: [&str; 3] = ["filename", "content_type", "base64"];
+    if value.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Multipart file objects accept only filename, content_type and base64.",
+        ));
+    }
+    let filename = value
+        .get("filename")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.len() <= 200)
+        .filter(|name| !name.chars().any(char::is_control))
+        .ok_or_else(|| {
+            HttpFault::new(
+                "CAPABILITY_INVOCATION_FAILED",
+                "Multipart file objects need a filename of at most 200 bytes without control characters.",
+            )
+        })?;
+    if filename.contains(['/', '\\']) {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Multipart filenames must not contain a path separator.",
+        ));
+    }
+    let content_type = value
+        .get("content_type")
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream");
+    if !content_type
+        .chars()
+        .all(|ch| ch.is_ascii_graphic() || ch == ' ')
+        || content_type.contains(';')
+    {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Multipart content types must be a plain MIME type.",
+        ));
+    }
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value.get("base64").and_then(Value::as_str).ok_or_else(|| {
+            HttpFault::new(
+                "CAPABILITY_INVOCATION_FAILED",
+                "Multipart file objects need base64 content.",
+            )
+        })?)
+        .map_err(|_| {
+            HttpFault::new(
+                "CAPABILITY_INVOCATION_FAILED",
+                "Multipart file content is not valid base64.",
+            )
+        })?;
+    if bytes.is_empty() {
+        return Err(HttpFault::new(
+            "CAPABILITY_INVOCATION_FAILED",
+            "Multipart file content is empty.",
+        ));
+    }
+    if bytes.len() > MAX_MULTIPART_FILE_BYTES {
+        return Err(HttpFault::new(
+            "CAPABILITY_BODY_TOO_LARGE",
+            "A multipart file part exceeds 384 KiB.",
+        ));
+    }
+    Ok((filename.to_string(), content_type.to_string(), bytes))
+}
+
+fn multipart_fields(body: &Value) -> Result<Vec<(String, MultipartPart)>, HttpFault> {
     let Some(object) = body.as_object() else {
         return Err(HttpFault::new(
             "CAPABILITY_INVOCATION_FAILED",
@@ -72,19 +152,26 @@ fn multipart_fields(body: &Value) -> Result<Vec<(String, String)>, HttpFault> {
     };
     let mut fields = Vec::with_capacity(object.len());
     for (name, value) in object {
-        let text = match value {
-            Value::String(text) => text.clone(),
-            Value::Number(number) => number.to_string(),
-            Value::Bool(flag) => flag.to_string(),
-            Value::Null => continue,
-            Value::Array(_) | Value::Object(_) => {
-                return Err(HttpFault::new(
+        let part =
+            match value {
+                Value::String(text) => MultipartPart::Text(text.clone()),
+                Value::Number(number) => MultipartPart::Text(number.to_string()),
+                Value::Bool(flag) => MultipartPart::Text(flag.to_string()),
+                Value::Null => continue,
+                Value::Object(object) => {
+                    let (filename, content_type, bytes) = multipart_file(object)?;
+                    MultipartPart::File {
+                        filename,
+                        content_type,
+                        bytes,
+                    }
+                }
+                Value::Array(_) => return Err(HttpFault::new(
                     "CAPABILITY_INVOCATION_FAILED",
-                    "Multipart connector bodies accept scalar text fields only; file parts are not supported.",
-                ))
-            }
-        };
-        fields.push((name.clone(), text));
+                    "Multipart connector bodies accept text scalars and single file objects only.",
+                )),
+            };
+        fields.push((name.clone(), part));
     }
     Ok(fields)
 }
@@ -1010,8 +1097,26 @@ pub async fn invoke_operation(
         } else if operation.get("body_encoding").and_then(Value::as_str) == Some("multipart") {
             let fields = multipart_fields(&body)?;
             let mut form = reqwest::multipart::Form::new();
-            for (name, text) in fields {
-                form = form.text(name, text);
+            for (name, part) in fields {
+                form = match part {
+                    MultipartPart::Text(text) => form.text(name, text),
+                    MultipartPart::File {
+                        filename,
+                        content_type,
+                        bytes,
+                    } => form.part(
+                        name,
+                        reqwest::multipart::Part::bytes(bytes)
+                            .file_name(filename)
+                            .mime_str(&content_type)
+                            .map_err(|_| {
+                                HttpFault::new(
+                                    "CAPABILITY_INVOCATION_FAILED",
+                                    "Multipart content type is invalid.",
+                                )
+                            })?,
+                    ),
+                };
             }
             request = request.multipart(form);
         } else {
@@ -1214,18 +1319,44 @@ mod credential_tests {
     }
 
     #[test]
-    fn multipart_bodies_accept_scalar_text_fields_only() {
-        let body = serde_json::json!({"title": "Q4", "count": 3, "draft": false, "skip": null});
+    fn multipart_bodies_accept_text_and_single_file_parts() {
+        use base64::Engine;
+        let body = serde_json::json!({
+            "title": "Q4", "count": 3, "draft": false, "skip": null,
+            "upload": {
+                "filename": "report.txt",
+                "content_type": "text/plain",
+                "base64": base64::engine::general_purpose::STANDARD.encode(b"hello")
+            }
+        });
         let fields = multipart_fields(&body).unwrap();
-        assert_eq!(
-            fields,
-            vec![
-                ("count".to_string(), "3".to_string()),
-                ("draft".to_string(), "false".to_string()),
-                ("title".to_string(), "Q4".to_string()),
-            ]
-        );
+        assert_eq!(fields.len(), 4);
+        assert!(matches!(&fields[0].1, MultipartPart::Text(text) if text == "3"));
+        assert!(matches!(&fields[1].1, MultipartPart::Text(text) if text == "false"));
+        assert!(matches!(&fields[2].1, MultipartPart::Text(text) if text == "Q4"));
+        match &fields[3].1 {
+            MultipartPart::File {
+                filename,
+                content_type,
+                bytes,
+                ..
+            } => {
+                assert_eq!(filename, "report.txt");
+                assert_eq!(content_type, "text/plain");
+                assert_eq!(bytes, b"hello");
+            }
+            MultipartPart::Text(_) => panic!("expected a file part"),
+        }
         assert!(multipart_fields(&serde_json::json!({"file": {"base64": "AA=="}})).is_err());
+        assert!(
+            multipart_fields(&serde_json::json!({"file": {"filename": "x", "base64": "%%%"}}))
+                .is_err()
+        );
+        assert!(multipart_fields(
+            &serde_json::json!({"file": {"filename": "../x", "base64": "AA=="}})
+        )
+        .is_err());
+        assert!(multipart_fields(&serde_json::json!({"file": {"filename": "x", "content_type": "text/plain; charset=utf-8", "base64": "AA=="}})).is_err());
         assert!(multipart_fields(&serde_json::json!(["a"])).is_err());
     }
 
