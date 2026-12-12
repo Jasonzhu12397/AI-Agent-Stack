@@ -9,7 +9,7 @@
 
 ## Current baseline
 
-Commit `9a523f8b` on `main`: GitHub Actions run `48976902798` is the
+Commit `dca7133e` on `main`: GitHub Actions run `48985645004` is the
 current baseline. The historical rows below predate it and are not current
 evidence.
 (Compose and mTLS ingress, Rust platform API, static analysis, Web unit tests
@@ -54,7 +54,7 @@ Evidence is tied to immutable commits and CI runs. A file existing is not proof 
 | EPH → Target handoff | Code baseline in individual phases; real end-to-end acceptance pending | Real EPH/Target clusters, Ironic/IPA/BMC, CAPI Pivot, BMH migration, EPH cleanup and Worker join |
 | Multi-CNI / SR-IOV / DPDK | Configuration/adapter baseline; physical dataplane pending | Supported NIC/driver/firmware lab, VF, MTU, routing, packet and throughput tests |
 | Day-2 operations | Incomplete acceptance | Upgrade, scale, repair, rollback and disaster-recovery exercises |
-| Production readiness | Incomplete acceptance | OIDC, secret management, mTLS rotation, backup/restore, HA, SLO and security review |
+| Production readiness | Incomplete acceptance | Live OIDC provider round trip, cloud KMS/HSM, mTLS rotation, backup/restore, HA, SLO and security review |
 
 ### Evidence policy
 
@@ -104,7 +104,7 @@ The version reported by `/api/v1/`, `pyproject.toml`, `apps/web-studio/package.j
 
 | Area | Target | Current status |
 |---|---|---|
-| Identity and authorization | Server-derived Principal, tenant/project RBAC | Partial: Rust session login/logout/current-user, CSRF protection, tenant/project RBAC, membership administration, last-owner/last-project-admin protections and membership revocation tested. OIDC/OAuth2, invitations/email workflow, password reset, service identities and fine-grained resource/tool policies remain unimplemented. |
+| Identity and authorization | Server-derived Principal, tenant/project RBAC | Partial: Rust session login/logout/current-user, CSRF protection, tenant/project RBAC, membership administration, last-owner/last-project-admin protections and membership revocation tested. OIDC SSO is implemented and unit-tested, including single-use hashed state plus cookie binding, PKCE, RS256 JWKS validation, verified-email account linking and the shared audited session path; a live provider round trip remains unverified. Invitations/email workflow, password reset, service identities and fine-grained resource/tool policies remain unimplemented. |
 | Durable task queue | Atomic claim, lease, heartbeat, expiry recovery, idempotency | Implemented for safe demo tasks and text-only Agent Runs; tests cover idempotent enqueue, role authorization, completion, stale lease rejection, lease recovery, retryable failure path and cancellation. No external side-effect handlers or Workflow Engine integration yet |
 | Agent runtime | Run snapshots, model routing, Tool Router, durable steps | Partial: published Agent versions and asynchronous single-turn LLM runs work. Multi-step tool calling, model routing/fallback, memory and tool policy integration remain unimplemented |
 | Workflow engine | Versioned DAG, branches, recovery | Partial: immutable versions; start/LLM/condition/end nodes; DAG validation; branch skip; persisted node steps; idempotent run creation. No drag/drop canvas, loop/parallel/join, human approval, HTTP/Code nodes, scheduler/webhook triggers or fault-injection proof of process restart recovery |
@@ -114,7 +114,7 @@ The version reported by `/api/v1/`, `pyproject.toml`, `apps/web-studio/package.j
 | RAG / Memory | ACL-filtered ingestion, retrieval and deletion | Not implemented |
 | Vendor connectors | GitHub/Jira/Graph/Maps/Weather and others | Not implemented / no live API verification |
 | Kubernetes/CAPI/Metal3/Ironic | Target CRD/API versions and test-cluster operations | Partial: node-agent enrollment, heartbeat, command leasing, read-only inspection, EPH CAPI/Metal3 apply, sealed Target Agent bootstrap from the Pivot target kubeconfig and Target Worker/network/storage apply are implemented with fail-closed RBAC preflight before writes. No live management or Target cluster has executed the full sequence, Ironic/IPA/BMC lifecycle remains unverified and end-to-end postconditions have no production evidence |
-| Production readiness | OIDC, secret manager, backup/restore, HA, SLO and security scans | Not implemented / not verified |
+| Production readiness | Live OIDC provider round trip, cloud KMS/HSM, backup/restore, HA, SLO and security scans | OIDC SSO code and unit tests exist; live provider, cloud KMS/HSM, HA and security review not verified |
 
 ## Evidence policy
 
