@@ -682,7 +682,9 @@ pub(crate) async fn invoke(
         let started = std::time::Instant::now();
         let outcome = match protocol.as_str() {
             "mcp" => {
+                let session_scope = format!("{tenant}:{project}:{installation_id}");
                 crate::plugin_protocols::invoke_mcp(
+                    &session_scope,
                     &endpoint,
                     &headers,
                     &manifest,

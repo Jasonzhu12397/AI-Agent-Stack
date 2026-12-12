@@ -4,9 +4,12 @@
 //! endpoint and the capability definition, and normalizes the remote answer
 //! into the same `{text}` / `{data}` contract the capability router expects.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
 pub struct ProtocolFault {
@@ -159,6 +162,145 @@ async fn post_json(
     Ok((status, session, payload))
 }
 
+/// MCP streamable-HTTP sessions live on the server, so a per-process pool lets
+/// later calls skip the two-message handshake without ever sharing a session
+/// between different endpoints or credential sets. Keys are hashes and the
+/// cached value is only the server-issued session id.
+struct CachedMcpSession {
+    session: String,
+    expires: Instant,
+}
+
+const MCP_SESSION_POOL_MAX: usize = 64;
+
+fn mcp_session_pool() -> &'static Mutex<HashMap<String, CachedMcpSession>> {
+    static POOL: OnceLock<Mutex<HashMap<String, CachedMcpSession>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn mcp_session_ttl() -> Option<Duration> {
+    let seconds = std::env::var("MCP_SESSION_POOL_TTL_SECONDS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(120)
+        .min(600);
+    (seconds > 0).then(|| Duration::from_secs(seconds))
+}
+
+fn mcp_session_key(scope: &str, endpoint: &str, headers: &[(String, String)]) -> String {
+    let mut identity = headers
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "accept" | "content-type" | "content-length"
+            )
+        })
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+        .collect::<Vec<_>>();
+    identity.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(scope.as_bytes());
+    hasher.update([0]);
+    hasher.update(endpoint.as_bytes());
+    for (name, value) in identity {
+        hasher.update([0]);
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        hasher.update(value.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+fn cached_mcp_session(key: &str) -> Option<String> {
+    let mut pool = mcp_session_pool().lock().ok()?;
+    match pool.get(key) {
+        Some(entry) if entry.expires > Instant::now() => Some(entry.session.clone()),
+        Some(_) => {
+            pool.remove(key);
+            None
+        }
+        None => None,
+    }
+}
+
+fn remember_mcp_session(key: &str, session: &str) {
+    let Some(ttl) = mcp_session_ttl() else {
+        return;
+    };
+    let Ok(mut pool) = mcp_session_pool().lock() else {
+        return;
+    };
+    let now = Instant::now();
+    pool.retain(|_, entry| entry.expires > now);
+    if pool.len() >= MCP_SESSION_POOL_MAX && !pool.contains_key(key) {
+        if let Some(oldest) = pool
+            .iter()
+            .min_by_key(|(_, entry)| entry.expires)
+            .map(|(key, _)| key.clone())
+        {
+            pool.remove(&oldest);
+        }
+    }
+    pool.insert(
+        key.to_string(),
+        CachedMcpSession {
+            session: session.to_string(),
+            expires: now + ttl,
+        },
+    );
+}
+
+fn forget_mcp_session(key: &str) {
+    if let Ok(mut pool) = mcp_session_pool().lock() {
+        pool.remove(key);
+    }
+}
+
+fn usable_session(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.chars().all(|character| character.is_ascii_graphic())
+}
+
+async fn open_mcp_session(
+    endpoint: &str,
+    headers: &[(String, String)],
+    timeout: u64,
+) -> Result<Option<String>, ProtocolFault> {
+    let (_, session) = rpc_call(
+        endpoint,
+        headers,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "ai-agent-stack", "version": "1.0.0"}
+        }),
+        timeout,
+        None,
+    )
+    .await?;
+    let session = session.filter(|value| usable_session(value));
+    let mut notification_headers = headers.to_vec();
+    notification_headers.push((
+        "Accept".to_string(),
+        "application/json, text/event-stream".to_string(),
+    ));
+    if let Some(session) = session.as_deref() {
+        notification_headers.push(("Mcp-Session-Id".to_string(), session.to_string()));
+    }
+    let _ = post_json(
+        endpoint,
+        &notification_headers,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        timeout,
+        "MCP endpoint",
+    )
+    .await;
+    Ok(session)
+}
+
 fn sse_payload(bytes: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut last = None;
@@ -275,6 +417,7 @@ async fn rpc_call(
 }
 
 pub async fn invoke_mcp(
+    scope: &str,
     endpoint: &str,
     headers: &[(String, String)],
     manifest: &Value,
@@ -301,42 +444,6 @@ pub async fn invoke_mcp(
             "MCP tool mapping produced an invalid tool name.",
         ));
     }
-    // The streamable-HTTP transport requires an initialize round trip before
-    // tools/call; a server that rejects the handshake must fail the invocation
-    // instead of accepting an anonymous call.
-    let (_, session) = rpc_call(
-        endpoint,
-        headers,
-        "initialize",
-        json!({
-            "protocolVersion": "2025-03-26",
-            "capabilities": {},
-            "clientInfo": {"name": "ai-agent-stack", "version": "1.0.0"}
-        }),
-        timeout,
-        None,
-    )
-    .await?;
-    let mut notification_headers = headers.to_vec();
-    notification_headers.push((
-        "Accept".to_string(),
-        "application/json, text/event-stream".to_string(),
-    ));
-    if let Some(session) = session.as_deref().filter(|value| {
-        !value.is_empty()
-            && value.len() <= 256
-            && value.chars().all(|character| character.is_ascii_graphic())
-    }) {
-        notification_headers.push(("Mcp-Session-Id".to_string(), session.to_string()));
-    }
-    let _ = post_json(
-        endpoint,
-        &notification_headers,
-        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        timeout,
-        "MCP endpoint",
-    )
-    .await;
     // A plugin schema is reviewed when it is imported, but the remote server can
     // change its advertised tools afterwards. Re-list and compare with the
     // pinned digest before every call so a post-import poisoning attempt cannot
@@ -347,15 +454,67 @@ pub async fn invoke_mcp(
         .and_then(|security| security.get("schema_sha256"))
         .and_then(Value::as_str)
         .filter(|value| value.len() == 64);
-    let (listing, _) = rpc_call(
-        endpoint,
-        headers,
-        "tools/list",
-        json!({}),
-        timeout,
-        session.as_deref(),
-    )
-    .await?;
+    let cache_key = mcp_session_ttl().map(|_| mcp_session_key(scope, endpoint, headers));
+    let mut session = cache_key.as_deref().and_then(cached_mcp_session);
+    let reused = session.is_some();
+    for attempt in 0..2 {
+        let active = match session.clone() {
+            Some(session) => Some(session),
+            None => {
+                let opened = open_mcp_session(endpoint, headers, timeout).await?;
+                if let (Some(key), Some(id)) = (cache_key.as_deref(), opened.as_deref()) {
+                    remember_mcp_session(key, id);
+                }
+                opened
+            }
+        };
+        match mcp_tool_result(
+            endpoint,
+            headers,
+            manifest,
+            definition,
+            arguments,
+            timeout,
+            active.as_deref(),
+            &remote_name,
+            pinned,
+        )
+        .await
+        {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if attempt == 0 && reused && error.code == "CAPABILITY_UPSTREAM_CLIENT_ERROR" =>
+            {
+                if let Some(key) = cache_key.as_deref() {
+                    forget_mcp_session(key);
+                }
+                session = open_mcp_session(endpoint, headers, timeout).await?;
+                if let (Some(key), Some(id)) = (cache_key.as_deref(), session.as_deref()) {
+                    remember_mcp_session(key, id);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(ProtocolFault::upstream(
+        "MCP session could not be re-established.",
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn mcp_tool_result(
+    endpoint: &str,
+    headers: &[(String, String)],
+    manifest: &Value,
+    definition: &Value,
+    arguments: &Value,
+    timeout: u64,
+    session: Option<&str>,
+    remote_name: &str,
+    pinned: Option<&str>,
+) -> Result<Value, ProtocolFault> {
+    let (listing, _) =
+        rpc_call(endpoint, headers, "tools/list", json!({}), timeout, session).await?;
     let tools = listing
         .get("tools")
         .and_then(Value::as_array)
@@ -377,7 +536,7 @@ pub async fn invoke_mcp(
     }
     if !tools
         .iter()
-        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(remote_name.as_str()))
+        .any(|tool| tool.get("name").and_then(Value::as_str) == Some(remote_name))
     {
         return Err(ProtocolFault::config(
             "MCP_TOOL_NOT_ADVERTISED: the imported tool is not present in the current tools/list.",
@@ -389,7 +548,7 @@ pub async fn invoke_mcp(
         "tools/call",
         json!({"name": remote_name, "arguments": arguments}),
         timeout,
-        session.as_deref(),
+        session,
     )
     .await?;
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
