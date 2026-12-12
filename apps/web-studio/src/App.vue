@@ -14,6 +14,7 @@ import {
   type RoadmapItem,
 } from "./services/api";
 import { currentUser, setAuthenticated, resetAuthCache } from "./router";
+import { safeNextPath } from "./router/guard";
 import CommandPalette from "./components/CommandPalette.vue";
 import NotificationBell from "./components/NotificationBell.vue";
 import { cacheShortcuts, installShortcuts, readCachedShortcuts, type ShortcutHandlers } from "./settings/shortcuts/runtime";
@@ -195,7 +196,7 @@ async function signOut(): Promise<void> {
 function onAuthenticated(user: CurrentUser): void {
   setAuthenticated(user);
   authError.value = "";
-  const next = typeof route.query.next === "string" && route.query.next ? route.query.next : "/";
+  const next = safeNextPath(route.query.next);
   // A console that mounted on the sign-in route already fetched tenants and
   // projects and got 401 for each of them; those empty stores survived the
   // sign-in and made the workbench look unconnected. Reload the same route so
@@ -206,7 +207,8 @@ function onAuthenticated(user: CurrentUser): void {
 function onSessionExpired(): void {
   resetAuthCache();
   authError.value = t("Your session expired. Sign in again to continue.");
-  if (route.path !== "/login") void router.push({ path: "/login", query: { next: route.path } });
+  if (route.path !== "/login")
+    void router.push({ path: "/login", query: { next: safeNextPath(route.fullPath) } });
 }
 
 onMounted(() => {

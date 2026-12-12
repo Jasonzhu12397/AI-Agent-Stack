@@ -23,6 +23,21 @@ export interface GuardContext {
   forbidden?: boolean;
 }
 
+/**
+ * A post-login destination must stay on this site. Protocol-relative,
+ * absolute, backslash and control-character values are rejected rather than
+ * being handed to `window.location.assign`.
+ */
+export function safeNextPath(value: unknown, fallback = "/"): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2048) return fallback;
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 0x21 || code > 0x7e) return fallback;
+  }
+  return value;
+}
+
 export function resolveNavigation(to: GuardRoute, ctx: GuardContext): GuardDecision {
   if (ctx.loading) return { kind: "allow" };
   if (ctx.forbidden) return { kind: "forbidden" };
