@@ -70,6 +70,7 @@ pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Resp
         "websocket": true,
         "server_sent_events": true,
         "mcp_protocol": crate::mcp_api::PROTOCOL_VERSION,
+        "mcp_session_pool": crate::plugin_protocols::mcp_session_pool_status(),
         "key_custody": {
             "source": state.config.platform_key_source(),
             "configured": state.config.platform_secret_key.is_some(),

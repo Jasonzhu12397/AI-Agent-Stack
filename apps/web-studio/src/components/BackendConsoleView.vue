@@ -52,6 +52,17 @@ onMounted(load);
         <span>{{ t("MCP protocol") }}</span>
         <strong>{{ overview.mcp_protocol }}</strong>
       </div>
+      <div v-if="overview.mcp_session_pool" class="backend-card">
+        <span>{{ t("MCP session pool") }}</span>
+        <strong>
+          {{ overview.mcp_session_pool.entries }} / {{ overview.mcp_session_pool.capacity }}
+        </strong>
+        <el-tag :type="overview.mcp_session_pool.enabled ? 'success' : 'info'" size="small">
+          {{ overview.mcp_session_pool.enabled
+            ? `${overview.mcp_session_pool.ttl_seconds}s TTL`
+            : t("disabled") }}
+        </el-tag>
+      </div>
       <div class="backend-card">
         <span>{{ t("Key custody") }}</span>
         <strong>{{ overview.key_custody?.source ?? "unknown" }}</strong>

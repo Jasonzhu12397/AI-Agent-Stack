@@ -4131,6 +4131,12 @@ export type BackendOverview = {
   websocket: boolean;
   server_sent_events: boolean;
   mcp_protocol: string;
+  mcp_session_pool?: {
+    enabled: boolean;
+    ttl_seconds: number;
+    entries: number;
+    capacity: number;
+  };
   key_custody: {
     source: string;
     configured: boolean;

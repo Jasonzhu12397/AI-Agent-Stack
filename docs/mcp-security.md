@@ -123,6 +123,8 @@ exits and the frame loop ends).
 
 ## Streamable-HTTP session pooling
 
+The system overview exposes a redacted `mcp_session_pool` snapshot (`enabled`, `ttl_seconds`, `entries`, `capacity`) and the backend console renders it beside the MCP protocol version. The snapshot never contains session ids, cache keys or credentials.
+
 Repeat calls to the same installed MCP plugin may reuse the server-issued
 `Mcp-Session-Id` instead of running `initialize` and the initialized
 notification for every tool call. The cache key is a SHA-256 over the tenant,

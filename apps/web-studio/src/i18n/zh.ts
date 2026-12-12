@@ -1875,6 +1875,7 @@ export const zhCN: Record<string, string> = {
   "Migrations": "迁移数",
   "pending": "待应用",
   "MCP protocol": "MCP 协议",
+  "MCP session pool": "MCP 会话池",
   "Streaming": "流式传输",
   "Applied schema migrations": "已应用数据库迁移",
   "Backend & API": "后端与 API",

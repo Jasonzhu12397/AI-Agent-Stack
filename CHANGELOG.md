@@ -7,6 +7,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- The system overview now reports a redacted MCP Streamable-HTTP session pool snapshot (enabled, TTL, entries and capacity) and the backend console shows it next to the MCP protocol version.
+
+
+### Added
 
 - Knowledge bases accept real file uploads at `POST /api/v1/knowledge-bases/{id}/upload/`. A multipart `file` part up to 8 MB is converted to text before the existing document transaction: UTF-8 text/markdown/CSV/JSON/YAML are read directly, DOCX is parsed from `word/document.xml`, XLSX/XLS/ODS sheets become tab-separated text, and PDF text extraction runs behind `catch_unwind`. Unknown binary formats are refused, and the extracted title, format and original filename are carried in document metadata. The console now offers a file picker next to the text form, shows the selected file, defaults the title to its stem and calls the same upload endpoint. A generated PDF fixture is extracted in unit and multipart integration tests, and a compressed office archive that would expand beyond 32 MB is refused before parsing.
 

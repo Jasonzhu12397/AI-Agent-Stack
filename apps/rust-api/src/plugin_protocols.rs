@@ -212,6 +212,26 @@ fn mcp_session_key(scope: &str, endpoint: &str, headers: &[(String, String)]) ->
     hex::encode(hasher.finalize())
 }
 
+/// Operational snapshot for the system overview. It never exposes a session
+/// id, credential or cache key.
+pub fn mcp_session_pool_status() -> serde_json::Value {
+    let ttl = mcp_session_ttl();
+    let entries = mcp_session_pool()
+        .lock()
+        .map(|mut pool| {
+            let now = Instant::now();
+            pool.retain(|_, entry| entry.expires > now);
+            pool.len()
+        })
+        .unwrap_or(0);
+    json!({
+        "enabled": ttl.is_some(),
+        "ttl_seconds": ttl.map(|value| value.as_secs()).unwrap_or(0),
+        "entries": entries,
+        "capacity": MCP_SESSION_POOL_MAX,
+    })
+}
+
 fn cached_mcp_session(key: &str) -> Option<String> {
     let mut pool = mcp_session_pool().lock().ok()?;
     match pool.get(key) {
@@ -772,6 +792,14 @@ mod tests {
         let stream = b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"step\":1}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"step\":2}}\n\n";
         assert_eq!(sse_payload(stream).unwrap()["result"]["step"], 2);
         assert!(sse_payload(b"event: message\n\n").is_none());
+    }
+
+    #[test]
+    fn mcp_session_pool_status_reports_capacity_without_secrets() {
+        let status = mcp_session_pool_status();
+        assert_eq!(status["capacity"], MCP_SESSION_POOL_MAX);
+        assert!(status["entries"].as_u64().unwrap_or(1) <= MCP_SESSION_POOL_MAX as u64);
+        assert!(status.get("session").is_none());
     }
 
     #[test]
