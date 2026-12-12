@@ -190,6 +190,27 @@ fn collect_security_schemes(spec: &Value) -> (Map<String, Value>, Vec<Value>) {
 /// schema must be self-contained before it becomes a tool schema. Cycles are
 /// bounded; an unresolved reference degrades to an open object rather than a
 /// schema that incorrectly rejects every payload.
+fn describe_multipart_files(schema: &mut Value) {
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for property in properties.values_mut() {
+        let is_binary = property.get("type").and_then(Value::as_str) == Some("string")
+            && property.get("format").and_then(Value::as_str) == Some("binary");
+        if is_binary {
+            *property = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string"},
+                    "content_type": {"type": "string"},
+                    "base64": {"type": "string"}
+                },
+                "required": ["filename", "base64"]
+            });
+        }
+    }
+}
+
 fn resolve_schema(value: &Value, spec: &Value, depth: usize) -> Value {
     if depth >= 8 {
         return json!({"type": "object"});
@@ -479,7 +500,11 @@ pub fn build_plugin(spec: &Value, source_url: &str, overrides: &Value) -> Result
                 } else if media_type == "multipart/form-data" {
                     body_encoding = Some("multipart");
                 }
-                input_properties.insert("body".into(), resolve_schema(body, spec, 0));
+                let mut resolved = resolve_schema(body, spec, 0);
+                if body_encoding == Some("multipart") {
+                    describe_multipart_files(&mut resolved);
+                }
+                input_properties.insert("body".into(), resolved);
                 if operation
                     .get("requestBody")
                     .and_then(|value| value.get("required"))
@@ -835,7 +860,8 @@ mod tests {
                                         "type": "object",
                                         "properties": {
                                             "title": {"type": "string"},
-                                            "body": {"type": "string"}
+                                            "body": {"type": "string"},
+                                            "attachment": {"type": "string", "format": "binary"}
                                         }
                                     }
                                 }
@@ -853,6 +879,15 @@ mod tests {
             .expect("one imported operation");
         assert_eq!(operation["body_param"], "body");
         assert_eq!(operation["body_encoding"], "multipart");
+        let capability = plugin["manifest"]["capabilities"]
+            .as_array()
+            .and_then(|items| items.first())
+            .expect("one capability");
+        let attachment =
+            &capability["input_schema"]["properties"]["body"]["properties"]["attachment"];
+        assert_eq!(attachment["type"], "object");
+        assert_eq!(attachment["properties"]["filename"]["type"], "string");
+        assert_eq!(attachment["required"][1], "base64");
     }
 
     #[test]
