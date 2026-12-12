@@ -121,6 +121,19 @@ Docker/Podman runtime, so a live container launch with real kernel isolation is
 **not verified**. The mode fails closed if the runtime is absent (the child
 exits and the frame loop ends).
 
+## Streamable-HTTP session pooling
+
+Repeat calls to the same installed MCP plugin may reuse the server-issued
+`Mcp-Session-Id` instead of running `initialize` and the initialized
+notification for every tool call. The cache key is a SHA-256 over the tenant,
+project, installation, endpoint and the credential-bearing request headers, so
+two tenants or two installations never share a session. Only the session id and
+its expiry are stored; the pool is capped at 64 entries. A cached call that
+receives a 4xx status discards the entry and retries once with a fresh
+handshake. `MCP_SESSION_POOL_TTL_SECONDS` defaults to 120, is capped at 600 and
+`0` disables pooling. The cache is per API process; replicas do not share it,
+and a restart simply initializes new sessions.
+
 ## Residual risks
 
 - The scanner is pattern based. Obfuscated instructions that avoid all listed
