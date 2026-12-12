@@ -302,6 +302,14 @@ fn vault_document_url(address: &str, path: &str) -> Result<Url, HttpFault> {
     Ok(url)
 }
 
+/// Private connector endpoints are refused unless a developer explicitly opts
+/// in. Never gate the egress guard on `cfg!(debug_assertions)`, because a debug
+/// binary deployed by mistake would otherwise be an open SSRF proxy.
+fn allow_private_plugin_endpoints() -> bool {
+    std::env::var("AI_AGENT_STACK_ALLOW_PRIVATE_PLUGIN_ENDPOINTS")
+        .is_ok_and(|value| matches!(value.trim(), "1" | "true" | "yes"))
+}
+
 /// Fetch a JSON credential from Vault KV v2 (`data.data`) or KV v1 (`data`).
 /// Secrets never enter logs or error messages.
 async fn fetch_vault_credential(tenant_id: &str, path: &str) -> Result<Value, HttpFault> {
@@ -680,14 +688,14 @@ async fn refresh_oauth(
             form.push(("scope".to_string(), scope.to_string()));
         }
     }
-    let (host, addresses) = if cfg!(debug_assertions) {
+    let (host, addresses) = if allow_private_plugin_endpoints() {
         (String::new(), Vec::new())
     } else {
         crate::plugin_host_guard::validate_public_endpoint(token_url, "token_url")
             .await
             .map_err(|(code, message)| HttpFault::new(code, &message))?
     };
-    let builder = if cfg!(debug_assertions) {
+    let builder = if allow_private_plugin_endpoints() {
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -1045,9 +1053,9 @@ pub async fn invoke_operation(
     let url = format!("{}{rendered}", base_url.trim_end_matches('/'));
     let parsed = url::Url::parse(&url)
         .map_err(|_| HttpFault::new("CAPABILITY_INVOCATION_FAILED", "Connector URL is invalid."))?;
-    // Release builds enforce the public-host guard; debug builds keep the
-    // loopback test fixtures usable without weakening shipped binaries.
-    let (host, addresses) = if cfg!(debug_assertions) {
+    // Never skip the public-host guard based on the build profile. Local
+    // development with loopback connectors requires an explicit opt-in.
+    let (host, addresses) = if allow_private_plugin_endpoints() {
         (
             parsed.host_str().unwrap_or_default().to_string(),
             Vec::new(),
@@ -1057,7 +1065,7 @@ pub async fn invoke_operation(
             .await
             .map_err(|(code, message)| HttpFault::new(code, &message))?
     };
-    let builder = if cfg!(debug_assertions) {
+    let builder = if allow_private_plugin_endpoints() {
         reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(
                 timeout_seconds.clamp(1, 300) as u64,

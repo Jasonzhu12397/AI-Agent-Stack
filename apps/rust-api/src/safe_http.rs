@@ -30,20 +30,44 @@ pub enum BodyLimitError {
 pub fn usable_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(value) => {
+            let octets = value.octets();
             !(value.is_private()
                 || value.is_loopback()
                 || value.is_link_local()
                 || value.is_broadcast()
                 || value.is_unspecified()
                 || value.is_multicast()
-                || (value.octets()[0] == 100 && (64..=127).contains(&value.octets()[1])))
+                || octets[0] == 0
+                || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+                || (octets[0] == 198 && (18..=19).contains(&octets[1]))
+                || octets[0] >= 240)
         }
         IpAddr::V6(value) => {
+            // A dual-stack resolver can return ::ffff:169.254.169.254. The
+            // IPv6 predicates do not treat that as link-local, so unwrap the
+            // mapped IPv4 address and apply the same checks.
+            if let Some(mapped) = value.to_ipv4_mapped() {
+                return usable_ip(IpAddr::V4(mapped));
+            }
+            let segments = value.segments();
+            // RFC 6052 well-known NAT64 prefix embeds an IPv4 destination in
+            // the last 32 bits. On an IPv6-only network a translator would turn
+            // 64:ff9b::10.0.0.1 into a private IPv4 connection, so unwrap it too.
+            if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0 {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    segments[6] as u8,
+                    (segments[7] >> 8) as u8,
+                    segments[7] as u8,
+                );
+                return usable_ip(IpAddr::V4(embedded));
+            }
             !(value.is_loopback()
                 || value.is_unspecified()
                 || value.is_multicast()
                 || value.is_unique_local()
-                || value.is_unicast_link_local())
+                || value.is_unicast_link_local()
+                || (segments[0] & 0xffc0) == 0xfec0)
         }
     }
 }
@@ -62,7 +86,11 @@ pub async fn validate_public_https(raw: &str) -> Result<PublicTarget, &'static s
         .host_str()
         .ok_or("EXTERNAL_AGENT_URL_INVALID")?
         .to_string();
-    if let Ok(address) = host.parse::<IpAddr>() {
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host.as_str());
+    if let Ok(address) = bare_host.parse::<IpAddr>() {
         if !usable_ip(address) {
             return Err("EXTERNAL_AGENT_URL_PRIVATE_ADDRESS");
         }
@@ -198,6 +226,18 @@ mod tests {
 
     #[test]
     fn private_and_metadata_addresses_are_not_usable() {
+        assert!(!usable_ip("::ffff:169.254.169.254".parse().unwrap()));
+        assert!(!usable_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!usable_ip("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(!usable_ip("0.0.0.1".parse().unwrap()));
+        assert!(!usable_ip("198.18.0.1".parse().unwrap()));
+        assert!(!usable_ip("240.0.0.1".parse().unwrap()));
+        assert!(!usable_ip("fec0::1".parse().unwrap()));
+        assert!(!usable_ip("64:ff9b::a00:1".parse().unwrap()));
+        assert!(!usable_ip("64:ff9b::7f00:1".parse().unwrap()));
+        assert!(usable_ip("64:ff9b::808:808".parse().unwrap()));
+        assert!(usable_ip("8.8.8.8".parse().unwrap()));
+        assert!(usable_ip("2606:4700:4700::1111".parse().unwrap()));
         for address in [
             "127.0.0.1",
             "10.0.0.1",

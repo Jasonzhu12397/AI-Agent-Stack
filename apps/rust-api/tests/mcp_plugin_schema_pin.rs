@@ -60,6 +60,9 @@ async fn rpc(
 }
 
 async fn start(tools: Vec<Value>) -> String {
+    // The fake MCP server is deliberately loopback-only; opt in explicitly
+    // rather than relying on a debug-build bypass in the egress guard.
+    std::env::set_var("AI_AGENT_STACK_ALLOW_PRIVATE_PLUGIN_ENDPOINTS", "1");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let router = Router::new().route("/", post(rpc)).with_state(AppState {

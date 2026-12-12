@@ -476,6 +476,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health/live", get(edge_liveness))
         .route("/health/ready", get(health))
         .route("/admin/", get(crate::admin_ui::dashboard))
+        .route("/admin/admin.js", get(crate::admin_ui::admin_script))
         .route(
             "/admin/permissions/",
             get(crate::admin_ui::permissions_page).post(crate::admin_ui::update_permission),
@@ -1456,6 +1457,7 @@ pub fn router(state: AppState) -> Router {
             tenant_membership_guard,
         ))
         .layer(axum::middleware::from_fn(csrf_guard))
+        .layer(axum::middleware::from_fn(security_headers))
         .with_state(state);
     // Route matching runs before ordinary router layers, so a tunnelled
     // PUT/PATCH/DELETE has to be rewritten around the whole router instead of
@@ -1463,6 +1465,72 @@ pub fn router(state: AppState) -> Router {
     // answers 405 and no settings or resource edit can be saved.
     Router::new()
         .fallback_service(tower::util::MapRequestLayer::new(apply_method_override).layer(router))
+}
+
+/// Browsers get a restrictive baseline on every response: no MIME sniffing,
+/// no framing, no referrer leakage, and a self-only script policy. Inline
+/// styles stay allowed because Element Plus sets component styles at runtime.
+async fn security_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let private = {
+        let path = request.uri().path();
+        path.starts_with("/api/") || path.starts_with("/admin/")
+    };
+    let secure = request.uri().scheme_str() == Some("https")
+        || request
+            .headers()
+            .get("x-forwarded-proto")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.eq_ignore_ascii_case("https"));
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        axum::http::HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        axum::http::HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("permissions-policy"),
+        axum::http::HeaderValue::from_static(
+            "camera=(), microphone=(), geolocation=(), payment=()",
+        ),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("cross-origin-opener-policy"),
+        axum::http::HeaderValue::from_static("same-origin-allow-popups"),
+    );
+    if secure {
+        headers.insert(
+            axum::http::header::STRICT_TRANSPORT_SECURITY,
+            axum::http::HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    if private {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        headers.insert(
+            axum::http::HeaderName::from_static("pragma"),
+            axum::http::HeaderValue::from_static("no-cache"),
+        );
+    }
+    headers.insert(
+        axum::http::HeaderName::from_static("content-security-policy"),
+        axum::http::HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        ),
+    );
+    response
 }
 
 /// Proxies in front of this origin may reject PUT/PATCH/DELETE outright, so the
@@ -1608,6 +1676,48 @@ mod sqlite_boot_tests {
         assert_eq!(mode.to_lowercase(), "wal");
         pool.close().await;
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_responses_carry_security_headers() {
+        use tower::ServiceExt;
+        let app = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .route("/api/v1/probe", axum::routing::get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(super::security_headers));
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(response.headers()["x-frame-options"], "DENY");
+        assert_eq!(response.headers()["referrer-policy"], "same-origin");
+        assert!(response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'"));
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/v1/probe")
+                    .header("x-forwarded-proto", "https")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert!(response.headers()["strict-transport-security"]
+            .to_str()
+            .unwrap()
+            .contains("max-age=31536000"));
+        assert_eq!(response.headers()["pragma"], "no-cache");
     }
 
     #[test]

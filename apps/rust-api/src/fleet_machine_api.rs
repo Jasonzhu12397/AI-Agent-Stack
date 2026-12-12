@@ -301,7 +301,11 @@ fn valid_bmc_endpoint(value: &str) -> Result<String, String> {
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
         return Err("endpoint host is not allowed.".into());
     }
-    if let Ok(address) = host.parse::<IpAddr>() {
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host.as_str());
+    if let Ok(address) = bare_host.parse::<IpAddr>() {
         let forbidden = match address {
             IpAddr::V4(value) => {
                 value.is_loopback()
@@ -310,7 +314,14 @@ fn valid_bmc_endpoint(value: &str) -> Result<String, String> {
                     || value.is_link_local()
             }
             IpAddr::V6(value) => {
-                value.is_loopback() || value.is_unspecified() || value.is_multicast()
+                if let Some(mapped) = value.to_ipv4_mapped() {
+                    mapped.is_loopback()
+                        || mapped.is_unspecified()
+                        || mapped.is_multicast()
+                        || mapped.is_link_local()
+                } else {
+                    value.is_loopback() || value.is_unspecified() || value.is_multicast()
+                }
             }
         };
         if forbidden {
@@ -2516,4 +2527,16 @@ pub async fn firmware_upgrade_detail(
         return response;
     }
     Json(job).into_response()
+}
+
+#[cfg(test)]
+mod bmc_endpoint_tests {
+    use super::valid_bmc_endpoint;
+
+    #[test]
+    fn mapped_ipv4_loopback_and_link_local_are_refused() {
+        assert!(valid_bmc_endpoint("https://[::ffff:127.0.0.1]").is_err());
+        assert!(valid_bmc_endpoint("https://[::ffff:169.254.169.254]").is_err());
+        assert!(valid_bmc_endpoint("https://[::ffff:10.0.0.8]").is_ok());
+    }
 }

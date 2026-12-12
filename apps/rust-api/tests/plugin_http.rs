@@ -9,6 +9,9 @@ const SECRET: &str = "local-only-change-before-production";
 const TENANT: &str = "11111111-1111-1111-1111-111111111111";
 
 async fn state() -> AppState {
+    // These fixtures intentionally bind loopback servers; say so explicitly
+    // instead of relying on a debug-build bypass in the egress guard.
+    std::env::set_var("AI_AGENT_STACK_ALLOW_PRIVATE_PLUGIN_ENDPOINTS", "1");
     let path = std::env::temp_dir().join(format!("rust-http-{}.sqlite3", uuid::Uuid::new_v4()));
     std::fs::File::create(&path).unwrap();
     let url = format!("sqlite://{}", path.display());

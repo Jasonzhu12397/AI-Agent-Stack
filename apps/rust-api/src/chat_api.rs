@@ -3024,7 +3024,10 @@ fn multipart_file(content_type: &str, body: &[u8]) -> Result<Option<MultipartFil
             break;
         };
         let mut content_end = next;
-        if content_end >= 2 && &body[content_end - 2..content_end] == b"\r\n" {
+        // Only strip a CRLF that follows the part body. For an empty file part
+        // the two bytes before the boundary belong to the header terminator;
+        // subtracting them would make the slice start after its end and panic.
+        if content_end >= content_start + 2 && &body[content_end - 2..content_end] == b"\r\n" {
             content_end -= 2;
         }
         let disposition = headers.lines().find(|line| {
@@ -3480,4 +3483,28 @@ pub async fn execution_targets(
     }
     Json(crate::execution_targets::catalog(&state, pool, &tenant_id, &project_id).await)
         .into_response()
+}
+
+#[cfg(test)]
+mod multipart_tests {
+    use super::multipart_file;
+
+    #[test]
+    fn an_empty_file_part_is_read_without_panicking() {
+        let body = b"--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"empty.txt\"\r\nContent-Type: text/plain\r\n\r\n--cut--\r\n";
+        let part = multipart_file("multipart/form-data; boundary=cut", body)
+            .expect("multipart parses")
+            .expect("file part is present");
+        assert_eq!(part.filename, "empty.txt");
+        assert!(part.bytes.is_empty());
+    }
+
+    #[test]
+    fn a_file_part_keeps_its_body() {
+        let body = b"--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\n\r\nhello\r\n--cut--\r\n";
+        let part = multipart_file("multipart/form-data; boundary=cut", body)
+            .expect("multipart parses")
+            .expect("file part is present");
+        assert_eq!(part.bytes, b"hello");
+    }
 }

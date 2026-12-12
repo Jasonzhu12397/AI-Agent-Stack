@@ -66,14 +66,19 @@ async fn post_json(
     timeout: u64,
     label: &str,
 ) -> Result<(u16, Option<String>, Value), ProtocolFault> {
-    let (endpoint, addresses) = if cfg!(debug_assertions) {
+    // Debug builds used to skip the guard entirely, so any externally reachable
+    // debug binary could be pointed at loopback or cloud metadata addresses.
+    // Private endpoints now require an explicit opt-in for local development.
+    let private_plugin_endpoints = std::env::var("AI_AGENT_STACK_ALLOW_PRIVATE_PLUGIN_ENDPOINTS")
+        .is_ok_and(|value| matches!(value.trim(), "1" | "true" | "yes"));
+    let (endpoint, addresses) = if private_plugin_endpoints {
         (endpoint.to_string(), Vec::new())
     } else {
         crate::plugin_host_guard::validate_public_endpoint(endpoint, "endpoint")
             .await
             .map_err(|(code, message)| ProtocolFault::new(code, message))?
     };
-    let builder = if cfg!(debug_assertions) {
+    let builder = if private_plugin_endpoints {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(timeout.clamp(1, 300)))
             .redirect(reqwest::redirect::Policy::none())

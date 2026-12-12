@@ -48,7 +48,10 @@ pub(crate) fn bmc_base(endpoint: &str) -> Result<String, &'static str> {
     let address: IpAddr = host.parse().map_err(|_| "PXE_BOOT_BMC_ADDRESS_INVALID")?;
     let usable = match address {
         IpAddr::V4(value) => value.is_private(),
-        IpAddr::V6(value) => value.is_unique_local(),
+        IpAddr::V6(value) => match value.to_ipv4_mapped() {
+            Some(mapped) => mapped.is_private(),
+            None => value.is_unique_local(),
+        },
     };
     if !usable {
         return Err("PXE_BOOT_BMC_ADDRESS_INVALID");

@@ -179,6 +179,7 @@ fn page_shell(title: &str, body: &str) -> String {
     format!(
         r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/admin/admin.js" defer></script>
 <title>{title} · Platform Admin</title>
 <style>
 body{{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f5f6f8;color:#1c2330}}
@@ -644,7 +645,7 @@ pub async fn list_rows(
             table, encoded_id
         ));
     }
-    body.push_str("</table><div style=\"margin-top:8px\"><button class=\"danger\" name=\"action\" value=\"delete_selected\" onclick=\"return confirm('Delete selected records?')\">Delete selected</button></div></form>");
+    body.push_str("</table><div style=\"margin-top:8px\"><button class=\"danger\" name=\"action\" value=\"delete_selected\" data-confirm=\"Delete selected records?\">Delete selected</button></div></form>");
     let mut links = Vec::new();
     for candidate in [page - 1, page, page + 1] {
         if candidate >= 1 && candidate <= pages {
@@ -751,11 +752,43 @@ pub async fn export_csv(
         .into_response()
 }
 
+/// CSP keeps `script-src 'self'`, so confirmations cannot live in inline
+/// `onclick` attributes. A small static script wires `data-confirm` buttons.
+pub async fn admin_script() -> Response {
+    let body = "document.addEventListener('DOMContentLoaded',function(){\n  document.querySelectorAll('[data-confirm]').forEach(function(button){\n    button.addEventListener('click',function(event){\n      if(!window.confirm(button.getAttribute('data-confirm'))){event.preventDefault();}\n    });\n  });\n});\n";
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 fn csv_cell(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        format!("\"{}\"", value.replace('"', "\"\""))
+    // Spreadsheet apps execute a cell that starts with =, +, -, @, tab or CR.
+    // Prefix an apostrophe so exported user data stays text instead of a
+    // formula that can call external services or leak local data.
+    let dangerous = value
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .starts_with(['=', '+', '-', '@']);
+    let escaped = if dangerous {
+        format!("'{value}")
     } else {
         value.to_string()
+    };
+    if escaped.contains(',')
+        || escaped.contains('"')
+        || escaped.contains('\n')
+        || escaped.contains('\r')
+    {
+        format!("\"{}\"", escaped.replace('"', "\"\""))
+    } else {
+        escaped
     }
 }
 
@@ -955,7 +988,7 @@ pub async fn detail(
             ));
         }
     }
-    body.push_str("<button class=\"primary\">Save</button> <button class=\"danger\" name=\"action\" value=\"delete\" onclick=\"return confirm('Delete this record?')\">Delete</button></form></div>");
+    body.push_str("<button class=\"primary\">Save</button> <button class=\"danger\" name=\"action\" value=\"delete\" data-confirm=\"Delete this record?\">Delete</button></form></div>");
     body.push_str(&history_card(pool, &table, &id).await);
     Html(page_shell(&table, &body)).into_response()
 }
@@ -1146,4 +1179,20 @@ async fn record_admin_audit(
         },
     )
     .await;
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::csv_cell;
+
+    #[test]
+    fn formula_prefixes_are_neutralised() {
+        let cell = csv_cell("=HYPERLINK(\"http://evil\")");
+        assert!(cell.starts_with("\"'=HYPERLINK"));
+        assert!(cell.contains("\"\"http://evil\"\""));
+        assert_eq!(csv_cell("+1"), "'+1");
+        assert_eq!(csv_cell("@cmd"), "'@cmd");
+        assert_eq!(csv_cell("plain"), "plain");
+        assert_eq!(csv_cell("a,b"), "\"a,b\"");
+    }
 }
