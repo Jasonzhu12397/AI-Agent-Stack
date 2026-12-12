@@ -1264,6 +1264,558 @@ pub async fn delete_project_member(
     StatusCode::NO_CONTENT.into_response()
 }
 
+const INVITATION_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+const INVITATION_MAX_PER_TENANT: i64 = 100;
+
+fn normalize_invitation_email(value: &str) -> Option<String> {
+    let email = value.trim().to_ascii_lowercase();
+    if email.len() < 3 || email.len() > 254 || !email.is_ascii() {
+        return None;
+    }
+    let (local, domain) = email.split_once('@')?;
+    if local.is_empty()
+        || domain.is_empty()
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+        || email.chars().any(char::is_whitespace)
+        || email.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(email)
+}
+
+fn new_invitation_token() -> String {
+    format!(
+        "inv_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+fn invitation_timestamp(value: i64) -> String {
+    chrono::DateTime::<Utc>::from_timestamp(value, 0)
+        .map(|stamp| stamp.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+}
+
+fn invitation_status(accepted_at: Option<i64>, expires_at: i64, now: i64) -> &'static str {
+    if accepted_at.is_some() {
+        "accepted"
+    } else if expires_at <= now {
+        "expired"
+    } else {
+        "pending"
+    }
+}
+
+/// Tenant administrators can create a one-time link bound to an email address.
+/// The raw token is returned exactly once; only its SHA-256 hash is stored.
+pub async fn create_tenant_invitation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    let role = match tenant_role(pool, &tenant_id, user.id).await {
+        Ok(Some(role)) => role,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error_message(error),
+    };
+    if role != "owner" && role != "admin" {
+        return error(
+            "TENANT_ADMIN_REQUIRED",
+            "Tenant administrator permission required.",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    let payload = match parse_body(&body) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let email = match payload
+        .get("email")
+        .and_then(Value::as_str)
+        .and_then(normalize_invitation_email)
+    {
+        Some(email) => email,
+        None => {
+            return error(
+                "INVITATION_INPUT_INVALID",
+                "A valid email address and role are required.",
+                StatusCode::BAD_REQUEST,
+            )
+        }
+    };
+    let selected_role = payload
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("member")
+        .to_string();
+    if !TENANT_ROLES.contains(&selected_role.as_str()) {
+        return error(
+            "INVITATION_INPUT_INVALID",
+            "A valid email address and role are required.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    if selected_role == "owner" && role != "owner" {
+        return error(
+            "OWNER_ROLE_REQUIRED",
+            "Only an owner can grant the owner role.",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    let existing_member: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_tenantmembership membership \
+         JOIN platform_users users ON users.id = membership.user_id \
+         WHERE CAST(membership.tenant_id AS TEXT) = ? AND LOWER(users.email) = ?",
+    )
+    .bind(&tenant_id)
+    .bind(&email)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => return database_error(error),
+    };
+    if existing_member > 0 {
+        return error(
+            "MEMBERSHIP_EXISTS",
+            "That email address already belongs to a tenant member.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let pending_count: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_tenant_invitation \
+         WHERE CAST(tenant_id AS TEXT) = ? AND email = ? AND accepted_at IS NULL",
+    )
+    .bind(&tenant_id)
+    .bind(&email)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => return database_error(error),
+    };
+    if pending_count >= INVITATION_MAX_PER_TENANT {
+        return error(
+            "INVITATION_LIMIT_REACHED",
+            "Too many pending invitations for this tenant.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let existing_pending: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_tenant_invitation \
+         WHERE CAST(tenant_id AS TEXT) = ? AND email = ? AND accepted_at IS NULL \
+         AND expires_at > ?",
+    )
+    .bind(&tenant_id)
+    .bind(&email)
+    .bind(Utc::now().timestamp())
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => return database_error(error),
+    };
+    if existing_pending > 0 {
+        return error(
+            "INVITATION_EXISTS",
+            "A pending invitation already exists for that email address.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let now = Utc::now().timestamp();
+    let expires_at = now + INVITATION_TTL_SECONDS;
+    let token = new_invitation_token();
+    let token_hash = crate::identity::session_token_hash(&token);
+    let invitation_id = uuid::Uuid::new_v4().to_string();
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    if let Err(error) = sqlx::query(
+        "INSERT INTO platform_tenant_invitation \
+         (id, tenant_id, email, role, token_hash, created_by, created_at, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&invitation_id)
+    .bind(&tenant_id)
+    .bind(&email)
+    .bind(&selected_role)
+    .bind(&token_hash)
+    .bind(user.id)
+    .bind(now)
+    .bind(expires_at)
+    .execute(&mut *transaction)
+    .await
+    {
+        return unique_or_database_error(
+            error,
+            "email",
+            "A pending invitation already exists for that email address.",
+        );
+    }
+    let metadata = json!({"email": email, "role": selected_role, "expires_at": expires_at});
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.invitation.created",
+        "tenant_invitation",
+        &invitation_id,
+        "success",
+        user.id,
+        &headers,
+        metadata,
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "id": invitation_id,
+            "tenant_id": tenant_id,
+            "email": email,
+            "role": selected_role,
+            "created_at": invitation_timestamp(now),
+            "expires_at": invitation_timestamp(expires_at),
+            "status": "pending",
+            "token": token,
+            "accept_url": format!("/accept-invitation?token={token}"),
+        })),
+    )
+        .into_response()
+}
+
+pub async fn list_tenant_invitations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    let role = match tenant_role(pool, &tenant_id, user.id).await {
+        Ok(Some(role)) => role,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error_message(error),
+    };
+    if role != "owner" && role != "admin" {
+        return error(
+            "TENANT_ADMIN_REQUIRED",
+            "Tenant administrator permission required.",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    let rows: Result<Vec<(String, String, String, i64, i64, Option<i64>)>, _> = sqlx::query_as(
+        "SELECT id, email, role, created_at, expires_at, accepted_at \
+         FROM platform_tenant_invitation WHERE CAST(tenant_id AS TEXT) = ? \
+         ORDER BY created_at DESC LIMIT 100",
+    )
+    .bind(&tenant_id)
+    .fetch_all(pool)
+    .await;
+    let now = Utc::now().timestamp();
+    match rows {
+        Ok(rows) => Json(
+            rows.into_iter()
+                .map(|(id, email, role, created_at, expires_at, accepted_at)| {
+                    json!({
+                        "id": id,
+                        "email": email,
+                        "role": role,
+                        "created_at": invitation_timestamp(created_at),
+                        "expires_at": invitation_timestamp(expires_at),
+                        "accepted_at": accepted_at.map(invitation_timestamp),
+                        "status": invitation_status(accepted_at, expires_at, now),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(error) => database_error_message(error.to_string()),
+    }
+}
+
+pub async fn revoke_tenant_invitation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, invitation_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    let role = match tenant_role(pool, &tenant_id, user.id).await {
+        Ok(Some(role)) => role,
+        Ok(None) => return not_found(),
+        Err(error) => return database_error_message(error),
+    };
+    if role != "owner" && role != "admin" {
+        return error(
+            "TENANT_ADMIN_REQUIRED",
+            "Tenant administrator permission required.",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    let invitation: Option<(Option<i64>,)> = match sqlx::query_as(
+        "SELECT accepted_at FROM platform_tenant_invitation \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&invitation_id)
+    .bind(&tenant_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let Some((accepted_at,)) = invitation else {
+        return not_found();
+    };
+    if accepted_at.is_some() {
+        return error(
+            "INVITATION_ALREADY_ACCEPTED",
+            "An accepted invitation cannot be revoked.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    if let Err(error) = sqlx::query(
+        "DELETE FROM platform_tenant_invitation \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? AND accepted_at IS NULL",
+    )
+    .bind(&invitation_id)
+    .bind(&tenant_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.invitation.revoked",
+        "tenant_invitation",
+        &invitation_id,
+        "success",
+        user.id,
+        &headers,
+        json!({}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Consumes one invitation for the signed-in user. The invitation is bound to
+/// the user's email address, expires, and is claimed with a conditional update
+/// so two replicas cannot both accept the same token.
+pub async fn accept_tenant_invitation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    let payload = match parse_body(&body) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let token = match payload.get("token").and_then(Value::as_str) {
+        Some(value) if !value.is_empty() && value.len() <= 200 => value,
+        _ => {
+            return error(
+                "INVITATION_TOKEN_INVALID",
+                "A valid invitation token is required.",
+                StatusCode::BAD_REQUEST,
+            )
+        }
+    };
+    let token_hash = crate::identity::session_token_hash(token);
+    let now = Utc::now().timestamp();
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    let row: Option<(String, String, String, String, Option<i64>)> = match sqlx::query_as(
+        "SELECT id, tenant_id, email, role, accepted_at \
+         FROM platform_tenant_invitation WHERE token_hash = ?",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let Some((invitation_id, tenant_id, email, invited_role, accepted_at)) = row else {
+        return error(
+            "INVITATION_TOKEN_INVALID",
+            "This invitation is invalid or no longer exists.",
+            StatusCode::BAD_REQUEST,
+        );
+    };
+    if accepted_at.is_some() {
+        return error(
+            "INVITATION_ALREADY_ACCEPTED",
+            "This invitation has already been used.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let expires_at: i64 =
+        match sqlx::query_scalar("SELECT expires_at FROM platform_tenant_invitation WHERE id = ?")
+            .bind(&invitation_id)
+            .fetch_one(&mut *transaction)
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => return database_error(error),
+        };
+    if expires_at <= now {
+        return error(
+            "INVITATION_EXPIRED",
+            "This invitation has expired.",
+            StatusCode::GONE,
+        );
+    }
+    if user.email.trim().to_ascii_lowercase() != email {
+        return error(
+            "INVITATION_EMAIL_MISMATCH",
+            "Sign in with the email address this invitation was sent to.",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    let claimed = sqlx::query(
+        "UPDATE platform_tenant_invitation SET accepted_at = ?, accepted_by = ? \
+         WHERE id = ? AND accepted_at IS NULL",
+    )
+    .bind(now)
+    .bind(user.id)
+    .bind(&invitation_id)
+    .execute(&mut *transaction)
+    .await;
+    match claimed {
+        Ok(result) if result.rows_affected() == 1 => {}
+        Ok(_) => {
+            return error(
+                "INVITATION_ALREADY_ACCEPTED",
+                "This invitation has already been used.",
+                StatusCode::CONFLICT,
+            )
+        }
+        Err(error) => return database_error(error),
+    }
+    let existing: Option<(String,)> = match sqlx::query_as(
+        "SELECT CAST(id AS TEXT) FROM core_tenantmembership \
+         WHERE CAST(tenant_id AS TEXT) = ? AND user_id = ? LIMIT 1",
+    )
+    .bind(&tenant_id)
+    .bind(user.id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let membership_id = if let Some((membership_id,)) = existing {
+        membership_id
+    } else {
+        let membership_id = uuid::Uuid::new_v4().to_string();
+        let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+        let insert = if is_postgres(&state) {
+            "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+             VALUES (?, ?, ?, ?, ?::timestamptz)"
+        } else {
+            "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+             VALUES (?, ?, ?, ?, ?)"
+        };
+        if let Err(error) = sqlx::query(insert)
+            .bind(&membership_id)
+            .bind(&tenant_id)
+            .bind(user.id)
+            .bind(&invited_role)
+            .bind(&created_at)
+            .execute(&mut *transaction)
+            .await
+        {
+            return unique_or_database_error(error, "username", "User is already a tenant member.");
+        }
+        membership_id
+    };
+    let metadata = json!({
+        "email": email,
+        "role": invited_role,
+        "invitation_id": invitation_id
+    });
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.invitation.accepted",
+        "tenant_membership",
+        &membership_id,
+        "success",
+        user.id,
+        &headers,
+        metadata,
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    Json(json!({
+        "tenant_id": tenant_id,
+        "membership_id": membership_id,
+        "role": invited_role,
+        "email": email,
+    }))
+    .into_response()
+}
+
 async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<SessionUser, Response> {
     let Some(pool) = state.identity_pool.as_ref() else {
         return Err(service_unavailable());

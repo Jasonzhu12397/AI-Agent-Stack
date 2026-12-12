@@ -7,6 +7,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Tenant administrators can create email-bound, single-use invitation links. Only the SHA-256 token hash is stored, links expire after seven days, acceptance requires the signed-in user's email to match, the invitation row is claimed with a conditional update so replicas cannot both accept it, and acceptance inserts the ordinary membership plus an audit event in one transaction. The console lists pending invitations and shows the one-time link; recipients accept it at `/accept-invitation`.
 - The system overview now reports a redacted MCP Streamable-HTTP session pool snapshot (enabled, TTL, entries and capacity) and the backend console shows it next to the MCP protocol version.
 
 ### Added

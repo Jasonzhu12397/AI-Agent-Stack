@@ -331,6 +331,10 @@ impl AppState {
             version: "0037_oidc_login",
             sql: include_str!("../migrations/0037_oidc_login.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0038_tenant_invitations",
+            sql: include_str!("../migrations/0038_tenant_invitations.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -503,6 +507,10 @@ pub fn router(state: AppState) -> Router {
         router = router
             .route("/api/v1/auth/csrf/", get(crate::auth::csrf))
             .route("/api/v1/auth/register/", post(crate::auth::register))
+            .route(
+                "/api/v1/auth/invitations/accept/",
+                post(crate::tenancy::accept_tenant_invitation),
+            )
             .route("/api/v1/auth/login/", post(crate::auth::login))
             .route("/api/v1/auth/logout/", post(crate::auth::logout))
             .route("/api/v1/auth/oidc/status/", get(crate::oidc::status))
@@ -870,6 +878,15 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/members/",
                 get(crate::tenancy::list_tenant_members).post(crate::tenancy::create_tenant_member),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/invitations/",
+                get(crate::tenancy::list_tenant_invitations)
+                    .post(crate::tenancy::create_tenant_invitation),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/invitations/{invitation_id}/",
+                axum::routing::delete(crate::tenancy::revoke_tenant_invitation),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/members/{membership_id}/",

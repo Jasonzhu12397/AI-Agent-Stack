@@ -5,6 +5,7 @@ import { resolveNavigation } from "./guard";
 import { settingsRoutes } from "../settings/routes";
 import LoginView from "../components/LoginView.vue";
 import RegisterView from "../components/RegisterView.vue";
+import InvitationAcceptView from "../components/InvitationAcceptView.vue";
 import WorkspaceView from "../components/WorkspaceView.vue";
 import ChatWorkspaceView from "../components/ChatWorkspaceView.vue";
 import ScheduledJobsView from "../components/ScheduledJobsView.vue";
@@ -53,6 +54,12 @@ const SCHEDULER_ALIASES = ["/schedules", "/scheduler"];
 const legacyRoutes: RouteRecordRaw[] = [
   { path: "/login", name: "login", component: LoginView, meta: {} },
   { path: "/register", name: "register", component: RegisterView, meta: {} },
+  {
+    path: "/accept-invitation",
+    name: "accept-invitation",
+    component: InvitationAcceptView,
+    meta: {},
+  },
   // The chat console and the scheduler are full-surface workbenches, so they
   // mount their own views instead of the generic section workspace.
   {

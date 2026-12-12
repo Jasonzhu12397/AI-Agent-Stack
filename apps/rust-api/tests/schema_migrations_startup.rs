@@ -78,6 +78,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0034_coding_workbench",
             "0035_coding_review_and_retry",
             "0037_oidc_login",
+            "0038_tenant_invitations",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

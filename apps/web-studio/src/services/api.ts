@@ -2509,6 +2509,59 @@ export function addTenantMember(
   });
 }
 
+export type TenantInvitation = {
+  id: string;
+  email: string;
+  role: TenantMember["role"];
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  status: "pending" | "accepted" | "expired";
+};
+
+export type CreatedTenantInvitation = TenantInvitation & {
+  tenant_id: string;
+  token: string;
+  accept_url: string;
+};
+
+export function getTenantInvitations(tenantId: string): Promise<TenantInvitation[]> {
+  return request("/api/v1/tenants/" + tenantId + "/invitations/");
+}
+
+export function createTenantInvitation(
+  tenantId: string,
+  email: string,
+  role: TenantMember["role"],
+): Promise<CreatedTenantInvitation> {
+  return request("/api/v1/tenants/" + tenantId + "/invitations/", {
+    method: "POST",
+    body: JSON.stringify({ email, role }),
+  });
+}
+
+export function revokeTenantInvitation(
+  tenantId: string,
+  invitationId: string,
+): Promise<void> {
+  return request(
+    "/api/v1/tenants/" + tenantId + "/invitations/" + invitationId + "/",
+    { method: "DELETE" },
+  );
+}
+
+export function acceptTenantInvitation(token: string): Promise<{
+  tenant_id: string;
+  membership_id: string;
+  role: TenantMember["role"];
+  email: string;
+}> {
+  return request("/api/v1/auth/invitations/accept/", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
 export function updateTenantMember(
   tenantId: string,
   membershipId: string,

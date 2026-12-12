@@ -143,7 +143,12 @@ async function loadRoadmap(): Promise<void> {
 
 let timer: number | undefined;
 
-const isAuthPage = computed(() => route.path === "/login" || route.path === "/register");
+const isAuthPage = computed(
+  () =>
+    route.path === "/login" ||
+    route.path === "/register" ||
+    route.path === "/accept-invitation",
+);
 // The shell owns the viewport so a workbench page can size itself; the login
 // screen keeps normal document scrolling.
 watch(
