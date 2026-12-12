@@ -282,6 +282,7 @@ function canRun(capability: AgentPluginManifestCapability): boolean {
 type RunField = {
   key: string;
   type: string;
+  isFile: boolean;
   required: boolean;
   description: string;
   enumValues: string[];
@@ -310,9 +311,13 @@ const runFields = computed<RunField[]>(() => {
     const enumValues = Array.isArray(property.enum)
       ? property.enum.map((value) => String(value))
       : [];
+    const isFile =
+      type === "object" &&
+      typeof (property.properties as Record<string, unknown> | undefined)?.base64 === "object";
     return {
       key,
       type,
+      isFile,
       required: required.includes(key),
       description: typeof property.description === "string" ? property.description : "",
       enumValues,
@@ -355,6 +360,33 @@ function openRun(capability: AgentPluginManifestCapability): void {
   runFormValues.value = draft;
   runOutput.value = "";
   runError.value = "";
+}
+
+function fileHandler(key: string): (upload: unknown) => void {
+  return (upload) => void onRunFile(key, upload);
+}
+
+async function onRunFile(key: string, upload: unknown): Promise<void> {
+  const file = (upload as { raw?: File } | null)?.raw;
+  if (!file) return;
+  runError.value = "";
+  if (file.size > 384 * 1024) {
+    runError.value = `${key}: files must be 384 KiB or smaller.`;
+    runFormValues.value[key] = "";
+    return;
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Unable to read the file."));
+    reader.readAsDataURL(file);
+  });
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  runFormValues.value[key] = JSON.stringify({
+    filename: file.name,
+    content_type: file.type || "application/octet-stream",
+    base64,
+  });
 }
 
 function formArguments(): Record<string, unknown> {
@@ -690,6 +722,14 @@ function lastInvocation(name: string): string {
                   :precision="field.type === 'integer' ? 0 : undefined"
                   controls-position="right"
                 />
+                <el-upload
+                  v-else-if="field.isFile"
+                  :auto-upload="false"
+                  :show-file-list="false"
+                  :on-change="fileHandler(field.key)"
+                >
+                  <el-button size="small">{{ t("Choose a file") }}</el-button>
+                </el-upload>
                 <el-input
                   v-else
                   v-model="runFormValues[field.key]"

@@ -302,6 +302,7 @@ export const zhCN: Record<string, string> = {
   "Queue ingestion": "加入摄取队列",
   "Ingest text": "摄取文本",
   "Upload a file": "上传文件",
+  "Choose a file": "选择文件",
   "Upload and ingest": "上传并摄取",
   "Text, Markdown, CSV, JSON, YAML, PDF, DOCX, XLSX, XLS and ODS are extracted before ingestion.": "文本、Markdown、CSV、JSON、YAML、PDF、DOCX、XLSX、XLS 与 ODS 会先抽取正文再摄取。",
   "Uninstall": "卸载",
