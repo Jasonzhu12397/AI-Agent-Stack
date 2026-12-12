@@ -37,6 +37,7 @@ pub fn usable_ip(address: IpAddr) -> bool {
                 || value.is_broadcast()
                 || value.is_unspecified()
                 || value.is_multicast()
+                || value.is_documentation()
                 || octets[0] == 0
                 || (octets[0] == 100 && (64..=127).contains(&octets[1]))
                 || (octets[0] == 198 && (18..=19).contains(&octets[1]))
@@ -67,7 +68,11 @@ pub fn usable_ip(address: IpAddr) -> bool {
                 || value.is_multicast()
                 || value.is_unique_local()
                 || value.is_unicast_link_local()
-                || (segments[0] & 0xffc0) == 0xfec0)
+                || (segments[0] & 0xffc0) == 0xfec0
+                // Documentation space, discard space and the deprecated
+                // site-local prefix are never legitimate public targets.
+                || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+                || (segments[0] == 0x0100 && segments[1] == 0))
         }
     }
 }
@@ -216,12 +221,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_public_ip_literal_is_accepted_without_dns() {
-        let target = validate_public_https("https://203.0.113.10/agent")
+        let target = validate_public_https("https://8.8.8.8/agent")
             .await
             .unwrap();
         assert!(target.literal_ip);
         assert!(target.addresses.is_empty());
-        assert_eq!(target.host, "203.0.113.10");
+        assert_eq!(target.host, "8.8.8.8");
     }
 
     #[test]
@@ -235,6 +240,11 @@ mod tests {
         assert!(!usable_ip("fec0::1".parse().unwrap()));
         assert!(!usable_ip("64:ff9b::a00:1".parse().unwrap()));
         assert!(!usable_ip("64:ff9b::7f00:1".parse().unwrap()));
+        assert!(!usable_ip("203.0.113.10".parse().unwrap()));
+        assert!(!usable_ip("192.0.2.1".parse().unwrap()));
+        assert!(!usable_ip("198.51.100.1".parse().unwrap()));
+        assert!(!usable_ip("2001:db8::1".parse().unwrap()));
+        assert!(!usable_ip("100::1".parse().unwrap()));
         assert!(usable_ip("64:ff9b::808:808".parse().unwrap()));
         assert!(usable_ip("8.8.8.8".parse().unwrap()));
         assert!(usable_ip("2606:4700:4700::1111".parse().unwrap()));
@@ -248,6 +258,5 @@ mod tests {
         ] {
             assert!(!usable_ip(address.parse().unwrap()), "{address}");
         }
-        assert!(usable_ip("203.0.113.10".parse().unwrap()));
     }
 }

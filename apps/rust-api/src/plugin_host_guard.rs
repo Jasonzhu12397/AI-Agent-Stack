@@ -137,57 +137,13 @@ fn valid_public_hostname(host: &str) -> bool {
     })
 }
 
-/// The public-address predicate of the Python guard, expressed without an
-/// unstable `IpAddr::is_global`.
+/// Public-address predicate shared with every other egress path.
+///
+/// There used to be a second copy here. It drifted from `safe_http` and kept
+/// accepting RFC 6052 NAT64 addresses that decode to loopback or metadata
+/// IPv4 targets. Delegating makes the rule impossible to fork again.
 pub fn is_global_ip(address: &IpAddr) -> bool {
-    match address {
-        IpAddr::V4(value) => is_global_v4(value),
-        IpAddr::V6(value) => {
-            if let Some(mapped) = value.to_ipv4_mapped() {
-                return is_global_v4(&mapped);
-            }
-            let segments = value.segments();
-            if value.is_loopback() || value.is_unspecified() || value.is_multicast() {
-                return false;
-            }
-            if segments[0] & 0xfe00 == 0xfc00 || segments[0] & 0xffc0 == 0xfe80 {
-                return false;
-            }
-            // Documentation, discard and benchmarking space.
-            if segments[0] == 0x2001 && segments[1] == 0x0db8 {
-                return false;
-            }
-            if segments[0] == 0x0100 && segments[1] == 0 {
-                return false;
-            }
-            true
-        }
-    }
-}
-
-fn is_global_v4(value: &std::net::Ipv4Addr) -> bool {
-    let octets = value.octets();
-    if value.is_loopback()
-        || value.is_private()
-        || value.is_link_local()
-        || value.is_broadcast()
-        || value.is_documentation()
-        || value.is_unspecified()
-        || value.is_multicast()
-    {
-        return false;
-    }
-    // Carrier-grade NAT, benchmarking, reserved and 0/8 space.
-    if octets[0] == 0
-        || octets[0] == 127
-        || (octets[0] == 100 && (64..=127).contains(&octets[1]))
-        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
-        || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
-        || octets[0] >= 240
-    {
-        return false;
-    }
-    true
+    crate::safe_http::usable_ip(*address)
 }
 
 #[cfg(test)]
@@ -206,6 +162,10 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
             IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
             IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6("64:ff9b::a00:1".parse().unwrap()),
+            IpAddr::V6("64:ff9b::7f00:1".parse().unwrap()),
+            IpAddr::V6("2001:db8::1".parse().unwrap()),
+            IpAddr::V6("100::1".parse().unwrap()),
             IpAddr::V6("fd00::1".parse().unwrap()),
             IpAddr::V6("fe80::1".parse().unwrap()),
         ] {
