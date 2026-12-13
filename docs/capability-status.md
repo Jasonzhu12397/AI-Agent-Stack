@@ -11,8 +11,8 @@ a CI run; a file existing is not proof of behaviour.
 | TESTED | Automated tests cover the behaviour |
 | VERIFIED | Exercised against the real integration, production or hardware |
 
-This snapshot records the code on `main` at commit `91ab91ea` on 2026-12-13.
-The GitHub Actions run 49067175231 for that commit is the CI evidence for this baseline. Evidence in this
+This snapshot records the code on `main` at commit `b8cf3e75` on 2026-12-13.
+The GitHub Actions run 49074072584 for that commit is the CI evidence for this baseline. Evidence in this
 document is tied to that baseline; older rows retain their original evidence
 until they are re-audited. It separates local automated evidence from
 real-environment verification; a passing unit test is never a hardware or
