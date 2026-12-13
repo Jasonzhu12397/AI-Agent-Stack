@@ -96,8 +96,8 @@ const openGroups = computed(() => {
 // expand in place under "More"; they stay in the rail and never live in a
 // detached popover. The group that owns the current route expands automatically.
 const quickActions = computed(() => [
-  { key: "newTask", label: t("New task"), icon: "✎", action: "new-task" as const },
   { key: "newChat", label: t("New conversation"), icon: "＋", action: "new-chat" as const },
+  { key: "newTask", label: t("New task"), icon: "✎", action: "new-task" as const },
 ]);
 
 const navGroups = computed(() => [
@@ -185,53 +185,6 @@ onMounted(() => {
         </button>
       </nav>
 
-      <nav class="rail-groups">
-        <div v-for="group in navGroups" :key="group.key" class="rail-group">
-          <button
-            class="rail-group-label"
-            type="button"
-            :aria-expanded="openGroups.has(group.key)"
-            @click="toggleGroup(group.key)"
-          >
-            <span>{{ group.label }}</span>
-            <span class="rail-group-chevron" :class="{ open: openGroups.has(group.key) }">▸</span>
-          </button>
-          <template v-if="openGroups.has(group.key)">
-            <router-link
-              v-for="item in group.items.slice(0, group.primaryCount)"
-              :key="item.to"
-              :to="item.to"
-              class="rail-item"
-              :class="{ active: isActive(item.to) }"
-            >
-              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
-              <span>{{ item.label }}</span>
-            </router-link>
-            <router-link
-              v-for="item in moreOpen(group) ? group.items.slice(group.primaryCount) : []"
-              :key="item.to"
-              :to="item.to"
-              class="rail-item"
-              :class="{ active: isActive(item.to) }"
-            >
-              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
-              <span>{{ item.label }}</span>
-            </router-link>
-            <button
-              v-if="group.items.length > group.primaryCount"
-              class="rail-item rail-more"
-              type="button"
-              :aria-expanded="moreOpen(group)"
-              :aria-controls="'rail-more-' + group.key"
-              @click="toggleMore(group.key)"
-            >
-              <span class="rail-icon" aria-hidden="true">{{ moreOpen(group) ? "−" : "＋" }}</span>
-              <span>{{ moreOpen(group) ? t("Less") : t("More") }}</span>
-            </button>
-          </template>
-        </div>
-      </nav>
-
       <section class="rail-scope">
         <div class="rail-scope-head">
           <span>{{ t("Projects and recent chats") }}</span>
@@ -281,6 +234,54 @@ onMounted(() => {
           {{ t("Refresh") }}
         </button>
       </section>
+
+      <nav class="rail-groups">
+        <div v-for="group in navGroups" :key="group.key" class="rail-group">
+          <button
+            class="rail-group-label"
+            type="button"
+            :aria-expanded="openGroups.has(group.key)"
+            @click="toggleGroup(group.key)"
+          >
+            <span>{{ group.label }}</span>
+            <span class="rail-group-chevron" :class="{ open: openGroups.has(group.key) }">▸</span>
+          </button>
+          <template v-if="openGroups.has(group.key)">
+            <router-link
+              v-for="item in group.items.slice(0, group.primaryCount)"
+              :key="item.to"
+              :to="item.to"
+              class="rail-item"
+              :class="{ active: isActive(item.to) }"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
+              <span>{{ item.label }}</span>
+            </router-link>
+            <router-link
+              v-for="item in moreOpen(group) ? group.items.slice(group.primaryCount) : []"
+              :key="item.to"
+              :to="item.to"
+              class="rail-item"
+              :class="{ active: isActive(item.to) }"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ item.icon }}</span>
+              <span>{{ item.label }}</span>
+            </router-link>
+            <button
+              v-if="group.items.length > group.primaryCount"
+              class="rail-item rail-more"
+              type="button"
+              :aria-expanded="moreOpen(group)"
+              :aria-controls="'rail-more-' + group.key"
+              @click="toggleMore(group.key)"
+            >
+              <span class="rail-icon" aria-hidden="true">{{ moreOpen(group) ? "−" : "＋" }}</span>
+              <span>{{ moreOpen(group) ? t("Less") : t("More") }}</span>
+            </button>
+          </template>
+        </div>
+      </nav>
+
     </div>
 
     <div class="rail-account">

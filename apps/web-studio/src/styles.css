@@ -1277,19 +1277,57 @@ footer { display: flex; justify-content: space-between; padding: 22px 0 30px; bo
 /* The chat console is a direct child of the shell, so it claims the remaining
    height instead of measuring it in JavaScript. */
 .shell-wide > .chat-workspace { flex: 1; min-height: 0; }
-/* Phones: the rail collapses into one swipeable strip of destinations. The
-   project and recent-chat lists live inside the console (composer project chip
-   and the thread title), so they do not eat half the screen up here. */
+/* Phones use a top bar plus a left drawer, the way Doubao keeps the transcript
+   full width. The desktop rail is not rendered at this breakpoint. */
+.mobile-shellbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.mobile-menu-button, .mobile-new-chat {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-regular);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.mobile-menu-button:hover, .mobile-new-chat:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-strong);
+  text-decoration: none;
+  font-size: 14px;
+}
+.mobile-brand span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-new-chat { margin-left: auto; }
+.mobile-rail-drawer .el-drawer__body { padding: 0; height: 100%; }
+.mobile-rail-drawer .workspace-rail { width: 100% !important; height: 100%; border-right: none; }
 @media (max-width: 900px) {
   .layout-shell { flex-direction: column; }
-  .workspace-rail { width: auto !important; flex: 0 0 auto !important; height: auto !important; border-right: none !important; border-bottom: 1px solid #e2eaf1; }
-  .workspace-rail .rail-scroll { display: flex !important; flex-direction: row !important; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; padding: 8px 10px !important; scrollbar-width: none; }
-  .workspace-rail .rail-scroll::-webkit-scrollbar { display: none; }
-  .workspace-rail .rail-primary { display: flex !important; gap: 6px; flex-wrap: nowrap; }
-  .workspace-rail .rail-item { width: auto !important; white-space: nowrap; padding: 7px 10px !important; }
-  .workspace-rail .rail-scope, .workspace-rail .rail-account { display: none !important; }
+  .layout-main { padding-left: 0; }
+  .rail-restore { display: none; }
   .layout-main-fixed { overflow: hidden; }
 }
+
 
 /* Compact density trims the vertical rhythm of the shell and the settings
  * surfaces; comfortable keeps it. */

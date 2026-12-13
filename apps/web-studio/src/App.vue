@@ -39,6 +39,12 @@ const appVersion = __APP_VERSION__;
 const authError = ref("");
 const paletteOpen = ref(false);
 const railCollapsed = ref(false);
+const railOpen = ref(false);
+const isMobile = ref(false);
+let mobileQuery: MediaQueryList | undefined;
+function syncMobile(event: MediaQueryList | MediaQueryListEvent): void {
+  isMobile.value = event.matches;
+}
 const shortcutBindings = ref<Record<string, string>>({});
 let disposeShortcuts: (() => void) | undefined;
 
@@ -56,6 +62,10 @@ function openSettings(): void {
 
 function toggleRail(): void {
   railCollapsed.value = !railCollapsed.value;
+}
+
+function closeMobileRail(): void {
+  railOpen.value = false;
 }
 
 function newAgent(): void {
@@ -153,6 +163,12 @@ const isAuthPage = computed(
 // The shell owns the viewport so a workbench page can size itself; the login
 // screen keeps normal document scrolling.
 watch(
+  () => route.path,
+  () => {
+    railOpen.value = false;
+  },
+);
+watch(
   isAuthPage,
   (value) => document.body.classList.toggle("app-shell", !value),
   { immediate: true },
@@ -212,6 +228,9 @@ function onSessionExpired(): void {
 }
 
 onMounted(() => {
+  mobileQuery = window.matchMedia("(max-width: 900px)");
+  syncMobile(mobileQuery);
+  mobileQuery.addEventListener("change", syncMobile);
   void loadRoadmap();
   startHealthPolling();
   window.addEventListener("agent-stack:session-expired", onSessionExpired);
@@ -220,6 +239,7 @@ onMounted(() => {
   void loadShortcutBindings();
 });
 onUnmounted(() => {
+  mobileQuery?.removeEventListener("change", syncMobile);
   window.removeEventListener("agent-stack:session-expired", onSessionExpired);
   disposeShortcuts?.();
   if (timer !== undefined) window.clearInterval(timer);
@@ -240,10 +260,33 @@ onUnmounted(() => {
         ☰
       </button>
       <WorkspaceRail
+        v-if="!isMobile"
         :user="currentUser?.username"
         @new-chat="startConversation('chat')"
         @new-task="startConversation('task')"
       />
+      <header v-if="isMobile" class="mobile-shellbar">
+        <button class="mobile-menu-button" type="button" :title="t('Show sidebar')" @click="railOpen = true">☰</button>
+        <router-link class="mobile-brand" to="/">
+          <span class="brand-mark">A</span>
+          <span>AI Agent <strong>Studio</strong></span>
+        </router-link>
+        <button class="mobile-new-chat" type="button" :title="t('New conversation')" @click="startConversation('chat')">＋</button>
+      </header>
+      <el-drawer
+        v-if="isMobile"
+        v-model="railOpen"
+        direction="ltr"
+        size="86%"
+        :with-header="false"
+        class="mobile-rail-drawer"
+      >
+        <WorkspaceRail
+          :user="currentUser?.username"
+          @new-chat="startConversation('chat'); closeMobileRail()"
+          @new-task="startConversation('task'); closeMobileRail()"
+        />
+      </el-drawer>
       <div class="layout-main" :class="{ 'layout-main-fixed': isChatSection }">
     <main
       class="shell"
