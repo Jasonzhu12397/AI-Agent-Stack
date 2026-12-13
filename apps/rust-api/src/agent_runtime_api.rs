@@ -122,12 +122,11 @@ pub async fn heartbeat(
         .bind(&agent_version)
         .bind(serde_json::to_string(&capabilities).unwrap_or_else(|_| "[]".to_string()))
         .bind(serde_json::to_string(&bundle_digests).unwrap_or_else(|_| "[]".to_string()))
-        .bind(&cluster_name)
-        .bind(now.as_str());
+        .bind(&cluster_name);
     if is_postgres(&state) {
         query = query.bind(&remote);
     } else {
-        query = query.bind(&remote).bind(&now);
+        query = query.bind(&now).bind(&remote).bind(&now);
     }
     if let Err(value) = query.bind(&node.id).execute(pool).await {
         return database_error(value.to_string());
@@ -940,13 +939,14 @@ pub async fn poll_commands(
     } else {
         "strftime('%Y-%m-%d %H:%M:%S', approved_at)"
     };
+    let lease_compare = if postgres { "CAST(? AS timestamp)" } else { "?" };
     let select = format!(
         "SELECT CAST(id AS TEXT) AS id, command_type, CAST(payload AS TEXT) AS payload_text, \
          CAST(attempts AS INTEGER) AS attempts, CAST(max_attempts AS INTEGER) AS max_attempts, \
          status, approved_plan_hash, {approval_time} AS approved_text, {lease_time} AS lease_text, \
          CAST(deployment_id AS TEXT) AS deployment_id \
          FROM core_agentcommand WHERE CAST(node_id AS TEXT) = ? \
-         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?)) \
+         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < {lease_compare})) \
          ORDER BY created_at, CAST(id AS TEXT) LIMIT 20"
     );
     let rows = match sqlx::query(sqlx::AssertSqlSafe((select).to_string()))
@@ -1091,11 +1091,12 @@ pub async fn poll_commands(
     } else {
         format!("COALESCE(started_at, '{now}')")
     };
+    let lease_compare = if postgres { "CAST(? AS timestamp)" } else { "?" };
     let update = format!(
         "UPDATE core_agentcommand SET status = 'running', attempts = ?, lease_token = ?, \
          lease_expires_at = {expires_expr}, started_at = {started_expr}, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ? AND attempts = ? \
-         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?))",
+         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < {lease_compare}))",
         now_expr = if postgres {
             "NOW()".to_string()
         } else {
@@ -1145,11 +1146,12 @@ async fn fail_command(
     } else {
         format!("'{now}'")
     };
+    let lease_compare = if is_postgres(state) { "CAST(? AS timestamp)" } else { "?" };
     let sql = format!(
         "UPDATE core_agentcommand SET status = 'failed', error = ?, finished_at = {now_expr}, \
          lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ? \
-         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < ?))"
+         AND (status = 'queued' OR (status = 'running' AND lease_expires_at < {lease_compare}))"
     );
     sqlx::query(sqlx::AssertSqlSafe((sql).to_string()))
         .bind(error)
