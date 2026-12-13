@@ -62,6 +62,16 @@ fn status_fault(status: u16, label: &str) -> ProtocolFault {
     }
 }
 
+/// A dropped SSE stream can only be replayed automatically for read-only
+/// JSON-RPC methods. Re-posting `tools/call` after a disconnect could execute a
+/// mutating tool twice, so those calls fail closed instead of resuming.
+fn mcp_request_is_resumable(payload: &Value) -> bool {
+    matches!(
+        payload.get("method").and_then(Value::as_str),
+        Some("initialize" | "ping" | "tools/list" | "resources/list" | "prompts/list")
+    )
+}
+
 async fn post_json(
     endpoint: &str,
     headers: &[(String, String)],
@@ -94,72 +104,161 @@ async fn post_json(
     let client = builder
         .build()
         .map_err(|error| ProtocolFault::config(error.to_string()))?;
-    let mut request = client
-        .post(&endpoint)
-        .header("Content-Type", "application/json")
-        .json(payload);
-    for (name, value) in headers {
-        if !matches!(
-            name.to_ascii_lowercase().as_str(),
-            "content-type" | "content-length"
-        ) {
-            request = request.header(name, value);
+    let mut session: Option<String> = None;
+    let mut last_event_id: Option<String> = None;
+    let mut resume_attempts = 0_usize;
+    loop {
+        let mut request = client
+            .post(&endpoint)
+            .header("Content-Type", "application/json")
+            .json(payload);
+        for (name, value) in headers {
+            if !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "content-type" | "content-length"
+            ) {
+                request = request.header(name, value);
+            }
         }
-    }
-    let response = request.send().await.map_err(|error| {
-        if error.is_timeout() {
-            ProtocolFault::new("CAPABILITY_TIMEOUT", format!("{label} timed out."))
-        } else {
-            ProtocolFault::new(
-                "CAPABILITY_UPSTREAM_UNREACHABLE",
-                format!("{label} is unreachable."),
-            )
+        if let Some(event_id) = last_event_id.as_deref() {
+            request = request.header("Last-Event-ID", event_id);
         }
-    })?;
-    let status = response.status().as_u16();
-    let session = response
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && value.len() <= 256)
-        .map(str::to_string);
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let bytes = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
-        .await
-        .map_err(|error| {
-            ProtocolFault::new(
-                "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
-                format!("{label} response rejected: {error}"),
-            )
+        if let Some(session_id) = session.as_deref() {
+            request = request.header("Mcp-Session-Id", session_id);
+        }
+        let response = request.send().await.map_err(|error| {
+            if error.is_timeout() {
+                ProtocolFault::new("CAPABILITY_TIMEOUT", format!("{label} timed out."))
+            } else {
+                ProtocolFault::new(
+                    "CAPABILITY_UPSTREAM_UNREACHABLE",
+                    format!("{label} is unreachable."),
+                )
+            }
         })?;
-    if !(200..300).contains(&status) {
-        return Err(status_fault(status, label));
-    }
-    if matches!(status, 202 | 204) || bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok((status, session, Value::Null));
-    }
-    let payload = if content_type.contains("text/event-stream") {
-        sse_payload(&bytes).ok_or_else(|| {
-            ProtocolFault::new(
+        let status = response.status().as_u16();
+        if session.is_none() {
+            session = response
+                .headers()
+                .get("mcp-session-id")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && value.len() <= 256)
+                .map(str::to_string);
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if content_type.contains("text/event-stream") {
+            let (bytes, discovered_event_id) = read_sse_bytes(response, label).await?;
+            if !(200..300).contains(&status) {
+                return Err(status_fault(status, label));
+            }
+            if matches!(status, 202 | 204) || bytes.iter().all(u8::is_ascii_whitespace) {
+                return Ok((status, session, Value::Null));
+            }
+            if let Some(payload) = sse_payload(&bytes) {
+                return Ok((status, session, payload));
+            }
+            let resume_from = discovered_event_id.or_else(|| last_event_id.clone());
+            if let Some(event_id) = resume_from {
+                if !mcp_request_is_resumable(payload) {
+                    return Err(ProtocolFault::new(
+                        "CAPABILITY_UPSTREAM_ERROR",
+                        format!("{label} event stream ended before a JSON-RPC response; mutating requests are not replayed automatically."),
+                    ));
+                }
+                if resume_attempts >= MCP_SSE_RESUME_ATTEMPTS {
+                    return Err(ProtocolFault::new(
+                        "CAPABILITY_UPSTREAM_ERROR",
+                        format!("{label} event stream ended before a JSON-RPC response after {resume_attempts} resume attempts."),
+                    ));
+                }
+                resume_attempts += 1;
+                last_event_id = Some(event_id);
+                continue;
+            }
+            return Err(ProtocolFault::new(
                 "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
                 format!("{label} returned an empty event stream."),
-            )
-        })?
-    } else {
-        serde_json::from_slice(&bytes).map_err(|_| {
+            ));
+        }
+        let bytes = crate::plugin_host_guard::read_limited_bytes(response, 16 * 1024 * 1024)
+            .await
+            .map_err(|error| {
+                ProtocolFault::new(
+                    "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                    format!("{label} response rejected: {error}"),
+                )
+            })?;
+        if !(200..300).contains(&status) {
+            return Err(status_fault(status, label));
+        }
+        if matches!(status, 202 | 204) || bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok((status, session, Value::Null));
+        }
+        let payload = serde_json::from_slice(&bytes).map_err(|_| {
             ProtocolFault::new(
                 "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
                 format!("{label} response is not JSON."),
             )
-        })?
-    };
-    Ok((status, session, payload))
+        })?;
+        return Ok((status, session, payload));
+    }
+}
+
+const MCP_SSE_RESUME_ATTEMPTS: usize = 2;
+
+fn sse_last_event_id(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut last = None;
+    for line in text.lines() {
+        let Some(value) = line.strip_prefix("id:") else {
+            continue;
+        };
+        let value = value.trim();
+        if !value.is_empty()
+            && value.len() <= 256
+            && value.chars().all(|character| character.is_ascii_graphic())
+        {
+            last = Some(value.to_string());
+        }
+    }
+    last
+}
+
+/// Read an SSE body incrementally so a dropped connection can still yield the
+/// last event id. A read error before any id is a hard failure; after an id it
+/// returns the collected bytes and lets the caller reconnect with
+/// `Last-Event-ID` instead of losing the response.
+async fn read_sse_bytes(
+    mut response: reqwest::Response,
+    label: &str,
+) -> Result<(Vec<u8>, Option<String>), ProtocolFault> {
+    let mut bytes = Vec::new();
+    let mut last_event_id = None;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+                    return Err(ProtocolFault::new(
+                        "CAPABILITY_UPSTREAM_INVALID_RESPONSE",
+                        format!("{label} event stream exceeded the 16 MiB limit."),
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+                if let Some(id) = sse_last_event_id(&bytes) {
+                    last_event_id = Some(id);
+                }
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    Ok((bytes, last_event_id))
 }
 
 /// MCP streamable-HTTP sessions live on the server, so a per-process pool lets
@@ -772,6 +871,23 @@ pub async fn invoke_openai_compatible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_read_only_mcp_methods_are_resumable() {
+        assert!(mcp_request_is_resumable(&json!({"method": "tools/list"})));
+        assert!(mcp_request_is_resumable(&json!({"method": "initialize"})));
+        assert!(!mcp_request_is_resumable(&json!({"method": "tools/call"})));
+        assert!(!mcp_request_is_resumable(
+            &json!({"method": "notifications/initialized"})
+        ));
+    }
+
+    #[test]
+    fn sse_event_ids_are_tracked_for_resumption() {
+        let stream = b"id: 1\ndata: {}\n\nid: 2\ndata: {}\n\n";
+        assert_eq!(sse_last_event_id(stream).as_deref(), Some("2"));
+        assert!(sse_last_event_id(b"data: {}\n\n").is_none());
+    }
 
     #[test]
     fn a2a_payload_carries_the_selected_skill() {

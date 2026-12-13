@@ -136,6 +136,22 @@ handshake. `MCP_SESSION_POOL_TTL_SECONDS` defaults to 120, is capped at 600 and
 `0` disables pooling. The cache is per API process; replicas do not share it,
 and a restart simply initializes new sessions.
 
+## Resumable event streams
+
+An SSE response is read incrementally instead of buffering the whole body, so an
+interrupted Streamable-HTTP call no longer discards already received frames. The
+reader tracks the last `id:` field as `Last-Event-ID` and stops at a 16 MiB cap.
+If the stream ends without a JSON-RPC result and an event id was seen, the
+gateway resends the same request with `Last-Event-ID` and the pooled
+`Mcp-Session-Id`, up to two attempts.
+
+Only read-only methods are resumed: `initialize`, `ping`, `tools/list`,
+`resources/list` and `prompts/list`. A `tools/call` or a notification is never
+replayed automatically after a dropped stream, because a retry could execute the
+tool twice; such a call fails with `CAPABILITY_UPSTREAM_ERROR` even when an event
+id is present. A stream without an `id:` field cannot be resumed and returns
+`CAPABILITY_UPSTREAM_INVALID_RESPONSE`.
+
 ## Residual risks
 
 - The scanner is pattern based. Obfuscated instructions that avoid all listed
