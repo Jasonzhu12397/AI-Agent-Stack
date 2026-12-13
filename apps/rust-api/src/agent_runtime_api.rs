@@ -160,10 +160,11 @@ pub async fn renew_lease(
     } else {
         format!("'{now}'")
     };
+    let lease_compare = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
     let update = format!(
         "UPDATE core_agentcommand SET lease_expires_at = {expires}, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
-         AND lease_token = ? AND lease_expires_at >= ?"
+         AND lease_token = ? AND lease_expires_at >= {lease_compare}"
     );
     match sqlx::query(sqlx::AssertSqlSafe(update))
         .bind(&command_id)
@@ -386,12 +387,14 @@ pub async fn command_result(
     } else {
         None
     };
-    let update =
+    let lease_compare = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
+    let update = format!(
         "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = ?, \
                   lease_token = NULL, lease_expires_at = NULL, updated_at = ? \
                   WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
-                  AND lease_token = ? AND lease_expires_at >= ?";
-    match sqlx::query(update)
+                  AND lease_token = ? AND lease_expires_at >= {lease_compare}"
+    );
+    match sqlx::query(sqlx::AssertSqlSafe(update))
         .bind(status_value)
         .bind(result_text)
         .bind(error_text)
