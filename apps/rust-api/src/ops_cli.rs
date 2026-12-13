@@ -906,8 +906,9 @@ async fn enroll_local_runner(state: &AppState, flags: &Flags) -> Result<i32, Str
             sqlx::query(sqlx::AssertSqlSafe(
                 (format!(
                 "INSERT INTO core_agentnode (id, tenant_id, project_id, created_by_id, name, \
-                 node_type, capabilities, labels, credential_hash, status, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, 'local_runner', {json}, {json}, ?, 'pending', {now}, {now})"
+                 node_type, cluster_name, agent_version, client_certificate_fingerprint, \
+                 capabilities, labels, credential_hash, status, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, 'local_runner', '', 'local-runner', '', {json}, {json}, ?, 'pending', {now}, {now})"
             ))
                 .to_string(),
             ))
