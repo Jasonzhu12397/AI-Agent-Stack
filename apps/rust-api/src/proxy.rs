@@ -339,6 +339,10 @@ impl AppState {
             version: "0039_service_identities",
             sql: include_str!("../migrations/0039_service_identities.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0040_capability_policies",
+            sql: include_str!("../migrations/0040_capability_policies.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -957,6 +961,11 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/system/overview/",
                 get(crate::system_api::overview),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/capability-policy/",
+                get(crate::capability_policy::get_capability_policy)
+                    .put(crate::capability_policy::put_capability_policy),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/capability-approvals/",

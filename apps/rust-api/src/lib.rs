@@ -17,6 +17,7 @@ pub mod billing_lifecycle;
 pub mod bmc_network;
 pub mod capability_approval;
 pub mod capability_arguments;
+pub mod capability_policy;
 pub mod chat_api;
 pub mod chat_tools;
 pub mod cloud_dispatch;

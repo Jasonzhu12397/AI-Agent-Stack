@@ -80,6 +80,7 @@ async fn startup_records_every_migration_and_is_idempotent() {
             "0037_oidc_login",
             "0038_tenant_invitations",
             "0039_service_identities",
+            "0040_capability_policies",
         ]
     );
     assert!(ledger.iter().all(|row| row.1 == "applied"));

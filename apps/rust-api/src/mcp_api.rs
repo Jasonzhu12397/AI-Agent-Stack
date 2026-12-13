@@ -533,6 +533,31 @@ pub(crate) async fn invoke(
             json!({"code": "CAPABILITY_NOT_INSTALLED"}),
         ));
     }
+    let policy_plugin_id: String = row.try_get("plugin_id").unwrap_or_default();
+    match crate::capability_policy::evaluate(pool, tenant, project, &policy_plugin_id, capability)
+        .await
+    {
+        Ok(decision) if !decision.allowed => {
+            return Err(rpc_data(
+                -32602,
+                "This capability call is blocked by tenant policy.",
+                json!({
+                    "code": "CAPABILITY_POLICY_DENIED",
+                    "reason": decision.reason,
+                    "rule_id": decision.rule_id,
+                }),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "capability policy evaluation failed");
+            return Err(rpc_data(
+                -32603,
+                "The capability policy store is unavailable.",
+                json!({"code": "CAPABILITY_POLICY_UNAVAILABLE"}),
+            ));
+        }
+    }
     let risk = definition
         .get("risk_level")
         .and_then(Value::as_str)

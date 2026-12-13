@@ -4595,3 +4595,30 @@ export function rotateCodingRepositoryToken(
     { method: "POST" },
   );
 }
+
+export type CapabilityPolicyRule = {
+  id?: string;
+  project_id: string | null;
+  plugin_id: string | null;
+  capability: string | null;
+  effect: "allow" | "deny";
+};
+
+export type CapabilityPolicy = {
+  default_effect: "allow" | "deny";
+  rules: CapabilityPolicyRule[];
+};
+
+export function getCapabilityPolicy(tenantId: string): Promise<CapabilityPolicy> {
+  return request("/api/v1/tenants/" + tenantId + "/capability-policy/");
+}
+
+export function putCapabilityPolicy(
+  tenantId: string,
+  policy: CapabilityPolicy,
+): Promise<CapabilityPolicy> {
+  return request("/api/v1/tenants/" + tenantId + "/capability-policy/", {
+    method: "PUT",
+    body: JSON.stringify(policy),
+  });
+}

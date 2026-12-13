@@ -6,8 +6,14 @@ import {
   approveAgentCommand,
   approveCapabilityApproval,
   getCapabilityApprovals,
+  getCapabilityPolicy,
+  getProjects,
+  putCapabilityPolicy,
   rejectCapabilityApproval,
   type CapabilityApproval,
+  type CapabilityPolicy,
+  type CapabilityPolicyRule,
+  type Project,
   cancelAgentCommand,
   getAgentNodes,
   getAgentPluginDefinitions,
@@ -35,6 +41,15 @@ const error = ref("");
 const info = ref("");
 const scope = ref<"pending" | "all">("pending");
 const capabilityScope = ref<"pending" | "all">("pending");
+const policyAvailable = ref(false);
+const policyDefault = ref<"allow" | "deny">("allow");
+const policyRules = ref<CapabilityPolicyRule[]>([]);
+const policyProjects = ref<Project[]>([]);
+const policySaving = ref(false);
+const policyRuleProject = ref("");
+const policyRulePlugin = ref("");
+const policyRuleCapability = ref("");
+const policyRuleEffect = ref<"allow" | "deny">("deny");
 
 const pendingCommands = computed(() => commands.value.filter((item) => item.status === "waiting_approval"));
 const pendingCapabilityApprovals = computed(() =>
@@ -50,6 +65,76 @@ const needsSecondAdministrator = computed(() => administratorCount.value < 2);
 const visibleCommands = computed(() => (scope.value === "pending" ? pendingCommands.value : commands.value));
 const enabledPlugins = computed(() => plugins.value.filter((item) => item.enabled));
 const installedPlugins = computed(() => installations.value.filter((item) => item.status === "installed"));
+
+async function refreshPolicy(): Promise<void> {
+  if (!props.tenantId) {
+    policyAvailable.value = false;
+    return;
+  }
+  try {
+    const [policy, projectPage] = await Promise.all([
+      getCapabilityPolicy(props.tenantId),
+      getProjects(props.tenantId),
+    ]);
+    policyDefault.value = policy.default_effect;
+    policyRules.value = policy.rules;
+    policyProjects.value = projectPage.results;
+    policyAvailable.value = true;
+  } catch {
+    policyAvailable.value = false;
+  }
+}
+
+function addPolicyRule(): void {
+  const capability = policyRuleCapability.value.trim();
+  policyRules.value.push({
+    project_id: policyRuleProject.value || null,
+    plugin_id: policyRulePlugin.value || null,
+    capability: capability || null,
+    effect: policyRuleEffect.value,
+  });
+  policyRuleCapability.value = "";
+}
+
+function removePolicyRule(index: number): void {
+  policyRules.value.splice(index, 1);
+}
+
+async function savePolicy(): Promise<void> {
+  policySaving.value = true;
+  error.value = "";
+  info.value = "";
+  try {
+    const policy: CapabilityPolicy = {
+      default_effect: policyDefault.value,
+      rules: policyRules.value.map((rule) => ({
+        project_id: rule.project_id,
+        plugin_id: rule.plugin_id,
+        capability: rule.capability,
+        effect: rule.effect,
+      })),
+    };
+    const saved = await putCapabilityPolicy(props.tenantId, policy);
+    policyDefault.value = saved.default_effect;
+    policyRules.value = saved.rules;
+    info.value = t("Capability policy saved. It applies before approvals and cannot be bypassed by an approval.");
+    policyAvailable.value = true;
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "Unable to save capability policy.";
+  } finally {
+    policySaving.value = false;
+  }
+}
+
+function policyProjectLabel(projectId: string | null): string {
+  if (!projectId) return t("Any project");
+  return policyProjects.value.find((project) => project.id === projectId)?.name ?? projectId;
+}
+
+function policyPluginLabel(pluginId: string | null): string {
+  if (!pluginId) return t("Any connector");
+  return plugins.value.find((plugin) => plugin.id === pluginId)?.name ?? pluginId;
+}
 
 async function refresh(): Promise<void> {
   if (!props.tenantId || !props.projectId) {
@@ -180,9 +265,13 @@ async function approveCommand(command: AgentCommand): Promise<void> {
 }
 
 let refreshTimer: number | undefined;
-watch(() => [props.tenantId, props.projectId], () => void refresh());
+watch(() => [props.tenantId, props.projectId], () => {
+  void refresh();
+  void refreshPolicy();
+});
 onMounted(() => {
   void refresh();
+  void refreshPolicy();
   refreshTimer = window.setInterval(() => {
     if (!loading.value) void refresh();
   }, 15000);
@@ -316,6 +405,54 @@ onUnmounted(() => {
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !visibleCapabilityApprovals.length" :description="capabilityScope === 'pending' ? 'No high-risk capability calls are waiting for approval' : 'No capability approvals recorded yet'" :image-size="60" />
+    </section>
+    <section v-if="policyAvailable" class="operations-panel">
+      <div class="operations-panel-heading">
+        <h4>Capability policy</h4>
+        <div class="approval-scope">
+          <el-select v-model="policyDefault" size="small" aria-label="Default effect">
+            <el-option label="Allow by default" value="allow" />
+            <el-option label="Deny by default" value="deny" />
+          </el-select>
+          <span>DENY WINS</span>
+        </div>
+      </div>
+      <p class="operations-note">Rules are evaluated before installation grants and high-risk approvals. A deny rule always wins; with deny-by-default, at least one matching allow rule is required.</p>
+      <div class="member-invite-form">
+        <el-select v-model="policyRuleProject" placeholder="Any project" clearable aria-label="Policy project">
+          <el-option v-for="project in policyProjects" :key="project.id" :label="project.name" :value="project.id" />
+        </el-select>
+        <el-select v-model="policyRulePlugin" placeholder="Any connector" clearable aria-label="Policy connector">
+          <el-option v-for="plugin in plugins" :key="plugin.id" :label="plugin.name" :value="plugin.id" />
+        </el-select>
+        <el-input v-model="policyRuleCapability" placeholder="github.create_issue" @keyup.enter="addPolicyRule" />
+        <el-select v-model="policyRuleEffect" aria-label="Policy effect">
+          <el-option label="Deny" value="deny" />
+          <el-option label="Allow" value="allow" />
+        </el-select>
+        <el-button plain @click="addPolicyRule">Add rule</el-button>
+      </div>
+      <el-table :data="policyRules" size="small" class="task-table">
+        <el-table-column label="Project" min-width="150">
+          <template #default="scope">{{ policyProjectLabel(scope.row.project_id) }}</template>
+        </el-table-column>
+        <el-table-column label="Connector" min-width="150">
+          <template #default="scope">{{ policyPluginLabel(scope.row.plugin_id) }}</template>
+        </el-table-column>
+        <el-table-column label="Capability" min-width="170">
+          <template #default="scope">{{ scope.row.capability ?? "Any capability" }}</template>
+        </el-table-column>
+        <el-table-column label="Effect" width="100">
+          <template #default="scope"><el-tag size="small" :type="scope.row.effect === 'deny' ? 'danger' : 'success'">{{ scope.row.effect }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="Action" width="90">
+          <template #default="scope"><el-button text type="danger" size="small" @click="removePolicyRule(scope.$index)">Remove</el-button></template>
+        </el-table-column>
+      </el-table>
+      <el-empty v-if="!policyRules.length" description="No capability policy rules" :image-size="48" />
+      <div class="approval-actions">
+        <el-button type="primary" :loading="policySaving" @click="savePolicy">Save policy</el-button>
+      </div>
     </section>
     <p class="operations-note">Connector definitions and installations are read-only here; install, rotate and run them from Integration Hub. Command approvals stay plan-hash bound.</p>
   </section>
