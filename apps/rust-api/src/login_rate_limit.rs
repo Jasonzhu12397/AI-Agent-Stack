@@ -40,7 +40,8 @@ pub async fn check(pool: &AnyPool, keys: &[String]) -> Result<Option<i64>, sqlx:
     let now = now_epoch();
     for key in keys {
         let row = sqlx::query_as::<_, (i64, i64)>(
-            "SELECT failures, reset_at FROM rust_login_throttle WHERE key = ? LIMIT 1",
+            "SELECT CAST(failures AS BIGINT) AS failures, reset_at \
+             FROM rust_login_throttle WHERE key = ? LIMIT 1",
         )
         .bind(key)
         .fetch_optional(pool)
@@ -71,12 +72,12 @@ pub async fn reserve(
     let now = now_epoch();
     let reset = now + WINDOW_SECONDS;
     let current = if postgres {
-        "NOW()"
+        "EXTRACT(EPOCH FROM NOW())::BIGINT"
     } else {
         "CAST(strftime('%s','now') AS INTEGER)"
     };
     let sql = format!(
-        "INSERT INTO rust_login_throttle (key, failures, reset_at, updated_at)          VALUES (?, 1, ?, ?)          ON CONFLICT (key) DO UPDATE SET            failures = CASE WHEN rust_login_throttle.reset_at <= {current} THEN 1                            ELSE rust_login_throttle.failures + 1 END,            reset_at = CASE WHEN rust_login_throttle.reset_at <= {current} THEN ?                            ELSE rust_login_throttle.reset_at END,            updated_at = ?          RETURNING failures, reset_at"
+        "INSERT INTO rust_login_throttle (key, failures, reset_at, updated_at)          VALUES (?, 1, ?, ?)          ON CONFLICT (key) DO UPDATE SET            failures = CASE WHEN rust_login_throttle.reset_at <= {current} THEN 1                            ELSE rust_login_throttle.failures + 1 END,            reset_at = CASE WHEN rust_login_throttle.reset_at <= {current} THEN ?                            ELSE rust_login_throttle.reset_at END,            updated_at = ?          RETURNING CAST(failures AS BIGINT) AS failures, reset_at"
     );
     let mut retry_after = None;
     for key in keys {
@@ -110,7 +111,7 @@ pub async fn record_failure(
     let reset = now + WINDOW_SECONDS;
     // Dialect-specific clock expression for the conflict update.
     let current = if postgres {
-        "NOW()"
+        "EXTRACT(EPOCH FROM NOW())::BIGINT"
     } else {
         "CAST(strftime('%s','now') AS INTEGER)"
     };
