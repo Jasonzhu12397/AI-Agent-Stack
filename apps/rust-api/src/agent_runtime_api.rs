@@ -1683,6 +1683,8 @@ pub async fn create_node_command(
         .to_string();
     let allowed: &[&str] = if node_type == "eph_node" {
         EPH_COMMANDS
+    } else if node_type == "local_runner" {
+        LOCAL_COMMANDS
     } else {
         TARGET_COMMANDS
     };
