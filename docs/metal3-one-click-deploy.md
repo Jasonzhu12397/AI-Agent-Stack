@@ -8,7 +8,7 @@ operator never edits a CAPI, Metal3 or Ironic manifest by hand.
 1. **Cluster** — cluster name, Kubernetes version, target OS image, control-plane
    count and worker count. Ubuntu 24.04 LTS and the platform baseline are fixed.
    The target OS image comes from the Image Management catalog: a successful
-   `target.os_image.build` records the published `http/https` URL supplied when
+   `local.os_image.build` with `role=target` records the published `http/https` URL supplied when
    the image was built, and the wizard sends that URL as `image_url` so the
    CAPI `Metal3MachineTemplate` can boot the image. The create API rejects a
    `cluster_spec` without a valid credential-free `http/https` `image_url`, so

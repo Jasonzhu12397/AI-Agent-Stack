@@ -26,7 +26,9 @@ const outputDir = ref("");
 const pushToRegistry = ref(true);
 let timer: number | undefined;
 
-const onlineNodes = computed(() => nodes.value.filter((node) => node.status === "online"));
+const builderNodes = computed(() =>
+  nodes.value.filter((node) => node.node_type === "local_runner" && node.status === "online"),
+);
 const buildCommands = computed(() =>
   commands.value.filter((command) => command.command_type.includes(".pod_image.build")),
 );
@@ -63,8 +65,8 @@ async function load(): Promise<void> {
     ]);
     nodes.value = nodeList.results;
     commands.value = commandList.results;
-    if (!onlineNodes.value.some((node) => node.id === nodeId.value)) {
-      nodeId.value = onlineNodes.value[0]?.id ?? "";
+    if (!builderNodes.value.some((node) => node.id === nodeId.value)) {
+      nodeId.value = builderNodes.value[0]?.id ?? "";
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Unable to load pod image builders.";
@@ -94,14 +96,13 @@ onUnmounted(() => {
 
 async function build(): Promise<void> {
   if (!nodeId.value) {
-    ElMessage.warning(t("Choose an online Agent first."));
+    ElMessage.warning(t("Choose an online image builder first. EPH and Target Agents are not required for a build."));
     return;
   }
   busy.value = true;
   error.value = "";
   try {
-    const node = nodes.value.find((item) => item.id === nodeId.value);
-    const action = node?.node_type === "eph_node" ? "eph.pod_image.build" : "target.pod_image.build";
+    const action = "local.pod_image.build";
     const payload: Record<string, unknown> = {
       image_tag: imageTag.value.trim(),
       push: pushToRegistry.value,
@@ -144,9 +145,9 @@ async function build(): Promise<void> {
       <p class="pod-note">
         {{ t("Includes cloud-control-agent, eph-agent, target-agent, kubectl and clusterctl. The Agent uses the locked Kubernetes versions, builds with docker buildx and returns immutable sha256 references.") }}
       </p>
-      <el-select v-model="nodeId" :placeholder="t('Online EPH or Target Agent')" style="width: 100%">
+      <el-select v-model="nodeId" :placeholder="t('Online image builder (control plane)')" style="width: 100%">
         <el-option
-          v-for="node in onlineNodes"
+          v-for="node in builderNodes"
           :key="node.id"
           :label="`${node.name} · ${node.node_type} · ${node.status}`"
           :value="node.id"
@@ -161,10 +162,10 @@ async function build(): Promise<void> {
       <p class="pod-note">
         {{ t("Publishing requires registry credentials on the builder. Without it, the command still returns local archives and a manifest.") }}
       </p>
-      <el-button type="primary" :loading="busy" :disabled="!onlineNodes.length" @click="build">
+      <el-button type="primary" :loading="busy" :disabled="!builderNodes.length" @click="build">
         {{ t("Build Pod images") }}
       </el-button>
-      <small v-if="!onlineNodes.length">{{ t("No online Agent is available in this project.") }}</small>
+      <small v-if="!builderNodes.length">{{ t("No online image builder is available in this project.") }}</small>
     </article>
 
     <section class="pod-history">

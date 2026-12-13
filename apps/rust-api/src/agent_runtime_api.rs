@@ -810,7 +810,12 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.network.rollback",
     "target.network.revisions",
 ];
-const LOCAL_COMMANDS: &[&str] = &["local.system_info", "local.disk_usage"];
+const LOCAL_COMMANDS: &[&str] = &[
+    "local.system_info",
+    "local.disk_usage",
+    "local.os_image.build",
+    "local.pod_image.build",
+];
 const MUTATING_COMMANDS: &[&str] = &[
     "eph.node_files.execute",
     "eph.memory.forget",

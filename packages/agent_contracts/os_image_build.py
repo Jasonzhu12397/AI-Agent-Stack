@@ -1,4 +1,4 @@
-"""Automatic offline OS image build command for the EPH and Target Agents."""
+"""Offline OS image build for the independent control-plane image builder."""
 
 from __future__ import annotations
 

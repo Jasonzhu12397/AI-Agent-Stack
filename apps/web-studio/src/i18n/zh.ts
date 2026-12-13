@@ -1,6 +1,13 @@
 import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
+  "Builds run on the selected control-plane image builder before any EPH or Target Agent exists: it fetches SHA256-locked Ubuntu assets, bakes Kubernetes/runtime binaries and node-files, verifies the image and writes the release manifest. No manual shell step is required.": "构建在云控侧镜像构建器上执行，不需要 EPH 或 Target Agent 先上线：构建器拉取带 SHA256 锁定的 Ubuntu 资产，烘焙 Kubernetes/运行时二进制与 node-files，校验镜像并写出发布清单，全程无需手工执行 Shell。",
+  "The default build needs no paths or URLs: the builder uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.": "默认构建不需要填写路径或 URL：构建器使用内置锁定资产和已打包的 node-files。仅在需要覆盖时才展开高级选项。",
+  "Choose an online image builder first. EPH and Target nodes are not required for a build.": "请先选择在线的镜像构建器。构建 EPH 镜像不要求 EPH 或 Target 节点在线。",
+  "Choose an online image builder first. EPH and Target Agents are not required for a build.": "请先选择在线的镜像构建器。构建镜像不要求 EPH 或 Target Agent 在线。",
+  "No online image builder is available in this project.": "当前项目没有在线的镜像构建器。",
+  "No online image builder. Builds run before EPH or Target Agents exist; enroll a local runner on the control plane.": "没有在线的镜像构建器。镜像必须先于 EPH 或 Target Agent 存在时构建，请在云控侧纳管一个 local runner。",
+  "Online image builder (control plane)": "在线镜像构建器（云控）",
   ...settingsMessages,
   "Join the workspace": "加入工作区",
   "Invitation accepted": "邀请已接受",

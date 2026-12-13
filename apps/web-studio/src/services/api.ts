@@ -1049,7 +1049,7 @@ export type AgentNode = {
   tenant_id: string;
   project_id: string;
   name: string;
-  node_type: "eph_node" | "target_cluster";
+  node_type: "eph_node" | "target_cluster" | "local_runner";
   cluster_name: string;
   agent_version: string;
   capabilities: string[];

@@ -18,7 +18,7 @@ const commands = ref<AgentCommand[]>([]);
 const loading = ref(false);
 const busy = ref("");
 const error = ref("");
-const ephNodeId = ref("");
+const builderNodeId = ref("");
 const targetNodeId = ref("");
 const targetProfile = ref("target-node");
 const targetImageUrl = ref("");
@@ -41,7 +41,9 @@ const renderedUserData = ref<{ content: string; sha256: string } | null>(null);
 const renderingUserData = ref(false);
 let timer: number | undefined;
 
-const ephNodes = computed(() => nodes.value.filter((node) => node.node_type === "eph_node" && node.status === "online"));
+const builderNodes = computed(() =>
+  nodes.value.filter((node) => node.node_type === "local_runner" && node.status === "online"),
+);
 const targetNodes = computed(() =>
   nodes.value.filter((node) => node.node_type === "target_cluster" && node.status === "online"),
 );
@@ -91,8 +93,8 @@ async function load(): Promise<void> {
     ]);
     nodes.value = nodeList.results;
     commands.value = commandList.results;
-    if (!ephNodes.value.some((node) => node.id === ephNodeId.value)) {
-      ephNodeId.value = ephNodes.value[0]?.id ?? "";
+    if (!builderNodes.value.some((node) => node.id === builderNodeId.value)) {
+      builderNodeId.value = builderNodes.value[0]?.id ?? "";
     }
     if (!targetNodes.value.some((node) => node.id === targetNodeId.value)) {
       targetNodeId.value = targetNodes.value[0]?.id ?? "";
@@ -124,9 +126,9 @@ onUnmounted(() => {
 });
 
 async function build(role: "eph" | "target"): Promise<void> {
-  const nodeId = role === "eph" ? ephNodeId.value : targetNodeId.value;
+  const nodeId = builderNodeId.value;
   if (!nodeId) {
-    ElMessage.warning(role === "eph" ? t("Choose an online EPH node first.") : t("Choose an online Target node first."));
+    ElMessage.warning(t("Choose an online image builder first. EPH and Target nodes are not required for a build."));
     return;
   }
   busy.value = role;
@@ -139,6 +141,7 @@ async function build(role: "eph" | "target"): Promise<void> {
       }
     }
     const payload: Record<string, unknown> = {
+      role,
       profile: role === "eph" ? "eph-live" : targetProfile.value,
     };
     if (nodeFilesDir.value.trim()) payload.node_files_dir = nodeFilesDir.value.trim();
@@ -147,7 +150,7 @@ async function build(role: "eph" | "target"): Promise<void> {
     if (publishDir.value.trim()) payload.publish_dir = publishDir.value.trim();
     if (publicBaseUrl.value.trim()) payload.public_base_url = publicBaseUrl.value.trim();
     if (signingKey.value.trim()) payload.signing_key = signingKey.value.trim();
-    const commandType = role === "eph" ? "eph.os_image.build" : "target.os_image.build";
+    const commandType = "local.os_image.build";
     const created = await createAgentCommand(nodeId, commandType, payload);
     ElMessage.success(
       tf("OS image build queued on {0}. The Agent fetches locked assets, builds and verifies the artifact.", nodeName(nodeId)),
@@ -261,11 +264,23 @@ function downloadUserData(): void {
         <p class="eyebrow">{{ t("OS IMAGE FACTORY") }}</p>
         <h2>{{ t("Automatic OS image builds") }}</h2>
         <p class="os-sub">
-          {{ t("Builds run on the selected Agent: it fetches SHA256-locked Ubuntu assets, bakes Kubernetes/runtime binaries and node-files, verifies the image and writes the release manifest. No manual shell step is required.") }}
+          {{ t("Builds run on the selected control-plane image builder before any EPH or Target Agent exists: it fetches SHA256-locked Ubuntu assets, bakes Kubernetes/runtime binaries and node-files, verifies the image and writes the release manifest. No manual shell step is required.") }}
         </p>
       </div>
-      <el-button plain :loading="loading" @click="load">{{ t("Refresh") }}</el-button>
+      <div class="os-head-actions">
+        <el-select v-model="builderNodeId" :placeholder="t('Online image builder (control plane)')" style="width: 260px">
+          <el-option
+            v-for="node in builderNodes"
+            :key="node.id"
+            :label="`${node.name} · ${node.status}`"
+            :value="node.id"
+          />
+        </el-select>
+        <el-button plain :loading="loading" @click="load">{{ t("Refresh") }}</el-button>
+      </div>
     </header>
+
+    <el-alert v-if="!builderNodes.length" :title="t('No online image builder. Builds run before EPH or Target Agents exist; enroll a local runner on the control plane.')" type="warning" show-icon :closable="false" />
 
     <el-alert v-if="error" :title="error" type="error" show-icon closable @close="error = ''" />
 
@@ -278,18 +293,10 @@ function downloadUserData(): void {
         <p class="os-note">
           {{ t("Boots into RAM, initialises the temporary single-node control plane and runs the EPH Agent. Identity and TLS arrive only from the NoCloud seed.") }}
         </p>
-        <el-select v-model="ephNodeId" :placeholder="t('Online EPH node')" style="width: 100%">
-          <el-option
-            v-for="node in ephNodes"
-            :key="node.id"
-            :label="`${node.name} · ${node.status}`"
-            :value="node.id"
-          />
-        </el-select>
-        <el-button type="primary" :loading="busy === 'eph'" :disabled="!ephNodes.length" @click="build('eph')">
+        <el-button type="primary" :loading="busy === 'eph'" :disabled="!builderNodes.length" @click="build('eph')">
           {{ t("Build EPH image") }}
         </el-button>
-        <small v-if="!ephNodes.length">{{ t("No online EPH Agent is available in this project.") }}</small>
+        <small v-if="!builderNodes.length">{{ t("No online image builder is available in this project.") }}</small>
       </article>
 
       <article class="os-card">
@@ -305,23 +312,15 @@ function downloadUserData(): void {
           <el-option label="KubeVirt Target node" value="kubevirt-node" />
           <el-option label="KubeVirt VNF guest" value="kubevirt-guest" />
         </el-select>
-        <el-select v-model="targetNodeId" :placeholder="t('Online Target node')" style="width: 100%">
-          <el-option
-            v-for="node in targetNodes"
-            :key="node.id"
-            :label="`${node.name} · ${node.status}`"
-            :value="node.id"
-          />
-        </el-select>
-        <el-button type="primary" :loading="busy === 'target'" :disabled="!targetNodes.length" @click="build('target')">
+        <el-button type="primary" :loading="busy === 'target'" :disabled="!builderNodes.length" @click="build('target')">
           {{ t("Build Target image") }}
         </el-button>
-        <small v-if="!targetNodes.length">{{ t("No online Target Agent is available in this project.") }}</small>
+        <small v-if="!builderNodes.length">{{ t("No online image builder is available in this project.") }}</small>
       </article>
     </div>
 
     <p class="os-auto-note">
-      {{ t("The default build needs no paths or URLs: the Agent uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.") }}
+      {{ t("The default build needs no paths or URLs: the builder uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.") }}
     </p>
 
     <el-collapse v-model="advancedOpen" class="os-advanced">
@@ -476,6 +475,7 @@ function downloadUserData(): void {
 .os-history p { margin: 0; color: #64748b; font-size: 13px; }
 @media (max-width: 760px) { .os-head { flex-direction: column; } }
 
+.os-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .os-auto-note { margin: 4px 0 10px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .os-advanced { margin-bottom: 18px; }
 .os-advanced-grid { display: grid; gap: 10px; }

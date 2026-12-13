@@ -6,6 +6,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ## [Unreleased]
 
+- OS 和 Agent Pod 镜像改为由云控侧 `local_runner` 镜像工厂构建，不再要求 EPH/Target Agent 在线；镜像先于物理机纳管和 Target 集群部署生成。
+
 ### Fixed
 - Workflow schedule dispatch now casts the due timestamp on PostgreSQL instead of comparing a `TIMESTAMP` column to a text bind, and the claim update casts both timestamps, so the worker no longer logs `operator does not exist: timestamp without time zone <= text`.
 - Password login on PostgreSQL could fail with `The sign-in throttle could not be read`: the throttle read an `INTEGER` into `i64`, and the conflict update compared a `BIGINT` epoch to `NOW()`. The queries now cast failures to `BIGINT` and use `EXTRACT(EPOCH FROM NOW())::BIGINT`, so HTTPS login and lockout accounting work on PostgreSQL.

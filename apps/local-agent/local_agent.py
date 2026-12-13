@@ -52,6 +52,17 @@ def _load_average() -> list[float] | None:
 def execute(command_type: str, payload: dict) -> dict:
     """Run one command and return its JSON result."""
 
+    if command_type == "local.os_image.build":
+        from packages.agent_contracts.os_image_build import execute_os_image_build
+
+        role = str(payload.get("role") or "").strip()
+        if role not in {"eph", "target"}:
+            raise ValueError("os_image_build role must be eph or target")
+        return execute_os_image_build(role, payload)
+    if command_type == "local.pod_image.build":
+        from packages.agent_contracts.pod_image_build import execute_pod_image_build
+
+        return execute_pod_image_build(payload)
     if command_type == "local.system_info":
         return {
             "hostname": socket.gethostname(),
@@ -455,7 +466,12 @@ class Runner:
         )
 
     def run_forever(self) -> None:
-        capabilities = ["local.system_info", "local.disk_usage"]
+        capabilities = [
+            "local.system_info",
+            "local.disk_usage",
+            "local.os_image.build",
+            "local.pod_image.build",
+        ]
         while True:
             if time.monotonic() - self.last_heartbeat > HEARTBEAT_SECONDS:
                 try:
