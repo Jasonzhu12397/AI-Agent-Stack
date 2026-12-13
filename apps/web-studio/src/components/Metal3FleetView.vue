@@ -3,7 +3,6 @@ import { t, tf } from "../i18n";
 import KubernetesClustersView from "./KubernetesClustersView.vue";
 import RegistryView from "./RegistryView.vue";
 import OsImagesView from "./OsImagesView.vue";
-import PodImagesView from "./PodImagesView.vue";
 import ClusterDeployWizard from "./ClusterDeployWizard.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -77,7 +76,6 @@ type FleetTab =
   | "kubernetes"
   | "registry"
   | "images"
-  | "pod-images"
   | "eph"
   | "clusters"
   | "addons"
@@ -93,7 +91,6 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "kubernetes", label: "Kubernetes clusters" },
   { id: "registry", label: "Image registry" },
   { id: "images", label: "OS images" },
-  { id: "pod-images", label: "Pod images" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
   { id: "addons", label: "Addons" },
@@ -3350,10 +3347,6 @@ onUnmounted(() => {
 
     <template v-else-if="activeTab === 'images'">
       <OsImagesView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
-    </template>
-
-    <template v-else-if="activeTab === 'pod-images'">
-      <PodImagesView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
     </template>
 
     <template v-if="activeTab === 'addons'">

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { t, tf } from "../i18n";
 import NodeBundlesView from "./NodeBundlesView.vue";
+import PodImagesView from "./PodImagesView.vue";
 import {
   createAgentCommand,
   getAgentNodes,
@@ -448,11 +449,16 @@ function downloadUserData(): void {
     <section class="os-node-bundles">
       <NodeBundlesView :tenant-id="props.tenantId" :project-id="props.projectId" />
     </section>
+
+    <section class="os-pod-images">
+      <PodImagesView :tenant-id="props.tenantId" :project-id="props.projectId" />
+    </section>
   </section>
 </template>
 
 <style scoped>
 .os-images { display: grid; gap: 18px; }
+.os-pod-images { border-top: 1px solid var(--el-border-color-light); padding-top: 18px; }
 .os-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .eyebrow { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.12em; color: #64748b; }
 .os-head h2 { margin: 0 0 8px; font-size: 22px; color: #0f172a; }

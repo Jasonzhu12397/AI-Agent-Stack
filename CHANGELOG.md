@@ -6,7 +6,7 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ## [Unreleased]
 
-- OS 和 Agent Pod 镜像改为由云控侧 `local_runner` 镜像工厂构建，不再要求 EPH/Target Agent 在线；镜像先于物理机纳管和 Target 集群部署生成。
+- OS、节点包和 Agent Pod 镜像统一收进 OS images 页，由云控侧 `local_runner` 镜像工厂构建；不再要求 EPH/Target Agent 在线，镜像先于物理机纳管和 Target 集群部署生成。
 
 ### Fixed
 - Workflow schedule dispatch now casts the due timestamp on PostgreSQL instead of comparing a `TIMESTAMP` column to a text bind, and the claim update casts both timestamps, so the worker no longer logs `operator does not exist: timestamp without time zone <= text`.
