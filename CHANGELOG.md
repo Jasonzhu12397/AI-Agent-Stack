@@ -6,6 +6,10 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Workflow schedule dispatch now casts the due timestamp on PostgreSQL instead of comparing a `TIMESTAMP` column to a text bind, and the claim update casts both timestamps, so the worker no longer logs `operator does not exist: timestamp without time zone <= text`.
+- The migration ledger stores `checksum` as `VARCHAR(64)` and upgrades an existing PostgreSQL `CHAR(64)` column to `VARCHAR(64)`, because `sqlx::Any` cannot decode `bpchar` into a Rust string and a restart failed after the first boot.
+
 ### Security
 - Post-login navigation no longer trusts the `next` query value. The console accepts only same-origin absolute paths with printable ASCII and rejects absolute URLs, protocol-relative URLs, backslashes and control characters, closing an open-redirect path through `window.location.assign`. Session-expiry redirects now preserve the full current path, so an invitation link survives a re-authentication without accepting an external destination.
 

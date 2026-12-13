@@ -402,19 +402,29 @@ pub async fn dispatch_due(state: &AppState, limit: i64) -> Result<i64, String> {
     };
     let now = Utc::now();
     let now_sql = sql_time(now);
-    let due = sqlx::query(
+    let postgres = crate::tenancy::is_postgres(state);
+    let due_sql = if postgres {
+        "SELECT CAST(id AS TEXT) AS id, CAST(workflow_id AS TEXT) AS workflow_id, \
+         CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, \
+         cron, CAST(input_data AS TEXT) AS input_text, created_by_id, \
+         CAST(next_run_at AS TEXT) AS next_text \
+         FROM core_workflowschedule \
+         WHERE CAST(enabled AS INTEGER) != 0 AND next_run_at <= CAST(? AS TIMESTAMP) \
+         ORDER BY next_run_at ASC LIMIT ?"
+    } else {
         "SELECT CAST(id AS TEXT) AS id, CAST(workflow_id AS TEXT) AS workflow_id, \
          CAST(tenant_id AS TEXT) AS tenant_id, CAST(project_id AS TEXT) AS project_id, \
          cron, CAST(input_data AS TEXT) AS input_text, created_by_id, \
          CAST(next_run_at AS TEXT) AS next_text \
          FROM core_workflowschedule WHERE CAST(enabled AS INTEGER) != 0 AND next_run_at <= ? \
-         ORDER BY next_run_at ASC LIMIT ?",
-    )
-    .bind(&now_sql)
-    .bind(limit)
-    .fetch_all(pool)
-    .await
-    .map_err(|error| error.to_string())?;
+         ORDER BY next_run_at ASC LIMIT ?"
+    };
+    let due = sqlx::query(due_sql)
+        .bind(&now_sql)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|error| error.to_string())?;
     let mut queued = 0;
     for row in due {
         let id: String = row.try_get("id").unwrap_or_default();
@@ -452,16 +462,23 @@ pub async fn dispatch_due(state: &AppState, limit: i64) -> Result<i64, String> {
         };
         let next = cron.next_after(now);
         let next_text = next.map(sql_time).unwrap_or_default();
-        let claim = sqlx::query(
+        let claim_sql = if postgres {
+            "UPDATE core_workflowschedule SET next_run_at = CAST(? AS TIMESTAMP), \
+             last_run_at = CAST(? AS TIMESTAMP) \
+             WHERE CAST(id AS TEXT) = ? AND next_run_at = CAST(? AS TIMESTAMP) \
+             AND CAST(enabled AS INTEGER) != 0"
+        } else {
             "UPDATE core_workflowschedule SET next_run_at = ?, last_run_at = ? \
-             WHERE CAST(id AS TEXT) = ? AND CAST(next_run_at AS TEXT) = ? AND CAST(enabled AS INTEGER) != 0",
-        )
-        .bind(&next_text)
-        .bind(&now_sql)
-        .bind(&id)
-        .bind(&due_text)
-        .execute(pool)
-        .await;
+             WHERE CAST(id AS TEXT) = ? AND CAST(next_run_at AS TEXT) = ? \
+             AND CAST(enabled AS INTEGER) != 0"
+        };
+        let claim = sqlx::query(claim_sql)
+            .bind(&next_text)
+            .bind(&now_sql)
+            .bind(&id)
+            .bind(&due_text)
+            .execute(pool)
+            .await;
         let claimed = matches!(claim, Ok(result) if result.rows_affected() == 1);
         if !claimed {
             continue;

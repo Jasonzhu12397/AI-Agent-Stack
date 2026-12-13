@@ -129,7 +129,7 @@ pub async fn apply(
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS rust_schema_migrations (\
          version VARCHAR(64) PRIMARY KEY, \
-         checksum CHAR(64) NOT NULL, \
+         checksum VARCHAR(64) NOT NULL, \
          status VARCHAR(16) NOT NULL, \
          applied_at TIMESTAMP NOT NULL, \
          execution_ms BIGINT NOT NULL)",
@@ -137,6 +137,18 @@ pub async fn apply(
     .execute(pool)
     .await
     .map_err(|error| format!("failed to create schema migration ledger: {error}"))?;
+    if postgres {
+        // Postgres maps CHAR(n) to bpchar, which sqlx::Any cannot decode into
+        // a Rust String. Normalise a ledger created by an older build so a
+        // restart can read every checksum.
+        sqlx::query(
+            "ALTER TABLE rust_schema_migrations \
+             ALTER COLUMN checksum TYPE VARCHAR(64)",
+        )
+        .execute(pool)
+        .await
+        .map_err(|error| format!("failed to normalise schema migration ledger: {error}"))?;
+    }
 
     for migration in migrations {
         let digest = checksum(migration.sql);
