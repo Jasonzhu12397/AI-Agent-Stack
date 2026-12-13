@@ -33,6 +33,7 @@ import {
   type WorkflowRunLog,
   type WorkflowSchedule,
   type WorkflowWebhook,
+  newRequestId,
 } from "../services/api";
 
 const props = defineProps<{ tenantId: string; projectId: string }>();
@@ -1048,7 +1049,7 @@ function addWorkflowNode(type: InsertableNodeType): void {
   const insertedIds: string[] = [];
   const newNodes: Record<string, unknown>[] = [];
   for (const edge of incoming) {
-    const nodeId = type + "_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    const nodeId = type + "_" + newRequestId().replace(/-/g, "").slice(0, 12);
     const node = { id: nodeId, type, config: insertableConfigFor(type) };
     edge.target = nodeId;
     edges.push({ source: nodeId, target: endId });
@@ -1389,7 +1390,7 @@ async function createDraft(): Promise<void> {
   try {
     const created = await createWorkflow(props.tenantId, props.projectId, {
       name: "New workflow",
-      slug: "workflow-" + crypto.randomUUID().slice(0, 8),
+      slug: "workflow-" + newRequestId().slice(0, 8),
       description: "Created in Workflow Studio",
       draft_definition: initialDefinition(),
     });

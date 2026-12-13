@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { t } from "../../i18n";
 import { ApiError } from "../../services/http";
+import { newRequestId } from "../../services/api";
 import SettingsPageShell from "../shared/SettingsPageShell.vue";
 import { useSettingsResource } from "../shared/useSettingsResource";
 import { activeTenantId, ensureTenantContext, tenantContextError } from "../shared/tenantContext";
@@ -115,7 +116,7 @@ function openDeletionDialog(): void {
   deletionScope.value = DELETION_SCOPES[0];
   deletionConfirmed.value = false;
   deletionError.value = "";
-  const suffix = `${Date.now()}-${crypto.randomUUID()}`;
+  const suffix = `${Date.now()}-${newRequestId()}`;
   deletionKey.value = `priv-del:${suffix}`;
   deletionDialogVisible.value = true;
 }

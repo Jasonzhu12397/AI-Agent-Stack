@@ -269,7 +269,7 @@ onUnmounted(() => {
         <button class="mobile-menu-button" type="button" :title="t('Show sidebar')" @click="railOpen = true">☰</button>
         <router-link class="mobile-brand" to="/">
           <span class="brand-mark">A</span>
-          <span>AI Agent <strong>Studio</strong></span>
+          <span>Nova <strong>Agent Studio</strong></span>
         </router-link>
         <button class="mobile-new-chat" type="button" :title="t('New conversation')" @click="startConversation('chat')">＋</button>
       </header>
@@ -295,7 +295,7 @@ onUnmounted(() => {
       <header v-if="!isChatSection" class="topbar">
         <router-link class="brand" to="/">
           <span class="brand-mark">A</span>
-          <span>AI Agent <strong>Studio</strong></span>
+          <span>Nova <strong>Agent Studio</strong></span>
         </router-link>
         <div class="account-actions">
           <el-tag class="version-chip" effect="plain" type="info" size="small">v{{ appVersion }}</el-tag>

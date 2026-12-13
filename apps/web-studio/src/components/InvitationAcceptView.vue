@@ -35,7 +35,7 @@ onMounted(() => {
     <section class="login-card">
       <a class="brand" href="/">
         <span class="brand-mark">A</span>
-        <span>AI Agent <strong>Studio</strong></span>
+        <span>Nova <strong>Agent Studio</strong></span>
       </a>
       <p class="eyebrow">TENANT INVITATION</p>
       <h1>{{ accepted ? "Invitation accepted" : "Join the workspace" }}</h1>

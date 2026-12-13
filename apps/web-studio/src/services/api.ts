@@ -5,6 +5,18 @@ import { getSessionToken, setSessionToken } from "../domain/sessionToken.ts";
 // dev server proxies /api, so both modes need no cross-origin configuration.
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
 
+export function newRequestId(): string {
+  const cryptoObject = globalThis.crypto;
+  if (cryptoObject && typeof cryptoObject.randomUUID === "function") {
+    return cryptoObject.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (token) => {
+    const value = Math.floor(Math.random() * 16);
+    return (token === "x" ? value : (value & 0x3) | 0x8).toString(16);
+  });
+}
+
+
 export type CurrentUser = {
   id: number;
   username: string;
@@ -562,7 +574,7 @@ export function createEchoTask(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/tasks/`,
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({ task_type: "demo.echo", payload: { message } }),
     },
   );
@@ -688,7 +700,7 @@ export function createAgentRun(
 ): Promise<AgentRun> {
   return request<AgentRun>(`/api/v1/agents/${agentId}/runs/`, {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify({ input }),
   });
 }
@@ -747,7 +759,7 @@ export function createAgentTeamRun(
 ): Promise<AgentTeamRun> {
   return request<AgentTeamRun>(`/api/v1/agent-teams/${teamId}/runs/`, {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify({ input }),
   });
 }
@@ -1036,7 +1048,7 @@ export function createWorkflowRun(
 ): Promise<WorkflowRun> {
   return request<WorkflowRun>("/api/v1/workflows/" + workflowId + "/runs/", {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify({
       input,
       ...(workflowVersionId ? { workflow_version_id: workflowVersionId } : {}),
@@ -1333,7 +1345,7 @@ export function runFleetDiscovery(
       "/fleet/machines/discovery/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({
         execution: true,
         confirm: "PXE_ONCE",
@@ -1360,7 +1372,7 @@ export function collectFleetNetwork(
       "/fleet/network/collect/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({}),
     },
   );
@@ -1459,7 +1471,7 @@ export function submitFirmwareUpgrade(
     machineFirmwarePath(tenantId, projectId, machineId) + "upgrades/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({ ...input, confirm: true }),
     },
   );
@@ -1638,7 +1650,7 @@ export function createAgentCommand(
 ): Promise<AgentCommand> {
   return request("/api/v1/agent-nodes/" + nodeId + "/commands/", {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify({ command_type: commandType, payload }),
   });
 }
@@ -2273,7 +2285,7 @@ export function createClusterDeployment(
       "/cluster-deployments/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({
         eph_node_id: ephNodeId,
         cluster_spec: clusterSpec,
@@ -2983,7 +2995,7 @@ export function discoverAgentPlugin(
     "/api/v1/tenants/" + tenantId + "/agent-plugins/studio/discover/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify(payload),
     },
   );
@@ -3031,7 +3043,7 @@ export function publishAgentPlugin(
     "/api/v1/tenants/" + tenantId + "/agent-plugins/studio/publish/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify(payload),
     },
   );
@@ -3102,7 +3114,7 @@ export function createAgentPlugin(
 ): Promise<AgentPluginDefinition> {
   return request("/api/v1/tenants/" + tenantId + "/agent-plugins/", {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify(payload),
   });
 }
@@ -3136,7 +3148,7 @@ export function invokeAgentPluginCapability(
       "/invoke/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({ arguments: args }),
     },
   );
@@ -3169,7 +3181,7 @@ export function activateAgentPluginVersion(
 ): Promise<AgentPluginDefinition> {
   return request("/api/v1/agent-plugins/" + pluginId + "/activate/", {
     method: "POST",
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify({}),
   });
 }
@@ -3211,7 +3223,7 @@ export function installAgentPlugin(
       "/agent-plugin-installations/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify({ plugin_id: pluginId, ...body }),
     },
   );
@@ -3290,7 +3302,7 @@ export function installAgentPluginFromCatalog(
       "/agent-plugin-installations/",
     {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": newRequestId() },
       body: JSON.stringify(payload),
     },
   );
@@ -4550,8 +4562,8 @@ export function createCodingRun(
   },
 ): Promise<CodingRun> {
   const idempotencyKey =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? newRequestId()
       : `coding-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return request(
     `/api/v1/tenants/${tenantId}/projects/${projectId}/coding/runs/`,

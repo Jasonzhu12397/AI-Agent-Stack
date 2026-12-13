@@ -49,7 +49,7 @@ async function submit(): Promise<void> {
     <section class="login-card">
       <a class="brand" href="/">
         <span class="brand-mark">A</span>
-        <span>AI Agent <strong>Studio</strong></span>
+        <span>Nova <strong>Agent Studio</strong></span>
       </a>
       <p class="eyebrow">CREATE YOUR WORKSPACE</p>
       <h1>Start building.</h1>

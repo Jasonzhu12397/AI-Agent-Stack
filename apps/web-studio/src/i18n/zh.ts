@@ -2484,6 +2484,7 @@ export const zhCN: Record<string, string> = {
   "VPCs, subnets and VXLAN overlay for VM and pod traffic.": "面向虚拟机和 Pod 流量的 VPC、子网与 VXLAN 叠加网络。",
   "Replicated block and file storage on the dedicated storage networks, configured during cluster build.": "在专用存储网络上提供块存储和文件存储副本，随集群构建一起配置。",
   "SR-IOV VF pools and DPDK network planes for worker nodes, saved per target cluster.": "为工作节点配置 SR-IOV VF 资源池和 DPDK 网络平面，按目标集群保存。",
+  "Nova": "Nova",
   "Nova Agent Studio": "Nova 智能体工作室",
   "Kube-OVN": "Kube-OVN",
   "Rook-Ceph": "Rook-Ceph",

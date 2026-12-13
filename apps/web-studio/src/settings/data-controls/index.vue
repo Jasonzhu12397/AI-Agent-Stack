@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { t } from "../../i18n";
 import { ApiError } from "../../services/http";
+import { newRequestId } from "../../services/api";
 import SettingsPageShell from "../shared/SettingsPageShell.vue";
 import { useSettingsResource } from "../shared/useSettingsResource";
 import { activeTenantId, ensureTenantContext, tenantContextError } from "../shared/tenantContext";
@@ -82,7 +83,7 @@ function openExportDialog(): void {
   exportConfirmed.value = false;
   exportError.value = "";
   exportFormat.value = draft.value.export_format;
-  const suffix = `${Date.now()}-${crypto.randomUUID()}`;
+  const suffix = `${Date.now()}-${newRequestId()}`;
   exportKey.value = buildIdempotencyKey(EXPORT_IDEMPOTENCY_PREFIX, suffix);
   exportDialogVisible.value = true;
 }
