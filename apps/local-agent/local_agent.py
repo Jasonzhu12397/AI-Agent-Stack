@@ -24,6 +24,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import threading
 import sys
 import time
 import urllib.error
@@ -31,6 +32,7 @@ import urllib.request
 
 HEARTBEAT_SECONDS = 15
 POLL_SECONDS = 2
+LEASE_RENEW_SECONDS = 30
 HTTP_TIMEOUT = 10
 
 
@@ -335,6 +337,9 @@ class Runner:
         self.node_id = node_id
         self.token = token
         self.last_heartbeat = 0.0
+        self.last_lease_renew = 0.0
+        self.active_command: dict | None = None
+        self.active_command_lock = threading.Lock()
         self.last_cpu_sample: tuple[int, int] | None = None
         self.last_network_sample: tuple[float, dict[str, tuple[int, int]]] | None = None
 
@@ -465,6 +470,26 @@ class Runner:
             lease=command.get("lease_token"),
         )
 
+    def renew_lease(self, command: dict) -> None:
+        self.post(
+            f"/api/v1/agent-runtime/commands/{command['id']}/lease/renew/",
+            {"node_id": self.node_id},
+            lease=command.get("lease_token"),
+        )
+
+    def execute_and_report(self, command: dict) -> None:
+        try:
+            result_payload, error = execute(command["command_type"], command.get("payload") or {}), None
+        except Exception as exc:  # noqa: BLE001 - the runner reports any failure
+            result_payload, error = None, {"code": "LOCAL_COMMAND_FAILED", "message": str(exc)}
+        try:
+            self.report(command, result_payload, error)
+        except (urllib.error.URLError, OSError) as exc:
+            print(f"result report failed: {exc}", file=sys.stderr, flush=True)
+        finally:
+            with self.active_command_lock:
+                self.active_command = None
+
     def run_forever(self) -> None:
         capabilities = [
             "local.system_info",
@@ -478,6 +503,17 @@ class Runner:
                     self.heartbeat(capabilities)
                 except (urllib.error.URLError, OSError) as exc:
                     print(f"heartbeat failed: {exc}", file=sys.stderr, flush=True)
+            with self.active_command_lock:
+                active = self.active_command
+            if active is not None:
+                if time.monotonic() - self.last_lease_renew > LEASE_RENEW_SECONDS:
+                    try:
+                        self.renew_lease(active)
+                        self.last_lease_renew = time.monotonic()
+                    except (urllib.error.URLError, OSError) as exc:
+                        print(f"lease renew failed: {exc}", file=sys.stderr, flush=True)
+                time.sleep(1)
+                continue
             try:
                 command = self.claim(capabilities)
             except (urllib.error.URLError, OSError) as exc:
@@ -488,15 +524,10 @@ class Runner:
                 time.sleep(POLL_SECONDS)
                 continue
             print(f"running {command['command_type']}", flush=True)
-            try:
-                result = execute(command["command_type"], command.get("payload") or {})
-                result_payload, error = result, None
-            except Exception as exc:  # noqa: BLE001 - the runner reports any failure
-                result_payload, error = None, {"code": "LOCAL_COMMAND_FAILED", "message": str(exc)}
-            try:
-                self.report(command, result_payload, error)
-            except (urllib.error.URLError, OSError) as exc:
-                print(f"result report failed: {exc}", file=sys.stderr, flush=True)
+            self.last_lease_renew = time.monotonic()
+            with self.active_command_lock:
+                self.active_command = command
+            threading.Thread(target=self.execute_and_report, args=(command,), daemon=True).start()
 
 
 def main() -> int:
