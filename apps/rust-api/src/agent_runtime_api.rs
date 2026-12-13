@@ -388,9 +388,10 @@ pub async fn command_result(
         None
     };
     let lease_compare = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
+    let timestamp_value = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
     let update = format!(
-        "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = ?, \
-                  lease_token = NULL, lease_expires_at = NULL, updated_at = ? \
+        "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = {timestamp_value}, \
+                  lease_token = NULL, lease_expires_at = NULL, updated_at = {timestamp_value} \
                   WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
                   AND lease_token = ? AND lease_expires_at >= {lease_compare}"
     );
