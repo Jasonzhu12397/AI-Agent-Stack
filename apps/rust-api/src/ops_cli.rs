@@ -753,8 +753,8 @@ async fn reindex_knowledge(state: &AppState, flags: &Flags) -> Result<i32, Strin
     Ok(0)
 }
 
-const LOCAL_RUNNER_CAPABILITIES: &str = r#"["local.system_info","local.disk_usage"]"#;
-const LOCAL_RUNNER_LABELS: &str = r#"{"role":"console_host"}"#;
+const LOCAL_RUNNER_CAPABILITIES: &str = r#"["local.system_info","local.disk_usage","local.os_image.build","local.pod_image.build"]"#;
+const LOCAL_RUNNER_LABELS: &str = r#"{"role":"image_factory"}"#;
 
 /// Register the machine hosting the console as a `local_runner` node, writing
 /// the bearer token the local agent needs. Idempotent: a re-run reuses the
