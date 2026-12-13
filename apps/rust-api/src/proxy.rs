@@ -335,6 +335,10 @@ impl AppState {
             version: "0038_tenant_invitations",
             sql: include_str!("../migrations/0038_tenant_invitations.sql"),
         });
+        migrations.push(crate::schema_migrations::Migration {
+            version: "0039_service_identities",
+            sql: include_str!("../migrations/0039_service_identities.sql"),
+        });
         crate::schema_migrations::apply(pool, !sqlite, &migrations).await
     }
 }
@@ -887,6 +891,20 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/api/v1/tenants/{tenant_id}/invitations/{invitation_id}/",
                 axum::routing::delete(crate::tenancy::revoke_tenant_invitation),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/service-identities/",
+                get(crate::tenancy::list_service_identities)
+                    .post(crate::tenancy::create_service_identity),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/service-identities/{identity_id}/",
+                axum::routing::patch(crate::tenancy::update_service_identity)
+                    .delete(crate::tenancy::revoke_service_identity),
+            )
+            .route(
+                "/api/v1/tenants/{tenant_id}/service-identities/{identity_id}/rotate/",
+                axum::routing::post(crate::tenancy::rotate_service_identity),
             )
             .route(
                 "/api/v1/tenants/{tenant_id}/members/{membership_id}/",

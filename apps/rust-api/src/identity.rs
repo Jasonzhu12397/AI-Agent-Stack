@@ -40,6 +40,21 @@ pub fn session_key_from_headers(headers: &axum::http::HeaderMap) -> Option<Strin
         .filter(|key| !key.is_empty() && key.len() <= 128)
 }
 
+/// Service identities use an explicit bearer credential and never a browser
+/// cookie, so an unsafe request with a service token stays CSRF-exempt.
+pub fn service_token_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
+    let value = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())?
+        .trim();
+    let (scheme, token) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (token.starts_with("svc_") && token.len() <= 128).then(|| token.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +92,27 @@ mod tests {
             session_key_from_headers(&headers).as_deref(),
             Some("header-key")
         );
+    }
+    #[test]
+    fn extracts_only_service_bearer_tokens() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer svc_abc".parse().unwrap(),
+        );
+        assert_eq!(
+            service_token_from_headers(&headers).as_deref(),
+            Some("svc_abc")
+        );
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer session-key".parse().unwrap(),
+        );
+        assert_eq!(service_token_from_headers(&headers), None);
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Basic svc_abc".parse().unwrap(),
+        );
+        assert_eq!(service_token_from_headers(&headers), None);
     }
 }

@@ -1818,6 +1818,772 @@ pub async fn accept_tenant_invitation(
     .into_response()
 }
 
+const SERVICE_IDENTITY_TTL_DAYS_MAX: i64 = 3650;
+const SERVICE_IDENTITY_MAX_GRANTS: usize = 20;
+const SERVICE_ROLES: [&str; 3] = ["admin", "member", "viewer"];
+
+type ServiceIdentityRow = (
+    String,
+    String,
+    i64,
+    String,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn new_service_token() -> String {
+    format!(
+        "svc_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+fn valid_service_name(value: &str) -> Option<String> {
+    let name = value.trim();
+    if name.is_empty()
+        || name.len() > 80
+        || name.chars().any(char::is_control)
+        || name.contains('\n')
+        || name.contains('\r')
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+fn parse_project_grants(value: Option<&Value>) -> Result<Vec<(String, String)>, Response> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(entries) = value.as_array() else {
+        return Err(error(
+            "SERVICE_IDENTITY_INPUT_INVALID",
+            "project_grants must be an array of project_id and role objects.",
+            StatusCode::BAD_REQUEST,
+        ));
+    };
+    if entries.len() > SERVICE_IDENTITY_MAX_GRANTS {
+        return Err(error(
+            "SERVICE_IDENTITY_INPUT_INVALID",
+            "A service identity can hold at most 20 project grants.",
+            StatusCode::BAD_REQUEST,
+        ));
+    }
+    let mut grants = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let project_id = entry
+            .get("project_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= 64);
+        let role = entry
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("viewer");
+        let (Some(project_id), true) = (project_id, PROJECT_ROLES.contains(&role)) else {
+            return Err(error(
+                "SERVICE_IDENTITY_INPUT_INVALID",
+                "Each project grant needs a valid project_id and role.",
+                StatusCode::BAD_REQUEST,
+            ));
+        };
+        if grants
+            .iter()
+            .any(|(existing, _): &(String, String)| existing == project_id)
+        {
+            return Err(error(
+                "SERVICE_IDENTITY_INPUT_INVALID",
+                "Each project may appear only once in project_grants.",
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+        grants.push((project_id.to_string(), role.to_string()));
+    }
+    Ok(grants)
+}
+
+async fn validate_project_grants(
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    grants: &[(String, String)],
+) -> Result<(), Response> {
+    for (project_id, _) in grants {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM core_project \
+             WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+        )
+        .bind(project_id)
+        .bind(tenant_id)
+        .fetch_one(pool)
+        .await
+        .map_err(database_error)?;
+        if count == 0 {
+            return Err(error(
+                "SERVICE_IDENTITY_PROJECT_NOT_FOUND",
+                "A project grant references a project outside this tenant.",
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn service_project_grants(pool: &sqlx::AnyPool, user_id: i64) -> Result<Vec<Value>, String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT CAST(project_id AS TEXT), role FROM core_projectmembership \
+         WHERE user_id = ? ORDER BY project_id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(project_id, role)| json!({"project_id": project_id, "role": role}))
+        .collect())
+}
+
+fn service_identity_status(
+    revoked_at: Option<i64>,
+    expires_at: Option<i64>,
+    now: i64,
+) -> &'static str {
+    if revoked_at.is_some() {
+        "revoked"
+    } else if expires_at.map(|value| value <= now).unwrap_or(false) {
+        "expired"
+    } else {
+        "active"
+    }
+}
+
+async fn service_identity_admin_role(
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    user_id: i64,
+) -> Result<Option<String>, Response> {
+    let actor_is_service: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM platform_service_identity WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => return Err(database_error(error)),
+    };
+    if actor_is_service > 0 {
+        return Err(error(
+            "SERVICE_IDENTITY_MANAGEMENT_FORBIDDEN",
+            "Service identities cannot create, rotate or revoke other service identities.",
+            StatusCode::FORBIDDEN,
+        ));
+    }
+    match tenant_role(pool, tenant_id, user_id).await {
+        Ok(Some(role)) if role == "owner" || role == "admin" => Ok(Some(role)),
+        Ok(Some(_)) => Err(error(
+            "TENANT_ADMIN_REQUIRED",
+            "Tenant administrator permission required.",
+            StatusCode::FORBIDDEN,
+        )),
+        Ok(None) => Err(not_found()),
+        Err(error) => Err(database_error_message(error)),
+    }
+}
+
+/// Create a non-interactive platform user with one bearer token. The user row
+/// participates in the existing tenant/project membership checks, so no second
+/// authorization system is introduced for automation credentials.
+pub async fn create_service_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    if let Err(response) = service_identity_admin_role(pool, &tenant_id, user.id).await {
+        return response;
+    }
+    let payload = match parse_body(&body) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let name = match payload
+        .get("name")
+        .and_then(Value::as_str)
+        .and_then(valid_service_name)
+    {
+        Some(name) => name,
+        None => {
+            return error(
+                "SERVICE_IDENTITY_INPUT_INVALID",
+                "A service identity needs a name of 1 to 80 characters.",
+                StatusCode::BAD_REQUEST,
+            )
+        }
+    };
+    let role = payload
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("member")
+        .to_string();
+    if !SERVICE_ROLES.contains(&role.as_str()) {
+        return error(
+            "SERVICE_IDENTITY_ROLE_INVALID",
+            "Service identities may use admin, member or viewer, not owner.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let grants = match parse_project_grants(payload.get("project_grants")) {
+        Ok(grants) => grants,
+        Err(response) => return response,
+    };
+    if let Err(response) = validate_project_grants(pool, &tenant_id, &grants).await {
+        return response;
+    }
+    let expires_in_days = match payload.get("expires_in_days") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_i64() {
+            Some(days) if (1..=SERVICE_IDENTITY_TTL_DAYS_MAX).contains(&days) => Some(days),
+            _ => {
+                return error(
+                    "SERVICE_IDENTITY_INPUT_INVALID",
+                    "expires_in_days must be between 1 and 3650.",
+                    StatusCode::BAD_REQUEST,
+                )
+            }
+        },
+    };
+    let now = Utc::now().timestamp();
+    let expires_at = expires_in_days.map(|days| now + days * 86_400);
+    let identity_id = uuid::Uuid::new_v4().to_string();
+    let user_uuid = uuid::Uuid::new_v4().simple().to_string();
+    let username = format!("svc_{user_uuid}");
+    let email = format!("svc-{user_uuid}@service.invalid");
+    let token = new_service_token();
+    let token_hash = crate::identity::session_token_hash(&token);
+    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    let user_id: i64 = match sqlx::query_scalar(
+        "INSERT INTO platform_users (username, email, is_active, is_staff, is_superuser, date_joined) \
+         VALUES (?, ?, TRUE, FALSE, FALSE, CURRENT_TIMESTAMP) RETURNING id",
+    )
+    .bind(&username)
+    .bind(&email)
+    .fetch_one(&mut *transaction)
+    .await
+    {
+        Ok(id) => id,
+        Err(error) => return database_error(error),
+    };
+    let membership_id = uuid::Uuid::new_v4().to_string();
+    let insert_membership = if is_postgres(&state) {
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+         VALUES (?, ?, ?, ?, ?::timestamptz)"
+    } else {
+        "INSERT INTO core_tenantmembership (id, tenant_id, user_id, role, created_at) \
+         VALUES (?, ?, ?, ?, ?)"
+    };
+    if let Err(error) = sqlx::query(insert_membership)
+        .bind(&membership_id)
+        .bind(&tenant_id)
+        .bind(user_id)
+        .bind(&role)
+        .bind(&created_at)
+        .execute(&mut *transaction)
+        .await
+    {
+        return unique_or_database_error(
+            error,
+            "username",
+            "The service identity user already exists.",
+        );
+    }
+    for (project_id, project_role) in &grants {
+        if let Err(error) = sqlx::query(
+            "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(project_id)
+        .bind(user_id)
+        .bind(project_role)
+        .bind(&created_at)
+        .execute(&mut *transaction)
+        .await
+        {
+            return database_error(error);
+        }
+    }
+    if let Err(error) = sqlx::query(
+        "INSERT INTO platform_service_identity \
+         (id, tenant_id, name, user_id, role, token_hash, created_by, created_at, updated_at, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .bind(&name)
+    .bind(user_id)
+    .bind(&role)
+    .bind(&token_hash)
+    .bind(user.id)
+    .bind(now)
+    .bind(now)
+    .bind(expires_at)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.service_identity.created",
+        "service_identity",
+        &identity_id,
+        "success",
+        user.id,
+        &headers,
+        json!({"name": name, "role": role, "expires_at": expires_at, "project_grants": grants.len()}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "id": identity_id,
+            "tenant_id": tenant_id,
+            "name": name,
+            "user_id": user_id,
+            "role": role,
+            "created_at": invitation_timestamp(now),
+            "expires_at": expires_at.map(invitation_timestamp),
+            "status": "active",
+            "project_grants": grants.into_iter().map(|(project_id, role)| json!({"project_id": project_id, "role": role})).collect::<Vec<_>>(),
+            "token": token,
+            "token_type": "Bearer",
+        })),
+    )
+        .into_response()
+}
+
+pub async fn list_service_identities(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tenant_id): Path<String>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    if let Err(response) = service_identity_admin_role(pool, &tenant_id, user.id).await {
+        return response;
+    }
+    let rows: Result<Vec<ServiceIdentityRow>, _> = sqlx::query_as(
+        "SELECT id, name, user_id, role, created_at, expires_at, revoked_at, last_used_at \
+         FROM platform_service_identity WHERE CAST(tenant_id AS TEXT) = ? \
+         ORDER BY created_at DESC LIMIT 100",
+    )
+    .bind(&tenant_id)
+    .fetch_all(pool)
+    .await;
+    let now = Utc::now().timestamp();
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => return database_error(error),
+    };
+    let mut payload = Vec::with_capacity(rows.len());
+    for (id, name, user_id, role, created_at, expires_at, revoked_at, last_used_at) in rows {
+        let grants = match service_project_grants(pool, user_id).await {
+            Ok(grants) => grants,
+            Err(error) => return database_error_message(error),
+        };
+        payload.push(json!({
+            "id": id,
+            "name": name,
+            "user_id": user_id,
+            "role": role,
+            "created_at": invitation_timestamp(created_at),
+            "expires_at": expires_at.map(invitation_timestamp),
+            "revoked_at": revoked_at.map(invitation_timestamp),
+            "last_used_at": last_used_at.map(invitation_timestamp),
+            "status": service_identity_status(revoked_at, expires_at, now),
+            "project_grants": grants,
+        }));
+    }
+    Json(payload).into_response()
+}
+
+pub async fn update_service_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, identity_id)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    if let Err(response) = service_identity_admin_role(pool, &tenant_id, user.id).await {
+        return response;
+    }
+    let payload = match parse_body(&body) {
+        Ok(payload) => payload,
+        Err(response) => return response,
+    };
+    let target: Option<(i64, String, Option<i64>, Option<i64>)> = match sqlx::query_as(
+        "SELECT user_id, role, revoked_at, expires_at FROM platform_service_identity \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let Some((user_id, current_role, revoked_at, expires_at)) = target else {
+        return not_found();
+    };
+    if revoked_at.is_some()
+        || expires_at
+            .map(|value| value <= Utc::now().timestamp())
+            .unwrap_or(false)
+    {
+        return error(
+            "SERVICE_IDENTITY_INACTIVE",
+            "A revoked or expired service identity cannot be changed.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let role = match payload.get("role") {
+        None => None,
+        Some(Value::Null) => None,
+        Some(value) => match value.as_str() {
+            Some(role) if SERVICE_ROLES.contains(&role) => Some(role.to_string()),
+            _ => {
+                return error(
+                    "SERVICE_IDENTITY_ROLE_INVALID",
+                    "Service identities may use admin, member or viewer, not owner.",
+                    StatusCode::BAD_REQUEST,
+                )
+            }
+        },
+    };
+    let grants = match payload.get("project_grants") {
+        None => None,
+        Some(_) => match parse_project_grants(payload.get("project_grants")) {
+            Ok(grants) => Some(grants),
+            Err(response) => return response,
+        },
+    };
+    if role.is_none() && grants.is_none() {
+        return error(
+            "SERVICE_IDENTITY_INPUT_INVALID",
+            "Provide role or project_grants to update.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    if let Some(grants) = grants.as_ref() {
+        if let Err(response) = validate_project_grants(pool, &tenant_id, grants).await {
+            return response;
+        }
+    }
+    let selected_role = role.clone().unwrap_or(current_role);
+    let now = Utc::now().timestamp();
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    if role.is_some() {
+        if let Err(error) = sqlx::query(
+            "UPDATE core_tenantmembership SET role = ? \
+             WHERE CAST(tenant_id AS TEXT) = ? AND user_id = ?",
+        )
+        .bind(&selected_role)
+        .bind(&tenant_id)
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await
+        {
+            return database_error(error);
+        }
+    }
+    if let Some(grants) = grants.as_ref() {
+        if let Err(error) = sqlx::query("DELETE FROM core_projectmembership WHERE user_id = ?")
+            .bind(user_id)
+            .execute(&mut *transaction)
+            .await
+        {
+            return database_error(error);
+        }
+        let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+        for (project_id, project_role) in grants {
+            if let Err(error) = sqlx::query(
+                "INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) \
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(project_id)
+            .bind(user_id)
+            .bind(project_role)
+            .bind(&created_at)
+            .execute(&mut *transaction)
+            .await
+            {
+                return database_error(error);
+            }
+        }
+    }
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_service_identity SET role = ?, updated_at = ? \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&selected_role)
+    .bind(now)
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.service_identity.updated",
+        "service_identity",
+        &identity_id,
+        "success",
+        user.id,
+        &headers,
+        json!({"role": selected_role, "project_grants": grants.as_ref().map(|value| value.len())}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    Json(json!({
+        "id": identity_id,
+        "role": selected_role,
+        "project_grants": grants.map(|value| value.into_iter().map(|(project_id, role)| json!({"project_id": project_id, "role": role})).collect::<Vec<_>>()),
+    }))
+    .into_response()
+}
+
+pub async fn rotate_service_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, identity_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    if let Err(response) = service_identity_admin_role(pool, &tenant_id, user.id).await {
+        return response;
+    }
+    let target: Option<(Option<i64>, Option<i64>)> = match sqlx::query_as(
+        "SELECT revoked_at, expires_at FROM platform_service_identity \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let Some((revoked_at, expires_at)) = target else {
+        return not_found();
+    };
+    if revoked_at.is_some()
+        || expires_at
+            .map(|value| value <= Utc::now().timestamp())
+            .unwrap_or(false)
+    {
+        return error(
+            "SERVICE_IDENTITY_INACTIVE",
+            "A revoked or expired service identity cannot be rotated.",
+            StatusCode::CONFLICT,
+        );
+    }
+    let token = new_service_token();
+    let token_hash = crate::identity::session_token_hash(&token);
+    let now = Utc::now().timestamp();
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_service_identity SET token_hash = ?, updated_at = ?, last_used_at = NULL \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&token_hash)
+    .bind(now)
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.service_identity.rotated",
+        "service_identity",
+        &identity_id,
+        "success",
+        user.id,
+        &headers,
+        json!({}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    Json(json!({"id": identity_id, "token": token, "token_type": "Bearer"})).into_response()
+}
+
+pub async fn revoke_service_identity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, identity_id)): Path<(String, String)>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return service_unavailable();
+    };
+    if let Err(response) = service_identity_admin_role(pool, &tenant_id, user.id).await {
+        return response;
+    }
+    let target: Option<(i64, Option<i64>)> = match sqlx::query_as(
+        "SELECT user_id, revoked_at FROM platform_service_identity \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return database_error(error),
+    };
+    let Some((user_id, revoked_at)) = target else {
+        return not_found();
+    };
+    if revoked_at.is_some() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let now = Utc::now().timestamp();
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return database_error(error),
+    };
+    if let Err(error) = sqlx::query(
+        "UPDATE platform_service_identity SET revoked_at = ?, updated_at = ? \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ? AND revoked_at IS NULL",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(&identity_id)
+    .bind(&tenant_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = sqlx::query("UPDATE platform_users SET is_active = FALSE WHERE id = ?")
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = sqlx::query(
+        "DELETE FROM core_tenantmembership WHERE user_id = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(user_id)
+    .bind(&tenant_id)
+    .execute(&mut *transaction)
+    .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = sqlx::query("DELETE FROM core_projectmembership WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await
+    {
+        return database_error(error);
+    }
+    if let Err(error) = audit_write(
+        &mut transaction,
+        &state,
+        &tenant_id,
+        None,
+        "tenant.service_identity.revoked",
+        "service_identity",
+        &identity_id,
+        "success",
+        user.id,
+        &headers,
+        json!({}),
+    )
+    .await
+    {
+        return database_error_message(error);
+    }
+    if let Err(error) = transaction.commit().await {
+        return database_error(error);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<SessionUser, Response> {
     let Some(pool) = state.identity_pool.as_ref() else {
         return Err(service_unavailable());

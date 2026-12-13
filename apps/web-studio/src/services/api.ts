@@ -2550,6 +2550,84 @@ export function revokeTenantInvitation(
   );
 }
 
+export type ServiceIdentityRole = "admin" | "member" | "viewer";
+export type ServiceProjectGrant = { project_id: string; role: TenantMember["role"] };
+
+export type ServiceIdentity = {
+  id: string;
+  name: string;
+  user_id: number;
+  role: ServiceIdentityRole;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  status: "active" | "expired" | "revoked";
+  project_grants: ServiceProjectGrant[];
+};
+
+export type CreatedServiceIdentity = ServiceIdentity & {
+  tenant_id: string;
+  token: string;
+  token_type: "Bearer";
+};
+
+export type ServiceIdentityUpdate = {
+  id: string;
+  role: ServiceIdentityRole;
+  project_grants?: ServiceProjectGrant[];
+};
+
+export function getServiceIdentities(tenantId: string): Promise<ServiceIdentity[]> {
+  return request("/api/v1/tenants/" + tenantId + "/service-identities/");
+}
+
+export function createServiceIdentity(
+  tenantId: string,
+  input: {
+    name: string;
+    role: ServiceIdentityRole;
+    expires_in_days?: number;
+    project_grants: ServiceProjectGrant[];
+  },
+): Promise<CreatedServiceIdentity> {
+  return request("/api/v1/tenants/" + tenantId + "/service-identities/", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateServiceIdentity(
+  tenantId: string,
+  identityId: string,
+  input: { role?: ServiceIdentityRole; project_grants?: ServiceProjectGrant[] },
+): Promise<ServiceIdentityUpdate> {
+  return request(
+    "/api/v1/tenants/" + tenantId + "/service-identities/" + identityId + "/",
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function rotateServiceIdentity(
+  tenantId: string,
+  identityId: string,
+): Promise<{ id: string; token: string; token_type: "Bearer" }> {
+  return request(
+    "/api/v1/tenants/" + tenantId + "/service-identities/" + identityId + "/rotate/",
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export function revokeServiceIdentity(
+  tenantId: string,
+  identityId: string,
+): Promise<void> {
+  return request(
+    "/api/v1/tenants/" + tenantId + "/service-identities/" + identityId + "/",
+    { method: "DELETE" },
+  );
+}
+
 export function acceptTenantInvitation(token: string): Promise<{
   tenant_id: string;
   membership_id: string;

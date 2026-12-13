@@ -1,7 +1,7 @@
 use axum::http::HeaderMap;
 use sqlx::AnyPool;
 
-use crate::identity::{session_key_from_headers, session_token_hash};
+use crate::identity::{service_token_from_headers, session_key_from_headers, session_token_hash};
 
 #[derive(Debug, Clone)]
 pub struct SessionUser {
@@ -19,6 +19,9 @@ pub enum AuthError {
 }
 
 pub async fn authenticate(pool: &AnyPool, headers: &HeaderMap) -> Result<SessionUser, AuthError> {
+    if let Some(service_token) = service_token_from_headers(headers) {
+        return authenticate_service_identity(pool, &service_token).await;
+    }
     let Some(session_key) = session_key_from_headers(headers) else {
         return Err(AuthError::Unauthenticated(
             "Authentication credentials were not provided.",
@@ -49,6 +52,50 @@ pub async fn authenticate(pool: &AnyPool, headers: &HeaderMap) -> Result<Session
         email,
         is_staff: is_staff != 0,
         session_key,
+    })
+}
+
+async fn authenticate_service_identity(
+    pool: &AnyPool,
+    token: &str,
+) -> Result<SessionUser, AuthError> {
+    let now = chrono::Utc::now().timestamp();
+    let token_hash = session_token_hash(token);
+    let row = sqlx::query_as::<_, (i64, String, String, i64, Option<i64>)>(
+        "SELECT u.id, u.username, u.email, CASE WHEN u.is_staff THEN 1 ELSE 0 END, \
+         identity.last_used_at          FROM platform_service_identity identity          JOIN platform_users u ON u.id = identity.user_id          WHERE identity.token_hash = ? AND identity.revoked_at IS NULL          AND (identity.expires_at IS NULL OR identity.expires_at > ?)          AND u.is_active = TRUE",
+    )
+    .bind(&token_hash)
+    .bind(now)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| AuthError::Unavailable(error.to_string()))?;
+    let Some((id, username, email, is_staff, last_used_at)) = row else {
+        return Err(AuthError::Unauthenticated(
+            "The service token is invalid, expired or revoked.",
+        ));
+    };
+    if last_used_at
+        .map(|stamp| now.saturating_sub(stamp) >= ACTIVITY_REFRESH_SECONDS)
+        .unwrap_or(true)
+    {
+        let result = sqlx::query(
+            "UPDATE platform_service_identity SET last_used_at = ?              WHERE token_hash = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(&token_hash)
+        .execute(pool)
+        .await;
+        if let Err(error) = result {
+            tracing::debug!(%error, "rust auth skipped service token activity");
+        }
+    }
+    Ok(SessionUser {
+        id,
+        username,
+        email,
+        is_staff: is_staff != 0,
+        session_key: token.to_string(),
     })
 }
 
