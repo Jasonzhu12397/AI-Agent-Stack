@@ -9,7 +9,7 @@
 
 ## Current baseline
 
-Commit `14b5408a` on `main`: GitHub Actions run `49059038831` is the
+Commit `91ab91ea` on `main`: GitHub Actions run `49067175231` is the
 current baseline. The historical rows below predate it and are not current
 evidence.
 (Compose and mTLS ingress, Rust platform API, static analysis, Web unit tests
