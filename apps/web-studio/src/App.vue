@@ -317,7 +317,7 @@ onUnmounted(() => {
       />
       <router-view />
       <footer v-if="!isWideSection">
-        <span>AI Agent Studio <span class="muted">·</span> {{ roadmapSummary }}</span>
+        <span>Nova Agent Studio <span class="muted">·</span> {{ roadmapSummary }}</span>
         <span>Policy first. Observable by design.</span>
       </footer>
     </main>

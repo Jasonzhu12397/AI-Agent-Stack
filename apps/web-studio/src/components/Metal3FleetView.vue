@@ -80,8 +80,7 @@ type FleetTab =
   | "pod-images"
   | "eph"
   | "clusters"
-  | "kubevirt"
-  | "kubeovn"
+  | "addons"
   | "pools"
   | "offline"
   | "terminal"
@@ -97,8 +96,7 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "pod-images", label: "Pod images" },
   { id: "eph", label: "EPH Bootstrap" },
   { id: "clusters", label: "Target Clusters" },
-  { id: "kubevirt", label: "KubeVirt" },
-  { id: "kubeovn", label: "Kube-OVN" },
+  { id: "addons", label: "Addons" },
   { id: "pools", label: "Workload pools" },
   { id: "offline", label: "Offline repo" },
   { id: "terminal", label: "Execution Terminal" },
@@ -112,7 +110,9 @@ function tabFromRoute(): FleetTab {
     ? (requested as FleetTab)
     : requested === "bundles"
       ? "images"
-      : "dashboard";
+      : requested === "kubevirt" || requested === "kubeovn"
+        ? "addons"
+        : "dashboard";
 }
 const activeTab = ref<FleetTab>(tabFromRoute());
 const deployWizardOpen = ref(false);
@@ -3356,8 +3356,37 @@ onUnmounted(() => {
       <PodImagesView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
     </template>
 
-    <template v-else-if="activeTab === 'kubevirt'">
-      <section class="fleet-panel">
+    <template v-if="activeTab === 'addons'">
+      <section class="fleet-panel addons-overview">
+        <div class="fleet-panel-head">
+          <div>
+            <h3>{{ t("Cluster addons") }}</h3>
+            <p class="fleet-hint">
+              {{ t("KubeVirt, Kube-OVN, Rook-Ceph and SR-IOV are features of the target cluster, not separate console pages. Inspect them here against the selected Target Agent.") }}
+            </p>
+          </div>
+        </div>
+        <div class="addons-grid">
+          <article class="addon-card">
+            <div class="addon-card-head"><strong>{{ t("KubeVirt") }}</strong><el-tag size="small" effect="plain">{{ t("Virtualization") }}</el-tag></div>
+            <p>{{ t("Run virtual machines beside pods and attach Kube-OVN or SR-IOV networks.") }}</p>
+          </article>
+          <article class="addon-card">
+            <div class="addon-card-head"><strong>{{ t("Kube-OVN") }}</strong><el-tag size="small" effect="plain">{{ t("Networking") }}</el-tag></div>
+            <p>{{ t("VPCs, subnets and VXLAN overlay for VM and pod traffic.") }}</p>
+          </article>
+          <article class="addon-card">
+            <div class="addon-card-head"><strong>{{ t("Rook-Ceph") }}</strong><el-tag size="small" effect="plain">{{ t("Storage") }}</el-tag></div>
+            <p>{{ t("Replicated block and file storage on the dedicated storage networks, configured during cluster build.") }}</p>
+          </article>
+          <article class="addon-card">
+            <div class="addon-card-head"><strong>{{ t("SR-IOV") }}</strong><el-tag size="small" effect="plain">{{ t("Acceleration") }}</el-tag></div>
+            <p>{{ t("SR-IOV VF pools and DPDK network planes for worker nodes, saved per target cluster.") }}</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="fleet-panel" id="addon-kubevirt">
         <div class="fleet-panel-head">
           <div>
             <h3>{{ t("KubeVirt") }}</h3>
@@ -3655,8 +3684,8 @@ onUnmounted(() => {
       </section>
     </template>
 
-    <template v-else-if="activeTab === 'kubeovn'">
-      <section class="fleet-panel">
+    <template v-if="activeTab === 'addons'">
+      <section class="fleet-panel" id="addon-kubeovn">
         <div class="fleet-panel-head">
           <div>
             <h3>{{ t("Kube-OVN networks") }}</h3>
@@ -4457,4 +4486,9 @@ onUnmounted(() => {
   .fleet-terminal-line { grid-template-columns: 1fr auto; }
   .terminal-time, .terminal-node, .terminal-command { grid-column: 1 / -1; }
 }
+
+.addons-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+.addon-card { border: 1px solid var(--border-subtle); border-radius: 12px; padding: 14px; background: var(--surface-raised, #fff); }
+.addon-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.addon-card p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
 </style>

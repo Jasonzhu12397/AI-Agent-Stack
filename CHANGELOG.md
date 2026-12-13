@@ -15,6 +15,8 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 - Post-login navigation no longer trusts the `next` query value. The console accepts only same-origin absolute paths with printable ASCII and rejects absolute URLs, protocol-relative URLs, backslashes and control characters, closing an open-redirect path through `window.location.assign`. Session-expiry redirects now preserve the full current path, so an invitation link survives a re-authentication without accepting an external destination.
 
 ### Changed
+- KubeVirt and Kube-OVN are no longer separate Fleet pages. They now sit in a single Addons view alongside Rook-Ceph and SR-IOV summaries, because all four are target-cluster addons. Legacy `?fleet=kubevirt` and `?fleet=kubeovn` links open the Addons view.
+- The product name shown in the console and browser title is now Nova Agent Studio / Nova 智能体工作室 instead of AI Agent Studio.
 - Node bundles now live inside the OS images tab instead of a separate Fleet tab, matching the model where node-files are baked into the node OS artifact. The OS image cards keep the one-click build as the default path: optional node-files, publish, registry and signing overrides moved into a collapsed advanced section, and `?fleet=bundles` still opens the combined OS images view.
 
 ### Added

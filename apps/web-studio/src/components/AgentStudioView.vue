@@ -117,7 +117,7 @@ async function createDraft(): Promise<void> {
     const agent = await createAgent(props.tenantId, props.projectId, {
       name: agentName.value.trim(),
       slug: agentSlug.value.trim(),
-      description: "Created in AI Agent Studio",
+      description: "Created in Nova Agent Studio",
       draft_config: {
         model_config_id: selectedModel.value.id,
         system_prompt: systemPrompt.value,
