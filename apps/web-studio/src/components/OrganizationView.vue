@@ -31,7 +31,7 @@ const serviceIdentities = ref<ServiceIdentity[]>([]);
 const projects = ref<Project[]>([]);
 const serviceName = ref("");
 const serviceRole = ref<ServiceIdentityRole>("member");
-const serviceExpiry = ref<number | null>(30);
+const serviceExpiry = ref<"30" | "90" | "365" | "never">("30");
 const selectedProjectIds = ref<string[]>([]);
 const projectGrantRole = ref<ServiceIdentityRole>("member");
 const revealedToken = ref("");
@@ -142,7 +142,8 @@ async function createIdentity(): Promise<void> {
     const created = await createServiceIdentity(props.tenantId, {
       name: serviceName.value.trim(),
       role: serviceRole.value,
-      expires_in_days: serviceExpiry.value ?? undefined,
+      expires_in_days:
+        serviceExpiry.value === "never" ? undefined : Number(serviceExpiry.value),
       project_grants: selectedProjectIds.value.map((projectId) => ({
         project_id: projectId,
         role: projectGrantRole.value,
@@ -308,10 +309,10 @@ onMounted(() => void refresh());
           <el-option label="Viewer" value="viewer" />
         </el-select>
         <el-select v-model="serviceExpiry" aria-label="Token expiry">
-          <el-option label="30 days" :value="30" />
-          <el-option label="90 days" :value="90" />
-          <el-option label="1 year" :value="365" />
-          <el-option label="Never expires" :value="null" />
+          <el-option label="30 days" value="30" />
+          <el-option label="90 days" value="90" />
+          <el-option label="1 year" value="365" />
+          <el-option label="Never expires" value="never" />
         </el-select>
         <el-button type="primary" :loading="submitting" :disabled="!serviceName.trim()" @click="createIdentity">Create identity</el-button>
       </div>
