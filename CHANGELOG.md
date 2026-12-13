@@ -14,6 +14,9 @@ All notable changes to AI Agent Stack are recorded here. The format follows
 ### Security
 - Post-login navigation no longer trusts the `next` query value. The console accepts only same-origin absolute paths with printable ASCII and rejects absolute URLs, protocol-relative URLs, backslashes and control characters, closing an open-redirect path through `window.location.assign`. Session-expiry redirects now preserve the full current path, so an invitation link survives a re-authentication without accepting an external destination.
 
+### Changed
+- Node bundles now live inside the OS images tab instead of a separate Fleet tab, matching the model where node-files are baked into the node OS artifact. The OS image cards keep the one-click build as the default path: optional node-files, publish, registry and signing overrides moved into a collapsed advanced section, and `?fleet=bundles` still opens the combined OS images view.
+
 ### Added
 - Workspace-wide Doubao and Qwen providers are now the built-in default models. On boot the API registers `PLATFORM_DOUBAO_KEY` and `PLATFORM_QWEN_KEY` as `platform_pool` providers, seeds their preset model lists, links Doubao's primary model to Qwen as the fallback, and ranks Doubao first and Qwen second when a conversation has no explicit model. The keys stay in the environment as `env://` references, so no secret is written to the database. A missing key simply leaves that provider unavailable until the next restart.
 - Streamable-HTTP MCP responses are consumed incrementally and an interrupted read-only request is retried with `Last-Event-ID` at most twice, preserving the pooled session. Mutating calls are never replayed, so `tools/call` cannot execute twice after a dropped stream.

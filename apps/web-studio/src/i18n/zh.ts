@@ -2465,4 +2465,6 @@ export const zhCN: Record<string, string> = {
   "Capability policy saved. It applies before approvals and cannot be bypassed by an approval.": "能力策略已保存。它在审批之前生效，审批无法绕过该策略。",
   "Unable to save capability policy.": "无法保存能力策略。",
   "Any capability": "任意能力",
+  "The default build needs no paths or URLs: the Agent uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.": "默认构建不需要填任何路径或 URL：Agent 直接使用内置锁定资产和已打进镜像的 node-files。只有需要覆盖默认值时才展开高级选项。",
+  "Advanced build options": "高级构建选项",
 };

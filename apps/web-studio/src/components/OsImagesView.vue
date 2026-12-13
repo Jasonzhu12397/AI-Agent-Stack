@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { t, tf } from "../i18n";
+import NodeBundlesView from "./NodeBundlesView.vue";
 import {
   createAgentCommand,
   getAgentNodes,
@@ -26,6 +27,7 @@ const publicBaseUrl = ref("");
 const nodeFilesDir = ref("");
 const registryBundle = ref("");
 const signingKey = ref("");
+const advancedOpen = ref(false);
 const userDataForm = ref({
   hostname: "target-01",
   host_role: "worker",
@@ -284,7 +286,6 @@ function downloadUserData(): void {
             :value="node.id"
           />
         </el-select>
-        <el-input v-model="registryBundle" :placeholder="t('Optional local registry bundle directory')" clearable />
         <el-button type="primary" :loading="busy === 'eph'" :disabled="!ephNodes.length" @click="build('eph')">
           {{ t("Build EPH image") }}
         </el-button>
@@ -312,20 +313,33 @@ function downloadUserData(): void {
             :value="node.id"
           />
         </el-select>
-        <el-input v-model="nodeFilesDir" :placeholder="t('Optional reviewed node-files directory')" clearable />
-        <el-input
-          v-model="targetImageUrl"
-          :placeholder="t('Published boot image URL (http/https) used by cluster deployment')"
-          clearable
-        />
-        <el-input v-model="publishDir" :placeholder="t('Optional absolute publish directory served by the EPH image HTTP server')" clearable />
-        <el-input v-model="publicBaseUrl" :placeholder="t('Optional public base URL for the published image')" clearable />
         <el-button type="primary" :loading="busy === 'target'" :disabled="!targetNodes.length" @click="build('target')">
           {{ t("Build Target image") }}
         </el-button>
         <small v-if="!targetNodes.length">{{ t("No online Target Agent is available in this project.") }}</small>
       </article>
     </div>
+
+    <p class="os-auto-note">
+      {{ t("The default build needs no paths or URLs: the Agent uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.") }}
+    </p>
+
+    <el-collapse v-model="advancedOpen" class="os-advanced">
+      <el-collapse-item :title="t('Advanced build options')" name="advanced">
+        <div class="os-advanced-grid">
+          <el-input v-model="registryBundle" :placeholder="t('Optional local registry bundle directory')" clearable />
+          <el-input v-model="nodeFilesDir" :placeholder="t('Optional reviewed node-files directory')" clearable />
+          <el-input
+            v-model="targetImageUrl"
+            :placeholder="t('Published boot image URL (http/https) used by cluster deployment')"
+            clearable
+          />
+          <el-input v-model="publishDir" :placeholder="t('Optional absolute publish directory served by the EPH image HTTP server')" clearable />
+          <el-input v-model="publicBaseUrl" :placeholder="t('Optional public base URL for the published image')" clearable />
+          <el-input v-model="signingKey" :placeholder="t('Optional private key path for image signing')" clearable />
+        </div>
+      </el-collapse-item>
+    </el-collapse>
 
     <section class="os-card os-user-data">
       <div class="os-card-title">
@@ -391,8 +405,6 @@ function downloadUserData(): void {
       </div>
     </section>
 
-    <el-input v-model="signingKey" class="os-signing" :placeholder="t('Optional private key path for image signing')" clearable />
-
     <section class="os-history">
       <div class="os-history-head">
         <div>
@@ -433,6 +445,10 @@ function downloadUserData(): void {
         </el-table-column>
       </el-table>
     </section>
+
+    <section class="os-node-bundles">
+      <NodeBundlesView :tenant-id="props.tenantId" :project-id="props.projectId" />
+    </section>
   </section>
 </template>
 
@@ -459,4 +475,9 @@ function downloadUserData(): void {
 .os-history h3 { margin: 0 0 6px; color: #0f172a; }
 .os-history p { margin: 0; color: #64748b; font-size: 13px; }
 @media (max-width: 760px) { .os-head { flex-direction: column; } }
+
+.os-auto-note { margin: 4px 0 10px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.os-advanced { margin-bottom: 18px; }
+.os-advanced-grid { display: grid; gap: 10px; }
+.os-node-bundles { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
 </style>

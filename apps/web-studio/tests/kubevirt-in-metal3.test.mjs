@@ -20,12 +20,14 @@ test("the KubeVirt view has no fallback sample inventory", () => {
   assert.match(view, /The Target Agent did not answer the KubeVirt inventory in time/);
 });
 
-test("node bundles are OS image packages listed for dispatch, not browser uploads", () => {
+test("node bundles live under the OS image tab, not as a separate navigation entry", () => {
+  const osImages = readFileSync(new URL("../src/components/OsImagesView.vue", import.meta.url), "utf8");
   const bundles = readFileSync(new URL("../src/components/NodeBundlesView.vue", import.meta.url), "utf8");
   const api = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
   const runner = readFileSync(new URL("../../../packages/node_files_runner.py", import.meta.url), "utf8");
-  assert.match(view, /type FleetTab =[\s\S]*?"bundles"/);
-  assert.match(view, /<NodeBundlesView/);
+  assert.match(view, /type FleetTab =[\s\S]*?"images"/);
+  assert.doesNotMatch(view, /id: "bundles"/);
+  assert.match(osImages, /<NodeBundlesView/);
   assert.match(bundles, /bundle_sha256: bundle\.sha256/);
   assert.match(bundles, /manifest_name: "manifest\.yaml"/);
   assert.doesNotMatch(bundles, /\bmanifest: "manifest\.yaml"/);

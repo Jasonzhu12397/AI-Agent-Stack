@@ -2,7 +2,6 @@
 import { t, tf } from "../i18n";
 import KubernetesClustersView from "./KubernetesClustersView.vue";
 import RegistryView from "./RegistryView.vue";
-import NodeBundlesView from "./NodeBundlesView.vue";
 import OsImagesView from "./OsImagesView.vue";
 import PodImagesView from "./PodImagesView.vue";
 import ClusterDeployWizard from "./ClusterDeployWizard.vue";
@@ -77,7 +76,6 @@ type FleetTab =
   | "bmc"
   | "kubernetes"
   | "registry"
-  | "bundles"
   | "images"
   | "pod-images"
   | "eph"
@@ -95,7 +93,6 @@ const tabs: { id: FleetTab; label: string }[] = [
   { id: "bmc", label: "BMC Management" },
   { id: "kubernetes", label: "Kubernetes clusters" },
   { id: "registry", label: "Image registry" },
-  { id: "bundles", label: "Node bundles" },
   { id: "images", label: "OS images" },
   { id: "pod-images", label: "Pod images" },
   { id: "eph", label: "EPH Bootstrap" },
@@ -113,7 +110,9 @@ function tabFromRoute(): FleetTab {
   const requested = route.query.fleet;
   return typeof requested === "string" && tabs.some((tab) => tab.id === requested)
     ? (requested as FleetTab)
-    : "dashboard";
+    : requested === "bundles"
+      ? "images"
+      : "dashboard";
 }
 const activeTab = ref<FleetTab>(tabFromRoute());
 const deployWizardOpen = ref(false);
@@ -3347,10 +3346,6 @@ onUnmounted(() => {
 
     <template v-else-if="activeTab === 'registry'">
       <RegistryView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
-    </template>
-
-    <template v-else-if="activeTab === 'bundles'">
-      <NodeBundlesView :tenant-id="selectedTenantId" :project-id="selectedProjectId" />
     </template>
 
     <template v-else-if="activeTab === 'images'">
