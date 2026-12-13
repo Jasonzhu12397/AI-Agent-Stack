@@ -159,11 +159,14 @@ async function loadContext(): Promise<void> {
   try {
     context.value = await getChatContext(props.tenantId, props.projectId);
     if (!selectedModelId.value && context.value.models.length > 0) {
-      // The API recommends the member's linked account first, a configured
-      // shared pool next, and the local echo model last, so a pasted key is
-      // used by the next conversation instead of being shadowed by the demo.
-      const recommended = usableModels.value.find((model) => model.recommended);
-      selectedModelId.value = (recommended ?? usableModels.value[0])?.id ?? "";
+      // The server ranks a linked account first, then the workspace pool
+      // (Doubao primary, Qwen fallback), then the local echo model.
+      const platformDefault = context.value.default_model_id ?? "";
+      const preferred =
+        usableModels.value.find((model) => model.id === platformDefault) ??
+        usableModels.value.find((model) => model.recommended) ??
+        usableModels.value[0];
+      selectedModelId.value = preferred?.id ?? "";
     }
   } catch (cause) {
     if (isWorkspaceGone(cause)) {

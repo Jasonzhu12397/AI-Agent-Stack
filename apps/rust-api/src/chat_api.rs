@@ -2072,6 +2072,9 @@ pub async fn chat_context(
         Ok(models) => models,
         Err(error) => return database_error(error),
     };
+    let default_model_id = default_model(pool, &state, &tenant_id, user.id)
+        .await
+        .unwrap_or(None);
     Json(json!({
         "project": project_payload,
         "projects": project_items,
@@ -2079,6 +2082,7 @@ pub async fn chat_context(
         "plugins": plugins,
         "catalog": catalog,
         "models": models,
+        "default_model_id": default_model_id,
     }))
     .into_response()
 }
@@ -2271,6 +2275,7 @@ async fn visible_models(
     let sql = format!(
         "SELECT CAST(config.id AS TEXT) AS id, CAST(provider.id AS TEXT) AS provider_id, \
          provider.name AS provider_name, provider.provider_type, provider.auth_mode, \
+         provider.preset_key, provider.credential_ref, \
          config.display_name AS name, config.model_name, {capabilities} AS capabilities, \
          config.context_window, config.max_output_tokens \
          FROM core_modelconfig config JOIN core_modelprovider provider \
@@ -2288,17 +2293,41 @@ async fn visible_models(
         .map_err(|error| error.to_string())?;
     Ok(rows
         .iter()
-        .map(|row| json!({
-            "id": row.try_get::<String, _>("id").unwrap_or_default(),
-            "provider_id": row.try_get::<String, _>("provider_id").unwrap_or_default(),
-            "provider_name": row.try_get::<String, _>("provider_name").unwrap_or_default(),
-            "provider_type": row.try_get::<String, _>("provider_type").unwrap_or_default(),
-            "name": row.try_get::<String, _>("name").unwrap_or_default(),
-            "model_name": row.try_get::<String, _>("model_name").unwrap_or_default(),
-            "capabilities": parse_json(row.try_get::<Option<String>, _>("capabilities").ok().flatten()).unwrap_or_else(|| json!([])),
-            "context_window": row.try_get::<i64, _>("context_window").unwrap_or_default(),
-            "max_output_tokens": row.try_get::<i64, _>("max_output_tokens").unwrap_or_default(),
-        }))
+        .map(|row| {
+            let auth_mode = row.try_get::<String, _>("auth_mode").unwrap_or_default();
+            let preset_key = row.try_get::<String, _>("preset_key").unwrap_or_default();
+            let credential_ref = row.try_get::<String, _>("credential_ref").unwrap_or_default();
+            let model_name = row.try_get::<String, _>("model_name").unwrap_or_default();
+            let display_name = row.try_get::<String, _>("name").unwrap_or_default();
+            let ready = if auth_mode == "platform_pool" {
+                credential_ref
+                    .strip_prefix("env://")
+                    .map(|name| std::env::var(name).map(|value| !value.trim().is_empty()).unwrap_or(false))
+                    .unwrap_or(!credential_ref.is_empty())
+            } else {
+                true
+            };
+            let primary = crate::model_api::platform_primary_model(&preset_key)
+                .map(|candidate| candidate == model_name)
+                .unwrap_or(false);
+            json!({
+                "id": row.try_get::<String, _>("id").unwrap_or_default(),
+                "provider_id": row.try_get::<String, _>("provider_id").unwrap_or_default(),
+                "provider_name": row.try_get::<String, _>("provider_name").unwrap_or_default(),
+                "provider_type": row.try_get::<String, _>("provider_type").unwrap_or_default(),
+                "auth_mode": auth_mode,
+                "preset_key": preset_key,
+                "preset_priority": crate::model_api::platform_preset_priority(&preset_key),
+                "primary_model": primary,
+                "ready": ready,
+                "name": display_name.clone(),
+                "display_name": display_name,
+                "model_name": model_name,
+                "capabilities": parse_json(row.try_get::<Option<String>, _>("capabilities").ok().flatten()).unwrap_or_else(|| json!([])),
+                "context_window": row.try_get::<i64, _>("context_window").unwrap_or_default(),
+                "max_output_tokens": row.try_get::<i64, _>("max_output_tokens").unwrap_or_default(),
+            })
+        })
         .collect())
 }
 
@@ -2335,14 +2364,27 @@ async fn default_model(
     user_id: i64,
 ) -> Result<Option<String>, String> {
     let models = visible_models(pool, state, tenant_id, user_id).await?;
-    let mut ranked: Vec<(i64, String)> = Vec::new();
+    // User-linked accounts win, then workspace-wide providers. Within the
+    // workspace pool, Doubao is the primary default and Qwen the fallback.
+    let mut ranked: Vec<(u8, u16, u8, String)> = Vec::new();
     for model in models {
+        if model.get("ready").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
         let provider_type = model
             .get("provider_type")
             .and_then(Value::as_str)
             .unwrap_or("");
         let auth_mode = model.get("auth_mode").and_then(Value::as_str).unwrap_or("");
-        let rank = if auth_mode == "user_account" {
+        let preset_key = model
+            .get("preset_key")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let model_name = model
+            .get("model_name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let tier = if auth_mode == "user_account" {
             let provider_id = model
                 .get("provider_id")
                 .and_then(Value::as_str)
@@ -2368,8 +2410,17 @@ async fn default_model(
         } else {
             2
         };
+        let preset_rank = if auth_mode == "platform_pool" {
+            crate::model_api::platform_preset_priority(preset_key)
+        } else {
+            99
+        };
+        let primary_rank =
+            u8::from(crate::model_api::platform_primary_model(preset_key) != Some(model_name));
         ranked.push((
-            rank,
+            tier,
+            u16::from(preset_rank),
+            primary_rank,
             model
                 .get("id")
                 .and_then(Value::as_str)
@@ -2378,7 +2429,7 @@ async fn default_model(
         ));
     }
     ranked.sort();
-    Ok(ranked.first().map(|(_, id)| id.clone()))
+    Ok(ranked.first().map(|(_, _, _, id)| id.clone()))
 }
 
 async fn model_id(payload: &Value) -> Result<Option<String>, Response> {

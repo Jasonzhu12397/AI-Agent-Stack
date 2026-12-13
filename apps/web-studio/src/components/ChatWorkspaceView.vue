@@ -214,9 +214,12 @@ async function loadContext(): Promise<void> {
   try {
     context.value = await getChatContext(activeTenantId.value, activeProjectId.value);
     const previousModel = selectedModelId.value;
+    const platformDefault = context.value.default_model_id ?? "";
     selectedModelId.value = models.value.some((item) => item.id === previousModel)
       ? previousModel
-      : models.value[0]?.id ?? "";
+      : models.value.some((item) => item.id === platformDefault)
+        ? platformDefault
+        : models.value[0]?.id ?? "";
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
   }
@@ -1065,6 +1068,9 @@ onMounted(async () => {
                 @click="selectedModelId = model.id; effortOpen = false"
               >
                 {{ model.display_name }} · {{ model.provider_name }}
+                <span v-if="model.auth_mode === 'platform_pool'" class="model-default-tag">
+                  {{ t("Platform default") }}
+                </span>
               </button>
             </div>
           </el-popover>
@@ -1154,6 +1160,14 @@ onMounted(async () => {
 .chat-title-text { font-size: 14px; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
 .chat-top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .chat-model { color: var(--text-muted); font-size: 11px; }
+.model-default-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(18, 161, 80, 0.1);
+  color: #12a150;
+  font-size: 10px;
+}
 .chat-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 18px 8px; display: flex; flex-direction: column; gap: 18px; }
 .chat-empty { max-width: 620px; margin: auto; text-align: center; display: grid; gap: 10px; align-content: center; }
 .chat-empty h2 { margin: 0; font-size: 22px; color: var(--text-strong); }

@@ -395,6 +395,8 @@ pub async fn provider_catalog(
                 "console_url": platform.get("console_url").and_then(Value::as_str).unwrap_or(""),
                 "models": platform.get("models").cloned().unwrap_or_else(|| json!([])),
                 "oauth": platform.get("oauth").map(Value::is_object).unwrap_or(false),
+                "default_priority": platform.get("default_priority").and_then(Value::as_u64),
+                "default": platform.get("default_priority").is_some(),
                 "platform_env": platform.get("platform_env").and_then(Value::as_str).unwrap_or(""),
                 "platform_configured": platform.get("platform_env").and_then(Value::as_str).map(|name| std::env::var(name).map(|value| !value.is_empty()).unwrap_or(false)).unwrap_or(false),
             }));
@@ -1204,6 +1206,175 @@ async fn seed_preset_models(
             .await
             .map_err(|error| error.to_string())?;
     }
+    Ok(())
+}
+
+pub(crate) fn platform_preset_priority(preset_key: &str) -> u8 {
+    preset(preset_key)
+        .and_then(|platform| platform.get("default_priority"))
+        .and_then(Value::as_u64)
+        .and_then(|value| u8::try_from(value).ok())
+        .unwrap_or(99)
+}
+
+pub(crate) fn platform_primary_model(preset_key: &str) -> Option<&'static str> {
+    preset(preset_key)?
+        .get("models")?
+        .as_array()?
+        .first()?
+        .get("model_name")?
+        .as_str()
+}
+
+/// Register the platform-wide Doubao and Qwen providers from their runtime
+/// environment keys. The credential never enters the database: the provider
+/// stores `env://...` and `runtime_model::credential` resolves it at call time.
+/// The function is idempotent and runs on every boot, so adding or rotating a
+/// key only needs a service restart.
+pub async fn bootstrap_platform_defaults(state: &AppState) -> Result<(), String> {
+    const DEFAULT_PRESETS: [&str; 2] = ["doubao", "qwen"];
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return Ok(());
+    };
+    let postgres = is_postgres(state);
+    let admin_id =
+        match sqlx::query_scalar::<_, i64>("SELECT id FROM platform_users ORDER BY id LIMIT 1")
+            .fetch_optional(pool)
+            .await
+        {
+            Ok(Some(id)) => id,
+            Ok(None) => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, false);
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    for preset_key in DEFAULT_PRESETS {
+        let Some(platform) = preset(preset_key) else {
+            continue;
+        };
+        let Some(env_name) = platform.get("platform_env").and_then(Value::as_str) else {
+            continue;
+        };
+        let configured = std::env::var(env_name)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        if !configured {
+            continue;
+        }
+        let base_url = platform
+            .get("base_url")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let label = platform
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or(preset_key);
+        let name = format!("{label}（平台默认）");
+        let credential_ref = format!("env://{env_name}");
+        let existing = sqlx::query_scalar::<_, String>(
+            "SELECT CAST(id AS TEXT) FROM core_modelprovider WHERE tenant_id IS NULL \
+             AND preset_key = ? AND auth_mode = 'platform_pool' LIMIT 1",
+        )
+        .bind(preset_key)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+        let provider_id = match existing {
+            Some(provider_id) => {
+                let update = if postgres {
+                    "UPDATE core_modelprovider SET base_url = ?, credential_ref = ?, enabled = TRUE, \
+                     updated_at = ?::timestamptz WHERE CAST(id AS TEXT) = ?"
+                } else {
+                    "UPDATE core_modelprovider SET base_url = ?, credential_ref = ?, enabled = TRUE, \
+                     updated_at = ? WHERE CAST(id AS TEXT) = ?"
+                };
+                sqlx::query(update)
+                    .bind(base_url)
+                    .bind(&credential_ref)
+                    .bind(&now)
+                    .bind(&provider_id)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                provider_id
+            }
+            None => {
+                let provider_id = uuid::Uuid::new_v4().to_string();
+                let insert = if postgres {
+                    "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, \
+                     auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, \
+                     created_at, updated_at) VALUES (?, NULL, ?, ?, 'openai_compatible', 'platform_pool', \
+                     ?, ?, ?, '{}', TRUE, '', ?::timestamptz, ?::timestamptz)"
+                } else {
+                    "INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, \
+                     auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, \
+                     created_at, updated_at) VALUES (?, NULL, ?, ?, 'openai_compatible', 'platform_pool', \
+                     ?, ?, ?, '{}', 1, '', ?, ?)"
+                };
+                sqlx::query(insert)
+                    .bind(&provider_id)
+                    .bind(admin_id)
+                    .bind(&name)
+                    .bind(preset_key)
+                    .bind(base_url)
+                    .bind(&credential_ref)
+                    .bind(&now)
+                    .bind(&now)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                provider_id
+            }
+        };
+        seed_preset_models(&mut transaction, postgres, &provider_id, preset_key).await?;
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())?;
+    link_platform_fallbacks(pool, postgres).await
+}
+
+async fn link_platform_fallbacks(pool: &AnyPool, postgres: bool) -> Result<(), String> {
+    let primary = platform_primary_model("doubao");
+    let fallback = platform_primary_model("qwen");
+    let (Some(primary), Some(fallback)) = (primary, fallback) else {
+        return Ok(());
+    };
+    let true_literal = if postgres { "TRUE" } else { "1" };
+    let find = |model_name: &'static str, preset_key: &'static str| {
+        let sql = format!(
+            "SELECT CAST(config.id AS TEXT) FROM core_modelconfig config \
+             JOIN core_modelprovider provider ON CAST(provider.id AS TEXT) = CAST(config.provider_id AS TEXT) \
+             WHERE provider.tenant_id IS NULL AND provider.auth_mode = 'platform_pool' \
+               AND provider.preset_key = ? AND config.model_name = ? AND config.enabled = {true_literal} \
+             LIMIT 1"
+        );
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe((sql).to_string()))
+                .bind(preset_key)
+                .bind(model_name)
+                .fetch_optional(&pool)
+                .await
+                .map_err(|error| error.to_string())
+        }
+    };
+    let Some(primary_id) = find(primary, "doubao").await? else {
+        return Ok(());
+    };
+    let Some(fallback_id) = find(fallback, "qwen").await? else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE core_modelconfig SET fallback_model_id = ? WHERE CAST(id AS TEXT) = ? \
+         AND fallback_model_id IS NULL",
+    )
+    .bind(fallback_id)
+    .bind(primary_id)
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -2723,4 +2894,42 @@ pub async fn link_provider_account(
     };
     account["verification"] = verification;
     (StatusCode::CREATED, Json(account)).into_response()
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn doubao_is_the_first_workspace_default_and_qwen_the_fallback() {
+        assert_eq!(platform_preset_priority("doubao"), 1);
+        assert_eq!(platform_preset_priority("qwen"), 2);
+        assert!(platform_preset_priority("doubao") < platform_preset_priority("qwen"));
+        assert!(platform_preset_priority("qwen") < platform_preset_priority("openai"));
+    }
+
+    #[test]
+    fn primary_models_come_from_the_preset_order() {
+        assert_eq!(
+            platform_primary_model("doubao"),
+            Some("doubao-seed-2-1-pro-260915")
+        );
+        assert_eq!(platform_primary_model("qwen"), Some("qwen3.8-max"));
+        assert_eq!(platform_primary_model("missing"), None);
+    }
+
+    #[test]
+    fn every_default_preset_declares_an_environment_key() {
+        for key in ["doubao", "qwen"] {
+            let platform = preset(key).expect("preset exists");
+            let env_name = platform
+                .get("platform_env")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            assert!(
+                env_name.starts_with("PLATFORM_"),
+                "{key} must declare its env key"
+            );
+        }
+    }
 }

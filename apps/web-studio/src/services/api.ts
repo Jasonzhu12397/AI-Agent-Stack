@@ -58,6 +58,9 @@ export type ProviderPreset = {
   label: string;
   base_url: string;
   models: { model_name: string; display_name: string }[];
+  //: Lower numbers are offered first; the platform registers these on boot.
+  default_priority?: number;
+  default?: boolean;
   //: Platforms that can grant access themselves offer a one-click flow.
   oauth?: boolean;
   //: Vendor page that issues an API key, opened from the authorize dialog.
@@ -3425,6 +3428,9 @@ export type ChatModelOption = {
   provider_name: string;
   provider_type: string;
   auth_mode: "tenant_secret" | "user_account" | "platform_pool";
+  preset_key?: string;
+  preset_priority?: number;
+  primary_model?: boolean;
   account: { linked: boolean; remaining_today: number } | null;
   ready?: boolean;
 };
@@ -3454,6 +3460,7 @@ export type ChatContext = {
     credential_configured?: boolean;
   })[];
   models: ChatModelOption[];
+  default_model_id?: string | null;
 };
 export type ChatToolCall = {
   name: string;

@@ -950,6 +950,7 @@ export const zhCN: Record<string, string> = {
   "Payload template sent to the platform (it normalised and forwards it to the EPH):": "发送给平台的负载模板（平台规范化后转发给 EPH）：",
   "Plan PXE boot": "规划 PXE 引导",
   "Platform accounts": "平台账号",
+  "Platform default": "平台默认",
   "Platform accounts · free allowance": "平台账号 · 免费额度",
   "Platform-rendered Ironic template": "平台生成的 Ironic 模板",
   "Plugins installed in this project": "该项目已安装的插件",

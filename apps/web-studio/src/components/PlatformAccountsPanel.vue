@@ -45,8 +45,14 @@ const credential = ref("");
 const accountLabel = ref("");
 const saving = ref(false);
 
+const sortedPresets = computed(() =>
+  [...(catalog.value?.presets ?? [])].sort(
+    (left, right) => (left.default_priority ?? 99) - (right.default_priority ?? 99),
+  ),
+);
+
 const platformRows = computed(() =>
-  (catalog.value?.presets ?? []).map((preset) => {
+  sortedPresets.value.map((preset) => {
     const provider = providers.value.find(
       (item) => item.preset_key === preset.key && item.auth_mode === "user_account",
     );
@@ -62,7 +68,7 @@ const platformRows = computed(() =>
 );
 
 const sharedRows = computed(() =>
-  (catalog.value?.presets ?? [])
+  sortedPresets.value
     .map((preset) => ({
       preset,
       provider:
