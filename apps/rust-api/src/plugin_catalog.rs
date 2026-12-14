@@ -296,10 +296,10 @@ pub async fn sync_tenant_catalog(
                         .bind(&version)
                         .bind(&protocol)
                         .bind(&endpoint)
-                        .bind(if auth_required { 1 } else { 0 })
+                        .bind(auth_required)
                         .bind(&capabilities_text)
                         .bind(&manifest_text)
-                        .bind(if enabled_flag { 1 } else { 0 })
+                        .bind(enabled_flag)
                         .bind(&id)
                         .execute(pool)
                         .await
@@ -325,12 +325,12 @@ pub async fn sync_tenant_catalog(
                         .bind(&version)
                         .bind(&protocol)
                         .bind(&endpoint)
-                        .bind(if auth_required { 1 } else { 0 })
+                        .bind(auth_required)
                         .bind(&capabilities_text)
                         .bind(&manifest_text)
                         .bind("{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":true}")
                         .bind("{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":true}")
-                        .bind(if enabled_flag { 1 } else { 0 })
+                        .bind(enabled_flag)
                         .execute(pool)
                         .await
                         .map_err(|error| error.to_string())?;
