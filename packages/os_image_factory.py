@@ -779,7 +779,7 @@ def _assemble_disk_image(
                 "-a",
                 str(artifact),
                 "--operations",
-                "machine-id,hostname,ssh-host-keys,logfiles",
+                "machine-id,ssh-host-keys,logfiles",
             ],
             ROOT,
             None,
