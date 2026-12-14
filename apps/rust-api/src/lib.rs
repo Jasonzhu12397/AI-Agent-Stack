@@ -7,6 +7,7 @@ pub mod agent_runtime_api;
 pub mod agent_team_api;
 pub mod archive_api;
 pub mod audit;
+pub mod workbench_api;
 pub mod audit_api;
 pub mod auth;
 pub mod backup_queue;

@@ -508,6 +508,18 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/edge/info", get(info))
         .route(
+            "/api/v1/workbench/weather/",
+            get(crate::workbench_api::weather),
+        )
+        .route(
+            "/api/v1/workbench/place/",
+            get(crate::workbench_api::place),
+        )
+        .route(
+            "/api/v1/workbench/static-map/",
+            get(crate::workbench_api::static_map),
+        )
+        .route(
             "/api/v1/offline-repo/",
             get(crate::offline_repo_api::get_bundle),
         );

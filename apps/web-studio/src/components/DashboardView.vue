@@ -17,6 +17,7 @@ import {
   type Tenant,
 } from "../services/api";
 import { t } from "../i18n";
+import WorkbenchWeatherMap from "./WorkbenchWeatherMap.vue";
 import { apiStatus, databaseDialect, databaseStatus } from "../state/platformHealth";
 import { databaseName, queueLabel } from "../domain/platformStatus";
 
@@ -336,6 +337,8 @@ onUnmounted(() => {
         </div>
       </div>
     </header>
+
+    <WorkbenchWeatherMap />
 
     <el-alert v-if="error" :title="error" type="error" :closable="true" show-icon />
 

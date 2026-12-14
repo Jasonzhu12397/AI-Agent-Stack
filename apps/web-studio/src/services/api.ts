@@ -4641,3 +4641,58 @@ export function putCapabilityPolicy(
     body: JSON.stringify(policy),
   });
 }
+
+export type WorkbenchWeatherPlace = {
+  name: string;
+  admin1?: string;
+  country?: string;
+};
+
+export type WorkbenchWeatherNow = {
+  ok: boolean;
+  place: WorkbenchWeatherPlace;
+  observed_at?: string;
+  temperature_c?: number;
+  apparent_temperature_c?: number;
+  humidity_percent?: number;
+  wind_kmh?: number;
+  description?: string;
+};
+
+export type WorkbenchWeatherDay = {
+  date: string;
+  temperature_max_c?: number;
+  temperature_min_c?: number;
+  description?: string;
+  precipitation_probability?: number;
+};
+
+export type WorkbenchWeather = {
+  place: WorkbenchWeatherPlace;
+  current: WorkbenchWeatherNow;
+  days: WorkbenchWeatherDay[];
+};
+
+export type WorkbenchPlace = {
+  name: string;
+  address?: string;
+  admin1?: string;
+  city?: string;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+export type WorkbenchPlaceLookup = {
+  ok: boolean;
+  query: string;
+  place: WorkbenchPlace | null;
+};
+
+export function getWorkbenchWeather(place: string): Promise<WorkbenchWeather> {
+  return request("/api/v1/workbench/weather/?place=" + encodeURIComponent(place));
+}
+
+export function getWorkbenchPlace(query: string, city = ""): Promise<WorkbenchPlaceLookup> {
+  const base = "/api/v1/workbench/place/?query=" + encodeURIComponent(query);
+  return request(city ? base + "&city=" + encodeURIComponent(city) : base);
+}
