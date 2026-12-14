@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { t, tf } from "../i18n";
+import OsImagesView from "./OsImagesView.vue";
 import {
   getRegistryImages,
   getRegistryPullPlan,
@@ -352,12 +353,17 @@ watch(
       </p>
       <pre class="registry-pull-code">{{ (pullPlan?.images ?? []).map((item) => item.internal_ref).join("\n") || t("No ready image to pull yet") }}</pre>
     </div>
+
+    <section class="registry-os-images">
+      <OsImagesView :tenant-id="tenantId" :project-id="projectId" />
+    </section>
   </div>
 </template>
 
 <style scoped>
 .registry-view { display: grid; gap: 14px; min-width: 0; max-width: 100%; }
 .registry-view > * { min-width: 0; }
+.registry-os-images { display: block; min-width: 0; padding-top: 8px; border-top: 1px solid var(--hairline); }
 .registry-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .registry-head h3 { margin: 0; font-size: 20px; }
 .registry-head .task-note { max-width: 720px; }
