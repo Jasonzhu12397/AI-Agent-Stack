@@ -23,8 +23,8 @@
     },
     {
       "plugin_key": "map",
-      "name": "地图",
-      "description": "Map connector: place search and driving route planning on OpenStreetMap data.",
+      "name": "高德地图",
+      "description": "Amap connector for place search and driving routes in mainland China. Uses the platform AMAP Web service key.",
       "version": "1.0.0",
       "protocol": "open_data",
       "auth_required": false,
@@ -223,7 +223,7 @@
       ],
       "builtin": true,
       "category": "生活休闲",
-      "vendor": "平台内置"
+      "vendor": "高德地图"
     },
     {
       "plugin_key": "weather",
@@ -841,97 +841,6 @@
           "description": "北大法宝·法律智能检索 查询"
         }
       ]
-    },
-    {
-      "plugin_key": "amap",
-      "name": "高德地图",
-      "description": "Amap connector: place search plus driving and transit route planning for mainland China.",
-      "version": "1.0.0",
-      "protocol": "http_json",
-      "endpoint_env": "AMAP_CONNECTOR_URL",
-      "auth_required": true,
-      "capabilities": [
-        {
-          "name": "amap.place.search",
-          "description": "Search places by keyword and city",
-          "input_schema": {
-            "type": "object",
-            "properties": {
-              "query": {
-                "type": "string",
-                "description": "Place keyword, e.g. 西安钟楼"
-              },
-              "city": {
-                "type": "string",
-                "description": "City name, optional"
-              },
-              "limit": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 20
-              }
-            },
-            "required": [
-              "query"
-            ]
-          }
-        },
-        {
-          "name": "amap.route.driving",
-          "description": "Plan a driving route between two points",
-          "input_schema": {
-            "type": "object",
-            "properties": {
-              "origin": {
-                "type": "string",
-                "description": "Origin longitude,latitude"
-              },
-              "destination": {
-                "type": "string",
-                "description": "Destination longitude,latitude"
-              },
-              "strategy": {
-                "type": "integer",
-                "description": "Amap driving strategy, optional"
-              }
-            },
-            "required": [
-              "origin",
-              "destination"
-            ]
-          }
-        },
-        {
-          "name": "amap.route.transit",
-          "description": "Plan a public transit route between two cities or points",
-          "input_schema": {
-            "type": "object",
-            "properties": {
-              "origin": {
-                "type": "string"
-              },
-              "destination": {
-                "type": "string"
-              },
-              "city": {
-                "type": "string",
-                "description": "City for the transit search"
-              },
-              "cityd": {
-                "type": "string",
-                "description": "Destination city, optional"
-              }
-            },
-            "required": [
-              "origin",
-              "destination",
-              "city"
-            ]
-          }
-        }
-      ],
-      "category": "生活休闲",
-      "vendor": "高德地图"
     },
     {
       "plugin_key": "baidu-map",

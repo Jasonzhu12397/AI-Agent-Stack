@@ -68,10 +68,13 @@ impl ConnectorError {
 pub async fn invoke(capability: &str, arguments: &Value) -> Result<Value, ConnectorError> {
     let params = flatten(arguments);
     match capability {
-        "map.place.search" => place_search(&params).await,
-        "map.route.plan" => route(&params).await,
+        "map.place.search" => map_place_search(&params).await,
+        "map.route.plan" => map_route(&params).await,
         "weather.current" => weather(&params, false).await,
         "weather.forecast" => weather(&params, true).await,
+        "amap.place.search" => amap_place_search(&params).await,
+        "amap.route.driving" => amap_route(&params, "driving").await,
+        "amap.route.transit" => amap_route(&params, "transit").await,
         _ => Err(ConnectorError::unknown(format!(
             "{capability} is not a built-in capability."
         ))),
@@ -734,6 +737,194 @@ async fn weather(
         payload.insert("description".into(), json!(description));
     }
     Ok(Value::Object(payload))
+}
+
+async fn map_place_search(params: &HashMap<String, String>) -> Result<Value, ConnectorError> {
+    if amap_key().is_ok() {
+        return amap_place_search(params).await;
+    }
+    place_search(params).await
+}
+
+async fn map_route(params: &HashMap<String, String>) -> Result<Value, ConnectorError> {
+    let mode = params.get("mode").map(String::as_str).unwrap_or("driving");
+    if mode == "driving" && amap_key().is_ok() {
+        return amap_route(params, "driving").await;
+    }
+    route(params).await
+}
+
+const AMAP_API_BASE: &str = "https://restapi.amap.com";
+
+fn amap_key() -> Result<String, ConnectorError> {
+    let key = std::env::var("AMAP_API_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        return Err(ConnectorError::upstream("AMAP_API_KEY is not configured."));
+    }
+    Ok(key.trim().to_string())
+}
+
+async fn amap_json(path: &str, mut params: Vec<(&str, String)>) -> Result<Value, ConnectorError> {
+    params.push(("key", amap_key()?));
+    let value = fetch_json(&format!("{AMAP_API_BASE}{path}"), &params).await?;
+    let status = value
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if status != "1" {
+        let info = value
+            .get("info")
+            .and_then(Value::as_str)
+            .unwrap_or("Amap request failed");
+        return Err(ConnectorError::upstream(info.to_string()));
+    }
+    Ok(value)
+}
+
+fn amap_location(value: &str) -> Option<(f64, f64)> {
+    let (longitude, latitude) = value.split_once(',')?;
+    Some((longitude.trim().parse().ok()?, latitude.trim().parse().ok()?))
+}
+
+fn amap_place_from(poi: &Value) -> Value {
+    let location = poi
+        .get("location")
+        .and_then(Value::as_str)
+        .and_then(amap_location);
+    json!({
+        "name": poi.get("name").and_then(Value::as_str).unwrap_or_default(),
+        "address": poi.get("address").and_then(Value::as_str).unwrap_or_default(),
+        "admin1": poi.get("pname").and_then(Value::as_str).unwrap_or_default(),
+        "city": poi.get("cityname").and_then(Value::as_str).unwrap_or_default(),
+        "kind": poi.get("typecode").and_then(Value::as_str).unwrap_or_default(),
+        "latitude": location.map(|(_, latitude)| latitude),
+        "longitude": location.map(|(longitude, _)| longitude),
+    })
+}
+
+async fn amap_place_search(params: &HashMap<String, String>) -> Result<Value, ConnectorError> {
+    let query = text(params, "query", true)?;
+    let city = text(params, "city", false)?;
+    let limit = params
+        .get("limit")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(10)
+        .clamp(1, 20);
+    let mut request = vec![
+        ("keywords", query.clone()),
+        ("offset", limit.to_string()),
+        ("page", "1".to_string()),
+        ("extensions", "all".to_string()),
+    ];
+    if !city.is_empty() {
+        request.push(("city", city));
+    }
+    let body = amap_json("/v3/place/text", request).await?;
+    let places: Vec<Value> = body
+        .get("pois")
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().map(amap_place_from).collect())
+        .unwrap_or_default();
+    Ok(json!({
+        "ok": true,
+        "query": query,
+        "count": places.len(),
+        "places": places,
+    }))
+}
+
+async fn amap_geocode(value: &str, city: &str) -> Result<Value, ConnectorError> {
+    if let Some((longitude, latitude)) = amap_location(value) {
+        return Ok(json!({
+            "name": value,
+            "latitude": latitude,
+            "longitude": longitude,
+            "location": format!("{longitude},{latitude}"),
+        }));
+    }
+    let mut request = vec![("address", value.to_string())];
+    if !city.is_empty() {
+        request.push(("city", city.to_string()));
+    }
+    let body = amap_json("/v3/geocode/geo", request).await?;
+    let first = body
+        .get("geocodes")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.first())
+        .ok_or_else(|| ConnectorError::not_found("PLACE_NOT_FOUND", format!("{value} was not found.")))?;
+    let location = first
+        .get("location")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let (longitude, latitude) = amap_location(&location).ok_or_else(|| {
+        ConnectorError::upstream("Amap returned an invalid geocode location.")
+    })?;
+    Ok(json!({
+        "name": value,
+        "latitude": latitude,
+        "longitude": longitude,
+        "location": location,
+    }))
+}
+
+async fn amap_route(params: &HashMap<String, String>, mode: &str) -> Result<Value, ConnectorError> {
+    let origin_text = text(params, "origin", true)?;
+    let destination_text = text(params, "destination", true)?;
+    let city = text(params, "city", false)?;
+    let origin = amap_geocode(&origin_text, &city).await?;
+    let destination = amap_geocode(&destination_text, &city).await?;
+    let origin_location = origin.get("location").and_then(Value::as_str).unwrap_or_default().to_string();
+    let destination_location = destination.get("location").and_then(Value::as_str).unwrap_or_default().to_string();
+    let (path, mut request) = if mode == "driving" {
+        (
+            "/v3/direction/driving",
+            vec![
+                ("origin", origin_location),
+                ("destination", destination_location),
+                ("extensions", "base".to_string()),
+            ],
+        )
+    } else {
+        let city = text(params, "city", true)?;
+        (
+            "/v3/direction/transit/integrated",
+            vec![
+                ("origin", origin_location),
+                ("destination", destination_location),
+                ("city", city),
+                ("extensions", "base".to_string()),
+            ],
+        )
+    };
+    if mode == "driving" {
+        if let Some(strategy) = params.get("strategy").filter(|value| !value.trim().is_empty()) {
+            request.push(("strategy", strategy.clone()));
+        }
+    }
+    let body = amap_json(path, request).await?;
+    let route = body.get("route").cloned().unwrap_or_else(|| json!({}));
+    let (distance_m, duration_s) = if mode == "driving" {
+        let path = route.get("paths").and_then(Value::as_array).and_then(|rows| rows.first());
+        (
+            path.and_then(|value| value.get("distance")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+            path.and_then(|value| value.get("duration")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+        )
+    } else {
+        let transit = route.get("transits").and_then(Value::as_array).and_then(|rows| rows.first());
+        (
+            transit.and_then(|value| value.get("distance")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+            transit.and_then(|value| value.get("duration")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+        )
+    };
+    Ok(json!({
+        "ok": true,
+        "mode": mode,
+        "origin": origin,
+        "destination": destination,
+        "distance_km": distance_m.map(|value| (value / 100.0).round() / 10.0),
+        "duration_minutes": duration_s.map(|value| (value / 60.0).round() as i64),
+    }))
 }
 
 fn urlencode(value: &str) -> String {
