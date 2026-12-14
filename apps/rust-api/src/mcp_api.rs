@@ -443,7 +443,7 @@ pub(crate) async fn invoke(
     let rows = sqlx::query(
         "SELECT CAST(installation.id AS TEXT) AS installation_id, CAST(installation.granted_capabilities AS TEXT) AS granted, installation.status, installation.credential_ref, installation.revision, \
          CAST(plugin.id AS TEXT) AS plugin_id, plugin.plugin_key, plugin.protocol, plugin.endpoint_url, plugin.auth_required, CAST(plugin.capabilities AS TEXT) AS capabilities, CAST(plugin.manifest AS TEXT) AS manifest, \
-         CAST(plugin.input_schema AS TEXT) AS input_schema, CAST(plugin.output_schema AS TEXT) AS output_schema, plugin.timeout_seconds, plugin.max_concurrency, plugin.enabled \
+         CAST(plugin.input_schema AS TEXT) AS input_schema, CAST(plugin.output_schema AS TEXT) AS output_schema, plugin.timeout_seconds, plugin.max_concurrency, CAST(plugin.enabled AS INTEGER) AS enabled \
          FROM core_agentplugininstallation installation JOIN core_agentplugindefinition plugin ON CAST(plugin.id AS TEXT) = CAST(installation.plugin_id AS TEXT) \
          WHERE CAST(installation.tenant_id AS TEXT) = ? AND CAST(installation.project_id AS TEXT) = ? AND (? IS NULL OR CAST(plugin.id AS TEXT) = ?)",
     ).bind(tenant).bind(project).bind(plugin_id).bind(plugin_id).fetch_all(pool).await.map_err(|_| rpc_error(-32603, "Internal error."))?;
