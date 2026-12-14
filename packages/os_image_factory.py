@@ -492,7 +492,7 @@ def _run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> No
     result = subprocess.run(
         command,
         cwd=cwd,
-        env={**os.environ, **(env or {})},
+        env={**os.environ, "LIBGUESTFS_BACKEND": "direct", **(env or {})},
         check=False,
     )
     if result.returncode != 0:
