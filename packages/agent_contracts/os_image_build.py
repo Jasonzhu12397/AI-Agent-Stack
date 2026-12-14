@@ -122,8 +122,12 @@ def validate_request(role: str, payload: dict[str, Any]) -> dict[str, Any]:
     publish_dir = _optional_dir(payload, "publish_dir")
     public_base_url = _optional_url(payload, "public_base_url")
     publish_dir, public_base_url = _publish_location(publish_dir, public_base_url)
+    image_url = _optional_url(payload, "image_url")
+    if image_url and profile == "eph-live":
+        raise OsImageBuildError("OS_IMAGE_BUILD_IMAGE_URL_UNSUPPORTED")
     return {
         "profile": profile,
+        "image_url": image_url,
         "node_files_dir": _optional_dir(payload, "node_files_dir"),
         "registry_bundle": _optional_dir(payload, "registry_bundle"),
         "signing_key": _optional_file(payload, "signing_key"),
@@ -159,7 +163,10 @@ def execute_os_image_build(
             if value:
                 os.environ[environment_key] = value
                 changed = True
-        fetched = fetch(profile, assets_dir=assets_root)
+        if request["image_url"]:
+            fetched = fetch(profile, assets_dir=assets_root, base_url=request["image_url"])
+        else:
+            fetched = fetch(profile, assets_dir=assets_root)
         manifest = build(
             profile,
             lock_path=assets_root / "lock.json",

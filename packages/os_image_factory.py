@@ -447,6 +447,7 @@ def fetch_assets(
     downloader: Callable[[str, Path], None] = _download,
     profiles_path: Path = PROFILES_PATH,
     images_path: Path = IMAGES_PATH,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     plan = build_plan(
         profile_name, profiles_path=profiles_path, images_path=images_path
@@ -468,6 +469,8 @@ def fetch_assets(
     base = plan["base_image"]
     fetched_base = None
     if base:
+        if base_url:
+            base = {**base, "url": base_url}
         suffix = ".iso" if base["format"] == "iso" else ".img"
         destination = assets_dir / "base" / f"{profile_name}-{base['codename']}{suffix}"
         if not destination.is_file() or sha256_file(destination) != base["sha256"]:
@@ -832,6 +835,16 @@ def _assemble_live_iso(
                 "amd64",
                 "--archive-areas",
                 "main universe",
+                "--mirror-bootstrap",
+                "http://archive.ubuntu.com/ubuntu/",
+                "--mirror-chroot",
+                "http://archive.ubuntu.com/ubuntu/",
+                "--mirror-chroot-security",
+                "http://security.ubuntu.com/ubuntu/",
+                "--mirror-binary",
+                "http://archive.ubuntu.com/ubuntu/",
+                "--mirror-binary-security",
+                "http://security.ubuntu.com/ubuntu/",
                 "--bootappend-live",
                 "boot=live components quiet",
             ],

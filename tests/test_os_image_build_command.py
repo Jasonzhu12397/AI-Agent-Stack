@@ -185,3 +185,36 @@ def test_factory_error_is_reported_without_claiming_availability(monkeypatch) ->
             build=failing_build,
         )
     assert error.value.code == "OS_IMAGE_NODE_FILES_NOT_PROVIDED"
+
+
+def test_target_build_honours_the_official_ubuntu_image_url(tmp_path) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_fetch(profile: str, *, assets_dir: Path, base_url: str | None = None) -> dict[str, object]:
+        seen["base_url"] = base_url
+        return {"profile_sha256": "a" * 64}
+
+    execute_os_image_build(
+        "target",
+        {
+            "profile": "target-node",
+            "image_url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
+        },
+        fetch=fake_fetch,
+        build=lambda profile, *, lock_path, output_dir: {
+            "artifact": {"path": str(tmp_path / "image"), "sha256": "b" * 64, "format": "qcow2"},
+            "manifest_path": str(tmp_path / "manifest.json"),
+        },
+        assets_dir=tmp_path / "assets",
+        output_dir=tmp_path / "output",
+    )
+    assert seen["base_url"] == "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+
+
+def test_eph_live_build_rejects_a_base_image_override() -> None:
+    with pytest.raises(OsImageBuildError) as error:
+        validate_request(
+            "eph",
+            {"profile": "eph-live", "image_url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"},
+        )
+    assert error.value.code == "OS_IMAGE_BUILD_IMAGE_URL_UNSUPPORTED"
