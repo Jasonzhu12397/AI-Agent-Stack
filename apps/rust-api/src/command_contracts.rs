@@ -579,6 +579,83 @@ fn validate_network_fabric(
     Ok(map.clone().into())
 }
 
+fn valid_dns_label(value: &str, allow_dot: bool) -> bool {
+    if value.is_empty() || value.len() > 63 {
+        return false;
+    }
+    if !value
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_lowercase() || character.is_ascii_digit())
+        || !value
+            .chars()
+            .last()
+            .is_some_and(|character| character.is_ascii_lowercase() || character.is_ascii_digit())
+    {
+        return false;
+    }
+    value.chars().all(|character| {
+        character.is_ascii_lowercase()
+            || character.is_ascii_digit()
+            || character == '-'
+            || (allow_dot && character == '.')
+    })
+}
+
+fn validate_pxe_chain(payload: &Map<String, Value>) -> Result<Value, ContractError> {
+    unknown_keys(payload, &["namespace", "host_names"])?;
+    if let Some(namespace) = payload.get("namespace") {
+        let Some(namespace) = namespace.as_str() else {
+            return Err(fail(
+                "PXE_CHAIN_NAMESPACE_INVALID",
+                "namespace must be a string",
+            ));
+        };
+        if !valid_dns_label(namespace, false) {
+            return Err(fail(
+                "PXE_CHAIN_NAMESPACE_INVALID",
+                "namespace must be a DNS label",
+            ));
+        }
+    }
+    if let Some(names) = payload.get("host_names") {
+        let Some(names) = names.as_array() else {
+            return Err(fail(
+                "PXE_CHAIN_HOST_LIST_INVALID",
+                "host_names must be an array",
+            ));
+        };
+        if names.is_empty() || names.len() > 2500 {
+            return Err(fail(
+                "PXE_CHAIN_HOST_LIST_INVALID",
+                "host_names must contain 1 to 2500 entries",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for name in names {
+            let Some(name) = name.as_str() else {
+                return Err(fail(
+                    "PXE_CHAIN_HOST_LIST_INVALID",
+                    "host_names entries must be strings",
+                ));
+            };
+            if !valid_dns_label(name, true) {
+                return Err(fail(
+                    "PXE_CHAIN_HOST_LIST_INVALID",
+                    "host_names entries must be DNS subdomain names",
+                ));
+            }
+            if !seen.insert(name) {
+                return Err(fail(
+                    "PXE_CHAIN_HOST_LIST_INVALID",
+                    "host_names must be unique",
+                ));
+            }
+        }
+    }
+    Ok(Value::Object(payload.clone()))
+}
+
 pub fn validate(
     command_type: &str,
     payload: &Value,
@@ -598,6 +675,7 @@ pub fn validate(
         "target.network.fabric.status" => validate_network_fabric(map, false),
         "target.network.fabric.switch.apply" => validate_network_fabric(map, true),
         "target.network.fabric.switch.status" => validate_network_fabric(map, false),
+        "eph.metal3.pxe.observe" => validate_pxe_chain(map),
         _ => Ok(payload.clone()),
     }
 }
@@ -1413,5 +1491,36 @@ mod tests {
         let error =
             validate("target.network.fabric.switch.apply", &unapproved, "prod-a").unwrap_err();
         assert_eq!(error.code, "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED");
+    }
+
+    #[test]
+    fn pxe_chain_observation_validates_namespace_and_hosts() {
+        let payload = json!({"namespace": "metal3", "host_names": ["bmh-1", "rack-2.bmh"]});
+        assert_eq!(
+            validate("eph.metal3.pxe.observe", &payload, "prod-a").unwrap(),
+            payload
+        );
+        assert!(validate("eph.metal3.pxe.observe", &json!({}), "prod-a").is_ok());
+        let error = validate(
+            "eph.metal3.pxe.observe",
+            &json!({"namespace": "Metal3"}),
+            "prod-a",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "PXE_CHAIN_NAMESPACE_INVALID");
+        let error = validate(
+            "eph.metal3.pxe.observe",
+            &json!({"host_names": []}),
+            "prod-a",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "PXE_CHAIN_HOST_LIST_INVALID");
+        let error = validate(
+            "eph.metal3.pxe.observe",
+            &json!({"host_names": ["bmh-1", "bmh-1"]}),
+            "prod-a",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "PXE_CHAIN_HOST_LIST_INVALID");
     }
 }

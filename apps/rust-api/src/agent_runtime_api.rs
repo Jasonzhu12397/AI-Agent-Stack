@@ -742,6 +742,7 @@ const EPH_COMMANDS: &[&str] = &[
     "eph.metal3.bmh.apply",
     "eph.metal3.bmh.observe",
     "eph.metal3.bmh.wait_ready",
+    "eph.metal3.pxe.observe",
     "eph.capi.cluster.apply",
     "eph.capi.cluster.observe",
     "eph.capi.cluster.wait_ready",

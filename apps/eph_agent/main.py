@@ -75,6 +75,7 @@ from .metal3_skill import (
     wait_for_baremetalhosts_ready,
     wait_for_capi_control_plane_ready,
 )
+from .pxe_chain import PxeChainError, observe_pxe_chain
 from .target_bootstrap import TargetBootstrapError, execute_target_agent_bootstrap
 
 LOG = logging.getLogger("eph-agent")
@@ -386,6 +387,22 @@ def execute(
                 "stdout": result["stdout"],
             },
             "side_effects": True,
+        }
+    if action == "eph.metal3.pxe.observe":
+        try:
+            evidence = observe_pxe_chain(command.get("payload", {}), _run_kubectl)
+        except PxeChainError as exc:
+            return {
+                "status": "blocked",
+                "error_code": exc.code,
+                "output": {"detail": exc.detail} if exc.detail else {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded" if evidence["chain_ready"] else "blocked",
+            "error_code": None if evidence["chain_ready"] else "PXE_CHAIN_NOT_READY",
+            "output": evidence,
+            "side_effects": False,
         }
     if action == "metal3.host.inspect":
         from packages.agent_contracts.metal3_bmh_inventory import (

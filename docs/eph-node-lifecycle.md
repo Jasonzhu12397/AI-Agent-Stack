@@ -473,3 +473,25 @@ values, and no approval needed.
 Once the run finishes, each stage card shows the real command it ran, its exit
 code and the tail of its output (`exit 1 · kubectl drain … · boom`), so a failed
 run can be diagnosed from the page without opening the Agent log.
+
+## Observing the PXE chain instead of racing BMO
+
+`eph.metal3.pxe.observe` returns a read-only snapshot of the chain that actually
+provisions a Target node. It is intentionally **not** a provisioning trigger:
+
+* BMO owns the BMH and is the component that tells Ironic to inspect or deploy.
+  Writing `provision_state` directly to Ironic would race BMO and could leave
+  the BMH and the Ironic node describing different machines.
+* The action joins `BMH.provisioning.state`, the BMH boot MAC, the Ironic node
+  UUID recorded by BMO, and the Ironic node's provision/target state.
+* `active` proves Ironic booted IPA, wrote the image and marked the node deployed.
+  It does not prove the machine then booted from its local disk; that requires a
+  BMC-side boot observation, so the result reports
+  `local_disk_boot: "not_verified"` rather than claiming success.
+* During `eph.metal3.bmh.wait_ready`, when `IRONIC_API_URL` and
+  `IRONIC_API_TOKEN` are set, the same snapshot is required in addition to the
+  BMH status. A BMH stuck at `available` while its Ironic node is failed or
+  in maintenance therefore blocks the deployment instead of advancing it.
+* The EPH and Target agents now share one read-only Ironic client
+  (`packages/agent_contracts/ironic_api.py`); the project scopes both halves of
+  the deployment to the same interpretation of a node.

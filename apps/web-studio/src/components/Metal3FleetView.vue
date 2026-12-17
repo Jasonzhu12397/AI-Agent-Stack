@@ -130,6 +130,8 @@ const collectMessage = ref("");
 const pxeBootBusy = ref(false);
 const pxeBootMessage = ref("");
 const pxeBootResults = ref<PxeBootResult | null>(null);
+const pxeChainBusy = ref(false);
+const pxeChainMessage = ref("");
 const powerBusy = ref("");
 const powerStates = ref<Record<string, string>>({});
 const bmcMachines = computed(() => inventory.value.filter((machine) => Boolean(machine.machine_id)));
@@ -1524,6 +1526,37 @@ async function runPowerAction(machine: FleetMachine, action: string): Promise<vo
   }
 }
 
+async function checkPxeChain(): Promise<void> {
+  const eph = ephNodes.value.find((node) => node.status === "online");
+  if (!eph) {
+    pxeChainMessage.value = t("No online EPH Agent is available for the PXE chain check.");
+    return;
+  }
+  const names = window.prompt(
+    t("BMH names, comma separated. Leave empty for every BMH in the namespace."),
+    "",
+  );
+  if (names === null) return;
+  const host_names = names
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  pxeChainBusy.value = true;
+  pxeChainMessage.value = "";
+  try {
+    const command = await createAgentCommand(eph.id, "eph.metal3.pxe.observe", {
+      namespace: "metal3",
+      ...(host_names.length ? { host_names } : {}),
+    });
+    pxeChainMessage.value = tf("PXE chain check queued: {0}", command.id);
+  } catch (cause) {
+    pxeChainMessage.value =
+      cause instanceof Error ? cause.message : t("Unable to queue the PXE chain check.");
+  } finally {
+    pxeChainBusy.value = false;
+  }
+}
+
 async function runPxeBoot(execution: boolean): Promise<void> {
   if (!selectedTenantId.value || !selectedProjectId.value) return;
   if (execution && !window.confirm("Set a one-time PXE boot override and reset every BMC-configured machine?")) {
@@ -2618,6 +2651,9 @@ onUnmounted(() => {
           <el-button size="small" type="warning" :loading="pxeBootBusy" @click="runPxeBoot(true)">
             Execute PXE boot
           </el-button>
+          <el-button size="small" plain :loading="pxeChainBusy" @click="checkPxeChain">
+            Check PXE chain
+          </el-button>
           <el-button size="small" type="danger" :loading="discoveryBusy" @click="runDiscovery">
             Run discovery (PXE + inspect)
           </el-button>
@@ -2636,6 +2672,7 @@ onUnmounted(() => {
           </ul>
         </div>
         <p v-if="pxeBootMessage" class="task-note">{{ pxeBootMessage }}</p>
+        <p v-if="pxeChainMessage" class="task-note">{{ pxeChainMessage }}</p>
         <p v-if="lifecycleMessage" class="task-note">{{ lifecycleMessage }}</p>
         <div v-if="pxeBootResults" class="pxe-boot-results">
           <small>PXE boot ({{ pxeBootResults.execution ? "executed" : "planned" }})</small>

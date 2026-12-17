@@ -288,6 +288,8 @@ def observe_baremetalhosts(
             "boot_mac_address": spec.get("bootMACAddress"),
             "online": spec.get("online", False),
             "provisioning_state": provisioning.get("state"),
+            "provisioning_id": provisioning.get("ID"),
+            "boot_mode": spec.get("bootMode", "UEFI"),
             "operational_status": status.get("operationalStatus"),
             "error_type": status.get("errorType"),
             "error_message": str(status.get("errorMessage", ""))[:1000],
@@ -382,7 +384,7 @@ def wait_for_baremetalhosts_ready(
     )
     if not inventory_verified:
         raise Metal3SkillError("METAL3_BMH_IRONIC_HARDWARE_INVENTORY_INCOMPLETE")
-    return {
+    evidence = {
         "namespace": namespace,
         "ready_host_names": sorted(observed),
         "ready_host_count": len(observed),
@@ -393,6 +395,39 @@ def wait_for_baremetalhosts_ready(
         "host_evidence": observed,
         "side_effects": False,
     }
+    # The BMH status is BMO's view. When Ironic credentials are present, also
+    # read the node itself so a BMH that says ``available`` while its Ironic
+    # node is failed or in maintenance cannot silently pass the gate.
+    from packages.agent_contracts.ironic_api import (
+        IronicObservationError,
+        ironic_api_configured,
+    )
+
+    from .pxe_chain import PxeChainError, observe_pxe_chain
+
+    try:
+        configured = ironic_api_configured()
+    except IronicObservationError as exc:
+        raise Metal3SkillError("METAL3_BMH_IRONIC_API_CONFIGURATION_INVALID:" + str(exc)) from exc
+    if configured:
+        try:
+            chain = observe_pxe_chain(
+                {"namespace": namespace, "host_names": sorted(observed)},
+                runner,
+            )
+        except PxeChainError as exc:
+            raise Metal3SkillError(
+                "METAL3_BMH_PXE_CHAIN_OBSERVATION_FAILED:" + exc.code
+            ) from exc
+        if chain["chain_ready"] is not True:
+            raise Metal3SkillError("METAL3_BMH_PXE_CHAIN_NOT_READY")
+        evidence["pxe_chain"] = chain
+    else:
+        evidence["pxe_chain"] = {
+            "verified": False,
+            "reason": "IRONIC_API_NOT_CONFIGURED",
+        }
+    return evidence
 
 
 def wait_for_capi_control_plane_ready(
