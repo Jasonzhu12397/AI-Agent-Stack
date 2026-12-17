@@ -511,10 +511,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/workbench/weather/",
             get(crate::workbench_api::weather),
         )
-        .route(
-            "/api/v1/workbench/place/",
-            get(crate::workbench_api::place),
-        )
+        .route("/api/v1/workbench/place/", get(crate::workbench_api::place))
         .route(
             "/api/v1/workbench/static-map/",
             get(crate::workbench_api::static_map),

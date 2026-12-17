@@ -506,7 +506,13 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
     if !roles.contains("data") {
         return Err("INFRA_NETWORK_DATA_REQUIRED".into());
     }
-    for role in ["control", "data", "storage-internal", "storage-external", "bmc"] {
+    for role in [
+        "control",
+        "data",
+        "storage-internal",
+        "storage-external",
+        "bmc",
+    ] {
         if parsed.iter().filter(|network| network.role == role).count() > 1 {
             return Err("INFRA_NETWORK_ROLE_DUPLICATE".into());
         }

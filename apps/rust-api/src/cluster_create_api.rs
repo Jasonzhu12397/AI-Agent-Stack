@@ -490,8 +490,7 @@ pub async fn create_deployment(
                 let ironic_dhcp_enabled = ironic
                     .pointer("/networking/dhcp")
                     .is_some_and(|value| !value.is_null());
-                if network.get("dhcp").and_then(Value::as_bool) == Some(true)
-                    && ironic_dhcp_enabled
+                if network.get("dhcp").and_then(Value::as_bool) == Some(true) && ironic_dhcp_enabled
                 {
                     return fail(
                         StatusCode::BAD_REQUEST,

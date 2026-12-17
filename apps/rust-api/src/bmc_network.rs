@@ -221,14 +221,8 @@ mod tests {
     fn a_bmc_outside_the_subnet_is_reported() {
         let fleet = vec![json!({"name": "node-1", "bmc_address": "redfish+https://192.168.1.5/x"})];
         let result = findings(&fleet, &plan(), &json!({}), None);
-        assert_eq!(
-            result["machines"][0]["code"],
-            json!("BMC_OFF_OOB_NETWORK")
-        );
-        assert_eq!(
-            result["warnings"][0],
-            json!("node-1: BMC_OFF_OOB_NETWORK")
-        );
+        assert_eq!(result["machines"][0]["code"], json!("BMC_OFF_OOB_NETWORK"));
+        assert_eq!(result["warnings"][0], json!("node-1: BMC_OFF_OOB_NETWORK"));
     }
 
     #[test]

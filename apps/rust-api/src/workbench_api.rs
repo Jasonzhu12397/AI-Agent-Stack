@@ -66,15 +66,13 @@ pub async fn weather(
         Ok(value) => value,
         Err(error) => return connector_error(error),
     };
-    let forecast = match crate::open_data::invoke(
-        "weather.forecast",
-        &json!({"place": place, "days": days}),
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(error) => return connector_error(error),
-    };
+    let forecast =
+        match crate::open_data::invoke("weather.forecast", &json!({"place": place, "days": days}))
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => return connector_error(error),
+        };
     Json(json!({
         "place": current.get("place").cloned().unwrap_or_else(|| json!({"name": place})),
         "current": current,
@@ -152,22 +150,17 @@ pub async fn static_map(
         }
     };
     match client.get(&url).send().await {
-        Ok(response) if response.status().is_success() => {
-            match response.bytes().await {
-                Ok(bytes) => Response::builder()
-                    .header(axum::http::header::CONTENT_TYPE, "image/png")
-                    .header(
-                        axum::http::header::CACHE_CONTROL,
-                        "private, max-age=300",
-                    )
-                    .body(axum::body::Body::from(bytes))
-                    .unwrap_or_else(|_| axum::http::StatusCode::BAD_GATEWAY.into_response()),
-                Err(error) => {
-                    tracing::error!(%error, "could not read the static map image");
-                    axum::http::StatusCode::BAD_GATEWAY.into_response()
-                }
+        Ok(response) if response.status().is_success() => match response.bytes().await {
+            Ok(bytes) => Response::builder()
+                .header(axum::http::header::CONTENT_TYPE, "image/png")
+                .header(axum::http::header::CACHE_CONTROL, "private, max-age=300")
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| axum::http::StatusCode::BAD_GATEWAY.into_response()),
+            Err(error) => {
+                tracing::error!(%error, "could not read the static map image");
+                axum::http::StatusCode::BAD_GATEWAY.into_response()
             }
-        }
+        },
         Ok(response) => {
             let status = response.status();
             tracing::error!(%status, "Amap rejected the static map request");

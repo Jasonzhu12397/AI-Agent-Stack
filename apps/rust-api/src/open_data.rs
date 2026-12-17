@@ -783,7 +783,10 @@ async fn amap_json(path: &str, mut params: Vec<(&str, String)>) -> Result<Value,
 
 fn amap_location(value: &str) -> Option<(f64, f64)> {
     let (longitude, latitude) = value.split_once(',')?;
-    Some((longitude.trim().parse().ok()?, latitude.trim().parse().ok()?))
+    Some((
+        longitude.trim().parse().ok()?,
+        latitude.trim().parse().ok()?,
+    ))
 }
 
 fn amap_place_from(poi: &Value) -> Value {
@@ -851,15 +854,16 @@ async fn amap_geocode(value: &str, city: &str) -> Result<Value, ConnectorError> 
         .get("geocodes")
         .and_then(Value::as_array)
         .and_then(|rows| rows.first())
-        .ok_or_else(|| ConnectorError::not_found("PLACE_NOT_FOUND", format!("{value} was not found.")))?;
+        .ok_or_else(|| {
+            ConnectorError::not_found("PLACE_NOT_FOUND", format!("{value} was not found."))
+        })?;
     let location = first
         .get("location")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let (longitude, latitude) = amap_location(&location).ok_or_else(|| {
-        ConnectorError::upstream("Amap returned an invalid geocode location.")
-    })?;
+    let (longitude, latitude) = amap_location(&location)
+        .ok_or_else(|| ConnectorError::upstream("Amap returned an invalid geocode location."))?;
     Ok(json!({
         "name": value,
         "latitude": latitude,
@@ -874,8 +878,16 @@ async fn amap_route(params: &HashMap<String, String>, mode: &str) -> Result<Valu
     let city = text(params, "city", false)?;
     let origin = amap_geocode(&origin_text, &city).await?;
     let destination = amap_geocode(&destination_text, &city).await?;
-    let origin_location = origin.get("location").and_then(Value::as_str).unwrap_or_default().to_string();
-    let destination_location = destination.get("location").and_then(Value::as_str).unwrap_or_default().to_string();
+    let origin_location = origin
+        .get("location")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let destination_location = destination
+        .get("location")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let (path, mut request) = if mode == "driving" {
         (
             "/v3/direction/driving",
@@ -898,23 +910,42 @@ async fn amap_route(params: &HashMap<String, String>, mode: &str) -> Result<Valu
         )
     };
     if mode == "driving" {
-        if let Some(strategy) = params.get("strategy").filter(|value| !value.trim().is_empty()) {
+        if let Some(strategy) = params
+            .get("strategy")
+            .filter(|value| !value.trim().is_empty())
+        {
             request.push(("strategy", strategy.clone()));
         }
     }
     let body = amap_json(path, request).await?;
     let route = body.get("route").cloned().unwrap_or_else(|| json!({}));
     let (distance_m, duration_s) = if mode == "driving" {
-        let path = route.get("paths").and_then(Value::as_array).and_then(|rows| rows.first());
+        let path = route
+            .get("paths")
+            .and_then(Value::as_array)
+            .and_then(|rows| rows.first());
         (
-            path.and_then(|value| value.get("distance")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
-            path.and_then(|value| value.get("duration")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+            path.and_then(|value| value.get("distance"))
+                .and_then(Value::as_str)
+                .and_then(|raw| raw.parse::<f64>().ok()),
+            path.and_then(|value| value.get("duration"))
+                .and_then(Value::as_str)
+                .and_then(|raw| raw.parse::<f64>().ok()),
         )
     } else {
-        let transit = route.get("transits").and_then(Value::as_array).and_then(|rows| rows.first());
+        let transit = route
+            .get("transits")
+            .and_then(Value::as_array)
+            .and_then(|rows| rows.first());
         (
-            transit.and_then(|value| value.get("distance")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
-            transit.and_then(|value| value.get("duration")).and_then(Value::as_str).and_then(|raw| raw.parse::<f64>().ok()),
+            transit
+                .and_then(|value| value.get("distance"))
+                .and_then(Value::as_str)
+                .and_then(|raw| raw.parse::<f64>().ok()),
+            transit
+                .and_then(|value| value.get("duration"))
+                .and_then(Value::as_str)
+                .and_then(|raw| raw.parse::<f64>().ok()),
         )
     };
     Ok(json!({

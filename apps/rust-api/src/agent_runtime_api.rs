@@ -160,7 +160,11 @@ pub async fn renew_lease(
     } else {
         format!("'{now}'")
     };
-    let lease_compare = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
+    let lease_compare = if is_postgres(&state) {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
     let update = format!(
         "UPDATE core_agentcommand SET lease_expires_at = {expires}, updated_at = {now_expr} \
          WHERE CAST(id AS TEXT) = ? AND CAST(node_id AS TEXT) = ? AND status = 'running' \
@@ -387,8 +391,16 @@ pub async fn command_result(
     } else {
         None
     };
-    let lease_compare = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
-    let timestamp_value = if is_postgres(&state) { "CAST(? AS timestamp)" } else { "?" };
+    let lease_compare = if is_postgres(&state) {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
+    let timestamp_value = if is_postgres(&state) {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
     let update = format!(
         "UPDATE core_agentcommand SET status = ?, result = ?, error = ?, finished_at = {timestamp_value}, \
                   lease_token = NULL, lease_expires_at = NULL, updated_at = {timestamp_value} \
@@ -946,7 +958,11 @@ pub async fn poll_commands(
     } else {
         "strftime('%Y-%m-%d %H:%M:%S', approved_at)"
     };
-    let lease_compare = if postgres { "CAST(? AS timestamp)" } else { "?" };
+    let lease_compare = if postgres {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
     let select = format!(
         "SELECT CAST(id AS TEXT) AS id, command_type, CAST(payload AS TEXT) AS payload_text, \
          CAST(attempts AS INTEGER) AS attempts, CAST(max_attempts AS INTEGER) AS max_attempts, \
@@ -1098,7 +1114,11 @@ pub async fn poll_commands(
     } else {
         format!("COALESCE(started_at, '{now}')")
     };
-    let lease_compare = if postgres { "CAST(? AS timestamp)" } else { "?" };
+    let lease_compare = if postgres {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
     let update = format!(
         "UPDATE core_agentcommand SET status = 'running', attempts = ?, lease_token = ?, \
          lease_expires_at = {expires_expr}, started_at = {started_expr}, updated_at = {now_expr} \
@@ -1153,7 +1173,11 @@ async fn fail_command(
     } else {
         format!("'{now}'")
     };
-    let lease_compare = if is_postgres(state) { "CAST(? AS timestamp)" } else { "?" };
+    let lease_compare = if is_postgres(state) {
+        "CAST(? AS timestamp)"
+    } else {
+        "?"
+    };
     let sql = format!(
         "UPDATE core_agentcommand SET status = 'failed', error = ?, finished_at = {now_expr}, \
          lease_token = NULL, lease_expires_at = NULL, updated_at = {now_expr} \
