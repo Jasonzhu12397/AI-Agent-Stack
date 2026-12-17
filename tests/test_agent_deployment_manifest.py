@@ -101,3 +101,6 @@ def test_target_agent_mounts_an_optional_ironic_ca_bundle() -> None:
     env = {entry["name"]: entry for entry in container["env"]}
     assert env["IRONIC_API_CA_FILE"]["value"] == "/etc/agent/ironic-ca/ca.crt"
     assert env["IRONIC_API_CA_OPTIONAL"]["value"] == "true"
+    mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
+    assert mounts["target-ironic-ca"]["mountPath"] == "/etc/agent/ironic-ca"
+    assert mounts["target-ironic-ca"]["readOnly"] is True

@@ -66,6 +66,23 @@ def test_iso_manifests_have_a_consistent_namespace_and_identity_contract() -> No
         {"apiGroups": [""], "resources": ["services"], "verbs": ["get", "list"]},
         {"apiGroups": ["ironic.metal3.io"], "resources": ["ironics"], "verbs": ["get"]},
     ]
+    ironic_bindings = [
+        item
+        for item in rbac
+        if item["kind"] == "RoleBinding"
+        and item["metadata"]["name"] == "eph-agent-ironic-observer"
+    ]
+    assert len(ironic_bindings) == 1
+    binding = ironic_bindings[0]
+    assert binding["metadata"]["namespace"] == "baremetal-operator-system"
+    assert binding["roleRef"]["name"] == "eph-agent-ironic-observer"
+    assert binding["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "eph-agent",
+            "namespace": "ai-agent-system",
+        }
+    ]
     assert pod_spec["volumes"][0]["secret"]["secretName"] == "eph-agent-mtls"
 
 
