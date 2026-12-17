@@ -251,7 +251,6 @@ _TEMPLATE_SOURCE_KEYS = {
     "interface": "interface",
     "ip_address": "ip_address",
     "ip_address_subnet": "ip_address",
-    "dhcp": "dhcp",
 }
 
 
@@ -276,7 +275,7 @@ def apply_provisioning_defaults(
         return ironic, []
     filled = dict(networking)
     filled_keys: list[str] = []
-    for key in ("interface", "ip_address", "dhcp"):
+    for key in ("interface", "ip_address"):
         if filled.get(key) not in (None, "", False):
             continue
         value = defaults.get(key)
