@@ -18,13 +18,14 @@ use sqlx::Row;
 use crate::proxy::AppState;
 use crate::tenancy::project_access;
 
-const ROLES: [&str; 6] = [
+const ROLES: [&str; 7] = [
     "control",
     "data",
     "storage-internal",
     "storage-external",
     "sriov",
     "provisioning",
+    "bmc",
 ];
 
 const HOST_ROLES: [&str; 3] = ["control_plane", "worker", "storage"];
@@ -359,7 +360,7 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
         Some(_) => return Err("INFRA_NETWORK_NUM_VFS_INVALID".into()),
     };
     let host_roles: Vec<String> = match object.get("host_roles") {
-        Some(Value::Array(items)) if !items.is_empty() => {
+        Some(Value::Array(items)) if !items.is_empty() || role == "bmc" => {
             let mut roles = Vec::new();
             for item in items {
                 let Some(text) = item.as_str() else {
@@ -369,6 +370,9 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
                     return Err("INFRA_NETWORK_HOST_ROLES_INVALID".into());
                 }
                 roles.push(text.to_string());
+            }
+            if role == "bmc" && !roles.is_empty() {
+                return Err("INFRA_NETWORK_HOST_ROLES_INVALID".into());
             }
             roles
         }
@@ -499,7 +503,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
     if !roles.contains("data") {
         return Err("INFRA_NETWORK_DATA_REQUIRED".into());
     }
-    for role in ["control", "data", "storage-internal", "storage-external"] {
+    for role in ["control", "data", "storage-internal", "storage-external", "bmc"] {
         if parsed.iter().filter(|network| network.role == role).count() > 1 {
             return Err("INFRA_NETWORK_ROLE_DUPLICATE".into());
         }
@@ -603,6 +607,9 @@ fn by_role<'a>(plan: &'a Value, role: &str) -> Option<&'a Value> {
 
 pub(crate) fn vlan_base(plan: &Value, network: &Value) -> Result<String, String> {
     let role = network.get("role").and_then(Value::as_str).unwrap_or("");
+    if role == "bmc" {
+        return Err("INFRA_NETWORK_BMC_INTERFACE_REQUIRED".into());
+    }
     let preferred = if ["data", "storage-internal", "storage-external", "sriov"].contains(&role) {
         ["data", "control"]
     } else {
