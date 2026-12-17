@@ -1,14 +1,13 @@
-//! Judge each BMC endpoint against the network the EPH provisions from.
+//! Judge each BMC endpoint against the dedicated out-of-band network.
 //!
-//! One L2 segment carries the whole out-of-band path: every BMC, the
-//! PXE/DHCP hand-out and the provisioning traffic. A BMC outside that subnet
-//! cannot be powered or provisioned without a route this deployment does not
-//! have, so creation reports it instead of failing later on the EPH.
+//! BMC Redfish/IPMI traffic is separate from Kubernetes control and PXE
+//! provisioning. The EPH must have an explicitly addressed BMC/OOB interface
+//! or route, and this contract checks endpoints against only the bmc segment.
 
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
 
-const CONTROL_ROLES: [&str; 2] = ["provisioning", "control"];
+const CONTROL_ROLES: [&str; 1] = ["bmc"];
 
 fn endpoint_host(address: &str) -> String {
     let value = address.trim();
@@ -60,7 +59,7 @@ fn in_subnet(address: Ipv4Addr, (network, prefix): (Ipv4Addr, u8)) -> bool {
     (u32::from(address) & mask) == (u32::from(network) & mask)
 }
 
-/// Control/provisioning subnets a BMC may live on.
+/// Dedicated BMC/OOB subnets a BMC may live on.
 pub fn control_subnets(plan: &Value) -> Vec<String> {
     plan.get("networks")
         .and_then(Value::as_array)
@@ -172,7 +171,7 @@ pub fn findings(fleet: &[Value], plan: &Value, spec: &Value, node_ip: Option<&st
             }
         } else if let Ok(parsed) = host.parse::<Ipv4Addr>() {
             if !subnets.is_empty() && !subnets.iter().any(|subnet| in_subnet(parsed, *subnet)) {
-                code = "BMC_OFF_CONTROL_NETWORK";
+                code = "BMC_OFF_OOB_NETWORK";
                 detail = format!("{host} is outside {}", control_subnets(plan).join(", "));
             }
         } else {
@@ -201,17 +200,18 @@ mod tests {
 
     fn plan() -> Value {
         json!({"networks": [
-            {"name": "provisioning", "role": "provisioning", "cidr": "10.0.0.0/24"},
+            {"name": "control", "role": "control", "cidr": "10.0.0.0/24"},
             {"name": "data", "role": "data", "cidr": "10.20.0.0/24"},
+            {"name": "bmc-oob", "role": "bmc", "cidr": "192.168.50.0/24"},
         ]})
     }
 
     #[test]
-    fn a_bmc_inside_the_provisioning_subnet_passes() {
-        let fleet = vec![json!({"name": "node-1", "bmc_address": "10.0.0.12"})];
+    fn a_bmc_inside_the_oob_subnet_passes() {
+        let fleet = vec![json!({"name": "node-1", "bmc_address": "192.168.50.12"})];
         let result = findings(&fleet, &plan(), &json!({}), None);
         assert_eq!(result["ok"], json!(true));
-        assert_eq!(result["machines"][0]["bmc_host"], json!("10.0.0.12"));
+        assert_eq!(result["machines"][0]["bmc_host"], json!("192.168.50.12"));
     }
 
     #[test]
@@ -220,11 +220,11 @@ mod tests {
         let result = findings(&fleet, &plan(), &json!({}), None);
         assert_eq!(
             result["machines"][0]["code"],
-            json!("BMC_OFF_CONTROL_NETWORK")
+            json!("BMC_OFF_OOB_NETWORK")
         );
         assert_eq!(
             result["warnings"][0],
-            json!("node-1: BMC_OFF_CONTROL_NETWORK")
+            json!("node-1: BMC_OFF_OOB_NETWORK")
         );
     }
 
