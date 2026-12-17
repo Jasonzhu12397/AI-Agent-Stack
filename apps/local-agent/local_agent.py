@@ -24,8 +24,8 @@ import platform
 import shutil
 import socket
 import subprocess
-import threading
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -479,7 +479,8 @@ class Runner:
 
     def execute_and_report(self, command: dict) -> None:
         try:
-            result_payload, error = execute(command["command_type"], command.get("payload") or {}), None
+            result_payload = execute(command["command_type"], command.get("payload") or {})
+            error = None
         except Exception as exc:  # noqa: BLE001 - the runner reports any failure
             result_payload, error = None, {"code": "LOCAL_COMMAND_FAILED", "message": str(exc)}
         try:
