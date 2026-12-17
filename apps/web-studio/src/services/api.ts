@@ -2070,7 +2070,8 @@ export type InfraNetwork = {
     | "storage-internal"
     | "storage-external"
     | "sriov"
-    | "provisioning";
+    | "provisioning"
+    | "bmc";
   enabled?: boolean;
   vlan?: number | null;
   mtu?: number;
