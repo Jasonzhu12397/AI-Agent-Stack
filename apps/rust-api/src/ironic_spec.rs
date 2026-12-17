@@ -420,7 +420,7 @@ mod tests {
                 "deploy_ramdisk_downloader": "quay.io/metal3-io/ironic-ipa-downloader:main",
                 "keepalived": "quay.io/metal3-io/keepalived:main",
             },
-            "networking": {"interface": "eno1", "ip_address": "10.0.0.5", "dhcp": false},
+            "networking": {"interface": "eno1", "ip_address": "10.0.0.5"},
         })
     }
 
