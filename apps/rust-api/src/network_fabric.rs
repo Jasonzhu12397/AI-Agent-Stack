@@ -468,16 +468,13 @@ pub fn validate(value: &Value) -> Result<Value> {
             .to_ascii_lowercase();
         if transport == "rest" {
             if !fingerprint.is_empty()
-                && (fingerprint.len() != 64
-                    || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()))
+                && (fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()))
             {
                 return Err(NetworkFabricError::new(
                     "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
                 ));
             }
-        } else if fingerprint.len() != 64
-            || !fingerprint.chars().all(|c| c.is_ascii_hexdigit())
-        {
+        } else if fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
             ));
