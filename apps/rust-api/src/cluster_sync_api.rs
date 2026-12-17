@@ -706,12 +706,6 @@ pub async fn ironic_template(
                 let bare = derived.split('/').next().unwrap_or(&derived).to_string();
                 networking.insert("ip_address".into(), json!(bare));
                 sources.push(json!("ip_address_subnet"));
-            } else if network
-                .get("dhcp")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                networking.insert("dhcp".into(), json!(true));
             } else {
                 warnings.push(json!("IRONIC_TEMPLATE_ADDRESS_UNAVAILABLE"));
             }
