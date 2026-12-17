@@ -19,7 +19,8 @@ def _profile():
         },
         {
             "name": "bmc-oob", "role": "bmc", "interface": "eno3",
-            "cidr": "192.168.50.0/24", "ip_pools": [{"start": "192.168.50.100", "end": "192.168.50.120"}],
+            "cidr": "192.168.50.0/24",
+            "ip_pools": [{"start": "192.168.50.100", "end": "192.168.50.120"}],
             "host_roles": [],
         },
     ]})
