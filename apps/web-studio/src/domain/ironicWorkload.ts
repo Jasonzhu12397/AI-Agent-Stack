@@ -48,6 +48,9 @@ export function buildIronicWorkload(values: IronicWorkloadValues): IronicWorkloa
     if (!values.dhcpRangeBegin?.trim()) missing.push("PXE DHCP range start");
     if (!values.dhcpRangeEnd?.trim()) missing.push("PXE DHCP range end");
     if (values.highAvailability) missing.push("Ironic DHCP cannot be combined with high availability");
+    if (values.dhcpServeDns && values.dhcpDnsAddress?.trim()) {
+      missing.push("Choose either DHCP DNS address or Serve DNS, not both");
+    }
   }
   if (missing.length) return { spec: null, missing };
   const networking: Record<string, unknown> = {
