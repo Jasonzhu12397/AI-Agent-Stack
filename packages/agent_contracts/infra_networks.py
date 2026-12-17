@@ -8,8 +8,8 @@ The profile is the single source of truth behind three consumers:
 
 A network is a VLAN-scoped L2 segment with an optional bond, one IPv4 CIDR,
 gateway and Metal3 IP pool. Roles decide which hosts receive the segment in
-their cloud-init network data. Storage, control and data CIDRs must never
-overlap, and no interface may be silently reused across conflicting roles.
+their cloud-init network data. Storage, control, data and BMC/OOB CIDRs must never overlap, and no interface
+may be silently reused across conflicting roles.
 """
 
 from __future__ import annotations
