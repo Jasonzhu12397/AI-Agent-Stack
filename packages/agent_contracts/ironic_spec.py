@@ -95,7 +95,9 @@ def _dhcp_config(value: Any, ironic_version: str) -> dict[str, Any]:
         return result
 
     result: dict[str, Any] = {}
-    has_main = any(value.get(key) is not None for key in ("network_cidr", "range_begin", "range_end"))
+    has_main = any(
+        value.get(key) is not None for key in ("network_cidr", "range_begin", "range_end")
+    )
     extra = value.get("extra_ranges", [])
     if not isinstance(extra, list) or len(extra) > 32:
         raise IronicSpecError("IRONIC_DHCP_RANGE_INVALID")
