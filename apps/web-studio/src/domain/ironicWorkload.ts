@@ -7,6 +7,13 @@ export type IronicWorkloadValues = {
   keepalivedImage: string;
   interfaceName: string;
   ipAddress: string;
+  highAvailability?: boolean;
+  dhcpNetworkCidr?: string;
+  dhcpRangeBegin?: string;
+  dhcpRangeEnd?: string;
+  dhcpGatewayAddress?: string;
+  dhcpDnsAddress?: string;
+  dhcpServeDns?: boolean;
 };
 
 export type IronicWorkloadResult = {
@@ -30,7 +37,37 @@ export function buildIronicWorkload(values: IronicWorkloadValues): IronicWorkloa
   for (const [key, label] of REQUIRED_LABELS) {
     if (!values[key] || !values[key].trim()) missing.push(label);
   }
+  const dhcpValues = [
+    values.dhcpNetworkCidr,
+    values.dhcpRangeBegin,
+    values.dhcpRangeEnd,
+  ];
+  const dhcpEnabled = dhcpValues.some((value) => Boolean(value?.trim()));
+  if (dhcpEnabled) {
+    if (!values.dhcpNetworkCidr?.trim()) missing.push("PXE DHCP network CIDR");
+    if (!values.dhcpRangeBegin?.trim()) missing.push("PXE DHCP range start");
+    if (!values.dhcpRangeEnd?.trim()) missing.push("PXE DHCP range end");
+    if (values.highAvailability) missing.push("Ironic DHCP cannot be combined with high availability");
+  }
   if (missing.length) return { spec: null, missing };
+  const networking: Record<string, unknown> = {
+    interface: values.interfaceName.trim(),
+    ip_address: values.ipAddress.trim(),
+  };
+  if (dhcpEnabled) {
+    networking.dhcp = {
+      network_cidr: values.dhcpNetworkCidr!.trim(),
+      range_begin: values.dhcpRangeBegin!.trim(),
+      range_end: values.dhcpRangeEnd!.trim(),
+      ...(values.dhcpGatewayAddress?.trim()
+        ? { gateway_address: values.dhcpGatewayAddress.trim() }
+        : {}),
+      ...(values.dhcpDnsAddress?.trim()
+        ? { dns_address: values.dhcpDnsAddress.trim() }
+        : {}),
+      ...(values.dhcpServeDns ? { serve_dns: true } : {}),
+    };
+  }
   return {
     missing: [],
     spec: {
@@ -41,10 +78,8 @@ export function buildIronicWorkload(values: IronicWorkloadValues): IronicWorkloa
         deploy_ramdisk_downloader: values.ramdiskDownloaderImage.trim(),
         keepalived: values.keepalivedImage.trim(),
       },
-      networking: {
-        interface: values.interfaceName.trim(),
-        ip_address: values.ipAddress.trim(),
-      },
+      ...(values.highAvailability ? { high_availability: true } : {}),
+      networking,
     },
   };
 }
