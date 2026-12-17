@@ -134,9 +134,11 @@ def _cluster_ca_bundle(runner: Any, namespace: str) -> str | None:
             return None
         raise
     data = secret.get("data")
-    value = data.get("tls.crt") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise IronicAuthError("IRONIC_AUTH_CA_INVALID")
+    value = data.get("tls.crt") or data.get("ca.crt")
     if not isinstance(value, str) or not value:
-        return None
+        raise IronicAuthError("IRONIC_AUTH_CA_INVALID")
     try:
         certificate = base64.b64decode(value, validate=True).decode()
     except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
@@ -286,9 +288,13 @@ def resolve_ironic_api_environment(
         raise IronicAuthError("IRONIC_AUTH_NAMESPACE_INVALID")
     discovered = not values.get("IRONIC_API_URL")
     has_token = bool(values.get("IRONIC_API_TOKEN"))
-    has_basic = bool(values.get("IRONIC_API_USERNAME") or values.get("IRONIC_API_PASSWORD"))
+    has_username = bool(values.get("IRONIC_API_USERNAME"))
+    has_password = bool(values.get("IRONIC_API_PASSWORD"))
+    has_basic = has_username or has_password
     if has_token and has_basic:
         raise IronicAuthError("IRONIC_AUTH_AMBIGUOUS")
+    if has_username != has_password:
+        raise IronicAuthError("IRONIC_AUTH_CONFIGURATION_INCOMPLETE")
     spec: dict[str, Any] | None = None
     if discovered or not (has_token or has_basic):
         spec = _ironic_spec(runner, selected_namespace)

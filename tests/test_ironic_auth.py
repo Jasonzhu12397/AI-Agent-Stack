@@ -254,3 +254,15 @@ def test_invalid_namespace_is_rejected_before_kubectl():
             namespace="../metal3",
         )
     assert raised.value.code == "IRONIC_AUTH_NAMESPACE_INVALID"
+
+
+def test_half_of_explicit_basic_auth_is_rejected():
+    with pytest.raises(IronicAuthError) as raised:
+        resolve_ironic_api_environment(
+            runner_for(),
+            environ={
+                "IRONIC_API_URL": "https://ironic.example.test",
+                "IRONIC_API_USERNAME": "ironic",
+            },
+        )
+    assert raised.value.code == "IRONIC_AUTH_CONFIGURATION_INCOMPLETE"

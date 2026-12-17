@@ -53,6 +53,14 @@ def test_half_of_basic_auth_is_rejected():
     assert "ironic-api-auth" in str(raised.value)
 
 
+def test_token_with_half_of_basic_auth_is_rejected_as_ambiguous():
+    with pytest.raises(TargetBootstrapError) as raised:
+        _validate_credentials(
+            {**BASE, "ironic-api-token": "token", "ironic-api-username": "ironic"}
+        )
+    assert str(raised.value) == "TARGET_AGENT_BOOTSTRAP_IRONIC_AUTH_AMBIGUOUS"
+
+
 def test_missing_non_auth_key_is_reported_first():
     broken = dict(BASE)
     broken.pop("cluster-id")

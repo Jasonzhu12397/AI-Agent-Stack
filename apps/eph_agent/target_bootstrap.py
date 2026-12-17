@@ -164,9 +164,14 @@ def _validate_credentials(credentials_data: dict[str, Any]) -> None:
         )
     present = set(credentials_data)
     has_token = "ironic-api-token" in present
-    has_basic = {"ironic-api-username", "ironic-api-password"} <= present
-    if has_token and has_basic:
+    has_username = "ironic-api-username" in present
+    has_password = "ironic-api-password" in present
+    if has_token and (has_username or has_password):
         raise TargetBootstrapError("TARGET_AGENT_BOOTSTRAP_IRONIC_AUTH_AMBIGUOUS")
+    if has_username != has_password:
+        raise TargetBootstrapError(
+            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:ironic-api-auth"
+        )
     if not any(group <= present for group in IRONIC_AUTH_ALTERNATIVES):
         raise TargetBootstrapError(
             "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:ironic-api-auth"
