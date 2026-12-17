@@ -169,6 +169,14 @@ const buildIronicRamdiskDownloaderImage = ref("");
 const buildIronicKeepalivedImage = ref("");
 const buildIronicInterface = ref("");
 const buildIronicIpAddress = ref("");
+const buildIronicHighAvailability = ref(false);
+const buildIronicDhcpEnabled = ref(false);
+const buildIronicDhcpNetworkCidr = ref("");
+const buildIronicDhcpRangeBegin = ref("");
+const buildIronicDhcpRangeEnd = ref("");
+const buildIronicDhcpGatewayAddress = ref("");
+const buildIronicDhcpDnsAddress = ref("");
+const buildIronicDhcpServeDns = ref(false);
 // The platform renders this template; the UI must not re-derive it locally.
 const ironicPreview = ref<IronicTemplatePreview | null>(null);
 const ironicPreviewError = ref("");
@@ -186,6 +194,17 @@ const ironicTemplate = computed(() =>
     keepalivedImage: buildIronicKeepalivedImage.value,
     interfaceName: buildIronicInterface.value,
     ipAddress: buildIronicIpAddress.value,
+    highAvailability: buildIronicHighAvailability.value,
+    ...(buildIronicDhcpEnabled.value
+      ? {
+          dhcpNetworkCidr: buildIronicDhcpNetworkCidr.value,
+          dhcpRangeBegin: buildIronicDhcpRangeBegin.value,
+          dhcpRangeEnd: buildIronicDhcpRangeEnd.value,
+          dhcpGatewayAddress: buildIronicDhcpGatewayAddress.value,
+          dhcpDnsAddress: buildIronicDhcpDnsAddress.value,
+          dhcpServeDns: buildIronicDhcpServeDns.value,
+        }
+      : {}),
   }),
 );
 
@@ -1649,6 +1668,38 @@ onUnmounted(() => {
                   <el-input v-model="buildIronicIpAddress" placeholder="10.130.60.84" />
                 </label>
               </div>
+              <el-switch
+                v-model="buildIronicHighAvailability"
+                active-text="Ironic high availability"
+              />
+              <el-switch
+                v-model="buildIronicDhcpEnabled"
+                active-text="Enable Ironic dnsmasq DHCP for PXE"
+              />
+              <template v-if="buildIronicDhcpEnabled">
+                <p>
+                  This is the Ironic PXE DHCP server range, not the EPH interface DHCP client.
+                  It requires Ironic host networking and cannot be combined with Ironic HA.
+                </p>
+                <div class="replica-fields">
+                  <label>PXE DHCP network CIDR
+                    <el-input v-model="buildIronicDhcpNetworkCidr" placeholder="10.130.60.0/24" />
+                  </label>
+                  <label>PXE DHCP range start
+                    <el-input v-model="buildIronicDhcpRangeBegin" placeholder="10.130.60.100" />
+                  </label>
+                  <label>PXE DHCP range end
+                    <el-input v-model="buildIronicDhcpRangeEnd" placeholder="10.130.60.180" />
+                  </label>
+                  <label>DHCP gateway (optional)
+                    <el-input v-model="buildIronicDhcpGatewayAddress" placeholder="10.130.60.1" />
+                  </label>
+                  <label>DHCP DNS address (optional)
+                    <el-input v-model="buildIronicDhcpDnsAddress" placeholder="10.130.60.1" />
+                  </label>
+                </div>
+                <el-switch v-model="buildIronicDhcpServeDns" active-text="Serve DNS on provisioning network" />
+              </template>
               <p>Payload template sent to the platform (it normalised and forwards it to the EPH):</p>
               <pre class="ironic-template">{{ ironicTemplate }}</pre>
               <div class="ironic-prefill-note">
