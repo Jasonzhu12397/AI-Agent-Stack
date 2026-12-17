@@ -35,7 +35,8 @@ export function buildIronicWorkload(values: IronicWorkloadValues): IronicWorkloa
   if (!values.enabled) return { spec: null, missing: [] };
   const missing: string[] = [];
   for (const [key, label] of REQUIRED_LABELS) {
-    if (!values[key] || !values[key].trim()) missing.push(label);
+    const value = values[key];
+    if (typeof value !== "string" || !value.trim()) missing.push(label);
   }
   const dhcpValues = [
     values.dhcpNetworkCidr,
