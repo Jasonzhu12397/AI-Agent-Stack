@@ -1,6 +1,12 @@
 import { settingsMessages } from "./settings";
 
 export const zhCN: Record<string, string> = {
+  "This is the Ironic PXE DHCP server range, not the EPH interface DHCP client. It requires Ironic host networking and cannot be combined with Ironic HA.": "这是 Ironic PXE DHCP 服务器地址池，不是 EPH 网卡 DHCP 客户端。它要求启用 Ironic 主机网络，且不能与 Ironic 高可用同时使用。",
+  "PXE DHCP network CIDR": "PXE DHCP 网络 CIDR",
+  "PXE DHCP range start": "PXE DHCP 地址池起始地址",
+  "PXE DHCP range end": "PXE DHCP 地址池结束地址",
+  "DHCP gateway (optional)": "DHCP 网关（可选）",
+  "DHCP DNS address (optional)": "DHCP DNS 地址（可选）",
   "Builds run on the selected control-plane image builder before any EPH or Target Agent exists: it fetches SHA256-locked Ubuntu assets, bakes Kubernetes/runtime binaries and node-files, verifies the image and writes the release manifest. No manual shell step is required.": "构建在云控侧镜像构建器上执行，不需要 EPH 或 Target Agent 先上线：构建器拉取带 SHA256 锁定的 Ubuntu 资产，烘焙 Kubernetes/运行时二进制与 node-files，校验镜像并写出发布清单，全程无需手工执行 Shell。",
   "The default build needs no paths or URLs: the builder uses its locked assets and the node-files already packaged in the image. Expand advanced options only to override them.": "默认构建不需要填写路径或 URL：构建器使用内置锁定资产和已打包的 node-files。仅在需要覆盖时才展开高级选项。",
   "Choose an online image builder first. EPH and Target nodes are not required for a build.": "请先选择在线的镜像构建器。构建 EPH 镜像不要求 EPH 或 Target 节点在线。",
