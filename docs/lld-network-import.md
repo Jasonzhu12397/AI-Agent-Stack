@@ -50,7 +50,7 @@ networks:
 
 Aliases such as `network`, `segment`, `type`, `vlan_id`, `subnet`, `nic`,
 `bond_members`, `ippools`, `pool_start`, `pool_end` and `hosts` are accepted.
-Roles `management`/`mgmt` map to `control`, `tenant` to `data`, and `pxe`/
+Roles `management`/`mgmt` map to `control`, `tenant` to `data`, `bmc`/`oob` to `bmc`, and `pxe`/
 `boot` to `provisioning`. Missing host roles are inferred from the role.
 
 If a network declares a CIDR but no pool, the importer derives a reviewable
