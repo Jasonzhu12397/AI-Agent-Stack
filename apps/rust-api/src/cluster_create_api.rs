@@ -487,6 +487,18 @@ pub async fn create_deployment(
             let mut sources: Vec<String> = Vec::new();
             let mut warnings: Vec<Value> = Vec::new();
             if let Some(network) = provisioning {
+                let ironic_dhcp_enabled = ironic
+                    .pointer("/networking/dhcp")
+                    .is_some_and(|value| !value.is_null());
+                if network.get("dhcp").and_then(Value::as_bool) == Some(true)
+                    && ironic_dhcp_enabled
+                {
+                    return fail(
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_CLUSTER_SPEC",
+                        "ironic: IRONIC_DHCP_EXTERNAL_SERVER_CONFLICT",
+                    );
+                }
                 match crate::infra_api::link_id(plan, &network) {
                     Ok(interface) if !interface.is_empty() => {
                         defaults.insert("interface".into(), json!(interface));
