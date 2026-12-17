@@ -1,0 +1,216 @@
+import json
+
+import pytest
+
+from apps.target_agent import switch_fabric
+from apps.target_agent.switch_fabric import SwitchFabricError, apply_switch_bgp
+from tests.test_network_fabric import fabric_payload
+
+
+def management_payload():
+    payload = fabric_payload()
+    payload["spec"]["switch_bgp"]["management"] = {
+        "transport": "ssh",
+        "host": "10.10.10.1",
+        "port": 22,
+        "username": "automation",
+        "credential_ref": "env:SWITCH_PASSWORD",
+        "host_key_sha256": "a" * 64,
+        "privilege": "sudo",
+        "connect_timeout": 5,
+        "command_timeout": 20,
+    }
+    return payload
+
+
+class FakeChannel:
+    def recv_exit_status(self):
+        return 0
+
+
+class FakeStream:
+    def __init__(self, text):
+        self._text = text.encode()
+        self.channel = FakeChannel()
+
+    def read(self):
+        return self._text
+
+
+class FakeSftp:
+    def __init__(self):
+        self.files = {}
+
+    def putfo(self, source, path):
+        self.files[path] = source.read()
+
+    def close(self):
+        pass
+
+
+class FakeClient:
+    def __init__(self):
+        self.commands = []
+        self.sftp = FakeSftp()
+        self.closed = False
+
+    def exec_command(self, command, timeout):
+        self.commands.append(command)
+        if "show bgp summary json" in command:
+            document = {
+                "ipv4Unicast": {
+                    "peers": {
+                        "10.10.10.11": {"state": "Established", "remoteAs": 65000},
+                        "10.20.10.11": {"state": "Established", "remoteAs": 65000},
+                    }
+                }
+            }
+            return None, FakeStream(json.dumps(document)), FakeStream("")
+        return None, FakeStream(""), FakeStream("")
+
+    def open_sftp(self):
+        return self.sftp
+
+    def close(self):
+        self.closed = True
+
+
+def fake_factory(client):
+    return lambda management, password, private_key: client
+
+
+def test_switch_apply_uploads_config_and_verifies_sessions(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    client = FakeClient()
+    evidence = apply_switch_bgp(
+        management_payload(),
+        mode="apply",
+        deployment_id="nf-42",
+        change_approval_id="CHG-42",
+        client_factory=fake_factory(client),
+    )
+    assert evidence["switch_bgp_mode"] == "apply"
+    assert evidence["switch_bgp_vendor"] == "sonic"
+    assert evidence["switch_bgp_verified"] is True
+    assert evidence["switch_bgp_gate_ready"] is True
+    assert evidence["side_effects"] is True
+    assert evidence["switch_bgp_management"] == {
+        "host": "10.10.10.1",
+        "port": 22,
+        "username": "automation",
+    }
+    assert any(command.startswith("sudo -n vtysh -f ") for command in client.commands)
+    assert 'sudo -n vtysh -c "write"' in client.commands
+    assert any(command.startswith("rm -f /tmp/network-fabric-") for command in client.commands)
+    assert len(client.sftp.files) == 1
+
+
+def test_switch_status_has_no_side_effects(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    client = FakeClient()
+    evidence = apply_switch_bgp(
+        management_payload(),
+        mode="status",
+        deployment_id="nf-42",
+        client_factory=fake_factory(client),
+    )
+    assert evidence["side_effects"] is False
+    assert evidence["switch_bgp_verified"] is True
+    assert not any("vtysh -f" in command for command in client.commands)
+
+
+def test_switch_apply_requires_approval(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    with pytest.raises(SwitchFabricError) as error:
+        apply_switch_bgp(
+            management_payload(),
+            mode="apply",
+            deployment_id="nf-42",
+            client_factory=fake_factory(FakeClient()),
+        )
+    assert error.value.code == "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED"
+
+
+def test_switch_requires_management_without_contacting_the_device():
+    payload = fabric_payload()
+    with pytest.raises(SwitchFabricError) as error:
+        apply_switch_bgp(
+            payload,
+            mode="status",
+            deployment_id="nf-42",
+            client_factory=fake_factory(FakeClient()),
+        )
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_MANAGEMENT_REQUIRED"
+
+
+def test_switch_host_key_is_pinned_by_sha256():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["management"]["host_key_sha256"] = "not-a-fingerprint"
+    with pytest.raises(SwitchFabricError) as error:
+        apply_switch_bgp(
+            payload,
+            mode="status",
+            deployment_id="nf-42",
+            client_factory=fake_factory(FakeClient()),
+        )
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID"
+
+
+def test_switch_credentials_are_resolved_from_files(tmp_path, monkeypatch):
+    secret = tmp_path / "switch-password"
+    secret.write_text("from-file\n", encoding="utf-8")
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["management"]["credential_ref"] = f"file:{secret}"
+    seen = {}
+
+    def factory(management, password, private_key):
+        seen["password"] = password
+        return FakeClient()
+
+    apply_switch_bgp(
+        payload,
+        mode="status",
+        deployment_id="nf-42",
+        client_factory=factory,
+    )
+    assert seen["password"] == "from-file"
+
+
+def test_cisco_commands_end_with_persistence():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["vendor"] = "cisco_ios"
+    plan = switch_fabric.plan_network_fabric(payload)
+    commands = switch_fabric.switch_config_commands(plan)
+    assert commands[0] == "configure terminal"
+    assert commands[-1] == "write memory"
+    assert any("neighbor" in command and "activate" in command for command in commands)
+
+
+def test_cisco_xr_commands_commit():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["vendor"] = "cisco_ios_xr"
+    plan = switch_fabric.plan_network_fabric(payload)
+    commands = switch_fabric.switch_config_commands(plan)
+    assert "commit" in commands
+    assert commands[-1] == "end"
+
+
+def test_private_key_reference_is_a_path_not_file_contents(tmp_path, monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    key = tmp_path / "id_ed25519"
+    key.write_text("private-key-material", encoding="utf-8")
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["management"]["private_key_ref"] = f"file:{key}"
+    seen = {}
+
+    def factory(management, password, private_key):
+        seen["path"] = private_key
+        return FakeClient()
+
+    apply_switch_bgp(
+        payload,
+        mode="status",
+        deployment_id="nf-42",
+        client_factory=factory,
+    )
+    assert seen["path"] == str(key)

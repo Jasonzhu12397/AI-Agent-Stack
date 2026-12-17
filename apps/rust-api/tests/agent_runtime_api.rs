@@ -1261,9 +1261,69 @@ async fn returns_the_latest_fabric_command_per_node_for_a_deployment() {
     assert_eq!(body["deployment_id"], "nf-42");
     assert_eq!(body["node_count"], 1);
     assert_eq!(body["nodes"][0]["node_name"], "node-a");
-    assert_eq!(body["nodes"][0]["deployment_gate_ready"], false);
+    assert_eq!(body["nodes"][0]["fabric"]["deployment_gate_ready"], false);
     assert_eq!(
-        body["nodes"][0]["bgp_preflight"]["reachable"][0],
+        body["nodes"][0]["fabric"]["bgp_preflight"]["reachable"][0],
         "10.10.10.1"
     );
+    assert!(body["nodes"][0]["switch_bgp"].is_null());
+}
+
+#[tokio::test]
+async fn returns_switch_bgp_state_next_to_the_kubernetes_state() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    for (id, command_type, result, created) in [
+        (
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "target.network.fabric.status",
+            r#"{"network_fabric_deployment_id":"nf-42","network_fabric_mode":"status","network_fabric_deployment_gate_ready":true,"network_fabric_addon_ready":true,"bgp_verified":true,"bgp_missing_peers":[],"bgp_sessions":[]}"#,
+            "-2 minutes",
+        ),
+        (
+            "cccccccccccccccccccccccccccccccc",
+            "target.network.fabric.switch.status",
+            r#"{"switch_bgp_deployment_id":"nf-42","switch_bgp_mode":"status","switch_bgp_vendor":"sonic","switch_bgp_verified":true,"switch_bgp_gate_ready":true,"switch_bgp_missing_peers":[],"switch_bgp_sessions":[{"peer":"10.10.10.11","state":"Established"}]}"#,
+            "-1 minute",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO core_agentcommand (id, command_type, payload, status, result, \
+             idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, \
+             created_at, updated_at, finished_at, node_id, tenant_id, project_id, requested_by_id) \
+             VALUES (?, ?, '{\"deployment_id\":\"nf-42\"}', 'succeeded', ?, ?, '', '', 0, 3, \
+             datetime('now', ?), datetime('now', ?), datetime('now'), ?, 'tenant', 'project', 1)",
+        )
+        .bind(id)
+        .bind(command_type)
+        .bind(result)
+        .bind(id)
+        .bind(created)
+        .bind(created)
+        .bind(NODE)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/tenants/tenant/projects/project/network-fabric/deployments/nf-42/")
+                .header("cookie", "sessionid=approver-session")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["node_count"], 1);
+    assert_eq!(body["nodes"][0]["fabric"]["deployment_gate_ready"], true);
+    assert_eq!(body["nodes"][0]["switch_bgp"]["verified"], true);
+    assert_eq!(body["nodes"][0]["switch_bgp"]["vendor"], "sonic");
 }

@@ -819,6 +819,8 @@ const TARGET_COMMANDS: &[&str] = &[
     "target.network.fabric.plan",
     "target.network.fabric.apply",
     "target.network.fabric.status",
+    "target.network.fabric.switch.apply",
+    "target.network.fabric.switch.status",
     "target.os_image.build",
     "target.os.user_data.render",
     "target.pod_image.build",

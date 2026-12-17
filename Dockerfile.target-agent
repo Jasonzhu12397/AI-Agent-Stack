@@ -20,7 +20,7 @@ COPY deploy/node-files ./deploy/node-files
 COPY apps/__init__.py ./apps/__init__.py
 COPY apps/target_agent ./apps/target_agent
 COPY apps/dev_agent ./apps/dev_agent
-RUN pip install --no-cache-dir "httpx>=0.27,<1.0" "pydantic>=2.8,<3.0" "psycopg[binary]>=3.2,<4.0" "PyYAML>=6.0,<7.0"
+RUN pip install --no-cache-dir "httpx>=0.27,<1.0" "pydantic>=2.8,<3.0" "psycopg[binary]>=3.2,<4.0" "PyYAML>=6.0,<7.0" "paramiko>=3.4,<4.0"
 RUN mkdir -p /var/lib/ai-agent-stack/os-image/assets /var/lib/ai-agent-stack/os-image/output \
       /var/lib/ai-agent-stack/images && chown -R 10001:10001 /var/lib/ai-agent-stack
 ENV OS_IMAGE_ASSETS_DIR=/var/lib/ai-agent-stack/os-image/assets \

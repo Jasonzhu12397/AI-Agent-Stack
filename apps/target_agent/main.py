@@ -162,6 +162,7 @@ from .post_pivot_lifecycle import (
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
+from .switch_fabric import SwitchFabricError, apply_switch_bgp
 from .user_data_binding import (
     UserDataBindingError,
     bind_user_data,
@@ -213,6 +214,8 @@ CAPABILITIES = [
     "target.network.fabric.plan",
     "target.network.fabric.apply",
     "target.network.fabric.status",
+    "target.network.fabric.switch.apply",
+    "target.network.fabric.switch.status",
     "target.os_image.build",
     "target.os.user_data.render",
     "target.pod_image.build",
@@ -1568,7 +1571,9 @@ def execute(
             if action.endswith(".apply"):
                 verify_write_permissions(
                     "target.network.fabric.apply",
+                    runner=_kubectl,
                     namespace=command.get("namespace") if isinstance(command, dict) else None,
+                    lease_lost_event=lease_lost_event,
                 )
             evidence = execute_network_fabric(
                 payload.get("network_fabric"),
@@ -1582,6 +1587,49 @@ def execute(
             return {
                 "status": "blocked",
                 "error_code": str(exc) or "NETWORK_FABRIC_OPERATION_FAILED",
+                "output": {},
+                "side_effects": getattr(exc, "side_effects", False),
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
+        }
+    if action in {
+        "target.network.fabric.switch.apply",
+        "target.network.fabric.switch.status",
+    }:
+        payload = command.get("payload", {})
+        if not isinstance(payload, dict):
+            payload = {}
+        deployment_id = str(payload.get("deployment_id") or "").strip()
+        if not deployment_id:
+            return {
+                "status": "blocked",
+                "error_code": "NETWORK_FABRIC_DEPLOYMENT_ID_REQUIRED",
+                "output": {},
+                "side_effects": False,
+            }
+        apply_mode = action.endswith(".apply")
+        try:
+            if apply_mode:
+                verify_write_permissions(
+                    "target.network.fabric.switch.apply",
+                    runner=_kubectl,
+                    namespace=command.get("namespace") if isinstance(command, dict) else None,
+                    lease_lost_event=lease_lost_event,
+                )
+            evidence = apply_switch_bgp(
+                payload.get("network_fabric"),
+                mode="apply" if apply_mode else "status",
+                deployment_id=deployment_id,
+                change_approval_id=str(payload.get("change_approval_id") or ""),
+            )
+        except SwitchFabricError as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "NETWORK_FABRIC_SWITCH_OPERATION_FAILED",
                 "output": {},
                 "side_effects": getattr(exc, "side_effects", False),
             }

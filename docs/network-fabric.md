@@ -32,6 +32,12 @@ The contract renders `IPAddressPool`, `BGPAdvertisement` and one
 `FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`, `frr`,
 `cisco_ios` and `cisco_ios_xr`.
 
+`switch_bgp.management` is optional for plan-only rendering and required before
+the switch can be contacted. It declares the SSH host, port, username,
+credential reference, optional private-key reference, pinned host-key SHA-256,
+privilege mode (`sudo -n` or direct) and timeouts. The payload never contains a
+literal password or key; references are limited to `env:NAME` or `file:/path`.
+
 The Rust API validates the same document when `network_fabric` is part of a
 cluster create spec, so a malformed two-sided peering is rejected before a
 deployment row is written.
@@ -48,6 +54,11 @@ Commands:
   and live `show bgp summary json` sessions.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
+- `target.network.fabric.switch.apply` — requires `change_approval_id`; logs in
+  over SSH with a pinned host key, applies the rendered switch configuration,
+  persists it, and reads back the BGP sessions.
+- `target.network.fabric.switch.status` — logs in over SSH and reads the switch
+  BGP summary without changing configuration.
 
 The deployment gate stays closed until the addon objects exist **and** every
 configured peer is `Established`. `bgp_missing_peers` lists the peers that are
@@ -59,11 +70,13 @@ does not replace a session in `Established` state.
 
 `GET /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/deployments/{deployment_id}/`
 
-Returns the newest fabric command per node for that deployment, tenant-scoped
-and project-scoped. Each node carries its gate, addon readiness, BGP sessions,
-missing peers, TCP/179 preflight, plan hash and approval id. The Studio panel
-uses this endpoint for **Refresh by deployment ID** instead of fanning out one
-status command to every Target Agent.
+Returns the newest Kubernetes-side and switch-side command per node for that
+deployment, tenant-scoped and project-scoped. Each node has a `fabric` object
+(gate, addon readiness, BGP sessions, missing peers, TCP/179 preflight, plan
+hash, approval id) and a `switch_bgp` object (vendor, verified flag, switch
+sessions, missing peers, config hash). The Studio panel uses this endpoint for
+**Refresh by deployment ID** instead of fanning out one status command to
+every Target Agent.
 
 ## Offline bundle
 
@@ -81,11 +94,19 @@ never installs from the network.
 
 ## Known limits
 
-- The switch adapter renders configuration but does not log in to the switch.
-  Vendor controllers (Cisco, Cumulus, SONiC) have different PFC/ECN/QoS APIs
-  and need separate adapters.
+- The SSH executor covers BGP only. SONiC, Cumulus and FRR use `vtysh`; Cisco
+  IOS and IOS XR use interactive CLI commands. PFC/ECN/QoS, VLAN and ACL
+  changes still need vendor-specific controllers and are not applied here.
+- Switch credentials must be provisioned out of band as environment variables
+  or files. The API stores references, never secrets.
 - BGP 179 reachability is probed by `status`/`execute`, but VLAN/MTU/VRF
   consistency and Prefix/Route policy are still validated from the contract,
   not read from the host interfaces before apply.
 - No physical hardware acceptance has been run for OVS-DPDK, HugePages, RoCE
   PFC or VFIO IOMMU groups.
+- No physical switch or vendor emulator was available for the SSH executor.
+  The transport, command sequence, credential resolution and session parsing
+  are covered by unit tests with an injected SSH client; prompt behaviour on a
+  real Cisco IOS/IOS XR device still needs a lab run.
+- `host_key_sha256` is the SHA-256 of the SSH server key blob (64 hex digits),
+  not the OpenSSH `SHA256:...` display string.

@@ -84,3 +84,36 @@ def test_network_apply_deploys_kubeovn_before_kubevirt(monkeypatch) -> None:
     assert order == ["kube-ovn", "kubevirt"]
     assert result["output"]["kubeovn_operator_ready"] is True
     assert result["output"]["kubevirt_operator_ready"] is True
+
+
+def test_switch_bgp_apply_checks_permissions_with_the_kubectl_runner(monkeypatch) -> None:
+    calls = {}
+
+    def fake_permissions(action, *, runner, namespace=None, lease_lost_event=None):
+        calls["action"] = action
+        calls["runner"] = runner
+
+    def fake_apply(value, *, mode, deployment_id, change_approval_id):
+        return {
+            "switch_bgp_mode": mode,
+            "switch_bgp_vendor": "sonic",
+            "switch_bgp_verified": True,
+            "side_effects": True,
+        }
+
+    monkeypatch.setattr(target_main, "verify_write_permissions", fake_permissions)
+    monkeypatch.setattr(target_main, "apply_switch_bgp", fake_apply)
+    result = target_main.execute(
+        {
+            "action": "target.network.fabric.switch.apply",
+            "payload": {
+                "deployment_id": "nf-42",
+                "change_approval_id": "CHG-42",
+                "network_fabric": {},
+            },
+        }
+    )
+    assert result["status"] == "succeeded"
+    assert result["output"]["switch_bgp_verified"] is True
+    assert calls["action"] == "target.network.fabric.switch.apply"
+    assert calls["runner"] is target_main._kubectl

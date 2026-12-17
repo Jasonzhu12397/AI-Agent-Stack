@@ -1643,9 +1643,7 @@ export const SUPPORTED_KUBERNETES_VERSIONS = [
   "v1.36",
 ] as const;
 
-export type NetworkFabricDeploymentNode = {
-  node_id: string;
-  node_name: string;
+export type NetworkFabricFabricState = {
   command_id: string;
   command_type: string;
   command_status: string;
@@ -1666,6 +1664,30 @@ export type NetworkFabricDeploymentNode = {
   change_approval_id: string;
   error_code: string;
   finished_at: string;
+};
+
+export type NetworkFabricSwitchState = {
+  command_id: string;
+  command_type: string;
+  command_status: string;
+  mode: string;
+  vendor: string;
+  verified: boolean;
+  gate_ready: boolean;
+  missing_peers: string[];
+  sessions: Array<Record<string, unknown>>;
+  observation_error: string;
+  config_sha256: string;
+  change_approval_id: string;
+  error_code: string;
+  finished_at: string;
+};
+
+export type NetworkFabricDeploymentNode = {
+  node_id: string;
+  node_name: string;
+  fabric: NetworkFabricFabricState | null;
+  switch_bgp: NetworkFabricSwitchState | null;
 };
 
 export function getNetworkFabricDeployment(

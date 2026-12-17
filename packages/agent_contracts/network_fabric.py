@@ -26,6 +26,10 @@ ADDONS = ("metallb", "frr_k8s", "ingress")
 _VENDORS = ("sonic", "cumulus", "frr", "cisco_ios", "cisco_ios_xr")
 _NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
 _POLICY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$")
+_HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+_USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$")
+_CREDENTIAL_REF = re.compile(r"^(?:env:[A-Za-z_][A-Za-z0-9_]*|file:/[A-Za-z0-9_./-]{1,240})$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _INTERFACE = re.compile(r"^[A-Za-z0-9_.:@-]{1,15}$")
 _VRF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
 _VERSION = re.compile(r"^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9]+)*$")
@@ -267,6 +271,67 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
     }
 
 
+def _switch_management(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_INVALID")
+    transport = value.get("transport", "ssh")
+    if transport != "ssh":
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_TRANSPORT_UNSUPPORTED")
+    host = str(value.get("host") or "").strip()
+    if not _HOST.fullmatch(host):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_INVALID")
+    username = str(value.get("username") or "").strip()
+    if not _USER.fullmatch(username):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_USERNAME_INVALID")
+    credential_ref = str(value.get("credential_ref") or "").strip()
+    if not _CREDENTIAL_REF.fullmatch(credential_ref):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID")
+    if ".." in credential_ref:
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID")
+    private_key_ref = value.get("private_key_ref")
+    if private_key_ref is not None:
+        private_key_ref = str(private_key_ref).strip()
+        if not _CREDENTIAL_REF.fullmatch(private_key_ref) or ".." in private_key_ref:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_KEY_REF_INVALID")
+    host_key = str(value.get("host_key_sha256") or "").strip().lower().replace(":", "")
+    if not _SHA256.fullmatch(host_key):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID")
+    port = value.get("port", 22)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_PORT_INVALID")
+    privilege = value.get("privilege", "sudo")
+    if privilege not in ("sudo", "direct"):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID")
+    connect_timeout = value.get("connect_timeout", 10.0)
+    command_timeout = value.get("command_timeout", 30.0)
+    if (
+        isinstance(connect_timeout, bool)
+        or not isinstance(connect_timeout, (int, float))
+        or not 1 <= connect_timeout <= 60
+    ):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_TIMEOUT_INVALID")
+    if (
+        isinstance(command_timeout, bool)
+        or not isinstance(command_timeout, (int, float))
+        or not 5 <= command_timeout <= 300
+    ):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_TIMEOUT_INVALID")
+    return {
+        "transport": transport,
+        "host": host,
+        "port": port,
+        "username": username,
+        "credential_ref": credential_ref,
+        "private_key_ref": private_key_ref,
+        "host_key_sha256": host_key,
+        "privilege": privilege,
+        "connect_timeout": float(connect_timeout),
+        "command_timeout": float(command_timeout),
+    }
+
+
 def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(value, dict):
         if peers:
@@ -312,6 +377,7 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
         "router_id": router_id,
         "vendor": vendor,
         "neighbors": neighbors,
+        "management": _switch_management(value.get("management")),
     }
 
 

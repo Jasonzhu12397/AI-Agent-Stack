@@ -152,6 +152,9 @@ def verify_write_permissions(
     elif action in {"target.network.fabric.apply"}:
         required = NETWORK_FABRIC_PERMISSIONS
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
+    elif action == "target.network.fabric.switch.apply":
+        required = ()
+        target_namespace = None
     elif action == "target.network.apply":
         required = NETWORK_APPLY_PERMISSIONS
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))

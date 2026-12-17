@@ -76,8 +76,9 @@ pub async fn deployment_status(
          FROM core_agentcommand \
          WHERE CAST(tenant_id AS TEXT) = ? AND CAST(project_id AS TEXT) = ? \
            AND command_type IN ('target.network.fabric.plan', \
-             'target.network.fabric.apply', 'target.network.fabric.status') \
-         ORDER BY created_at DESC LIMIT 1000"
+             'target.network.fabric.apply', 'target.network.fabric.status', \
+             'target.network.fabric.switch.apply', 'target.network.fabric.switch.status') \
+         ORDER BY created_at DESC LIMIT 5000"
     );
     let rows = match sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&tenant_id)
@@ -109,10 +110,15 @@ pub async fn deployment_status(
         Err(error) => return database_error(error.to_string()),
     };
 
-    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
+    let mut latest_fabric: BTreeMap<String, Value> = BTreeMap::new();
+    let mut latest_switch: BTreeMap<String, Value> = BTreeMap::new();
     for row in &rows {
         let node_id = row.try_get::<String, _>("node_id").unwrap_or_default();
-        if latest.contains_key(&node_id) {
+        let command_type = row.try_get::<String, _>("command_type").unwrap_or_default();
+        let is_switch = command_type.starts_with("target.network.fabric.switch.");
+        if (is_switch && latest_switch.contains_key(&node_id))
+            || (!is_switch && latest_fabric.contains_key(&node_id))
+        {
             continue;
         }
         let payload: Value = row
@@ -135,15 +141,70 @@ pub async fn deployment_status(
             .and_then(Value::as_str)
             .unwrap_or("");
         let result_id = result
-            .get("network_fabric_deployment_id")
+            .get(if is_switch {
+                "switch_bgp_deployment_id"
+            } else {
+                "network_fabric_deployment_id"
+            })
             .and_then(Value::as_str)
             .unwrap_or("");
         if payload_id != deployment_id && result_id != deployment_id {
             continue;
         }
         let status = row.try_get::<String, _>("status").unwrap_or_default();
-        let command_type = row.try_get::<String, _>("command_type").unwrap_or_default();
         let output = result.as_object();
+        let command_id = row.try_get::<String, _>("id").unwrap_or_default();
+        let finished_at = row.try_get::<String, _>("finished_at").unwrap_or_default();
+        let error_code = error.get("code").and_then(Value::as_str).unwrap_or("");
+        if is_switch {
+            latest_switch.insert(
+                node_id,
+                json!({
+                    "command_id": command_id,
+                    "command_type": command_type,
+                    "command_status": status,
+                    "mode": output
+                        .and_then(|output| output.get("switch_bgp_mode"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    "vendor": output
+                        .and_then(|output| output.get("switch_bgp_vendor"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    "verified": output
+                        .and_then(|output| output.get("switch_bgp_verified"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    "gate_ready": output
+                        .and_then(|output| output.get("switch_bgp_gate_ready"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    "missing_peers": output
+                        .and_then(|output| output.get("switch_bgp_missing_peers"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                    "sessions": output
+                        .and_then(|output| output.get("switch_bgp_sessions"))
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                    "observation_error": output
+                        .and_then(|output| output.get("switch_bgp_observation_error"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    "config_sha256": output
+                        .and_then(|output| output.get("switch_bgp_config_sha256"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    "change_approval_id": output
+                        .and_then(|output| output.get("switch_bgp_change_approval_id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    "error_code": error_code,
+                    "finished_at": finished_at,
+                }),
+            );
+            continue;
+        }
         let gate = output
             .and_then(|output| output.get("network_fabric_deployment_gate_ready"))
             .and_then(Value::as_bool)
@@ -152,20 +213,10 @@ pub async fn deployment_status(
             .and_then(|output| output.get("network_fabric_mode"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let missing = output
-            .and_then(|output| output.get("bgp_missing_peers"))
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        let sessions = output
-            .and_then(|output| output.get("bgp_sessions"))
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        latest.insert(
-            node_id.clone(),
+        latest_fabric.insert(
+            node_id,
             json!({
-                "node_id": node_id,
-                "node_name": node_names.get(&node_id).cloned().unwrap_or_default(),
-                "command_id": row.try_get::<String, _>("id").unwrap_or_default(),
+                "command_id": command_id,
                 "command_type": command_type,
                 "command_status": status,
                 "mode": mode,
@@ -178,8 +229,14 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("bgp_verified"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
-                "bgp_missing_peers": missing,
-                "bgp_sessions": sessions,
+                "bgp_missing_peers": output
+                    .and_then(|output| output.get("bgp_missing_peers"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "bgp_sessions": output
+                    .and_then(|output| output.get("bgp_sessions"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
                 "bgp_observation_error": output
                     .and_then(|output| output.get("bgp_observation_error"))
                     .and_then(Value::as_str)
@@ -196,16 +253,30 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("network_fabric_change_approval_id"))
                     .and_then(Value::as_str)
                     .unwrap_or(""),
-                "error_code": error
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                "finished_at": row.try_get::<String, _>("finished_at").unwrap_or_default(),
+                "error_code": error_code,
+                "finished_at": finished_at,
             }),
         );
     }
 
-    let nodes: Vec<Value> = latest.into_values().collect();
+    let mut node_ids: Vec<String> = latest_fabric
+        .keys()
+        .chain(latest_switch.keys())
+        .cloned()
+        .collect();
+    node_ids.sort();
+    node_ids.dedup();
+    let nodes: Vec<Value> = node_ids
+        .into_iter()
+        .map(|node_id| {
+            json!({
+                "node_id": node_id,
+                "node_name": node_names.get(&node_id).cloned().unwrap_or_default(),
+                "fabric": latest_fabric.get(&node_id).cloned().unwrap_or(Value::Null),
+                "switch_bgp": latest_switch.get(&node_id).cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
     Json(json!({
         "deployment_id": deployment_id,
         "node_count": nodes.len(),

@@ -596,6 +596,8 @@ pub fn validate(
         "target.network.fabric.plan" => validate_network_fabric(map, false),
         "target.network.fabric.apply" => validate_network_fabric(map, true),
         "target.network.fabric.status" => validate_network_fabric(map, false),
+        "target.network.fabric.switch.apply" => validate_network_fabric(map, true),
+        "target.network.fabric.switch.status" => validate_network_fabric(map, false),
         _ => Ok(payload.clone()),
     }
 }
@@ -1382,5 +1384,34 @@ mod tests {
         bad_id["deployment_id"] = json!("../bad");
         let error = validate("target.network.fabric.plan", &bad_id, "prod-a").unwrap_err();
         assert_eq!(error.code, "NETWORK_FABRIC_DEPLOYMENT_ID_INVALID");
+    }
+
+    #[test]
+    fn switch_apply_needs_an_approval_and_a_valid_management_block() {
+        let payload = fabric_payload("dep-42", "CHG-001");
+        assert!(validate("target.network.fabric.switch.apply", &payload, "prod-a").is_ok());
+        let mut approved = fabric_payload("dep-42", "CHG-001");
+        approved["network_fabric"]["spec"]["switch_bgp"]["management"] = json!({
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "short"
+        });
+        let error =
+            validate("target.network.fabric.switch.apply", &approved, "prod-a").unwrap_err();
+        assert_eq!(error.code, "NETWORK_FABRIC_SPEC_INVALID");
+        approved["network_fabric"]["spec"]["switch_bgp"]["management"] = json!({
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        });
+        assert!(validate("target.network.fabric.switch.apply", &approved, "prod-a").is_ok());
+        assert!(validate("target.network.fabric.switch.status", &approved, "prod-a").is_ok());
+        let mut unapproved = approved.clone();
+        unapproved["change_approval_id"] = json!("");
+        let error =
+            validate("target.network.fabric.switch.apply", &unapproved, "prod-a").unwrap_err();
+        assert_eq!(error.code, "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED");
     }
 }

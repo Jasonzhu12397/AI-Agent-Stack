@@ -98,7 +98,31 @@ const peers = ref([
 ]);
 
 const switchBgp = ref({ vendor: "sonic", local_asn: 65000, router_id: "10.10.10.1" });
+const switchManagement = ref({
+  host: "",
+  port: 22,
+  username: "",
+  credential_ref: "env:SWITCH_PASSWORD",
+  private_key_ref: "",
+  host_key_sha256: "",
+  privilege: "sudo",
+});
+const switchResult = ref<Record<string, unknown> | null>(null);
 const apiManager = ref("external_ha");
+
+function switchManagementPayload(): Record<string, unknown> | null {
+  if (!switchManagement.value.host.trim()) return null;
+  return {
+    transport: "ssh",
+    host: switchManagement.value.host.trim(),
+    port: switchManagement.value.port,
+    username: switchManagement.value.username.trim(),
+    credential_ref: switchManagement.value.credential_ref.trim(),
+    private_key_ref: switchManagement.value.private_key_ref.trim() || undefined,
+    host_key_sha256: switchManagement.value.host_key_sha256.trim(),
+    privilege: switchManagement.value.privilege,
+  };
+}
 
 function buildPayload(): Record<string, unknown> {
   const planePayload: Record<string, unknown> = {};
@@ -154,6 +178,7 @@ function buildPayload(): Record<string, unknown> {
             peer_ip: peer.local_ip,
             peer_asn: bgp.value.local_asn,
           })),
+          management: switchManagementPayload() ?? undefined,
         },
         services: {
           kubernetes_api: { managed_by: apiManager.value },
@@ -220,30 +245,43 @@ async function refreshStatus(): Promise<void> {
     const reported = new Set<string>();
     for (const node of snapshot.nodes) {
       reported.add(node.node_id);
+      const fabric = node.fabric;
       let status = "no answer";
-      let detail = node.bgp_observation_error;
-      if (node.command_status === "failed") {
+      let detail = fabric?.bgp_observation_error ?? "";
+      if (!fabric) {
+        status = "no fabric record";
+        detail = node.switch_bgp ? "switch BGP only" : "no fabric command recorded";
+      } else if (fabric.command_status === "failed") {
         status = "failed";
-        detail = node.error_code || "command failed";
-      } else if (node.deployment_gate_ready) {
+        detail = fabric.error_code || "command failed";
+      } else if (fabric.deployment_gate_ready) {
         status = "established";
-      } else if (node.mode === "plan") {
+      } else if (fabric.mode === "plan") {
         status = "planned";
-      } else if (node.addon_ready) {
+      } else if (fabric.addon_ready) {
         status = "addons ready, BGP pending";
       }
-      if (!detail && node.bgp_missing_peers.length) {
-        detail = "missing peers: " + node.bgp_missing_peers.join(", ");
+      if (fabric && !detail && fabric.bgp_missing_peers.length) {
+        detail = "missing peers: " + fabric.bgp_missing_peers.join(", ");
       }
-      const unreachable = node.bgp_preflight?.unreachable ?? [];
+      const unreachable = fabric?.bgp_preflight?.unreachable ?? [];
       if (!detail && unreachable.length) {
         detail = "TCP/179 unreachable: " + unreachable.join(", ");
+      }
+      if (node.switch_bgp) {
+        const switchState = node.switch_bgp;
+        const switchText = switchState.gate_ready
+          ? "Switch BGP verified"
+          : switchState.command_status === "failed"
+            ? "Switch BGP failed"
+            : "Switch BGP not verified";
+        detail = detail ? `${detail}; ${switchText}` : switchText;
       }
       nodeStatus.value.push({
         agent: node.node_name || node.node_id,
         status,
-        gate: node.deployment_gate_ready,
-        missing: node.bgp_missing_peers,
+        gate: Boolean(fabric?.deployment_gate_ready),
+        missing: fabric?.bgp_missing_peers ?? [],
         detail,
       });
     }
@@ -305,9 +343,63 @@ async function run(action: "plan" | "execute"): Promise<void> {
   }
 }
 
+async function runSwitch(action: "apply" | "status"): Promise<void> {
+  if (!agentId.value) {
+    error.value = "Select an online Target Agent first.";
+    return;
+  }
+  if (
+    !switchManagement.value.host.trim() ||
+    !switchManagement.value.username.trim() ||
+    !switchManagement.value.host_key_sha256.trim()
+  ) {
+    error.value = "Switch management host, username and pinned host key are required.";
+    return;
+  }
+  if (action === "apply") {
+    if (!approvalId.value.trim()) {
+      error.value = "A change approval id is required to apply switch BGP.";
+      return;
+    }
+    await ElMessageBox.confirm(
+      `Apply BGP to switch ${switchBgp.value.router_id} under ${approvalId.value}?`,
+      "Apply switch BGP",
+      { type: "warning" },
+    );
+  }
+  busy.value = true;
+  error.value = "";
+  switchResult.value = null;
+  try {
+    const payload = buildPayload();
+    const submitted = await createAgentCommand(
+      agentId.value,
+      action === "apply"
+        ? "target.network.fabric.switch.apply"
+        : "target.network.fabric.switch.status",
+      { ...payload, deployment_id: deploymentId.value.trim(), change_approval_id: approvalId.value.trim() },
+    );
+    switchResult.value = await waitForCommand(submitted.id);
+    if (switchResult.value) {
+      ElMessage.success(action === "apply" ? "Switch BGP applied." : "Switch BGP checked.");
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+
 const planGate = computed(() => Boolean(result.value?.network_fabric_deployment_gate_ready));
 const sessions = computed(() => (result.value?.bgp_sessions as Array<Record<string, unknown>>) ?? []);
 const missingPeers = computed(() => (result.value?.bgp_missing_peers as string[]) ?? []);
+const switchSessions = computed(
+  () => (switchResult.value?.switch_bgp_sessions as Array<Record<string, unknown>>) ?? [],
+);
+const switchMissing = computed(
+  () => (switchResult.value?.switch_bgp_missing_peers as string[]) ?? [],
+);
+const switchVerified = computed(() => Boolean(switchResult.value?.switch_bgp_verified));
 const switchText = computed(
   () => ((result.value?.switch_bgp_config as Record<string, string> | undefined)?.text ?? ""),
 );
@@ -422,6 +514,33 @@ const renderedObjects = computed(
               <template #default>{{ bgp.local_asn }}</template>
             </el-table-column>
           </el-table>
+          <el-divider content-position="left">SSH executor</el-divider>
+          <el-form-item label="Management host / port">
+            <div class="nf-inline">
+              <el-input v-model="switchManagement.host" placeholder="switch management IP or DNS" />
+              <el-input-number v-model="switchManagement.port" :min="1" :max="65535" controls-position="right" />
+            </div>
+          </el-form-item>
+          <el-form-item label="SSH username"><el-input v-model="switchManagement.username" /></el-form-item>
+          <el-form-item label="Password or passphrase reference">
+            <el-input v-model="switchManagement.credential_ref" placeholder="env:SWITCH_PASSWORD or file:/run/secrets/switch" />
+          </el-form-item>
+          <el-form-item label="Private key reference (optional)">
+            <el-input v-model="switchManagement.private_key_ref" placeholder="env:SWITCH_KEY_PATH or file:/run/secrets/switch_key" />
+          </el-form-item>
+          <el-form-item label="Pinned SSH host key SHA-256">
+            <el-input v-model="switchManagement.host_key_sha256" placeholder="64 hex characters, no literal secret in the payload" />
+          </el-form-item>
+          <el-form-item label="Privilege escalation">
+            <el-select v-model="switchManagement.privilege">
+              <el-option label="sudo -n" value="sudo" />
+              <el-option label="direct login" value="direct" />
+            </el-select>
+          </el-form-item>
+          <div class="nf-actions">
+            <el-button size="small" :loading="busy" :disabled="!agentId" @click="runSwitch('status')">Check switch BGP</el-button>
+            <el-button type="primary" size="small" :loading="busy" :disabled="!agentId" @click="runSwitch('apply')">Apply switch BGP</el-button>
+          </div>
         </el-form>
       </article>
       <article class="addon-card nf-card">
@@ -438,6 +557,29 @@ const renderedObjects = computed(
           <p class="nf-peer">MetalLB never owns the API VIP. Registry stays internal, optionally external.</p>
         </el-form>
       </article>
+    </div>
+
+    <div v-if="switchResult" class="nf-result">
+      <div class="nf-tags">
+        <el-tag :type="switchVerified ? 'success' : 'warning'" size="small">
+          Switch BGP: {{ switchVerified ? "verified" : "not verified" }}
+        </el-tag>
+        <el-tag size="small" effect="plain">vendor: {{ switchResult.switch_bgp_vendor }}</el-tag>
+        <el-tag size="small" effect="plain">mode: {{ switchResult.switch_bgp_mode }}</el-tag>
+        <el-tag v-if="switchMissing.length" type="danger" size="small">
+          missing switch peers: {{ switchMissing.join(", ") }}
+        </el-tag>
+      </div>
+      <el-alert
+        v-if="switchResult.switch_bgp_observation_error"
+        type="error"
+        :title="String(switchResult.switch_bgp_observation_error)"
+        :closable="false"
+      />
+      <el-table v-if="switchSessions.length" :data="switchSessions" size="small">
+        <el-table-column prop="peer" label="K8s peer" min-width="140" />
+        <el-table-column prop="state" label="State" width="120" />
+      </el-table>
     </div>
 
     <div v-if="result" class="nf-result">
@@ -483,6 +625,14 @@ const renderedObjects = computed(
 </template>
 
 <style scoped>
+.nf-inline {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.nf-inline > :first-child {
+  flex: 1;
+}
 .nf-actions {
   display: flex;
   gap: 8px;
