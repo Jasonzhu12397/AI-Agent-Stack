@@ -514,13 +514,6 @@ pub async fn create_deployment(
                         let bare = derived.split('/').next().unwrap_or(&derived).to_string();
                         defaults.insert("ip_address".into(), json!(bare));
                         sources.push("ip_address_subnet".into());
-                    } else if network
-                        .get("dhcp")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        defaults.insert("dhcp".into(), json!(true));
-                        sources.push("dhcp".into());
                     } else {
                         warnings.push(json!("IRONIC_TEMPLATE_ADDRESS_UNAVAILABLE"));
                     }
