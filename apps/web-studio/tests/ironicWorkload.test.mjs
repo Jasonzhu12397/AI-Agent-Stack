@@ -113,3 +113,19 @@ test("partial DHCP ranges and DHCP plus HA are rejected in the UI builder", () =
   assert.equal(ha.spec, null);
   assert.deepEqual(ha.missing, ["Ironic DHCP cannot be combined with high availability"]);
 });
+
+
+test("Ironic DHCP rejects simultaneous DNS address and built-in DNS", () => {
+  const result = buildIronicWorkload({
+    ...complete,
+    dhcpNetworkCidr: "10.130.60.0/24",
+    dhcpRangeBegin: "10.130.60.100",
+    dhcpRangeEnd: "10.130.60.180",
+    dhcpDnsAddress: "10.130.60.1",
+    dhcpServeDns: true,
+  });
+  assert.equal(result.spec, null);
+  assert.deepEqual(result.missing, [
+    "Choose either DHCP DNS address or Serve DNS, not both",
+  ]);
+});
