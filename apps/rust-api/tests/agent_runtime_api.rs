@@ -1210,3 +1210,60 @@ async fn accepts_a_bundle_digest_reported_by_the_node_image() {
     let response = router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
 }
+
+#[tokio::test]
+async fn returns_the_latest_fabric_command_per_node_for_a_deployment() {
+    let state = state().await;
+    let pool = state.identity_pool.as_ref().unwrap();
+    for (id, deployment, gate, created) in [
+        ("88888888888888888888888888888888", "nf-old", 1, "-1 hour"),
+        ("99999999999999999999999999999999", "nf-42", 1, "-2 minutes"),
+        ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "nf-42", 0, "-1 minute"),
+    ] {
+        sqlx::query(
+            "INSERT INTO core_agentcommand (id, command_type, payload, status, result, \
+             idempotency_key, plan_hash, approved_plan_hash, attempts, max_attempts, \
+             created_at, updated_at, finished_at, node_id, tenant_id, project_id, requested_by_id) \
+             VALUES (?, 'target.network.fabric.status', ?, 'succeeded', ?, ?, '', '', 0, 3, \
+             datetime('now', ?), datetime('now', ?), datetime('now'), ?, 'tenant', 'project', 1)",
+        )
+        .bind(id)
+        .bind(format!(r#"{{"deployment_id":"{deployment}"}}"#))
+        .bind(format!(
+            r#"{{"network_fabric_deployment_id":"{deployment}","network_fabric_mode":"status","network_fabric_deployment_gate_ready":{gate},"network_fabric_addon_ready":true,"bgp_verified":{gate},"bgp_missing_peers":[],"bgp_sessions":[],"bgp_preflight":{{"checked":1,"reachable":["10.10.10.1"],"unreachable":[]}}}}"#
+        ))
+        .bind(id)
+        .bind(created)
+        .bind(created)
+        .bind(NODE)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/tenants/tenant/projects/project/network-fabric/deployments/nf-42/")
+                .header("cookie", "sessionid=approver-session")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["deployment_id"], "nf-42");
+    assert_eq!(body["node_count"], 1);
+    assert_eq!(body["nodes"][0]["node_name"], "node-a");
+    assert_eq!(body["nodes"][0]["deployment_gate_ready"], false);
+    assert_eq!(
+        body["nodes"][0]["bgp_preflight"]["reachable"][0],
+        "10.10.10.1"
+    );
+}
