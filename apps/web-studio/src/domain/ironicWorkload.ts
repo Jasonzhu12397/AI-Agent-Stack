@@ -47,7 +47,9 @@ export function buildIronicWorkload(values: IronicWorkloadValues): IronicWorkloa
     if (!values.dhcpNetworkCidr?.trim()) missing.push("PXE DHCP network CIDR");
     if (!values.dhcpRangeBegin?.trim()) missing.push("PXE DHCP range start");
     if (!values.dhcpRangeEnd?.trim()) missing.push("PXE DHCP range end");
-    if (values.highAvailability) missing.push("Ironic DHCP cannot be combined with high availability");
+    if (values.highAvailability) {
+      missing.push("Ironic DHCP cannot be combined with high availability");
+    }
     if (values.dhcpServeDns && values.dhcpDnsAddress?.trim()) {
       missing.push("Choose either DHCP DNS address or Serve DNS, not both");
     }
