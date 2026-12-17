@@ -111,7 +111,7 @@ def bmc_network_findings(
     subnets = control_subnets(plan)
     machines: list[dict[str, Any]] = []
     warnings: list[str] = []
-    if not subnets:
+    if not subnets and not emulated_bmc:
         warnings.append(CODE_UNAVAILABLE)
     for item in fleet if isinstance(fleet, list) else []:
         if not isinstance(item, dict):
