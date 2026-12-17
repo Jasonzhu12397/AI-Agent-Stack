@@ -117,6 +117,10 @@ def _configuration(
         raise IronicObservationError("IRONIC_API_MICROVERSION_INVALID")
     headers["X-OpenStack-Ironic-API-Version"] = microversion
     headers["Accept"] = "application/json"
+    path = parsed.path.rstrip("/")
+    if path.endswith("/v1"):
+        path = path[:-3]
+    endpoint = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
     context = None
     if parsed.scheme == "https":
         ca_file = environ.get("IRONIC_API_CA_FILE", "").strip()
@@ -131,7 +135,7 @@ def _configuration(
             context = ssl.create_default_context(cafile=ca_file or None)
         except (OSError, ssl.SSLError) as exc:
             raise IronicObservationError("IRONIC_API_CA_INVALID") from exc
-    return endpoint.rstrip("/"), headers, timeout, context
+    return endpoint, headers, timeout, context
 
 
 def get_ironic_node(

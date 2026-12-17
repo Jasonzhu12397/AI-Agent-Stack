@@ -131,3 +131,27 @@ def test_optional_missing_ca_file_falls_back_to_system_trust():
         }
     )
     assert result["uuid"] == NODE_ID
+
+
+def test_url_with_the_standard_v1_suffix_does_not_double_the_prefix():
+    _, seen = request_with(
+        {
+            "IRONIC_API_URL": "https://ironic.example.test:6385/v1/",
+            "IRONIC_API_TOKEN": "token",
+        }
+    )
+    assert seen["url"] == (
+        f"https://ironic.example.test:6385/v1/nodes/{NODE_ID}"
+    )
+
+
+def test_url_base_path_is_preserved_before_the_v1_suffix():
+    _, seen = request_with(
+        {
+            "IRONIC_API_URL": "https://ironic.example.test/ironic/v1",
+            "IRONIC_API_TOKEN": "token",
+        }
+    )
+    assert seen["url"] == (
+        f"https://ironic.example.test/ironic/v1/nodes/{NODE_ID}"
+    )
