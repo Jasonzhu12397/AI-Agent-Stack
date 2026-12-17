@@ -29,7 +29,9 @@ _NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
 _POLICY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$")
 _HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 _USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$")
-_CREDENTIAL_REF = re.compile(r"^(?:env:[A-Za-z_][A-Za-z0-9_]*|file:/[A-Za-z0-9_./-]{1,240})$")
+_CREDENTIAL_REF = re.compile(
+    r"^(?:env:[A-Za-z_][A-Za-z0-9_]*|file:/[A-Za-z0-9_./-]{1,240}|plugin://[0-9a-f-]{16,64})$"
+)
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _INTERFACE = re.compile(r"^[A-Za-z0-9_.:@-]{1,15}$")
 _VRF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
@@ -291,6 +293,15 @@ def _switch_management(value: Any) -> dict[str, Any] | None:
         raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID")
     if ".." in credential_ref:
         raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID")
+    password = value.get("password")
+    if password is not None:
+        if (
+            not isinstance(password, str)
+            or not password
+            or len(password) > 4096
+            or "\x00" in password
+        ):
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_MANAGEMENT_PASSWORD_INVALID")
     private_key_ref = value.get("private_key_ref")
     if private_key_ref is not None:
         private_key_ref = str(private_key_ref).strip()
@@ -351,6 +362,7 @@ def _switch_management(value: Any) -> dict[str, Any] | None:
         "port": port,
         "username": username,
         "credential_ref": credential_ref,
+        "password": password,
         "private_key_ref": private_key_ref,
         "host_key_sha256": host_key or None,
         "privilege": privilege,

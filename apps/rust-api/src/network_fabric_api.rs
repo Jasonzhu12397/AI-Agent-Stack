@@ -285,6 +285,80 @@ pub async fn deployment_status(
     .into_response()
 }
 
+/// `POST /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/switch-credentials/`
+///
+/// The browser sends the switch password once. It is sealed with the platform
+/// key and stored as a credential reference; the command payload only carries
+/// `plugin://<id>` and the agent receives the plaintext at claim time.
+pub async fn create_switch_credential(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((tenant_id, project_id)): Path<(String, String)>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let user = match crate::billing_api::require_user(&state, &headers).await {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(pool) = state.identity_pool.as_ref() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_POOL_UNAVAILABLE");
+    };
+    let scope =
+        crate::agent_runtime_api::tenant_project_scope(pool, &tenant_id, &project_id, user.id)
+            .await;
+    if let Err(response) = scope {
+        return response;
+    }
+    let Some(secret) = state.config.platform_secret_key.as_deref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "PLATFORM_SECRET_KEY_UNAVAILABLE",
+        );
+    };
+    let password = payload
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if password.is_empty() || password.len() > 4096 || password.contains('\0') {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "NETWORK_FABRIC_SWITCH_MANAGEMENT_PASSWORD_INVALID",
+        );
+    }
+    let sealed = match crate::plugin_studio_api::seal_scope(
+        secret,
+        "network-fabric-switch-credential",
+        password,
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let credential_id = uuid::Uuid::new_v4().simple().to_string();
+    let now = if crate::agent_runtime_api::is_postgres(&state) {
+        "NOW()"
+    } else {
+        "datetime('now')"
+    };
+    let insert = format!(
+        "INSERT INTO core_agentplugincredential (id, tenant_id, created_by_id, name, sealed_value, created_at) \
+         VALUES (?, ?, ?, 'Network Fabric switch credential', ?, {now})"
+    );
+    if let Err(value) = sqlx::query(sqlx::AssertSqlSafe(insert))
+        .bind(&credential_id)
+        .bind(&tenant_id)
+        .bind(user.id)
+        .bind(&sealed)
+        .execute(pool)
+        .await
+    {
+        return database_error(value.to_string());
+    }
+    Json(json!({
+        "credential_ref": format!("plugin://{credential_id}"),
+    }))
+    .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::valid_deployment_id;

@@ -1706,6 +1706,24 @@ export function getNetworkFabricDeployment(
   );
 }
 
+export function createNetworkFabricSwitchCredential(
+  tenantId: string,
+  projectId: string,
+  password: string,
+): Promise<{ credential_ref: string }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/network-fabric/switch-credentials/",
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    },
+  );
+}
+
 export function createAgentCommand(
   nodeId: string,
   commandType: string,

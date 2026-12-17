@@ -443,7 +443,8 @@ pub fn validate(value: &Value) -> Result<Value> {
             .and_then(Value::as_str)
             .unwrap_or("");
         let valid_reference = (reference.starts_with("env:") && reference.len() > 4)
-            || (reference.starts_with("file:/") && reference.len() > 6);
+            || (reference.starts_with("file:/") && reference.len() > 6)
+            || (reference.starts_with("plugin://") && reference.len() > 9);
         if !valid_reference || reference.contains("..") {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID",
@@ -704,6 +705,20 @@ mod tests {
             validate(&value).unwrap_err().0,
             "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID"
         );
+    }
+
+    #[test]
+    fn switch_management_accepts_a_sealed_credential_reference() {
+        let mut value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "transport": "netconf",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "plugin://6f3a2b1c9d8e4f70a1b2c3d4e5f60718",
+            "host_key_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 830
+        });
+        assert!(validate(&value).is_ok());
     }
 
     #[test]

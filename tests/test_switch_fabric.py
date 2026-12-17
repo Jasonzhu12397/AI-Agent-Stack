@@ -4,6 +4,7 @@ import pytest
 
 from apps.target_agent import switch_fabric
 from apps.target_agent.switch_fabric import SwitchFabricError, apply_switch_bgp
+from packages.agent_contracts.network_fabric import plan_network_fabric
 from tests.test_network_fabric import fabric_payload
 
 
@@ -175,6 +176,34 @@ def test_switch_credentials_are_resolved_from_files(tmp_path, monkeypatch):
         client_factory=factory,
     )
     assert seen["password"] == "from-file"
+
+
+def test_switch_management_accepts_sealed_credential_reference():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["management"]["credential_ref"] = (
+        "plugin://6f3a2b1c9d8e4f70a1b2c3d4e5f60718"
+    )
+    plan = plan_network_fabric(payload)
+    assert plan["switch_bgp"]["management"]["credential_ref"].startswith("plugin://")
+
+
+def test_switch_password_injected_at_claim_time_is_used_directly(monkeypatch):
+    monkeypatch.delenv("SWITCH_PASSWORD", raising=False)
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["management"]["password"] = "from-sealed-secret"
+    seen = {}
+
+    def factory(management, password, private_key):
+        seen["password"] = password
+        return FakeClient()
+
+    apply_switch_bgp(
+        payload,
+        mode="status",
+        deployment_id="nf-43",
+        client_factory=factory,
+    )
+    assert seen["password"] == "from-sealed-secret"
 
 
 def test_cisco_commands_end_with_persistence():

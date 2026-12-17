@@ -2,7 +2,12 @@
 import { computed, ref, watch } from "vue";
 import { t } from "../i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { createAgentCommand, getAgentCommands, getNetworkFabricDeployment } from "../services/api";
+import {
+  createAgentCommand,
+  createNetworkFabricSwitchCredential,
+  getAgentCommands,
+  getNetworkFabricDeployment,
+} from "../services/api";
 
 type Agent = { id: string; name: string; status: string };
 
@@ -112,7 +117,36 @@ const switchManagement = ref({
   ca_ref: "",
 });
 const switchResult = ref<Record<string, unknown> | null>(null);
+const switchPassword = ref("");
+const savingCredential = ref(false);
 const apiManager = ref("external_ha");
+
+async function saveSwitchCredential() {
+  if (!props.tenantId || !props.projectId) {
+    ElMessage.error("Select a project before storing the switch password.");
+    return;
+  }
+  const password = switchPassword.value;
+  if (!password) {
+    ElMessage.error("Enter the switch password first.");
+    return;
+  }
+  savingCredential.value = true;
+  try {
+    const result = await createNetworkFabricSwitchCredential(
+      props.tenantId,
+      props.projectId,
+      password,
+    );
+    switchManagement.value.credential_ref = result.credential_ref;
+    switchPassword.value = "";
+    ElMessage.success("Switch password stored. The agent receives it when it claims the command.");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "Failed to store the switch password.");
+  } finally {
+    savingCredential.value = false;
+  }
+}
 
 watch(
   () => switchManagement.value.transport,
@@ -567,8 +601,23 @@ const renderedObjects = computed(
             </div>
           </el-form-item>
           <el-form-item label="Management username"><el-input v-model="switchManagement.username" /></el-form-item>
+          <el-form-item label="Switch management password">
+            <div class="nf-inline">
+              <el-input
+                v-model="switchPassword"
+                type="password"
+                show-password
+                placeholder="Enter once; stored sealed, never sent in the command payload"
+              />
+              <el-button :loading="savingCredential" @click="saveSwitchCredential">Store password</el-button>
+            </div>
+            <div class="nf-hint">
+              The password is sealed with the platform key and referenced as
+              <code>plugin://…</code>; the Target Agent receives it only when it claims the command.
+            </div>
+          </el-form-item>
           <el-form-item label="Password or passphrase reference">
-            <el-input v-model="switchManagement.credential_ref" placeholder="env:SWITCH_PASSWORD or file:/run/secrets/switch" />
+            <el-input v-model="switchManagement.credential_ref" placeholder="plugin://…, env:SWITCH_PASSWORD or file:/run/secrets/switch" />
           </el-form-item>
           <el-form-item v-if="switchManagement.transport !== 'rest'" label="Private key reference (optional)">
             <el-input v-model="switchManagement.private_key_ref" placeholder="env:SWITCH_KEY_PATH or file:/run/secrets/switch_key" />

@@ -127,3 +127,25 @@ never installs from the network.
   and vendor firmware differences still need a lab run.
 - `host_key_sha256` is the SHA-256 of the SSH/NETCONF server key blob (64 hex
   digits), not the OpenSSH `SHA256:...` display string.
+
+## Browser password storage
+
+The Network Fabric panel never puts a plaintext switch password into the
+command payload. `Store password` calls
+`POST /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/switch-credentials/`
+with the password once. The API seals it with the platform key under the
+`network-fabric-switch-credential` scope, stores it in
+`core_agentplugincredential`, and returns `plugin://<credential_id>`.
+
+The command payload therefore only carries `plugin://<credential_id>` as
+`management.credential_ref`. When a Target Agent claims
+`target.network.fabric.switch.apply` or
+`target.network.fabric.switch.status`, the API checks the credential belongs
+to the same tenant, opens the sealed value and injects it into the delivered
+payload as `management.password`; the row in `core_agentcommand` still holds
+only the reference. `env:` and `file:` references remain supported.
+
+This means the password can be entered once in the UI and reused for SSH,
+NETCONF and NX-API REST. It does not remove the need for a lab switch: the
+operator still supplies the management address, host key (SSH/NETCONF) and,
+for REST, the TLS CA policy.

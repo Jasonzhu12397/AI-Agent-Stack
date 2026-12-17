@@ -912,6 +912,60 @@ fn declares_command(declared: &[String], command_type: &str) -> bool {
     })
 }
 
+async fn inject_switch_credential(
+    state: &AppState,
+    pool: &sqlx::AnyPool,
+    tenant_id: &str,
+    payload_text: &str,
+) -> Result<String, String> {
+    let mut payload: Value = serde_json::from_str(payload_text).unwrap_or_else(|_| json!({}));
+    let Some(management) = payload
+        .get_mut("network_fabric")
+        .and_then(|fabric| fabric.get_mut("spec"))
+        .and_then(|spec| spec.get_mut("switch_bgp"))
+        .and_then(|switch| switch.get_mut("management"))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(payload_text.to_string());
+    };
+    let reference = management
+        .get("credential_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(credential_id) = reference.strip_prefix("plugin://") else {
+        return Ok(payload_text.to_string());
+    };
+    if credential_id.is_empty()
+        || credential_id.len() > 64
+        || !credential_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return Err("NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID".into());
+    }
+    let Some(secret) = state.config.platform_secret_key.as_deref() else {
+        return Err("PLATFORM_SECRET_KEY_UNAVAILABLE".into());
+    };
+    let sealed: String = sqlx::query_scalar(
+        "SELECT sealed_value FROM core_agentplugincredential \
+         WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
+    )
+    .bind(credential_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| "NETWORK_FABRIC_SWITCH_CREDENTIAL_LOOKUP_FAILED".to_string())?
+    .ok_or_else(|| "NETWORK_FABRIC_SWITCH_CREDENTIAL_UNAVAILABLE".to_string())?;
+    let password = crate::plugin_studio_api::open_scope(
+        secret,
+        "network-fabric-switch-credential",
+        &sealed,
+    )
+    .ok_or_else(|| "NETWORK_FABRIC_SWITCH_CREDENTIAL_INVALID".to_string())?;
+    management.insert("password".to_string(), json!(password));
+    Ok(serde_json::to_string(&payload).unwrap_or_else(|_| payload_text.to_string()))
+}
+
 pub async fn poll_commands(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1108,6 +1162,15 @@ pub async fn poll_commands(
                 .as_object_mut()
                 .map(|payload| payload.remove("bundle_url"));
             payload_text = serde_json::to_string(&delivered_payload).unwrap_or(payload_text);
+        }
+    }
+    if command_type.starts_with("target.network.fabric.switch.") {
+        match inject_switch_credential(&state, pool, &node.tenant_id, &payload_text).await {
+            Ok(value) => payload_text = value,
+            Err(code) => {
+                let _ = fail_command(pool, &row, &code, &now, &state).await;
+                return Json(json!({"command": null})).into_response();
+            }
         }
     }
     let lease = uuid::Uuid::new_v4().simple().to_string();

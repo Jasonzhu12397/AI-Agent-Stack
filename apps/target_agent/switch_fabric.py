@@ -646,7 +646,9 @@ def apply_switch_bgp(
     if switch["vendor"] not in FRR_VENDORS + CISCO_VENDORS:
         raise SwitchFabricError("NETWORK_FABRIC_SWITCH_VENDOR_UNSUPPORTED")
 
-    password = _resolve_ref(str(management["credential_ref"]), environ)
+    password = str(management.get("password") or "")
+    if not password:
+        password = _resolve_ref(str(management["credential_ref"]), environ)
     private_key_path = None
     if management.get("private_key_ref"):
         private_key_path = _resolve_key_path(str(management["private_key_ref"]), environ)
