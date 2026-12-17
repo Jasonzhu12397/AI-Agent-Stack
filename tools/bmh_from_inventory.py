@@ -55,7 +55,23 @@ class Machine:
     username: str
     password: str
     boot_mode: str = "UEFI"
+    boot_method: str = "pxe"
     verify_bmc_ca: bool = False
+
+    def __post_init__(self) -> None:
+        if self.boot_mode not in {"UEFI", "UEFISecureBoot", "legacy"}:
+            raise InventoryError(f"unsupported boot_mode {self.boot_mode!r}")
+        if self.boot_method not in {"pxe", "uefi_http", "virtualmedia_fallback"}:
+            raise InventoryError(f"unsupported boot_method {self.boot_method!r}")
+        scheme = self.bmc_address.split("+", 1)[0].split("://", 1)[0]
+        if scheme == "redfish-virtualmedia" and self.boot_method != "virtualmedia_fallback":
+            raise InventoryError("redfish-virtualmedia requires boot_method=virtualmedia_fallback")
+        if self.boot_method == "virtualmedia_fallback" and scheme != "redfish-virtualmedia":
+            raise InventoryError("virtualmedia_fallback requires a redfish-virtualmedia BMC address")
+        if scheme == "redfish-uefihttp" and self.boot_method != "uefi_http":
+            raise InventoryError("redfish-uefihttp requires boot_method=uefi_http")
+        if self.boot_method == "uefi_http" and scheme != "redfish-uefihttp":
+            raise InventoryError("uefi_http requires a redfish-uefihttp BMC address")
     online: bool = True
     root_device_hints: dict[str, Any] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
@@ -125,6 +141,7 @@ def _machine_from_entry(path: Path, entry: dict[str, Any], index: int) -> Machin
     password = str(_require(entry, "password", path, name))
 
     boot_mode = str(entry.get("boot_mode", "UEFI")).strip() or "UEFI"
+    boot_method = str(entry.get("boot_method", "pxe")).strip().lower() or "pxe"
     hints = entry.get("root_device_hints") or {}
     if not isinstance(hints, dict):
         raise _fail(path, f"machine {name!r}: root_device_hints must be a mapping")
@@ -141,6 +158,7 @@ def _machine_from_entry(path: Path, entry: dict[str, Any], index: int) -> Machin
         username=username,
         password=password,
         boot_mode=boot_mode,
+        boot_method=boot_method,
         verify_bmc_ca=bool(entry.get("verify_bmc_ca", False)),
         online=bool(entry.get("online", True)),
         root_device_hints=dict(hints),
@@ -212,8 +230,9 @@ def baremetalhost_manifest(machine: Machine) -> dict[str, Any]:
     if machine.root_device_hints:
         spec["rootDeviceHints"] = machine.root_device_hints
     metadata: dict[str, Any] = {"name": machine.name}
-    if machine.labels:
-        metadata["labels"] = machine.labels
+    labels = dict(machine.labels)
+    labels["ai-agent-stack.io/boot-method"] = machine.boot_method
+    metadata["labels"] = labels
     return {
         "apiVersion": "metal3.io/v1alpha1",
         "kind": "BareMetalHost",
