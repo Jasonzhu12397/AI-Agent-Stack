@@ -28,7 +28,7 @@ _PCI = re.compile(
 )
 _BOND_MODE = frozenset({"active-backup", "802.3ad", "balance-rr", "balance-xor"})
 _ROLES = frozenset(
-    {"control", "data", "storage-internal", "storage-external", "sriov", "provisioning"}
+    {"control", "data", "storage-internal", "storage-external", "sriov", "provisioning", "bmc"}
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
 _MAX_NETWORKS = 64
@@ -144,6 +144,8 @@ def vlan_base_link(plan: dict[str, Any], network: dict[str, Any]) -> str:
     ``bond`` or ``interface`` always wins over this default.
     """
 
+    if network["role"] == "bmc":
+        raise InfraNetworkError("INFRA_NETWORK_BMC_INTERFACE_REQUIRED")
     preferred = (
         ("data", "control")
         if network["role"] in _DATA_FABRIC_ROLES
@@ -392,7 +394,11 @@ def _network(value: Any, index: int) -> dict[str, Any]:
     if role != "sriov" and data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV")
     roles = value.get("host_roles")
-    if not isinstance(roles, list) or not roles or len(set(roles)) != len(roles):
+    if (
+        not isinstance(roles, list)
+        or (not roles and role != "bmc")
+        or len(set(roles)) != len(roles)
+    ):
         raise InfraNetworkError("INFRA_NETWORK_HOST_ROLES_INVALID")
     if any(item not in _HOST_ROLES for item in roles):
         raise InfraNetworkError("INFRA_NETWORK_HOST_ROLES_INVALID")
@@ -450,7 +456,7 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         raise InfraNetworkError("INFRA_NETWORK_CONTROL_REQUIRED")
     if "data" not in roles:
         raise InfraNetworkError("INFRA_NETWORK_DATA_REQUIRED")
-    for role in ("control", "data", "storage-internal", "storage-external"):
+    for role in ("control", "data", "storage-internal", "storage-external", "bmc"):
         if sum(1 for network in networks if network["role"] == role) > 1:
             raise InfraNetworkError("INFRA_NETWORK_ROLE_DUPLICATE")
     cidr_networks = [
@@ -499,7 +505,7 @@ def role_links(plan: dict[str, Any], host_role: str) -> list[dict[str, Any]]:
     bonds: list[dict[str, Any]] = []
     seen: set[str] = set()
     for network in plan["networks"]:
-        if host_role not in network["host_roles"]:
+        if network["role"] == "bmc" or host_role not in network["host_roles"]:
             continue
         bond = network.get("bond")
         if bond:
@@ -582,7 +588,7 @@ def eph_host_links(plan: dict[str, Any]) -> list[str]:
     """
 
     links: list[str] = []
-    for role in ("control", "provisioning", "data"):
+    for role in ("control", "provisioning", "data", "bmc"):
         network = network_by_role(plan, role)
         if network is None or not network.get("enabled", True):
             continue
@@ -626,7 +632,7 @@ def render_role_network_data(plan: dict[str, Any], host_role: str) -> dict[str, 
     ipv4: list[dict[str, Any]] = []
     ipv4_dhcp: list[dict[str, Any]] = []
     for network in plan["networks"]:
-        if host_role not in network["host_roles"] or network["cidr"] is None:
+        if network["role"] == "bmc" or host_role not in network["host_roles"] or network["cidr"] is None:
             continue
         link = network_link_id(plan, network)
         segment = dns_name(network["name"])
