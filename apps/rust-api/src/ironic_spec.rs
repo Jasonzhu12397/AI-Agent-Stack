@@ -543,8 +543,8 @@ mod tests {
                     "range_end": "10.1.0.180"
                 },
                 {
-                    "network_cidr": "10.2.0.0/24",
-                    "range_begin": "10.1.0.150",
+                    "network_cidr": "10.1.0.128/25",
+                    "range_begin": "10.1.0.170",
                     "range_end": "10.1.0.200"
                 }
             ]
