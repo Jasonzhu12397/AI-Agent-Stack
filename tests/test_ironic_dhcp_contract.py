@@ -109,8 +109,8 @@ def test_ironic_dhcp_rejects_overlapping_ranges_and_gateway_inside_lease_range()
                 "range_end": "10.41.0.180",
             },
             {
-                "network_cidr": "10.42.0.0/24",
-                "range_begin": "10.41.0.150",
+                "network_cidr": "10.41.0.128/25",
+                "range_begin": "10.41.0.170",
                 "range_end": "10.41.0.200",
             },
         ]
