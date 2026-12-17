@@ -9,6 +9,8 @@
 - The Target Agent provisions all Target Worker nodes after EPH cleanup.
 - Chronyd is mandatory on EPH, Target Control Plane masters and Target Worker hosts. EPH uses an independent bootstrap NTP source before its kubeadm init. Target Control Plane nodes synchronize from approved external NTP sources and serve NTP internally on the Ironic internal IP/VIP. Every Worker synchronizes only from that internal Ironic IP/VIP, never from external NTP servers.
 
+The EPH bootstrap host is not provisioned by the Ironic instance that runs inside its own EPH cluster; that would be a bootstrap dependency cycle. EPH must first be installed or booted through the site's out-of-band/bootstrap process, then brings up Kubernetes, Ironic and the provisioning services. Target bare-metal nodes are the PXE-provisioned fleet: BMO/Ironic uses each BMH boot MAC and the dedicated provisioning network to boot IPA, inspect hardware and deploy the target OS. BMC Redfish/IPMI stays on the separate OOB network and is not the PXE data path.
+
 ## Lifecycle
 
 ```text
