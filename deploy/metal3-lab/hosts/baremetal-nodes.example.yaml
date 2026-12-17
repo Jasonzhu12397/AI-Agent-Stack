@@ -12,8 +12,9 @@
 #                 (a bare URL is assumed to be redfish+https).
 #   username      BMC username, stored in a Secret next to the BMH
 #   password      BMC password, stored in a Secret next to the BMH
-#   boot_mac      MAC of the NIC that boots over PXE / virtual media
+#   boot_mac      MAC of the NIC that boots over the provisioning network
 #   boot_mode     UEFI (default), UEFISecureBoot or legacy
+#   boot_method   pxe (default), uefi_http, or virtualmedia_fallback (explicit rescue only)
 #   verify_bmc_ca false (default) skips BMC certificate verification;
 #                   set true once your BMC has a trusted certificate
 #   online        true (default) lets Ironic power the machine on
@@ -29,6 +30,7 @@ machines:
     password: CHANGE-ME
     boot_mac: aa:bb:cc:dd:ee:01
     boot_mode: UEFI
+    boot_method: pxe
     verify_bmc_ca: false
     online: true
     root_device_hints:
@@ -39,4 +41,5 @@ machines:
     username: admin
     password: CHANGE-ME
     boot_mac: aa:bb:cc:dd:ee:02
-    boot_mode: legacy
+    boot_mode: UEFI
+    boot_method: pxe
