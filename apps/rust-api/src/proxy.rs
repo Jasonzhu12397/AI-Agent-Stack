@@ -785,6 +785,10 @@ pub fn router(state: AppState) -> Router {
                 axum::routing::get(crate::agent_runtime_api::list_project_commands),
             )
             .route(
+                "/api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/deployments/{deployment_id}/",
+                axum::routing::get(crate::network_fabric_api::deployment_status),
+            )
+            .route(
                 "/api/v1/tenants/{tenant_id}/projects/{project_id}/os-images/",
                 axum::routing::get(crate::agent_runtime_api::list_project_os_images),
             )

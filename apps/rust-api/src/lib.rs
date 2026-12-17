@@ -58,6 +58,7 @@ pub mod model_api;
 pub mod model_endpoint;
 pub mod native;
 pub mod network_fabric;
+pub mod network_fabric_api;
 pub mod node_bundle_api;
 pub mod notification_api;
 pub mod oauth_refresh_lock;

@@ -2,11 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { t } from "../i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { createAgentCommand, getAgentCommands } from "../services/api";
+import { createAgentCommand, getAgentCommands, getNetworkFabricDeployment } from "../services/api";
 
 type Agent = { id: string; name: string; status: string };
 
-const props = defineProps<{ agents: Agent[] }>();
+const props = defineProps<{ agents: Agent[]; tenantId?: string; projectId?: string }>();
 
 const agentId = ref("");
 const busy = ref(false);
@@ -203,42 +203,66 @@ type NodeStatus = {
 const nodeStatus = ref<NodeStatus[]>([]);
 
 async function refreshStatus(): Promise<void> {
-  const targets = props.agents.filter((agent) => agent.status === "online");
-  if (!deploymentId.value.trim() || !targets.length) {
-    error.value = "Provide a deployment id and at least one Target Agent.";
+  const deployment = deploymentId.value.trim();
+  if (!deployment) {
+    error.value = "Provide a deployment id.";
+    return;
+  }
+  if (!props.tenantId || !props.projectId) {
+    error.value = "Select a tenant and project before querying fabric state.";
     return;
   }
   busy.value = true;
   error.value = "";
   nodeStatus.value = [];
   try {
-    const payload = buildPayload();
-    await Promise.all(
-      targets.map(async (agent) => {
-        try {
-          const submitted = await createAgentCommand(agent.id, "target.network.fabric.status", {
-            ...payload,
-            deployment_id: deploymentId.value.trim(),
-          });
-          const output = await waitForCommand(submitted.id, agent.id);
-          nodeStatus.value.push({
-            agent: agent.name,
-            status: output ? "answered" : "no answer",
-            gate: Boolean(output?.network_fabric_deployment_gate_ready),
-            missing: (output?.bgp_missing_peers as string[]) ?? [],
-            detail: String(output?.bgp_observation_error ?? ""),
-          });
-        } catch (cause) {
-          nodeStatus.value.push({
-            agent: agent.name,
-            status: "failed",
-            gate: false,
-            missing: [],
-            detail: cause instanceof Error ? cause.message : String(cause),
-          });
-        }
-      }),
-    );
+    const snapshot = await getNetworkFabricDeployment(props.tenantId, props.projectId, deployment);
+    const reported = new Set<string>();
+    for (const node of snapshot.nodes) {
+      reported.add(node.node_id);
+      let status = "no answer";
+      let detail = node.bgp_observation_error;
+      if (node.command_status === "failed") {
+        status = "failed";
+        detail = node.error_code || "command failed";
+      } else if (node.deployment_gate_ready) {
+        status = "established";
+      } else if (node.mode === "plan") {
+        status = "planned";
+      } else if (node.addon_ready) {
+        status = "addons ready, BGP pending";
+      }
+      if (!detail && node.bgp_missing_peers.length) {
+        detail = "missing peers: " + node.bgp_missing_peers.join(", ");
+      }
+      const unreachable = node.bgp_preflight?.unreachable ?? [];
+      if (!detail && unreachable.length) {
+        detail = "TCP/179 unreachable: " + unreachable.join(", ");
+      }
+      nodeStatus.value.push({
+        agent: node.node_name || node.node_id,
+        status,
+        gate: node.deployment_gate_ready,
+        missing: node.bgp_missing_peers,
+        detail,
+      });
+    }
+    for (const agent of props.agents.filter((agent) => agent.status === "online")) {
+      if (!reported.has(agent.id)) {
+        nodeStatus.value.push({
+          agent: agent.name,
+          status: "no record",
+          gate: false,
+          missing: [],
+          detail: "No fabric command has been recorded for this node.",
+        });
+      }
+    }
+    if (!snapshot.node_count) {
+      error.value = "No fabric command has been recorded for this deployment id.";
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
     busy.value = false;
   }

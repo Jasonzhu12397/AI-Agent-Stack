@@ -13,7 +13,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -290,6 +292,54 @@ def _observe_bgp_sessions(
     return sessions, ""
 
 
+def _probe_bgp_peer(peer_ip: str, timeout: float) -> bool:
+    try:
+        with socket.create_connection((peer_ip, 179), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def probe_bgp_peers(peers: list[dict[str, Any]], timeout: float = 2.0) -> dict[str, Any]:
+    """Check that each configured peer accepts a TCP/179 connection.
+
+    This is an observation, not a gate: a switch can be reachable while its
+    BGP session is still converging, and an established session is stronger
+    evidence than a successful TCP handshake. Both facts are reported.
+    """
+
+    addresses = []
+    for peer in peers:
+        address = str(peer.get("peer_ip") or "")
+        if address and address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        return {
+            "checked": 0,
+            "reachable": [],
+            "unreachable": [],
+            "observation_error": "NETWORK_FABRIC_BGP_PREFLIGHT_NO_PEERS",
+        }
+    try:
+        with ThreadPoolExecutor(max_workers=min(8, len(addresses))) as pool:
+            results = list(pool.map(lambda address: _probe_bgp_peer(address, timeout), addresses))
+    except (OSError, RuntimeError) as exc:
+        return {
+            "checked": len(addresses),
+            "reachable": [],
+            "unreachable": addresses,
+            "observation_error": f"NETWORK_FABRIC_BGP_PREFLIGHT_FAILED: {exc}",
+        }
+    reachable = [address for address, ok in zip(addresses, results, strict=True) if ok]
+    unreachable = [address for address, ok in zip(addresses, results, strict=True) if not ok]
+    return {
+        "checked": len(addresses),
+        "reachable": reachable,
+        "unreachable": unreachable,
+        "observation_error": "",
+    }
+
+
 def execute_network_fabric(
     value: Any,
     *,
@@ -412,6 +462,7 @@ def execute_network_fabric(
         raise
 
     peers = plan["routing"]["peers"]
+    preflight = probe_bgp_peers(peers)
     established = {
         session["peer"]
         for session in sessions
@@ -454,6 +505,7 @@ def execute_network_fabric(
             item.get("metadata", {}).get("name") for item in frr_configs
         ],
         "bgp_sessions": sessions,
+        "bgp_preflight": preflight,
         "bgp_observation_error": bgp_error,
         "bgp_missing_peers": missing_peers,
         "bgp_verified": bgp_verified,

@@ -46,11 +46,24 @@ Commands:
   vendored offline manifests, waits for MetalLB/FRR rollout, applies the CRs,
   then reads back `ipaddresspools`, `bgpadvertisements`, `frrconfigurations`
   and live `show bgp summary json` sessions.
-- `target.network.fabric.status` — readback for a given `deployment_id`.
+- `target.network.fabric.status` — readback for a given `deployment_id`; also
+  probes TCP/179 on each configured peer and reports `bgp_preflight`.
 
 The deployment gate stays closed until the addon objects exist **and** every
 configured peer is `Established`. `bgp_missing_peers` lists the peers that are
 not up; `restart_required`-style shortcuts are not turned into fake success.
+The TCP/179 preflight is an additional observation: it proves reachability but
+does not replace a session in `Established` state.
+
+## Central status query
+
+`GET /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/deployments/{deployment_id}/`
+
+Returns the newest fabric command per node for that deployment, tenant-scoped
+and project-scoped. Each node carries its gate, addon readiness, BGP sessions,
+missing peers, TCP/179 preflight, plan hash and approval id. The Studio panel
+uses this endpoint for **Refresh by deployment ID** instead of fanning out one
+status command to every Target Agent.
 
 ## Offline bundle
 
@@ -71,7 +84,8 @@ never installs from the network.
 - The switch adapter renders configuration but does not log in to the switch.
   Vendor controllers (Cisco, Cumulus, SONiC) have different PFC/ECN/QoS APIs
   and need separate adapters.
-- BGP 179 reachability, VLAN/MTU/VRF consistency and Prefix/Route policy are
-  validated from the contract, not probed live before apply.
+- BGP 179 reachability is probed by `status`/`execute`, but VLAN/MTU/VRF
+  consistency and Prefix/Route policy are still validated from the contract,
+  not read from the host interfaces before apply.
 - No physical hardware acceptance has been run for OVS-DPDK, HugePages, RoCE
   PFC or VFIO IOMMU groups.

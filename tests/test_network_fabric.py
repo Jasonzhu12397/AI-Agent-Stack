@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from apps.target_agent import network_fabric as fabric_installer
 from apps.target_agent.network_fabric import (
     NetworkFabricInstallError,
     execute_network_fabric,
@@ -12,6 +13,17 @@ from packages.agent_contracts.network_fabric import (
     render_network_fabric_manifests,
     render_switch_bgp_config,
 )
+
+
+@pytest.fixture(autouse=True)
+def offline_bgp_preflight(monkeypatch):
+    """Unit tests must never open a real socket to 10.10.10.1:179."""
+
+    monkeypatch.setattr(
+        fabric_installer,
+        "_probe_bgp_peer",
+        lambda address, timeout: address != "10.20.10.1",
+    )
 
 
 def fabric_payload():
@@ -322,3 +334,30 @@ def test_status_reads_back_without_applying():
     assert evidence["side_effects"] is False
     assert evidence["network_fabric_deployment_id"] == "dep-42"
     assert evidence["bgp_verified"] is True
+    assert evidence["bgp_preflight"]["checked"] == 2
+    assert evidence["bgp_preflight"]["reachable"] == ["10.10.10.1"]
+    assert evidence["bgp_preflight"]["unreachable"] == ["10.20.10.1"]
+
+
+def test_bgp_preflight_reports_each_peer(monkeypatch):
+    calls = []
+
+    def fake_probe(address, timeout):
+        calls.append((address, timeout))
+        return address == "10.10.10.11"
+
+    monkeypatch.setattr(fabric_installer, "_probe_bgp_peer", fake_probe)
+    result = fabric_installer.probe_bgp_peers(
+        [{"peer_ip": "10.10.10.11"}, {"peer_ip": "10.20.10.11"}, {"peer_ip": "10.10.10.11"}]
+    )
+    assert result["checked"] == 2
+    assert result["reachable"] == ["10.10.10.11"]
+    assert result["unreachable"] == ["10.20.10.11"]
+    assert result["observation_error"] == ""
+    assert sorted(calls) == [("10.10.10.11", 2.0), ("10.20.10.11", 2.0)]
+
+
+def test_bgp_preflight_without_peers_is_explicit():
+    result = fabric_installer.probe_bgp_peers([])
+    assert result["checked"] == 0
+    assert result["observation_error"] == "NETWORK_FABRIC_BGP_PREFLIGHT_NO_PEERS"

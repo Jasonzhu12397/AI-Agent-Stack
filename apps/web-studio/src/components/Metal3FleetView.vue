@@ -3344,7 +3344,11 @@ onUnmounted(() => {
     </template>
 
     <template v-if="activeTab === 'addons'">
-      <NetworkFabricPanel :agents="targetAgents" />
+      <NetworkFabricPanel
+        :agents="targetAgents"
+        :tenant-id="selectedTenantId"
+        :project-id="selectedProjectId"
+      />
       <section class="fleet-panel addons-overview">
         <div class="fleet-panel-head">
           <div>

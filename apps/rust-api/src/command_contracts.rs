@@ -522,6 +522,63 @@ fn validate_network_rollback(
 
 /// Validate and normalize the payload for a command that carries a contract.
 /// Unknown commands pass through unchanged.
+fn validate_network_fabric(
+    map: &Map<String, Value>,
+    require_approval: bool,
+) -> Result<Value, ContractError> {
+    unknown_keys(
+        map,
+        &["network_fabric", "deployment_id", "change_approval_id"],
+    )?;
+    let deployment = map
+        .get("deployment_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if deployment.is_empty()
+        || deployment.len() > 128
+        || !deployment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        || !deployment
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(fail(
+            "NETWORK_FABRIC_DEPLOYMENT_ID_INVALID",
+            "deployment_id must be 1-128 ASCII letters, digits, dot, underscore or hyphen.",
+        ));
+    }
+    let approval = map
+        .get("change_approval_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if approval.len() > 128 {
+        return Err(fail(
+            "NETWORK_FABRIC_CHANGE_APPROVAL_INVALID",
+            "change_approval_id is too long.",
+        ));
+    }
+    if require_approval && approval.is_empty() {
+        return Err(fail(
+            "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED",
+            "Execute requires a change approval id.",
+        ));
+    }
+    let fabric = map
+        .get("network_fabric")
+        .ok_or_else(|| fail("NETWORK_FABRIC_SPEC_REQUIRED", "network_fabric is required"))?;
+    crate::network_fabric::validate(fabric).map_err(|error| {
+        fail(
+            "NETWORK_FABRIC_SPEC_INVALID",
+            format!("network_fabric: {}", error.0),
+        )
+    })?;
+    Ok(map.clone().into())
+}
+
 pub fn validate(
     command_type: &str,
     payload: &Value,
@@ -536,6 +593,9 @@ pub fn validate(
         "target.network.upgrade" => validate_network_upgrade(map, cluster_name),
         "target.network.rollback" => validate_network_rollback(map, cluster_name),
         "target.network.revisions" => validate_network_revisions(map, cluster_name),
+        "target.network.fabric.plan" => validate_network_fabric(map, false),
+        "target.network.fabric.apply" => validate_network_fabric(map, true),
+        "target.network.fabric.status" => validate_network_fabric(map, false),
         _ => Ok(payload.clone()),
     }
 }
@@ -1268,5 +1328,59 @@ mod tests {
         let normalized = validate("cluster.worker.repair", &payload, "prod-a").unwrap();
         assert_eq!(normalized["machine_names"][1], "worker-2");
         assert_eq!(normalized["target_namespace"], "default");
+    }
+
+    fn fabric_payload(deployment: &str, approval: &str) -> Value {
+        json!({
+            "deployment_id": deployment,
+            "change_approval_id": approval,
+            "network_fabric": {
+                "apiVersion": "infrastructure.ai/v1",
+                "kind": "NetworkFabric",
+                "spec": {
+                    "enabled": true,
+                    "addons": {
+                        "metallb": {"enabled": true, "mode": "bgp", "version": "v0.14.9"},
+                        "frr_k8s": {"enabled": true, "version": "v0.0.21"}
+                    },
+                    "routing": {"bgp": {
+                        "local_asn": 65010,
+                        "router_id": "10.10.10.11",
+                        "peers": [{"name": "dc-gateway-external", "local_ip": "10.10.10.11",
+                            "peer_ip": "10.10.10.1", "peer_asn": 65000, "peer_type": "external",
+                            "plane": "external_data", "vrf": "vrf-external"}]
+                    }},
+                    "planes": {"external_data": {"enabled": true, "interface": "bond-external",
+                        "vrf": "vrf-external", "cidr": "10.10.10.0/24", "advertise": true,
+                        "service_pool": {"cidr": "10.10.20.0/24"}}},
+                    "switch_bgp": {"local_asn": 65000, "router_id": "10.10.10.1",
+                        "neighbors": [{"name": "dc-gateway-external", "local_ip": "10.10.10.1",
+                            "peer_ip": "10.10.10.11", "peer_asn": 65010, "plane": "external_data"}]},
+                    "services": {"kubernetes_api": {"managed_by": "external_ha"}}
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn network_fabric_apply_requires_an_approval_and_cross_matched_peers() {
+        let payload = fabric_payload("dep-42", "");
+        let error = validate("target.network.fabric.apply", &payload, "prod-a").unwrap_err();
+        assert_eq!(error.code, "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED");
+        let mut mismatched = fabric_payload("dep-42", "CHG-001");
+        mismatched["network_fabric"]["spec"]["switch_bgp"]["neighbors"][0]["peer_asn"] =
+            json!(65001);
+        let error = validate("target.network.fabric.apply", &mismatched, "prod-a").unwrap_err();
+        assert_eq!(error.code, "NETWORK_FABRIC_SPEC_INVALID");
+    }
+
+    #[test]
+    fn network_fabric_plan_is_read_only_and_still_validated() {
+        let payload = fabric_payload("dep-42", "");
+        assert!(validate("target.network.fabric.plan", &payload, "prod-a").is_ok());
+        let mut bad_id = fabric_payload("../bad", "");
+        bad_id["deployment_id"] = json!("../bad");
+        let error = validate("target.network.fabric.plan", &bad_id, "prod-a").unwrap_err();
+        assert_eq!(error.code, "NETWORK_FABRIC_DEPLOYMENT_ID_INVALID");
     }
 }

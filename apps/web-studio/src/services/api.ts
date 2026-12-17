@@ -1643,6 +1643,47 @@ export const SUPPORTED_KUBERNETES_VERSIONS = [
   "v1.36",
 ] as const;
 
+export type NetworkFabricDeploymentNode = {
+  node_id: string;
+  node_name: string;
+  command_id: string;
+  command_type: string;
+  command_status: string;
+  mode: string;
+  deployment_gate_ready: boolean;
+  addon_ready: boolean;
+  bgp_verified: boolean;
+  bgp_missing_peers: string[];
+  bgp_sessions: Array<Record<string, unknown>>;
+  bgp_preflight: {
+    checked?: number;
+    reachable?: string[];
+    unreachable?: string[];
+    observation_error?: string;
+  };
+  bgp_observation_error: string;
+  plan_sha256: string;
+  change_approval_id: string;
+  error_code: string;
+  finished_at: string;
+};
+
+export function getNetworkFabricDeployment(
+  tenantId: string,
+  projectId: string,
+  deploymentId: string,
+): Promise<{ deployment_id: string; node_count: number; nodes: NetworkFabricDeploymentNode[] }> {
+  return request(
+    "/api/v1/tenants/" +
+      tenantId +
+      "/projects/" +
+      projectId +
+      "/network-fabric/deployments/" +
+      encodeURIComponent(deploymentId) +
+      "/",
+  );
+}
+
 export function createAgentCommand(
   nodeId: string,
   commandType: string,

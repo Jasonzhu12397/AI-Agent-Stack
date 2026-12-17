@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use crate::proxy::AppState;
-use crate::tenancy::is_postgres;
+pub(crate) use crate::tenancy::is_postgres;
 
 pub async fn heartbeat(
     State(state): State<AppState>,
@@ -2128,7 +2128,7 @@ pub async fn create_agent_node(
     (StatusCode::CREATED, Json(data)).into_response()
 }
 
-async fn tenant_project_scope(
+pub(crate) async fn tenant_project_scope(
     pool: &sqlx::AnyPool,
     tenant_id: &str,
     project_id: &str,
