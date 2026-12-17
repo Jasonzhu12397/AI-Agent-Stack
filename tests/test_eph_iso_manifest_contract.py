@@ -33,6 +33,7 @@ def test_iso_manifests_have_a_consistent_namespace_and_identity_contract() -> No
     assert {item["metadata"]["name"] for item in namespaces} == {
         "ai-agent-system",
         "metal3",
+        "baremetal-operator-system",
     }
     service_accounts = [
         item for item in rbac if item["kind"] == "ServiceAccount"
@@ -51,6 +52,20 @@ def test_iso_manifests_have_a_consistent_namespace_and_identity_contract() -> No
     assert container["image"].count("REPLACE_WITH_REGISTRY/ai-agent-eph-agent:VERSION") == 1
     env_names = {entry["name"] for entry in container["env"]}
     assert set(_load_iso_bootstrap().REQUIRED_AGENT_ENVIRONMENT) <= env_names
+    assert env_names >= {"IRONIC_API_DISCOVERY", "IRONIC_NAMESPACE"}
+    ironic_roles = [
+        item
+        for item in rbac
+        if item["kind"] == "Role"
+        and item["metadata"]["name"] == "eph-agent-ironic-observer"
+    ]
+    assert len(ironic_roles) == 1
+    assert ironic_roles[0]["metadata"]["namespace"] == "baremetal-operator-system"
+    assert ironic_roles[0]["rules"] == [
+        {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]},
+        {"apiGroups": [""], "resources": ["services"], "verbs": ["get", "list"]},
+        {"apiGroups": ["ironic.metal3.io"], "resources": ["ironics"], "verbs": ["get"]},
+    ]
     assert pod_spec["volumes"][0]["secret"]["secretName"] == "eph-agent-mtls"
 
 

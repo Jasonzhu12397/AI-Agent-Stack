@@ -22,6 +22,7 @@ def runner_for(
     username: str = "ironic-user",
     password: str = "ironic-secret",
     services: list[dict[str, Any]] | None = None,
+    tls: bool = False,
 ):
     services = services if services is not None else [
         {
@@ -36,7 +37,10 @@ def runner_for(
     def runner(arguments: list[str], **kwargs):
         resource = arguments[1]
         if resource == "ironics.ironic.metal3.io":
-            document = {"spec": {"apiCredentialsName": secret_name}}
+            spec: dict[str, Any] = {"apiCredentialsName": secret_name}
+            if tls:
+                spec["tls"] = {"certificateName": "ironic-cert"}
+            document = {"spec": spec}
         elif resource == "secret" and arguments[2] == "ironic-cacert":
             document = {
                 "data": {
@@ -171,10 +175,82 @@ def test_ambiguous_services_are_rejected():
 
 def test_discovered_tls_endpoint_uses_the_cluster_ca_bundle():
     values = resolve_ironic_api_environment(
-        runner_for(),
+        runner_for(tls=True),
         environ={},
         namespace="baremetal-operator-system",
     )
     assert values["IRONIC_API_URL"] == "https://10.0.0.25:6385"
     assert values["IRONIC_API_CA_FILE"].endswith(".pem")
     assert "BEGIN CERTIFICATE" in open(values["IRONIC_API_CA_FILE"], encoding="utf-8").read()
+
+
+def test_plain_http_discovery_allows_http_only_for_the_cluster_service():
+    values = resolve_ironic_api_environment(
+        runner_for(),
+        environ={},
+        namespace="baremetal-operator-system",
+    )
+    assert values["IRONIC_API_URL"] == "http://10.0.0.25:6385"
+    assert values["IRONIC_API_ALLOW_HTTP"] == "true"
+
+
+def test_custom_api_port_is_discovered_from_the_service():
+    services = [
+        {
+            "metadata": {"name": "ironic"},
+            "spec": {
+                "clusterIP": "10.0.0.25",
+                "ports": [
+                    {"name": "api", "port": 8635, "protocol": "TCP"},
+                    {"name": "metrics", "port": 8080, "protocol": "TCP"},
+                ],
+            },
+        }
+    ]
+    values = resolve_ironic_api_environment(
+        runner_for(services=services),
+        environ={},
+        namespace="baremetal-operator-system",
+    )
+    assert values["IRONIC_API_URL"] == "http://10.0.0.25:8635"
+
+
+def test_standard_6385_wins_when_no_port_is_named_api():
+    services = [
+        {
+            "metadata": {"name": "ironic"},
+            "spec": {
+                "clusterIP": "10.0.0.25",
+                "ports": [
+                    {"name": "metrics", "port": 8080},
+                    {"port": 6385},
+                ],
+            },
+        }
+    ]
+    values = resolve_ironic_api_environment(
+        runner_for(services=services),
+        environ={},
+        namespace="baremetal-operator-system",
+    )
+    assert values["IRONIC_API_URL"] == "http://10.0.0.25:6385"
+
+
+def test_explicit_scheme_overrides_the_ironic_cr_tls_setting():
+    values = resolve_ironic_api_environment(
+        runner_for(tls=True),
+        environ={"IRONIC_API_SCHEME": "http"},
+        namespace="baremetal-operator-system",
+    )
+    assert values["IRONIC_API_URL"] == "http://10.0.0.25:6385"
+    assert values["IRONIC_API_ALLOW_HTTP"] == "true"
+
+
+def test_invalid_namespace_is_rejected_before_kubectl():
+    with pytest.raises(IronicAuthError) as raised:
+        resolve_ironic_api_environment(
+            runner_for(),
+            environ={},
+            namespace="../metal3",
+        )
+    assert raised.value.code == "IRONIC_AUTH_NAMESPACE_INVALID"

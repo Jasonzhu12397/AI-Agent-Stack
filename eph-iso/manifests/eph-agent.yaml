@@ -72,6 +72,10 @@ spec:
               value: "30"
             - name: AGENT_REQUEST_TIMEOUT_SECONDS
               value: "30"
+            - name: IRONIC_API_DISCOVERY
+              value: "true"
+            - name: IRONIC_NAMESPACE
+              value: baremetal-operator-system
           resources:
             requests:
               cpu: 100m

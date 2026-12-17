@@ -331,8 +331,6 @@ spec:
               value: "true"
             - name: IRONIC_NAMESPACE
               value: baremetal-operator-system
-            - name: IRONIC_API_SCHEME
-              value: https
             - name: EPH_KUBECONFIG
               value: /var/run/secrets/ai-agent/capi-pivot/source/kubeconfig
           resources:

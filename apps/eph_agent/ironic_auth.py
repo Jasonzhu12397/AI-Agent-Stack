@@ -20,12 +20,14 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import tempfile
 from typing import Any
 
 IRONIC_CR_NAMESPACE = "baremetal-operator-system"
 IRONIC_CR_NAME = "ironic"
 IRONIC_SERVICE_PORT = 6385
+_NAMESPACE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 
 
 class IronicAuthError(ValueError):
@@ -51,7 +53,7 @@ def _run_json(runner: Any, arguments: list[str], code: str) -> dict[str, Any]:
     return document
 
 
-def _credentials_secret_name(runner: Any, namespace: str) -> str:
+def _ironic_spec(runner: Any, namespace: str) -> dict[str, Any]:
     cr = _run_json(
         runner,
         [
@@ -65,7 +67,14 @@ def _credentials_secret_name(runner: Any, namespace: str) -> str:
         ],
         "IRONIC_AUTH_CR_UNAVAILABLE",
     )
-    name = cr.get("spec", {}).get("apiCredentialsName")
+    spec = cr.get("spec")
+    if not isinstance(spec, dict):
+        raise IronicAuthError("IRONIC_AUTH_CR_INVALID")
+    return spec
+
+
+def _credentials_secret_name(spec: dict[str, Any]) -> str:
+    name = spec.get("apiCredentialsName")
     if (
         not isinstance(name, str)
         or not name
@@ -75,6 +84,14 @@ def _credentials_secret_name(runner: Any, namespace: str) -> str:
     ):
         raise IronicAuthError("IRONIC_AUTH_SECRET_NAME_INVALID")
     return name
+
+
+def _tls_enabled(spec: dict[str, Any]) -> bool:
+    tls = spec.get("tls")
+    if not isinstance(tls, dict):
+        return False
+    certificate_name = tls.get("certificateName")
+    return isinstance(certificate_name, str) and bool(certificate_name.strip())
 
 
 def _decode_secret_value(value: Any, field: str) -> str:
@@ -144,8 +161,9 @@ def _cluster_ca_bundle(runner: Any, namespace: str) -> str | None:
 def _credentials_from_secret(
     runner: Any,
     namespace: str,
+    spec: dict[str, Any],
 ) -> tuple[str, str]:
-    secret_name = _credentials_secret_name(runner, namespace)
+    secret_name = _credentials_secret_name(spec)
     secret = _run_json(
         runner,
         [
@@ -168,10 +186,39 @@ def _credentials_from_secret(
     )
 
 
+def _select_service_port(ports: list[Any]) -> int:
+    valid: list[tuple[str, int]] = []
+    for port in ports:
+        if not isinstance(port, dict):
+            continue
+        if str(port.get("protocol", "TCP")).upper() != "TCP":
+            continue
+        number = port.get("port")
+        if isinstance(number, bool) or not isinstance(number, int):
+            continue
+        if not 1 <= number <= 65535:
+            continue
+        name = str(port.get("name", "")).strip().lower()
+        valid.append((name, number))
+    if not valid:
+        raise IronicAuthError("IRONIC_AUTH_SERVICE_PORT_NOT_FOUND")
+    numbers = {number for _, number in valid}
+    api_ports = {number for name, number in valid if "api" in name}
+    if len(api_ports) == 1:
+        return api_ports.pop()
+    if len(api_ports) > 1:
+        raise IronicAuthError("IRONIC_AUTH_SERVICE_PORT_AMBIGUOUS")
+    if IRONIC_SERVICE_PORT in numbers:
+        return IRONIC_SERVICE_PORT
+    if len(numbers) == 1:
+        return numbers.pop()
+    raise IronicAuthError("IRONIC_AUTH_SERVICE_PORT_AMBIGUOUS")
+
+
 def _service_endpoint(
     runner: Any,
     namespace: str,
-    environ: collections.abc.Mapping[str, str],
+    scheme: str,
 ) -> str:
     services = _run_json(
         runner,
@@ -181,7 +228,7 @@ def _service_endpoint(
     items = services.get("items")
     if not isinstance(items, list):
         raise IronicAuthError("IRONIC_AUTH_SERVICE_INVALID")
-    candidates: list[tuple[str, str]] = []
+    candidates: list[tuple[str, str, int]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -198,24 +245,23 @@ def _service_endpoint(
             continue
         if not isinstance(ports, list):
             continue
-        if any(
-            isinstance(port, dict)
-            and port.get("port") == IRONIC_SERVICE_PORT
-            and port.get("protocol", "TCP") == "TCP"
-            for port in ports
-        ):
-            candidates.append((name, cluster_ip))
+        try:
+            selected_port = _select_service_port(ports)
+        except IronicAuthError as exc:
+            if exc.code == "IRONIC_AUTH_SERVICE_PORT_NOT_FOUND":
+                continue
+            raise
+        candidates.append((name, cluster_ip, selected_port))
     if not candidates:
         raise IronicAuthError("IRONIC_AUTH_SERVICE_NOT_FOUND")
     named = [item for item in candidates if item[0] == "ironic"]
-    selected = named[0] if named else candidates[0]
+    if len(named) > 1:
+        raise IronicAuthError("IRONIC_AUTH_SERVICE_AMBIGUOUS")
     if not named and len(candidates) > 1:
         raise IronicAuthError("IRONIC_AUTH_SERVICE_AMBIGUOUS")
-    scheme = (environ.get("IRONIC_API_SCHEME") or "https").strip().lower()
-    if scheme not in {"https", "http"}:
-        raise IronicAuthError("IRONIC_AUTH_SCHEME_INVALID")
+    selected = named[0] if named else candidates[0]
     host = f"[{selected[1]}]" if ":" in selected[1] else selected[1]
-    return f"{scheme}://{host}:{IRONIC_SERVICE_PORT}"
+    return f"{scheme}://{host}:{selected[2]}"
 
 
 def resolve_ironic_api_environment(
@@ -232,22 +278,42 @@ def resolve_ironic_api_environment(
 
     values = dict(environ or {})
     selected_namespace = namespace or values.get("IRONIC_NAMESPACE") or IRONIC_CR_NAMESPACE
-    if not isinstance(selected_namespace, str) or not selected_namespace:
+    if (
+        not isinstance(selected_namespace, str)
+        or len(selected_namespace) > 63
+        or not _NAMESPACE.fullmatch(selected_namespace)
+    ):
         raise IronicAuthError("IRONIC_AUTH_NAMESPACE_INVALID")
     discovered = not values.get("IRONIC_API_URL")
-    if discovered:
-        values["IRONIC_API_URL"] = _service_endpoint(runner, selected_namespace, values)
-    scheme = (values.get("IRONIC_API_SCHEME") or "https").strip().lower()
-    if discovered and scheme == "https" and not values.get("IRONIC_API_CA_FILE"):
-        ca_file = _cluster_ca_bundle(runner, selected_namespace)
-        if ca_file:
-            values["IRONIC_API_CA_FILE"] = ca_file
     has_token = bool(values.get("IRONIC_API_TOKEN"))
     has_basic = bool(values.get("IRONIC_API_USERNAME") or values.get("IRONIC_API_PASSWORD"))
     if has_token and has_basic:
         raise IronicAuthError("IRONIC_AUTH_AMBIGUOUS")
+    spec: dict[str, Any] | None = None
+    if discovered or not (has_token or has_basic):
+        spec = _ironic_spec(runner, selected_namespace)
+    scheme_override = values.get("IRONIC_API_SCHEME")
+    if scheme_override is not None and str(scheme_override).strip():
+        scheme = str(scheme_override).strip().lower()
+    elif spec is not None and _tls_enabled(spec):
+        scheme = "https"
+    elif spec is not None:
+        scheme = "http"
+    else:
+        scheme = "https"
+    if scheme not in {"https", "http"}:
+        raise IronicAuthError("IRONIC_AUTH_SCHEME_INVALID")
+    if discovered:
+        values["IRONIC_API_URL"] = _service_endpoint(runner, selected_namespace, scheme)
+        if scheme == "http" and "IRONIC_API_ALLOW_HTTP" not in values:
+            values["IRONIC_API_ALLOW_HTTP"] = "true"
+    if discovered and scheme == "https" and not values.get("IRONIC_API_CA_FILE"):
+        ca_file = _cluster_ca_bundle(runner, selected_namespace)
+        if ca_file:
+            values["IRONIC_API_CA_FILE"] = ca_file
     if not has_token and not has_basic:
-        username, password = _credentials_from_secret(runner, selected_namespace)
+        assert spec is not None
+        username, password = _credentials_from_secret(runner, selected_namespace, spec)
         values["IRONIC_API_USERNAME"] = username
         values["IRONIC_API_PASSWORD"] = password
     return values

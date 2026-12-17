@@ -156,6 +156,23 @@ def _validate_document(document: dict[str, Any]) -> None:
                 )
 
 
+def _validate_credentials(credentials_data: dict[str, Any]) -> None:
+    missing = sorted(REQUIRED_CREDENTIAL_KEYS - set(credentials_data))
+    if missing:
+        raise TargetBootstrapError(
+            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:" + ",".join(missing)
+        )
+    present = set(credentials_data)
+    has_token = "ironic-api-token" in present
+    has_basic = {"ironic-api-username", "ironic-api-password"} <= present
+    if has_token and has_basic:
+        raise TargetBootstrapError("TARGET_AGENT_BOOTSTRAP_IRONIC_AUTH_AMBIGUOUS")
+    if not any(group <= present for group in IRONIC_AUTH_ALTERNATIVES):
+        raise TargetBootstrapError(
+            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:ironic-api-auth"
+        )
+
+
 def _validate_bundle(documents: list[dict[str, Any]]) -> dict[str, Any]:
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for document in documents:
@@ -179,16 +196,7 @@ def _validate_bundle(documents: list[dict[str, Any]]) -> dict[str, Any]:
     credentials_data = credentials[0].get("stringData", credentials[0].get("data", {}))
     if not isinstance(credentials_data, dict):
         raise TargetBootstrapError("TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INVALID")
-    missing = sorted(REQUIRED_CREDENTIAL_KEYS - set(credentials_data))
-    if missing:
-        raise TargetBootstrapError(
-            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:" + ",".join(missing)
-        )
-    present = set(credentials_data)
-    if not any(group <= present for group in IRONIC_AUTH_ALTERNATIVES):
-        raise TargetBootstrapError(
-            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:ironic-api-auth"
-        )
+    _validate_credentials(credentials_data)
 
     mtls = [
         document

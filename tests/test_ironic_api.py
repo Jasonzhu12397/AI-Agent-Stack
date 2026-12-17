@@ -119,3 +119,15 @@ def test_missing_ca_file_fails_before_the_request():
             }
         )
     assert str(raised.value) == "IRONIC_API_CA_INVALID"
+
+
+def test_optional_missing_ca_file_falls_back_to_system_trust():
+    result, _ = request_with(
+        {
+            "IRONIC_API_URL": "https://ironic.example.test",
+            "IRONIC_API_TOKEN": "token",
+            "IRONIC_API_CA_FILE": "/does/not/exist.pem",
+            "IRONIC_API_CA_OPTIONAL": "true",
+        }
+    )
+    assert result["uuid"] == NODE_ID

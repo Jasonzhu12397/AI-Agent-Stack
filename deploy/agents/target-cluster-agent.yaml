@@ -363,6 +363,10 @@ spec:
                   name: target-agent-credentials
                   key: ironic-api-password
                   optional: true
+            - name: IRONIC_API_CA_FILE
+              value: /etc/agent/ironic-ca/ca.crt
+            - name: IRONIC_API_CA_OPTIONAL
+              value: "true"
             - name: IRONIC_API_MICROVERSION
               value: "1.82"
             - name: IRONIC_INTERNAL_NTP_IP
@@ -440,6 +444,9 @@ spec:
               readOnly: true
             - name: kube-api-token
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: target-ironic-ca
+              mountPath: /etc/agent/ironic-ca
               readOnly: true
           readinessProbe:
             exec:
@@ -542,6 +549,10 @@ spec:
               - key: tls.key
                 path: tls.key
             defaultMode: 0440
+        - name: target-ironic-ca
+          secret:
+            secretName: target-agent-ironic-ca
+            optional: true
         - name: kube-api-token
           projected:
             sources:

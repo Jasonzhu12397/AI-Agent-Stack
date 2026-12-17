@@ -98,9 +98,11 @@ def require_ironic_auth_keys(context: str, secret: str) -> None:
     if result.returncode != 0:
         fail(f"REQUIRED_SECRET_NOT_FOUND:{context}:{secret}")
     present = {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    if "ironic-api-token" in present:
-        return
-    if {"ironic-api-username", "ironic-api-password"} <= present:
+    has_token = "ironic-api-token" in present
+    has_basic = {"ironic-api-username", "ironic-api-password"} <= present
+    if has_token and has_basic:
+        fail(f"REQUIRED_SECRET_KEY_CONFLICT:{context}:{secret}:ironic-api-auth")
+    if has_token or has_basic:
         return
     fail(f"REQUIRED_SECRET_KEY_MISSING:{context}:{secret}:ironic-api-auth")
 

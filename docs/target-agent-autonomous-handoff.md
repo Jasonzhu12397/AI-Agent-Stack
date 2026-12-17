@@ -115,6 +115,16 @@ Missing policy keys block NTP attestation and rendering; they must not be replac
 fallback pools or caller-provided values.
 
 
+## Ironic API credentials
+
+The Target Agent reads Ironic through the same shared client as EPH. Supply
+either `ironic-api-token` or the pair `ironic-api-username` and
+`ironic-api-password` in `target-agent-credentials`; supplying both modes is
+rejected. The optional `target-agent-ironic-ca` Secret may carry `ca.crt` for a
+private Ironic CA. The deployment mounts it at `/etc/agent/ironic-ca/ca.crt`
+and falls back to the system trust store only when the optional file is absent.
+EPH does not set the optional flag, so a CA path discovered there is mandatory.
+
 ## Source-cluster and controller post-pivot proof
 
 Target Agent must receive a temporary, read-only source-cluster observer kubeconfig in the

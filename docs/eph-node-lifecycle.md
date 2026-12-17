@@ -118,10 +118,14 @@ The endpoint comes from `IRONIC_API_URL` when set. Otherwise, when
 `IRONIC_API_DISCOVERY=true`, `apps/eph_agent/ironic_auth.py` reads the Ironic
 custom resource `ironics.ironic.metal3.io/ironic` in
 `baremetal-operator-system`, resolves its `spec.apiCredentialsName` Secret and
-discovers a `6385/TCP` Service in that namespace. The selected endpoint uses
-`IRONIC_API_SCHEME` (`https` by default). Plain HTTP is refused unless
-`IRONIC_API_ALLOW_HTTP=true`; this is intended for isolated labs only.
-`IRONIC_API_CA_FILE` points at the trusted CA bundle for a private PKI. When
+discovers the Ironic API Service in that namespace. The service port is chosen
+by an `api`-named TCP port first, then the conventional `6385`, then a single
+exposed TCP port. The selected endpoint follows the Ironic CR TLS setting:
+`https` when `spec.tls.certificateName` is set, otherwise `http`. An explicit
+`IRONIC_API_SCHEME` overrides that decision. A discovered plain-HTTP service
+sets `IRONIC_API_ALLOW_HTTP=true` automatically; externally supplied HTTP URLs
+still require the flag. `IRONIC_API_CA_FILE` points at the trusted CA bundle
+for a private PKI. When
 the endpoint was discovered inside the cluster and no CA file is set, the
 resolver reads the public `tls.crt` from the `ironic-cacert` Secret and writes a
 private temporary bundle; the CA private key is never copied into the Agent.

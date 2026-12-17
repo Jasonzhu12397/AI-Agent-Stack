@@ -120,6 +120,13 @@ def _configuration(
     context = None
     if parsed.scheme == "https":
         ca_file = environ.get("IRONIC_API_CA_FILE", "").strip()
+        optional_ca = str(environ.get("IRONIC_API_CA_OPTIONAL", "")).lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        if ca_file and optional_ca and not os.path.exists(ca_file):
+            ca_file = ""
         try:
             context = ssl.create_default_context(cafile=ca_file or None)
         except (OSError, ssl.SSLError) as exc:

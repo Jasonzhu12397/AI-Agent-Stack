@@ -74,6 +74,13 @@ def bmh_document(
 
 def runner_for(document: dict[str, Any]) -> Any:
     def runner(arguments: list[str], timeout: int = 60, **kwargs):
+        if arguments[1] == "ironics.ironic.metal3.io":
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": '{"spec": {}}',
+                "stderr": "",
+            }
         if arguments[1] == "services":
             return {
                 "available": True,
