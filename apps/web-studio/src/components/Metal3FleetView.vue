@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { t, tf } from "../i18n";
 import KubernetesClustersView from "./KubernetesClustersView.vue";
+import NetworkFabricPanel from "./NetworkFabricPanel.vue";
 import RegistryView from "./RegistryView.vue";
 import ClusterDeployWizard from "./ClusterDeployWizard.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -3343,6 +3344,7 @@ onUnmounted(() => {
     </template>
 
     <template v-if="activeTab === 'addons'">
+      <NetworkFabricPanel :agents="targetAgents" />
       <section class="fleet-panel addons-overview">
         <div class="fleet-panel-head">
           <div>

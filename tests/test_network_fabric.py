@@ -1,0 +1,324 @@
+import json
+
+import pytest
+
+from apps.target_agent.network_fabric import (
+    NetworkFabricInstallError,
+    execute_network_fabric,
+)
+from packages.agent_contracts.network_fabric import (
+    NetworkFabricError,
+    plan_network_fabric,
+    render_network_fabric_manifests,
+    render_switch_bgp_config,
+)
+
+
+def fabric_payload():
+    return {
+        "apiVersion": "infrastructure.ai/v1",
+        "kind": "NetworkFabric",
+        "spec": {
+            "addons": {
+                "metallb": {"enabled": True, "mode": "bgp", "version": "v0.14.9"},
+                "frr_k8s": {"enabled": True, "version": "v0.0.21"},
+                "ingress": {"enabled": True, "controller": "ingress-nginx", "version": "v1.12.1"},
+            },
+            "routing": {
+                "bgp": {
+                    "local_asn": 65010,
+                    "router_id": "10.10.10.11",
+                    "peers": [
+                        {
+                            "name": "dc-gateway-external",
+                            "local_ip": "10.10.10.11",
+                            "peer_ip": "10.10.10.1",
+                            "peer_asn": 65000,
+                            "plane": "external_data",
+                            "vrf": "vrf-external",
+                            "bfd": {"enabled": True},
+                        },
+                        {
+                            "name": "dc-gateway-dpdk",
+                            "local_ip": "10.20.10.11",
+                            "peer_ip": "10.20.10.1",
+                            "peer_asn": 65000,
+                            "plane": "ovs_dpdk",
+                            "vrf": "vrf-dpdk",
+                        },
+                    ],
+                }
+            },
+            "switch_bgp": {
+                "local_asn": 65000,
+                "router_id": "10.10.10.1",
+                "vendor": "sonic",
+                "neighbors": [
+                    {
+                        "name": "dc-gateway-external",
+                        "local_ip": "10.10.10.1",
+                        "peer_ip": "10.10.10.11",
+                        "peer_asn": 65010,
+                        "plane": "external_data",
+                    },
+                    {
+                        "name": "dc-gateway-dpdk",
+                        "local_ip": "10.20.10.1",
+                        "peer_ip": "10.20.10.11",
+                        "peer_asn": 65010,
+                        "plane": "ovs_dpdk",
+                    },
+                ],
+            },
+            "planes": {
+                "external_data": {
+                    "enabled": True,
+                    "interface": "bond_external",
+                    "cidr": "10.10.10.0/24",
+                    "vrf": "vrf-external",
+                    "service_pool": "10.10.20.0/24",
+                    "advertise": True,
+                },
+                "ovs_dpdk": {
+                    "enabled": True,
+                    "interface": "ens5f0",
+                    "service_interface": "bond-dpdk-svc",
+                    "cidr": "10.20.10.0/24",
+                    "vrf": "vrf-dpdk",
+                    "service_pool": "10.20.20.0/24",
+                    "advertise": True,
+                },
+                "roce_v2": {
+                    "enabled": True,
+                    "interface": "ens6f0",
+                    "cidr": "10.30.10.0/24",
+                    "vrf": "vrf-roce",
+                    "advertise": False,
+                },
+            },
+            "services": {
+                "kubernetes_api": {"endpoint": "control_plane_vip", "managed_by": "external_ha"},
+                "registry": {
+                    "endpoint": "registry_vip",
+                    "exposure": "internal_and_optional_external",
+                },
+                "cnf": {"exposure": "metallb", "ingress": True},
+            },
+        },
+    }
+
+
+def mutate(path, value):
+    payload = fabric_payload()
+    cursor = payload["spec"]
+    for key in path[:-1]:
+        cursor = cursor[key]
+    cursor[path[-1]] = value
+    return payload
+
+
+def test_network_fabric_plans_two_sided_bgp_and_pools():
+    plan = plan_network_fabric(fabric_payload())
+    assert plan["routing"]["local_asn"] == 65010
+    assert plan["switch_bgp"]["local_asn"] == 65000
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
+    documents = render_network_fabric_manifests(plan)
+    kinds = [item["kind"] for item in documents]
+    assert kinds.count("IPAddressPool") == 2
+    assert kinds.count("BGPAdvertisement") == 2
+    assert kinds.count("FRRConfiguration") == 1
+    frr = next(item for item in documents if item["kind"] == "FRRConfiguration")
+    neighbors = frr["spec"]["routers"][0]["neighbors"]
+    assert {item["address"] for item in neighbors} == {"10.10.10.1", "10.20.10.1"}
+    assert neighbors[0]["bfdEnabled"] is True
+
+
+def test_network_fabric_rejects_switch_asn_mismatch():
+    payload = fabric_payload()
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_asn"] = 65011
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_BGP_PEER_DC-GATEWAY-EXTERNAL_K8S_ASN_MISMATCH"
+
+
+def test_network_fabric_rejects_switch_peer_ip_mismatch():
+    payload = fabric_payload()
+    payload["spec"]["switch_bgp"]["neighbors"][0]["local_ip"] = "10.10.0.2"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert (
+        error.value.code == "NETWORK_FABRIC_BGP_PEER_DC-GATEWAY-EXTERNAL_SWITCH_LOCAL_IP_MISMATCH"
+    )
+
+
+def test_network_fabric_rejects_dpdk_vfio_for_bgp():
+    payload = fabric_payload()
+    del payload["spec"]["planes"]["ovs_dpdk"]["service_interface"]
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED"
+
+
+def test_network_fabric_rejects_roce_vip_advertisement():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["roce_v2"]["advertise"] = True
+    payload["spec"]["planes"]["roce_v2"]["service_pool"] = "10.30.20.0/24"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN"
+
+
+def test_network_fabric_rejects_api_vip_on_metallb():
+    payload = fabric_payload()
+    payload["spec"]["services"]["kubernetes_api"]["managed_by"] = "metallb"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB"
+
+
+def test_network_fabric_rejects_overlapping_service_pools():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["ovs_dpdk"]["service_pool"] = "10.10.20.0/24"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_SERVICE_POOL_OVS_DPDK_OVERLAPS_OTHER_POOL"
+
+
+def test_network_fabric_renders_switch_config_for_adapters():
+    plan = plan_network_fabric(fabric_payload())
+    sonic = render_switch_bgp_config(plan, "sonic")
+    assert "router bgp 65000" in sonic
+    assert "neighbor 10.10.10.11 remote-as 65010" in sonic
+    assert "neighbor 10.20.10.11 remote-as 65010" in sonic
+    ios = render_switch_bgp_config(plan, "cisco_ios")
+    assert "address-family ipv4 unicast" in ios
+    with pytest.raises(NetworkFabricError):
+        render_switch_bgp_config(plan, "unknown-vendor")
+
+
+class FakeRunner:
+    def __init__(self):
+        self.commands = []
+        self.installed = True
+
+    def __call__(self, argv, timeout=30, max_output_bytes=262144):
+        self.commands.append(argv)
+        if argv[:2] == ["get", "crd"]:
+            return {"available": True, "returncode": 0 if self.installed else 1, "stdout": ""}
+        if argv[0] == "rollout":
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[0] == "apply":
+            return {"available": True, "returncode": 0, "stdout": ""}
+        if argv[:3] == ["get", "pods", "--namespace"]:
+            return {"available": True, "returncode": 0, "stdout": "frr-0"}
+        if argv[0] == "exec":
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {
+                        "ipv4Unicast": {
+                            "peers": {
+                                "10.10.10.1": {"state": "Established", "remoteAs": 65000},
+                                "10.20.10.1": {"state": "Established", "remoteAs": 65000},
+                            }
+                        }
+                    }
+                ),
+            }
+        if argv[:2] == ["get", "ipaddresspools.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{"metadata": {"name": "external-data-vip"}}]}),
+            }
+        if argv[:2] == ["get", "bgpadvertisements.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{"metadata": {"name": "external-data-bgp"}}]}),
+            }
+        if argv[:2] == ["get", "frrconfigurations.frrk8s.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{"metadata": {"name": "network-fabric"}}]}),
+            }
+        return {"available": True, "returncode": 0, "stdout": ""}
+
+
+def test_executor_reads_back_live_bgp_sessions():
+    evidence = execute_network_fabric(
+        fabric_payload(), runner=FakeRunner(), change_approval_id="CHG-001"
+    )
+    assert evidence["bgp_verified"] is True
+    assert evidence["network_fabric_addon_ready"] is True
+    assert evidence["network_fabric_deployment_gate_ready"] is True
+    assert evidence["bgp_missing_peers"] == []
+    assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
+
+
+def test_executor_fails_when_offline_bundle_missing(tmp_path):
+    runner = FakeRunner()
+    runner.installed = False
+    with pytest.raises(NetworkFabricInstallError) as error:
+        execute_network_fabric(
+            fabric_payload(),
+            runner=runner,
+            change_approval_id="CHG-001",
+            environ={"NETWORK_FABRIC_MANIFEST_DIR": str(tmp_path)},
+        )
+    assert error.value.code == "NETWORK_FABRIC_ADDON_MANIFESTS_MISSING"
+
+
+def test_executor_marks_gate_closed_when_bgp_not_established():
+    runner = FakeRunner()
+    original = runner.__call__
+
+    def no_bgp(argv, **kwargs):
+        if argv[0] == "exec":
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps(
+                    {"ipv4Unicast": {"peers": {"10.10.10.1": {"state": "Active"}}}}
+                ),
+            }
+        return original(argv, **kwargs)
+
+    evidence = execute_network_fabric(fabric_payload(), runner=no_bgp, change_approval_id="CHG-001")
+    assert evidence["bgp_verified"] is False
+    assert evidence["network_fabric_deployment_gate_ready"] is False
+    assert "10.20.10.1" in evidence["bgp_missing_peers"]
+
+
+def test_executor_plan_is_read_only_and_renders_objects():
+    evidence = execute_network_fabric(
+        fabric_payload(), runner=FakeRunner(), mode="plan", deployment_id="dep-42"
+    )
+    assert evidence["network_fabric_mode"] == "plan"
+    assert evidence["side_effects"] is False
+    assert evidence["network_fabric_deployment_gate_ready"] is False
+    assert evidence["network_fabric_rendered_objects"]
+    assert any(
+        item["kind"] == "FRRConfiguration" for item in evidence["network_fabric_rendered_objects"]
+    )
+
+
+def test_executor_requires_change_approval_for_execute():
+    with pytest.raises(NetworkFabricInstallError) as error:
+        execute_network_fabric(fabric_payload(), runner=FakeRunner())
+    assert error.value.code == "NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED"
+
+
+def test_status_reads_back_without_applying():
+    evidence = execute_network_fabric(
+        fabric_payload(),
+        runner=FakeRunner(),
+        mode="status",
+        deployment_id="dep-42",
+    )
+    assert evidence["network_fabric_mode"] == "status"
+    assert evidence["side_effects"] is False
+    assert evidence["network_fabric_deployment_id"] == "dep-42"
+    assert evidence["bgp_verified"] is True

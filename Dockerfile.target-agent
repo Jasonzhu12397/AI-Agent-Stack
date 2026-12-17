@@ -15,6 +15,7 @@ COPY pyproject.toml README.md ./
 COPY packages ./packages
 COPY deploy/os-image ./deploy/os-image
 COPY deploy/offline/images.json ./deploy/offline/images.json
+COPY deploy/offline/addons/network-fabric ./deploy/offline/addons/network-fabric
 COPY deploy/node-files ./deploy/node-files
 COPY apps/__init__.py ./apps/__init__.py
 COPY apps/target_agent ./apps/target_agent

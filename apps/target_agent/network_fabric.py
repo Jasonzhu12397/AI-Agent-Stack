@@ -1,0 +1,467 @@
+"""Target Agent installer for the MetalLB + FRR Network Fabric addon.
+
+The addon is platform infrastructure: MetalLB owns Service VIP allocation,
+FRR-K8s owns the BGP sessions, and every data plane keeps its own VIP pool
+and routing domain.  The installer applies vendored offline manifests, the
+validated CRs and then reads back addon objects and live BGP sessions.  A
+missing offline bundle fails explicitly instead of being replaced by a
+simulated success.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from packages.agent_contracts.network_fabric import (
+    NetworkFabricError,
+    plan_network_fabric,
+    render_network_fabric_manifests,
+    render_switch_bgp_config,
+)
+
+FIELD_MANAGER = "ai-agent-target-network-fabric"
+MANIFEST_DIR_ENV = "NETWORK_FABRIC_MANIFEST_DIR"
+DEFAULT_MANIFEST_DIR = Path("/opt/addons/network-fabric")
+REPO_MANIFEST_DIR = (
+    Path(__file__).resolve().parents[2] / "deploy" / "offline" / "addons" / "network-fabric"
+)
+MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+
+
+class NetworkFabricInstallError(RuntimeError):
+    def __init__(self, code: str, side_effects: bool = False) -> None:
+        super().__init__(code)
+        self.code = code
+        self.side_effects = side_effects
+
+
+def _manifest_dir(environ: Any) -> Path:
+    configured = environ.get(MANIFEST_DIR_ENV) if environ is not None else None
+    if configured:
+        return Path(configured)
+    if DEFAULT_MANIFEST_DIR.is_dir():
+        return DEFAULT_MANIFEST_DIR
+    return REPO_MANIFEST_DIR
+
+
+def _invoke(
+    runner: Callable[..., dict[str, Any]],
+    arguments: list[str],
+    timeout: int,
+) -> dict[str, Any]:
+    result = runner(arguments, timeout=timeout, max_output_bytes=MAX_OUTPUT_BYTES)
+    if not isinstance(result, dict) or result.get("available") is not True:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_KUBERNETES_API_UNAVAILABLE")
+    if result.get("returncode") != 0:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_OPERATION_FAILED")
+    return result
+
+
+def _ensure_lease(lease_lost_event: Any, code: str) -> None:
+    if lease_lost_event is not None and lease_lost_event.is_set():
+        raise NetworkFabricInstallError(code)
+
+
+def _read_manifest(path: Path) -> str:
+    if not path.is_file():
+        raise NetworkFabricInstallError("NETWORK_FABRIC_ADDON_MANIFESTS_MISSING")
+    text = path.read_text(encoding="utf-8")
+    if len(text.encode("utf-8")) > 8 * 1024 * 1024:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_ADDON_MANIFEST_TOO_LARGE")
+    return text
+
+
+def _verify_manifest_hash(path: Path, addon: str, version: str) -> None:
+    lock_path = path.parent / "lock.json"
+    if not lock_path.is_file():
+        raise NetworkFabricInstallError("NETWORK_FABRIC_LOCK_FILE_MISSING")
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_LOCK_FILE_INVALID") from exc
+    entry = lock.get("manifests", {}).get(addon) if isinstance(lock, dict) else None
+    if not isinstance(entry, dict) or entry.get("version") != version:
+        raise NetworkFabricInstallError(f"NETWORK_FABRIC_{addon.upper()}_LOCK_VERSION_MISMATCH")
+    if entry.get("file") and entry["file"] != path.name:
+        raise NetworkFabricInstallError(f"NETWORK_FABRIC_{addon.upper()}_MANIFEST_NAME_MISMATCH")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != entry.get("sha256"):
+        raise NetworkFabricInstallError(f"NETWORK_FABRIC_{addon.upper()}_MANIFEST_SHA256_MISMATCH")
+
+
+def _check_manifest_version(text: str, addon: str, version: str) -> None:
+    markers = {
+        "metallb": ("metallb/controller", "metallb/speaker"),
+        "frr_k8s": ("frr-k8s",),
+        "ingress": ("ingress-nginx/controller",),
+    }
+    if not any(f"{marker}:{version}" in text for marker in markers[addon]):
+        raise NetworkFabricInstallError(f"NETWORK_FABRIC_{addon.upper()}_MANIFEST_VERSION_MISMATCH")
+
+
+def _apply_file(path: Path, runner: Callable[..., dict[str, Any]], lease_lost_event: Any) -> None:
+    _ensure_lease(lease_lost_event, "NETWORK_FABRIC_LEASE_LOST_BEFORE_APPLY")
+    _invoke(
+        runner,
+        ["apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "-f", str(path)],
+        900,
+    )
+
+
+def _apply_documents(
+    documents: list[dict[str, Any]],
+    runner: Callable[..., dict[str, Any]],
+    lease_lost_event: Any,
+) -> None:
+    serialized = yaml.safe_dump_all(documents, sort_keys=False)
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        prefix="network-fabric-",
+        suffix=".yaml",
+        delete=False,
+        encoding="utf-8",
+    ) as handle:
+        handle.write(serialized)
+        path = Path(handle.name)
+    try:
+        os.chmod(path, 0o600)
+        _ensure_lease(lease_lost_event, "NETWORK_FABRIC_LEASE_LOST_BEFORE_APPLY")
+        _invoke(
+            runner,
+            [
+                "apply",
+                "--server-side",
+                f"--field-manager={FIELD_MANAGER}",
+                "--dry-run=server",
+                "-f",
+                str(path),
+            ],
+            300,
+        )
+        _ensure_lease(lease_lost_event, "NETWORK_FABRIC_LEASE_LOST_AFTER_DRY_RUN")
+        _invoke(
+            runner,
+            ["apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "-f", str(path)],
+            600,
+        )
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _crd_installed(name: str, runner: Callable[..., dict[str, Any]]) -> bool:
+    result = runner(
+        ["get", "crd", name],
+        timeout=60,
+        max_output_bytes=256 * 1024,
+    )
+    return (
+        isinstance(result, dict)
+        and result.get("available") is True
+        and result.get("returncode") == 0
+    )
+
+
+def _resource_exists(
+    resource: str,
+    namespace: str,
+    runner: Callable[..., dict[str, Any]],
+) -> bool:
+    result = runner(
+        ["get", resource, "--namespace", namespace],
+        timeout=60,
+        max_output_bytes=256 * 1024,
+    )
+    return (
+        isinstance(result, dict)
+        and result.get("available") is True
+        and result.get("returncode") == 0
+    )
+
+
+def _wait_rollout(
+    resource: str,
+    namespace: str,
+    runner: Callable[..., dict[str, Any]],
+    timeout_seconds: int,
+) -> None:
+    _invoke(
+        runner,
+        ["rollout", "status", resource, "--namespace", namespace, f"--timeout={timeout_seconds}s"],
+        timeout_seconds + 10,
+    )
+
+
+def _observe_documents(
+    resource: str,
+    namespace: str,
+    runner: Callable[..., dict[str, Any]],
+) -> list[dict[str, Any]]:
+    result = runner(
+        ["get", resource, "--namespace", namespace, "-o", "json"],
+        timeout=60,
+        max_output_bytes=2 * 1024 * 1024,
+    )
+    if not isinstance(result, dict) or result.get("available") is not True:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_KUBERNETES_API_UNAVAILABLE")
+    if result.get("returncode") != 0:
+        return []
+    try:
+        document = json.loads(result.get("stdout", ""))
+    except (TypeError, ValueError) as exc:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_OBSERVE_DOCUMENT_INVALID") from exc
+    items = document.get("items") if isinstance(document, dict) else None
+    if not isinstance(items, list):
+        raise NetworkFabricInstallError("NETWORK_FABRIC_OBSERVE_DOCUMENT_INVALID")
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _frr_pod(namespace: str, runner: Callable[..., dict[str, Any]]) -> str | None:
+    for selector in ("app=frr-k8s", "app=frr-k8s-frr", "k8s-app=frr-k8s"):
+        result = runner(
+            [
+                "get",
+                "pods",
+                "--namespace",
+                namespace,
+                "-l",
+                selector,
+                "-o",
+                "jsonpath={.items[0].metadata.name}",
+            ],
+            timeout=60,
+            max_output_bytes=256 * 1024,
+        )
+        if (
+            isinstance(result, dict)
+            and result.get("available") is True
+            and result.get("returncode") == 0
+            and result.get("stdout", "").strip()
+        ):
+            return result["stdout"].strip()
+    return None
+
+
+def _observe_bgp_sessions(
+    namespace: str,
+    runner: Callable[..., dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str]:
+    pod = _frr_pod(namespace, runner)
+    if pod is None:
+        return [], "NETWORK_FABRIC_FRR_POD_NOT_FOUND"
+    result = runner(
+        ["exec", pod, "--namespace", namespace, "--", "vtysh", "-c", "show bgp summary json"],
+        timeout=60,
+        max_output_bytes=1024 * 1024,
+    )
+    if not isinstance(result, dict) or result.get("returncode") != 0:
+        return [], "NETWORK_FABRIC_BGP_SUMMARY_FAILED"
+    try:
+        document = json.loads(result.get("stdout", ""))
+    except (TypeError, ValueError):
+        return [], "NETWORK_FABRIC_BGP_SUMMARY_NOT_JSON"
+    sessions: list[dict[str, Any]] = []
+    for family in ("ipv4Unicast", "ipv4"):
+        peers = (
+            document.get(family, {}).get("peers", {})
+            if isinstance(document.get(family), dict)
+            else {}
+        )
+        if isinstance(peers, dict):
+            for address, detail in peers.items():
+                if not isinstance(detail, dict):
+                    continue
+                state = detail.get("state") or detail.get("peerState") or "unknown"
+                sessions.append(
+                    {
+                        "peer": address,
+                        "state": str(state),
+                        "asn": detail.get("remoteAs"),
+                        "prefixes_received": detail.get("prefixReceivedCount"),
+                    }
+                )
+    return sessions, ""
+
+
+def execute_network_fabric(
+    value: Any,
+    *,
+    worker_network_contract: Any = None,
+    runner: Callable[..., dict[str, Any]],
+    lease_lost_event: Any = None,
+    environ: Any = None,
+    mode: str = "execute",
+    change_approval_id: str | None = None,
+    deployment_id: str | None = None,
+) -> dict[str, Any]:
+    """Install MetalLB/FRR, apply BGP objects and read back real state."""
+
+    if value is None:
+        return {"network_fabric_enabled": False, "side_effects": False}
+    try:
+        plan = plan_network_fabric(value)
+    except NetworkFabricError as exc:
+        raise NetworkFabricInstallError(str(exc)) from exc
+    if not plan.get("enabled"):
+        return {"network_fabric_enabled": False, "side_effects": False}
+    approval = (change_approval_id or plan.get("change_approval_id") or "").strip()
+    if mode not in ("plan", "execute", "status"):
+        raise NetworkFabricInstallError("NETWORK_FABRIC_MODE_INVALID")
+    if mode == "execute" and not approval:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_CHANGE_APPROVAL_REQUIRED")
+
+    metallb = plan["addons"]["metallb"]
+    frr = plan["addons"]["frr_k8s"]
+    ingress = plan["addons"]["ingress"]
+    manifest_dir = _manifest_dir(environ)
+    files = {
+        "metallb": manifest_dir / "metallb-native.yaml",
+        "frr_k8s": manifest_dir / "frr-k8s.yaml",
+        "ingress": manifest_dir / "ingress-nginx.yaml",
+    }
+    plan_hash = hashlib.sha256(
+        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if mode == "plan":
+        return {
+            "network_fabric_enabled": True,
+            "network_fabric_mode": "plan",
+            "network_fabric_deployment_id": deployment_id,
+            "network_fabric_change_approval_id": approval or None,
+            "network_fabric_plan_sha256": plan_hash,
+            "network_fabric_plan": plan,
+            "network_fabric_rendered_objects": [
+                {"kind": doc.get("kind"), "name": doc.get("metadata", {}).get("name")}
+                for doc in render_network_fabric_manifests(plan)
+            ],
+            "switch_bgp_config": {
+                "vendor": plan["switch_bgp"]["vendor"],
+                "text": render_switch_bgp_config(plan) if plan["switch_bgp"].get("enabled") else "",
+            },
+            "network_fabric_addon_ready": False,
+            "network_fabric_deployment_gate_ready": False,
+            "side_effects": False,
+        }
+    if mode == "status" and not deployment_id:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_DEPLOYMENT_ID_REQUIRED")
+    if mode not in ("plan", "execute", "status"):
+        raise NetworkFabricInstallError("NETWORK_FABRIC_MODE_INVALID")
+    side_effects = False
+    try:
+        if mode == "execute":
+            if not _crd_installed("ipaddresspools.metallb.io", runner):
+                text = _read_manifest(files["metallb"])
+                _verify_manifest_hash(files["metallb"], "metallb", metallb["version"])
+                _check_manifest_version(text, "metallb", metallb["version"])
+                _apply_file(files["metallb"], runner, lease_lost_event)
+                side_effects = True
+            if frr.get("enabled") and not _crd_installed(
+                "frrconfigurations.frrk8s.metallb.io", runner
+            ):
+                text = _read_manifest(files["frr_k8s"])
+                _verify_manifest_hash(files["frr_k8s"], "frr_k8s", frr["version"])
+                _check_manifest_version(text, "frr_k8s", frr["version"])
+                _apply_file(files["frr_k8s"], runner, lease_lost_event)
+                side_effects = True
+            if (
+                ingress.get("enabled")
+                and ingress.get("controller") == "ingress-nginx"
+                and not _resource_exists(
+                    "deployment/ingress-nginx-controller", "ingress-nginx", runner
+                )
+            ):
+                text = _read_manifest(files["ingress"])
+                _verify_manifest_hash(files["ingress"], "ingress", ingress["version"])
+                _check_manifest_version(text, "ingress", ingress["version"])
+                _apply_file(files["ingress"], runner, lease_lost_event)
+                side_effects = True
+
+            _wait_rollout(
+                "deployment/metallb-controller",
+                metallb["namespace"],
+                runner,
+                min(600, 300),
+            )
+            if frr.get("enabled"):
+                _wait_rollout("daemonset/frr-k8s", frr["namespace"], runner, 300)
+
+            _apply_documents(render_network_fabric_manifests(plan), runner, lease_lost_event)
+            side_effects = True
+
+        pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
+        advertisements = _observe_documents(
+            "bgpadvertisements.metallb.io", metallb["namespace"], runner
+        )
+        frr_configs = (
+            _observe_documents("frrconfigurations.frrk8s.metallb.io", frr["namespace"], runner)
+            if frr.get("enabled")
+            else []
+        )
+        sessions, bgp_error = (
+            _observe_bgp_sessions(frr["namespace"], runner) if frr.get("enabled") else ([], "")
+        )
+    except NetworkFabricInstallError as exc:
+        exc.side_effects = exc.side_effects or side_effects
+        raise
+
+    peers = plan["routing"]["peers"]
+    established = {
+        session["peer"]
+        for session in sessions
+        if session["state"].lower() in ("established", "estab")
+    }
+    missing_peers = [peer["peer_ip"] for peer in peers if peer["peer_ip"] not in established]
+    addon_ready = (
+        bool(pools) and bool(advertisements) and (bool(frr_configs) if frr.get("enabled") else True)
+    )
+    bgp_verified = bool(peers) and not missing_peers and not bgp_error
+    return {
+        "network_fabric_enabled": True,
+        "network_fabric_mode": mode,
+        "network_fabric_deployment_id": deployment_id,
+        "network_fabric_change_approval_id": approval,
+        "network_fabric_plan_sha256": plan_hash,
+        "network_fabric_addons": {
+            "metallb": {"enabled": True, "version": metallb["version"], "mode": metallb["mode"]},
+            "frr_k8s": {"enabled": bool(frr.get("enabled")), "version": frr.get("version")},
+            "ingress": {
+                "enabled": bool(ingress.get("enabled")),
+                "controller": ingress.get("controller"),
+            },
+        },
+        "network_fabric_namespaces": {
+            "metallb": metallb["namespace"],
+            "frr_k8s": frr["namespace"],
+        },
+        "network_fabric_pools": [
+            {
+                "name": item.get("metadata", {}).get("name"),
+                "addresses": item.get("spec", {}).get("addresses"),
+            }
+            for item in pools
+        ],
+        "network_fabric_advertisements": [
+            item.get("metadata", {}).get("name") for item in advertisements
+        ],
+        "network_fabric_frr_configurations": [
+            item.get("metadata", {}).get("name") for item in frr_configs
+        ],
+        "bgp_sessions": sessions,
+        "bgp_observation_error": bgp_error,
+        "bgp_missing_peers": missing_peers,
+        "bgp_verified": bgp_verified,
+        "network_fabric_addon_ready": addon_ready,
+        "network_fabric_deployment_gate_ready": addon_ready and bgp_verified,
+        "switch_bgp_config": {
+            "vendor": plan["switch_bgp"]["vendor"],
+            "text": render_switch_bgp_config(plan) if plan["switch_bgp"].get("enabled") else "",
+        },
+        "side_effects": side_effects,
+    }

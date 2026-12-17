@@ -1,0 +1,495 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { t } from "../i18n";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { createAgentCommand, getAgentCommands } from "../services/api";
+
+type Agent = { id: string; name: string; status: string };
+
+const props = defineProps<{ agents: Agent[] }>();
+
+const agentId = ref("");
+const busy = ref(false);
+const error = ref("");
+const result = ref<Record<string, unknown> | null>(null);
+const deploymentId = ref(`nf-${Date.now().toString(36)}`);
+const approvalId = ref("");
+
+const onlineAgents = computed(() => props.agents.filter((agent) => agent.status === "online"));
+
+watch(
+  onlineAgents,
+  (agents) => {
+    if (!agentId.value && agents.length) agentId.value = agents[0].id;
+  },
+  { immediate: true },
+);
+
+type Plane = {
+  enabled: boolean;
+  interface: string;
+  service_interface: string;
+  vrf: string;
+  cidr: string;
+  gateway: string;
+  mtu: number;
+  service_pool: string;
+  advertise: boolean;
+};
+
+const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
+  external_data: {
+    enabled: true,
+    interface: "bond-external",
+    service_interface: "",
+    vrf: "vrf-external",
+    cidr: "10.10.10.0/24",
+    gateway: "10.10.10.1",
+    mtu: 1500,
+    service_pool: "10.10.20.0/24",
+    advertise: true,
+  },
+  ovs_dpdk: {
+    enabled: true,
+    interface: "bond-dpdk",
+    service_interface: "bond-dpdk-svc",
+    vrf: "vrf-dpdk",
+    cidr: "10.20.10.0/24",
+    gateway: "10.20.10.1",
+    mtu: 9000,
+    service_pool: "",
+    advertise: false,
+  },
+  roce_v2: {
+    enabled: true,
+    interface: "bond-roce",
+    service_interface: "",
+    vrf: "vrf-roce",
+    cidr: "10.30.10.0/24",
+    gateway: "10.30.10.1",
+    mtu: 9000,
+    service_pool: "",
+    advertise: false,
+  },
+});
+
+const bgp = ref({ local_asn: 65010, router_id: "10.10.10.11" });
+const peers = ref([
+  {
+    name: "dc-gateway-external",
+    plane: "external_data",
+    local_ip: "10.10.10.11",
+    peer_ip: "10.10.10.1",
+    peer_asn: 65000,
+    peer_type: "external",
+    vrf: "vrf-external",
+    bfd: true,
+  },
+  {
+    name: "dc-gateway-dpdk",
+    plane: "ovs_dpdk",
+    local_ip: "10.20.10.11",
+    peer_ip: "10.20.10.1",
+    peer_asn: 65000,
+    peer_type: "external",
+    vrf: "vrf-dpdk",
+    bfd: true,
+  },
+]);
+
+const switchBgp = ref({ vendor: "sonic", local_asn: 65000, router_id: "10.10.10.1" });
+const apiManager = ref("external_ha");
+
+function buildPayload(): Record<string, unknown> {
+  const planePayload: Record<string, unknown> = {};
+  for (const [name, plane] of Object.entries(planes.value)) {
+    planePayload[name] = {
+      enabled: plane.enabled,
+      interface: plane.interface,
+      service_interface: plane.service_interface || undefined,
+      vrf: plane.vrf,
+      cidr: plane.cidr,
+      gateway: plane.gateway,
+      mtu: plane.mtu,
+      service_pool: plane.service_pool ? { cidr: plane.service_pool } : null,
+      advertise: plane.advertise,
+    };
+  }
+  return {
+    network_fabric: {
+      apiVersion: "infrastructure.ai/v1",
+      kind: "NetworkFabric",
+      spec: {
+        enabled: true,
+        change_approval_id: approvalId.value.trim() || undefined,
+        addons: {
+          metallb: { enabled: true, mode: "bgp", version: "v0.14.9", namespace: "metallb-system" },
+          frr_k8s: { enabled: true, version: "v0.0.21", namespace: "frr-k8s-system" },
+          ingress: { enabled: true, controller: "ingress-nginx", version: "v1.12.1" },
+        },
+        routing: {
+          bgp: {
+            local_asn: bgp.value.local_asn,
+            router_id: bgp.value.router_id,
+            peers: peers.value.map((peer) => ({
+              ...peer,
+              local_ip: peer.local_ip,
+              peer_ip: peer.peer_ip,
+              peer_asn: peer.peer_asn,
+              bfd: { enabled: peer.bfd },
+              address_families: ["ipv4"],
+            })),
+          },
+        },
+        planes: planePayload,
+        switch_bgp: {
+          enabled: true,
+          vendor: switchBgp.value.vendor,
+          local_asn: switchBgp.value.local_asn,
+          router_id: switchBgp.value.router_id,
+          neighbors: peers.value.map((peer) => ({
+            name: peer.name,
+            plane: peer.plane,
+            local_ip: peer.peer_ip,
+            peer_ip: peer.local_ip,
+            peer_asn: bgp.value.local_asn,
+          })),
+        },
+        services: {
+          kubernetes_api: { managed_by: apiManager.value },
+          registry: { exposure: "internal_and_optional_external" },
+        },
+      },
+    },
+  };
+}
+
+function peerFor(plane: string) {
+  return peers.value.find((peer) => peer.plane === plane);
+}
+
+async function waitForCommand(
+  id: string,
+  agent = agentId.value,
+): Promise<Record<string, unknown> | null> {
+  if (!agent) return null;
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    const page = await getAgentCommands(agent);
+    const command = page.results.find((entry) => entry.id === id);
+    if (!command) continue;
+    if (command.status === "failed" || command.status === "blocked") {
+      const detail = command.error as Record<string, unknown> | null;
+      error.value = String(detail?.code ?? detail?.detail ?? command.status);
+      return null;
+    }
+    if (command.status === "succeeded") {
+      return (command.result as Record<string, unknown> | null) ?? {};
+    }
+  }
+  error.value = "Target Agent did not answer within 60s.";
+  return null;
+}
+
+type NodeStatus = {
+  agent: string;
+  status: string;
+  gate: boolean;
+  missing: string[];
+  detail: string;
+};
+
+const nodeStatus = ref<NodeStatus[]>([]);
+
+async function refreshStatus(): Promise<void> {
+  const targets = props.agents.filter((agent) => agent.status === "online");
+  if (!deploymentId.value.trim() || !targets.length) {
+    error.value = "Provide a deployment id and at least one Target Agent.";
+    return;
+  }
+  busy.value = true;
+  error.value = "";
+  nodeStatus.value = [];
+  try {
+    const payload = buildPayload();
+    await Promise.all(
+      targets.map(async (agent) => {
+        try {
+          const submitted = await createAgentCommand(agent.id, "target.network.fabric.status", {
+            ...payload,
+            deployment_id: deploymentId.value.trim(),
+          });
+          const output = await waitForCommand(submitted.id, agent.id);
+          nodeStatus.value.push({
+            agent: agent.name,
+            status: output ? "answered" : "no answer",
+            gate: Boolean(output?.network_fabric_deployment_gate_ready),
+            missing: (output?.bgp_missing_peers as string[]) ?? [],
+            detail: String(output?.bgp_observation_error ?? ""),
+          });
+        } catch (cause) {
+          nodeStatus.value.push({
+            agent: agent.name,
+            status: "failed",
+            gate: false,
+            missing: [],
+            detail: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
+      }),
+    );
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function run(action: "plan" | "execute"): Promise<void> {
+  if (!agentId.value) {
+    error.value = "Select an online Target Agent first.";
+    return;
+  }
+  if (action === "execute") {
+    if (!approvalId.value.trim()) {
+      error.value = "A change approval id is required for Execute.";
+      return;
+    }
+    await ElMessageBox.confirm(
+      `Apply Network Fabric on ${deploymentId.value} with ${approvalId.value}?`,
+      "Execute Network Fabric",
+      { type: "warning" },
+    );
+  }
+  busy.value = true;
+  error.value = "";
+  result.value = null;
+  try {
+    const payload = buildPayload();
+    const submitted = await createAgentCommand(
+      agentId.value,
+      action === "plan" ? "target.network.fabric.plan" : "target.network.fabric.apply",
+      { ...payload, deployment_id: deploymentId.value, change_approval_id: approvalId.value.trim() },
+    );
+    result.value = await waitForCommand(submitted.id);
+    if (result.value) {
+      ElMessage.success(action === "plan" ? "Plan rendered." : "Network Fabric applied.");
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+
+const planGate = computed(() => Boolean(result.value?.network_fabric_deployment_gate_ready));
+const sessions = computed(() => (result.value?.bgp_sessions as Array<Record<string, unknown>>) ?? []);
+const missingPeers = computed(() => (result.value?.bgp_missing_peers as string[]) ?? []);
+const switchText = computed(
+  () => ((result.value?.switch_bgp_config as Record<string, string> | undefined)?.text ?? ""),
+);
+const renderedObjects = computed(
+  () => (result.value?.network_fabric_rendered_objects as Array<Record<string, string>>) ?? [],
+);
+</script>
+
+<template>
+  <section class="fleet-panel network-fabric-panel">
+    <div class="fleet-panel-head">
+      <div>
+        <h3>Network Fabric</h3>
+        <p class="fleet-hint">
+          MetalLB + FRR as platform infrastructure. Kubernetes and the DC Gateway are configured as
+          two cross-matching BGP peers; execute needs a change approval id.
+        </p>
+      </div>
+      <div class="nf-actions">
+        <el-select v-model="agentId" size="small" placeholder="Target Agent" style="width: 240px">
+          <el-option
+            v-for="agent in onlineAgents"
+            :key="agent.id"
+            :label="`${agent.name} · ${agent.status}`"
+            :value="agent.id"
+          />
+        </el-select>
+        <el-button size="small" :loading="busy" :disabled="!agentId" @click="run('plan')">
+          Plan (read-only)
+        </el-button>
+        <el-button type="primary" size="small" :loading="busy" :disabled="!agentId" @click="run('execute')">
+          Execute
+        </el-button>
+        <el-button size="small" :loading="busy" @click="refreshStatus">
+          Refresh by deployment ID
+        </el-button>
+      </div>
+    </div>
+
+    <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" />
+
+    <div class="nf-grid">
+      <article v-for="(plane, name) in planes" :key="name" class="addon-card nf-card">
+        <div class="addon-card-head">
+          <strong>{{ name }}</strong>
+          <el-switch v-model="plane.enabled" size="small" />
+        </div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="Data NIC (VFIO for DPDK)">
+            <el-input v-model="plane.interface" />
+          </el-form-item>
+          <el-form-item v-if="name === 'ovs_dpdk'" label="Linux service interface">
+            <el-input v-model="plane.service_interface" placeholder="must differ from the VFIO NIC" />
+          </el-form-item>
+          <el-form-item label="VRF">
+            <el-input v-model="plane.vrf" />
+          </el-form-item>
+          <el-form-item label="Plane CIDR">
+            <el-input v-model="plane.cidr" />
+          </el-form-item>
+          <el-form-item label="MTU">
+            <el-input-number v-model="plane.mtu" :min="1280" :max="9216" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="Service VIP pool CIDR (blank = none)">
+            <el-input v-model="plane.service_pool" />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="plane.advertise">Advertise Service VIPs</el-checkbox>
+          </el-form-item>
+          <p class="nf-peer">
+            BGP peer: {{ peerFor(name)?.peer_ip ?? "—" }} / AS{{ peerFor(name)?.peer_asn ?? "—" }}
+          </p>
+        </el-form>
+      </article>
+    </div>
+
+    <div class="nf-grid nf-bgp-grid">
+      <article class="addon-card nf-card">
+        <div class="addon-card-head"><strong>Kubernetes BGP (FRR)</strong></div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="Local ASN"><el-input-number v-model="bgp.local_asn" :min="1" controls-position="right" /></el-form-item>
+          <el-form-item label="Router ID"><el-input v-model="bgp.router_id" /></el-form-item>
+          <el-table :data="peers" size="small">
+            <el-table-column prop="plane" label="Plane" width="120" />
+            <el-table-column prop="local_ip" label="Local IP" width="130" />
+            <el-table-column prop="peer_ip" label="Peer IP" width="130" />
+            <el-table-column prop="peer_asn" label="Peer ASN" width="100" />
+          </el-table>
+        </el-form>
+      </article>
+      <article class="addon-card nf-card">
+        <div class="addon-card-head">
+          <strong>DC Gateway BGP (switch)</strong>
+
+        </div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="Vendor">
+            <el-select v-model="switchBgp.vendor">
+              <el-option label="SONiC" value="sonic" />
+              <el-option label="NVIDIA Cumulus" value="cumulus" />
+              <el-option label="Cisco IOS" value="cisco_ios" />
+              <el-option label="Cisco IOS XR" value="cisco_ios_xr" />
+              <el-option label="FRR" value="frr" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="Switch Local ASN"><el-input-number v-model="switchBgp.local_asn" :min="1" controls-position="right" /></el-form-item>
+          <el-form-item label="Switch Router ID"><el-input v-model="switchBgp.router_id" /></el-form-item>
+          <el-table :data="peers" size="small">
+            <el-table-column prop="name" label="Neighbour" min-width="160" />
+            <el-table-column prop="peer_ip" label="K8s Peer IP" width="130" />
+            <el-table-column label="K8s Peer ASN" width="120">
+              <template #default>{{ bgp.local_asn }}</template>
+            </el-table-column>
+          </el-table>
+        </el-form>
+      </article>
+      <article class="addon-card nf-card">
+        <div class="addon-card-head"><strong>Change gate</strong></div>
+        <el-form label-position="top" size="small">
+          <el-form-item label="Deployment ID"><el-input v-model="deploymentId" /></el-form-item>
+          <el-form-item label="Change approval id"><el-input v-model="approvalId" :placeholder="t('Change approval id')" /></el-form-item>
+          <el-form-item label="Kubernetes API VIP owner">
+            <el-select v-model="apiManager">
+              <el-option label="External HA" value="external_ha" />
+              <el-option label="Control plane" value="control_plane" />
+            </el-select>
+          </el-form-item>
+          <p class="nf-peer">MetalLB never owns the API VIP. Registry stays internal, optionally external.</p>
+        </el-form>
+      </article>
+    </div>
+
+    <div v-if="result" class="nf-result">
+      <div class="nf-tags">
+        <el-tag :type="planGate ? 'success' : 'warning'" size="small">
+          Deployment gate: {{ planGate ? "ready" : "closed" }}
+        </el-tag>
+        <el-tag size="small" effect="plain">mode: {{ result.network_fabric_mode }}</el-tag>
+        <el-tag size="small" effect="plain">plan: {{ result.network_fabric_plan_sha256 }}</el-tag>
+        <el-tag v-if="missingPeers.length" type="danger" size="small">
+          missing BGP peers: {{ missingPeers.join(", ") }}
+        </el-tag>
+      </div>
+      <el-table v-if="nodeStatus.length" :data="nodeStatus" size="small">
+        <el-table-column prop="agent" label="Target Agent" min-width="180" />
+        <el-table-column prop="status" label="Command" width="120" />
+        <el-table-column label="Gate" width="100">
+          <template #default="{ row }">{{ row.gate ? "ready" : "closed" }}</template>
+        </el-table-column>
+        <el-table-column prop="missing" label="Missing BGP peers" min-width="200" />
+        <el-table-column prop="detail" label="Detail" min-width="200" />
+      </el-table>
+      <el-table v-if="sessions.length" :data="sessions" size="small">
+        <el-table-column prop="peer" label="Peer" min-width="140" />
+        <el-table-column prop="state" label="State" width="120" />
+        <el-table-column prop="asn" label="Remote ASN" width="110" />
+        <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
+      </el-table>
+      <el-table v-if="renderedObjects.length" :data="renderedObjects" size="small">
+        <el-table-column prop="kind" label="Rendered object" min-width="180" />
+        <el-table-column prop="name" label="Name" min-width="200" />
+      </el-table>
+      <el-input
+        v-if="switchText"
+        :model-value="switchText"
+        type="textarea"
+        :rows="10"
+        readonly
+        label="Switch configuration preview"
+      />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.nf-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.nf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.nf-card {
+  padding: 14px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+}
+.nf-peer {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.nf-result {
+  margin-top: 16px;
+  display: grid;
+  gap: 12px;
+}
+.nf-tags {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+</style>

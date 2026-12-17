@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "addon": "network-fabric",
+  "manifests": {
+    "metallb": {
+      "version": "v0.14.9",
+      "file": "metallb-native.yaml",
+      "sha256": "951065e85692aa106f1bb5d5a487d9306154923a794ab1d82122881cbaf588e4",
+      "images": [
+        "quay.io/metallb/controller:v0.14.9",
+        "quay.io/metallb/speaker:v0.14.9"
+      ]
+    },
+    "frr_k8s": {
+      "version": "v0.0.21",
+      "file": "frr-k8s.yaml",
+      "sha256": "fb9320f386fc4ed7ddad22dd5b51315d9d7b545868a7e82d6d8997ed0c7307db",
+      "images": [
+        "quay.io/metallb/frr-k8s:v0.0.21",
+        "quay.io/frrouting/frr:10.4.1",
+        "gcr.io/kubebuilder/kube-rbac-proxy:v0.13.1"
+      ]
+    },
+    "ingress": {
+      "version": "v1.12.1",
+      "file": "ingress-nginx.yaml",
+      "sha256": "71d8707201f5772d70067494050bc61583b2d41bf0b3cb41efaee509903ed4ac",
+      "images": [
+        "registry.k8s.io/ingress-nginx/controller:v1.12.1",
+        "registry.k8s.io/ingress-nginx/kube-webhook-certgen:v1.5.2"
+      ]
+    }
+  }
+}

@@ -1,0 +1,608 @@
+"""Network Fabric addon contract shared by the console and Target Agent.
+
+MetalLB and FRR are platform infrastructure addons, not part of the Metal3
+bootstrap path.  This module validates the two-sided BGP peering contract,
+renders the Kubernetes addon objects and renders the DC Gateway configuration.
+
+The contract is deliberately strict:
+
+* Kubernetes side: local ASN, router ID, peer IP, peer ASN, plane, VRF.
+* Switch side: local ASN, router ID and one neighbor per Kubernetes peer.
+* Both sides are cross-checked before anything reaches a cluster.
+* A DPDK NIC bound to ``vfio-pci`` cannot carry a Linux BGP session, so every
+  DPDK plane that advertises VIPs must name a separate ``service_interface``.
+* RoCEv2 never publishes ordinary Service VIPs unless explicitly allowed.
+* The Kubernetes API VIP and registry are never owned by MetalLB.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from typing import Any
+
+PLANES = ("external_data", "ovs_dpdk", "roce_v2")
+ADDONS = ("metallb", "frr_k8s", "ingress")
+_VENDORS = ("sonic", "cumulus", "frr", "cisco_ios", "cisco_ios_xr")
+_NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
+_POLICY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$")
+_INTERFACE = re.compile(r"^[A-Za-z0-9_.:@-]{1,15}$")
+_VRF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
+_VERSION = re.compile(r"^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9]+)*$")
+_ASN_MAX = 4294967295
+
+
+class NetworkFabricError(ValueError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _name(value: Any, code: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 63 or not _NAME.fullmatch(value):
+        raise NetworkFabricError(code)
+    return value
+
+
+def _policy(value: Any, code: str, default: str) -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str) or not _POLICY.fullmatch(value):
+        raise NetworkFabricError(code)
+    return value
+
+
+def _interface(value: Any, code: str) -> str:
+    if not isinstance(value, str) or not _INTERFACE.fullmatch(value):
+        raise NetworkFabricError(code)
+    return value
+
+
+def _vrf(value: Any) -> str:
+    if not isinstance(value, str) or not _VRF.fullmatch(value):
+        raise NetworkFabricError("NETWORK_FABRIC_VRF_INVALID")
+    return value
+
+
+def _cidr(value: Any, code: str) -> ipaddress.IPv4Network:
+    if not isinstance(value, str) or not value:
+        raise NetworkFabricError(code)
+    try:
+        network = ipaddress.ip_network(value, strict=True)
+    except ValueError as exc:
+        raise NetworkFabricError(code) from exc
+    if not isinstance(network, ipaddress.IPv4Network) or network.prefixlen < 8:
+        raise NetworkFabricError(code)
+    return network
+
+
+def _ipv4(value: Any, code: str) -> str:
+    if not isinstance(value, str):
+        raise NetworkFabricError(code)
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError as exc:
+        raise NetworkFabricError(code) from exc
+    if address.is_unspecified or address.is_multicast or address.is_loopback:
+        raise NetworkFabricError(code)
+    return str(address)
+
+
+def _asn(value: Any, code: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise NetworkFabricError(code)
+    if value < 1 or value > _ASN_MAX or value == 23456:
+        raise NetworkFabricError(code)
+    return value
+
+
+def _version(value: Any, code: str) -> str:
+    if not isinstance(value, str) or not _VERSION.fullmatch(value):
+        raise NetworkFabricError(code)
+    return value
+
+
+def _bool(value: Any, code: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise NetworkFabricError(code)
+    return value
+
+
+def _overlaps(a: ipaddress.IPv4Network, b: ipaddress.IPv4Network) -> bool:
+    return a.overlaps(b)
+
+
+def _addon(value: Any, key: str, default_version: str, *, require: bool) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        if require:
+            raise NetworkFabricError(f"NETWORK_FABRIC_ADDON_{key.upper()}_REQUIRED")
+        return {"enabled": False}
+    enabled = _bool(value.get("enabled"), f"NETWORK_FABRIC_ADDON_{key.upper()}_ENABLED_INVALID")
+    if not enabled:
+        return {"enabled": False}
+    version = _version(
+        value.get("version", default_version),
+        f"NETWORK_FABRIC_ADDON_{key.upper()}_VERSION_REQUIRED",
+    )
+    result: dict[str, Any] = {"enabled": True, "version": version}
+    if key == "metallb":
+        mode = value.get("mode", "bgp")
+        if mode not in ("bgp", "layer2"):
+            raise NetworkFabricError("NETWORK_FABRIC_METALLB_MODE_INVALID")
+        result["mode"] = mode
+        namespace = value.get("namespace", "metallb-system")
+        result["namespace"] = _name(namespace, "NETWORK_FABRIC_METALLB_NAMESPACE_INVALID")
+    if key == "frr_k8s":
+        namespace = value.get("namespace", "frr-k8s-system")
+        result["namespace"] = _name(namespace, "NETWORK_FABRIC_FRR_NAMESPACE_INVALID")
+    if key == "ingress":
+        controller = value.get("controller", "ingress-nginx")
+        if controller not in ("ingress-nginx", "haproxy", "none"):
+            raise NetworkFabricError("NETWORK_FABRIC_INGRESS_CONTROLLER_INVALID")
+        result["controller"] = controller
+    return result
+
+
+def _plane(value: Any, key: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_REQUIRED")
+    enabled = _bool(
+        value.get("enabled"), f"NETWORK_FABRIC_PLANE_{key.upper()}_ENABLED_INVALID", True
+    )
+    if not enabled:
+        return {"enabled": False, "key": key}
+    interface = _interface(
+        value.get("interface"), f"NETWORK_FABRIC_PLANE_{key.upper()}_INTERFACE_INVALID"
+    )
+    service_interface: str | None = None
+    if value.get("service_interface") is not None:
+        service_interface = _interface(
+            value.get("service_interface"),
+            f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_INTERFACE_INVALID",
+        )
+    if key == "ovs_dpdk":
+        if service_interface is None:
+            raise NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")
+        if service_interface == interface:
+            raise NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC")
+    vrf = _vrf(value.get("vrf", f"vrf-{key.replace('_', '-')}"))
+    cidr = _cidr(value.get("cidr"), f"NETWORK_FABRIC_PLANE_{key.upper()}_CIDR_INVALID")
+    advertise = _bool(
+        value.get("advertise"), f"NETWORK_FABRIC_PLANE_{key.upper()}_ADVERTISE_INVALID"
+    )
+    pool_text = value.get("service_pool")
+    pool = None
+    if pool_text is not None:
+        if isinstance(pool_text, dict):
+            pool_text = pool_text.get("cidr")
+        pool = _cidr(pool_text, f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_INVALID")
+    if advertise and pool is None:
+        raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_REQUIRED")
+    allow_roce = _bool(
+        value.get("allow_roce_service_advertisement"), "NETWORK_FABRIC_ROCE_ADVERTISE_FLAG_INVALID"
+    )
+    if key == "roce_v2" and advertise and not allow_roce:
+        raise NetworkFabricError("NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN")
+    if pool is not None and _overlaps(pool, cidr):
+        raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_OVERLAPS_PLANE")
+    return {
+        "enabled": True,
+        "key": key,
+        "interface": interface,
+        "service_interface": service_interface or interface,
+        "vrf": vrf,
+        "cidr": str(cidr),
+        "gateway": _ipv4(value["gateway"], f"NETWORK_FABRIC_PLANE_{key.upper()}_GATEWAY_INVALID")
+        if value.get("gateway") is not None
+        else None,
+        "mtu": _mtu(value.get("mtu", 9000), f"NETWORK_FABRIC_PLANE_{key.upper()}_MTU_INVALID"),
+        "advertise": advertise,
+        "service_pool": str(pool) if pool is not None else None,
+        "allow_roce_service_advertisement": allow_roce,
+    }
+
+
+def _mtu(value: Any, code: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 576 <= value <= 9216:
+        raise NetworkFabricError(code)
+    return value
+
+
+def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_INVALID")
+    name = _name(value.get("name"), "NETWORK_FABRIC_BGP_PEER_NAME_INVALID")
+    plane = value.get("plane")
+    if plane not in PLANES:
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID")
+    local_ip = _ipv4(
+        value.get("local_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_LOCAL_IP_INVALID"
+    )
+    peer_ip = _ipv4(value.get("peer_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_PEER_IP_INVALID")
+    peer_asn = _asn(
+        value.get("peer_asn"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_PEER_ASN_INVALID"
+    )
+    peer_type = value.get("peer_type", "external")
+    if peer_type not in ("external", "internal"):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_TYPE_INVALID")
+    if peer_type == "external" and peer_asn == local_asn:
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_EXTERNAL_PEER_ASN_EQUALS_LOCAL")
+    if peer_type == "internal" and peer_asn != local_asn:
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_INTERNAL_PEER_ASN_MISMATCH")
+    bfd = value.get("bfd", {})
+    if bfd is None:
+        bfd = {}
+    if not isinstance(bfd, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_BFD_INVALID")
+    families = value.get("address_families", ["ipv4"])
+    if (
+        not isinstance(families, list)
+        or not families
+        or any(item not in ("ipv4", "ipv6") for item in families)
+    ):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_ADDRESS_FAMILY_INVALID")
+    return {
+        "index": index,
+        "name": name,
+        "plane": plane,
+        "local_ip": local_ip,
+        "peer_ip": peer_ip,
+        "peer_asn": peer_asn,
+        "peer_type": peer_type,
+        "vrf": _vrf(value.get("vrf", f"vrf-{plane.replace('_', '-')}")),
+        "bfd_enabled": _bool(bfd.get("enabled"), "NETWORK_FABRIC_BGP_BFD_ENABLED_INVALID"),
+        "address_families": list(dict.fromkeys(families)),
+        "export_policy": _policy(
+            value.get("export_policy"),
+            "NETWORK_FABRIC_BGP_EXPORT_POLICY_INVALID",
+            f"{plane.replace('_', '-')}-export",
+        ),
+        "import_policy": _policy(
+            value.get("import_policy"),
+            "NETWORK_FABRIC_BGP_IMPORT_POLICY_INVALID",
+            f"{plane.replace('_', '-')}-import",
+        ),
+    }
+
+
+def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        if peers:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_BGP_REQUIRED")
+        return {"enabled": False}
+    local_asn = _asn(value.get("local_asn"), "NETWORK_FABRIC_SWITCH_LOCAL_ASN_INVALID")
+    router_id = _ipv4(value.get("router_id"), "NETWORK_FABRIC_SWITCH_ROUTER_ID_INVALID")
+    vendor = value.get("vendor", "sonic")
+    if vendor not in _VENDORS:
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_VENDOR_UNSUPPORTED")
+    neighbors_value = value.get("neighbors", [])
+    if not isinstance(neighbors_value, list):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBORS_INVALID")
+    neighbors: list[dict[str, Any]] = []
+    by_name: dict[str, dict[str, Any]] = {}
+    for item in neighbors_value:
+        if not isinstance(item, dict):
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBOR_INVALID")
+        name = _name(item.get("name"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_NAME_INVALID")
+        if name in by_name:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBOR_NAME_DUPLICATE")
+        plane = item.get("plane")
+        if plane not in PLANES:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBOR_PLANE_INVALID")
+        local_ip = _ipv4(item.get("local_ip"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
+        peer_ip = _ipv4(item.get("peer_ip"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
+        peer_asn = _asn(item.get("peer_asn"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_ASN_INVALID")
+        neighbor = {
+            "name": name,
+            "plane": plane,
+            "local_ip": local_ip,
+            "peer_ip": peer_ip,
+            "peer_asn": peer_asn,
+            "description": str(item.get("description", f"kubernetes-{plane.replace('_', '-')}"))[
+                :255
+            ],
+        }
+        by_name[name] = neighbor
+        neighbors.append(neighbor)
+    return {
+        "enabled": True,
+        "local_asn": local_asn,
+        "router_id": router_id,
+        "vendor": vendor,
+        "neighbors": neighbors,
+    }
+
+
+def _cross_check_bgp(
+    routing: dict[str, Any], switch: dict[str, Any], planes: dict[str, Any]
+) -> None:
+    if not switch.get("enabled"):
+        if routing["peers"]:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_BGP_REQUIRED")
+        return
+    if switch["router_id"] == routing["router_id"]:
+        raise NetworkFabricError("NETWORK_FABRIC_ROUTER_ID_CONFLICT")
+    for peer in routing["peers"]:
+        plane = planes.get(peer["plane"], {"enabled": False})
+        if not plane.get("enabled"):
+            raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE")
+        plane_net = ipaddress.ip_network(plane["cidr"])
+        if ipaddress.ip_address(peer["local_ip"]) not in plane_net:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_LOCAL_IP_OUTSIDE_PLANE"
+            )
+        if ipaddress.ip_address(peer["peer_ip"]) not in plane_net:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_PEER_IP_OUTSIDE_PLANE"
+            )
+        if peer["peer_asn"] != switch["local_asn"]:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_PEER_ASN_MISMATCH"
+            )
+        neighbor = next(
+            (item for item in switch["neighbors"] if item["name"] == peer["name"]), None
+        )
+        if neighbor is None:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_SWITCH_NEIGHBOR_{peer['name'].upper()}_MISSING"
+            )
+        if neighbor["local_ip"] != peer["peer_ip"]:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_SWITCH_LOCAL_IP_MISMATCH"
+            )
+        if neighbor["peer_ip"] != peer["local_ip"]:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_K8S_LOCAL_IP_MISMATCH"
+            )
+        if neighbor["peer_asn"] != routing["local_asn"]:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_K8S_ASN_MISMATCH"
+            )
+        if neighbor["plane"] != peer["plane"]:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_PLANE_MISMATCH"
+            )
+    configured = {item["name"] for item in switch["neighbors"]}
+    expected = {peer["name"] for peer in routing["peers"]}
+    if configured != expected:
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH")
+
+
+def _services(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_SERVICES_REQUIRED")
+    api = value.get("kubernetes_api")
+    if not isinstance(api, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_API_SERVICE_REQUIRED")
+    managed_by = api.get("managed_by")
+    if managed_by in ("metallb", "bgp"):
+        raise NetworkFabricError("NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB")
+    if managed_by not in ("external_ha", "control_plane"):
+        raise NetworkFabricError("NETWORK_FABRIC_API_VIP_MANAGER_INVALID")
+    registry = value.get("registry")
+    if not isinstance(registry, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_REGISTRY_REQUIRED")
+    exposure = registry.get("exposure")
+    if exposure not in ("internal", "internal_and_optional_external"):
+        raise NetworkFabricError("NETWORK_FABRIC_REGISTRY_EXPOSURE_INVALID")
+    cnf = value.get("cnf", {})
+    if not isinstance(cnf, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_CNF_SERVICE_INVALID")
+    return {
+        "kubernetes_api": {
+            "endpoint": str(api.get("endpoint", "control_plane_vip"))[:253],
+            "managed_by": managed_by,
+        },
+        "registry": {
+            "endpoint": str(registry.get("endpoint", "registry_vip"))[:253],
+            "exposure": exposure,
+        },
+        "cnf": {
+            "exposure": cnf.get("exposure", "metallb"),
+            "ingress": _bool(cnf.get("ingress"), "NETWORK_FABRIC_CNF_INGRESS_INVALID", True),
+        },
+    }
+
+
+def plan_network_fabric(value: Any) -> dict[str, Any]:
+    """Validate and normalize a NetworkFabric document.
+
+    ``None`` or ``{"enabled": false}`` returns an explicit disabled plan.
+    """
+
+    if value is None:
+        return {"enabled": False, "side_effects": False}
+    if not isinstance(value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_SPEC_INVALID")
+    spec = value.get("spec", value)
+    if not isinstance(spec, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_SPEC_INVALID")
+    enabled = _bool(spec.get("enabled"), "NETWORK_FABRIC_ENABLED_INVALID", True)
+    if not enabled:
+        return {"enabled": False, "side_effects": False}
+
+    addons_value = spec.get("addons")
+    if not isinstance(addons_value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_ADDONS_REQUIRED")
+    metallb = _addon(addons_value.get("metallb"), "metallb", "v0.14.9", require=True)
+    frr = _addon(addons_value.get("frr_k8s"), "frr_k8s", "v0.0.21", require=True)
+    ingress = _addon(addons_value.get("ingress"), "ingress", "v1.12.1", require=False)
+    if not metallb.get("enabled"):
+        raise NetworkFabricError("NETWORK_FABRIC_METALLB_REQUIRED")
+    if metallb["mode"] == "bgp" and not frr.get("enabled"):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_MODE_REQUIRES_FRR")
+    if ingress.get("enabled") and ingress["controller"] == "none":
+        raise NetworkFabricError("NETWORK_FABRIC_INGRESS_CONTROLLER_REQUIRED")
+
+    routing_value = spec.get("routing")
+    if not isinstance(routing_value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_ROUTING_REQUIRED")
+    bgp_value = routing_value.get("bgp")
+    if not isinstance(bgp_value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_REQUIRED")
+    local_asn = _asn(bgp_value.get("local_asn"), "NETWORK_FABRIC_BGP_LOCAL_ASN_INVALID")
+    router_id = _ipv4(bgp_value.get("router_id"), "NETWORK_FABRIC_BGP_ROUTER_ID_INVALID")
+    peers_value = bgp_value.get("peers")
+    if not isinstance(peers_value, list) or not peers_value:
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEERS_REQUIRED")
+    routing = {
+        "local_asn": local_asn,
+        "router_id": router_id,
+        "peers": [_peer(item, local_asn, index) for index, item in enumerate(peers_value)],
+    }
+    peer_names = [peer["name"] for peer in routing["peers"]]
+    if len(peer_names) != len(set(peer_names)):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NAME_DUPLICATE")
+    peer_planes = [peer["plane"] for peer in routing["peers"]]
+    if len(peer_planes) != len(set(peer_planes)):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_DUPLICATE")
+
+    planes_value = spec.get("planes")
+    if not isinstance(planes_value, dict):
+        raise NetworkFabricError("NETWORK_FABRIC_PLANES_REQUIRED")
+    planes = {key: _plane(planes_value.get(key), key) for key in PLANES}
+    if not planes["external_data"].get("enabled"):
+        raise NetworkFabricError("NETWORK_FABRIC_EXTERNAL_DATA_REQUIRED")
+
+    switch = _switch(spec.get("switch_bgp"), routing["peers"])
+    _cross_check_bgp(routing, switch, planes)
+
+    pools: list[ipaddress.IPv4Network] = []
+    for key, plane in planes.items():
+        if plane.get("service_pool"):
+            network = ipaddress.ip_network(plane["service_pool"])
+            for other in pools:
+                if _overlaps(network, other):
+                    raise NetworkFabricError(
+                        f"NETWORK_FABRIC_SERVICE_POOL_{key.upper()}_OVERLAPS_OTHER_POOL"
+                    )
+            pools.append(network)
+            if plane.get("advertise") and not metallb.get("enabled"):
+                raise NetworkFabricError("NETWORK_FABRIC_ADVERTISE_REQUIRES_METALLB")
+
+    services = _services(spec.get("services"))
+
+    return {
+        "enabled": True,
+        "addons": {"metallb": metallb, "frr_k8s": frr, "ingress": ingress},
+        "routing": routing,
+        "switch_bgp": switch,
+        "planes": planes,
+        "services": services,
+    }
+
+
+def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Render the Kubernetes addon objects for MetalLB, FRR-K8s and pools."""
+
+    if not plan.get("enabled"):
+        return []
+    metallb = plan["addons"]["metallb"]
+    frr = plan["addons"]["frr_k8s"]
+    namespace = metallb["namespace"]
+    documents: list[dict[str, Any]] = []
+    for key, plane in plan["planes"].items():
+        if not plane.get("enabled") or not plane.get("service_pool") or not plane.get("advertise"):
+            continue
+        pool_name = f"{key.replace('_', '-')}-vip"
+        documents.append(
+            {
+                "apiVersion": "metallb.io/v1beta1",
+                "kind": "IPAddressPool",
+                "metadata": {"name": pool_name, "namespace": namespace},
+                "spec": {
+                    "addresses": [plane["service_pool"]],
+                    "autoAssign": False,
+                },
+            }
+        )
+        documents.append(
+            {
+                "apiVersion": "metallb.io/v1beta1",
+                "kind": "BGPAdvertisement",
+                "metadata": {
+                    "name": f"{key.replace('_', '-')}-bgp",
+                    "namespace": namespace,
+                },
+                "spec": {
+                    "ipAddressPools": [pool_name],
+                    "peers": [
+                        peer["peer_ip"] for peer in plan["routing"]["peers"] if peer["plane"] == key
+                    ],
+                },
+            }
+        )
+    neighbors = []
+    for peer in plan["routing"]["peers"]:
+        neighbor: dict[str, Any] = {
+            "asn": peer["peer_asn"],
+            "address": peer["peer_ip"],
+            "port": 179,
+            "sourceAddress": peer["local_ip"],
+        }
+        if peer["bfd_enabled"]:
+            neighbor["bfdEnabled"] = True
+        neighbors.append(neighbor)
+    documents.append(
+        {
+            "apiVersion": "frrk8s.metallb.io/v1beta1",
+            "kind": "FRRConfiguration",
+            "metadata": {"name": "network-fabric", "namespace": frr["namespace"]},
+            "spec": {
+                "nodeSelector": {},
+                "routers": [
+                    {
+                        "asn": plan["routing"]["local_asn"],
+                        "neighbors": neighbors,
+                    }
+                ],
+            },
+        }
+    )
+    return documents
+
+
+def _switch_neighbor_line(neighbor: dict[str, Any], syntax: str) -> list[str]:
+    if syntax == "frr":
+        return [
+            f" neighbor {neighbor['peer_ip']} remote-as {neighbor['peer_asn']}",
+            f" neighbor {neighbor['peer_ip']} description {neighbor['name']}",
+            f" neighbor {neighbor['peer_ip']} update-source {neighbor['local_ip']}",
+        ]
+    if syntax == "ios":
+        return [
+            f" neighbor {neighbor['peer_ip']} remote-as {neighbor['peer_asn']}",
+            f" neighbor {neighbor['peer_ip']} description {neighbor['name']}",
+            f" neighbor {neighbor['peer_ip']} update-source {neighbor['local_ip']}",
+        ]
+    return []
+
+
+def render_switch_bgp_config(plan: dict[str, Any], vendor: str | None = None) -> str:
+    """Render DC Gateway BGP configuration for a supported switch adapter."""
+
+    switch = plan.get("switch_bgp") if isinstance(plan, dict) else None
+    if not switch or not switch.get("enabled"):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_BGP_REQUIRED")
+    selected = vendor or switch["vendor"]
+    if selected not in _VENDORS:
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_VENDOR_UNSUPPORTED")
+    syntax = "ios" if selected == "cisco_ios" else "frr"
+    lines = [
+        f"! generated by ai-agent-stack network-fabric for {selected}",
+        f"! switch local ASN {switch['local_asn']}, router-id {switch['router_id']}",
+        "! review prefix lists and route maps before applying",
+    ]
+    if selected == "cisco_ios":
+        lines += [f"router bgp {switch['local_asn']}", f" bgp router-id {switch['router_id']}"]
+    else:
+        lines += [f"router bgp {switch['local_asn']}", f" bgp router-id {switch['router_id']}"]
+    for neighbor in switch["neighbors"]:
+        lines += _switch_neighbor_line(neighbor, syntax)
+    lines += [" address-family ipv4 unicast"]
+    for neighbor in switch["neighbors"]:
+        lines += [f"  neighbor {neighbor['peer_ip']} activate"]
+    lines += [" exit-address-family"]
+    return "\n".join(lines) + "\n"

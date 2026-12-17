@@ -92,6 +92,7 @@ pub mod spec_derive;
 pub mod sqldialect;
 pub mod sriov_plugin;
 pub mod static_assets;
+pub mod network_fabric;
 pub mod storage_addon;
 pub mod system_api;
 pub mod tasks;

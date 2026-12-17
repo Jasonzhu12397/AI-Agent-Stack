@@ -1,0 +1,516 @@
+//! Network Fabric addon contract: MetalLB + FRR + DC Gateway BGP peering.
+//!
+//! This is the Rust-side gate in front of the Python Target Agent installer.
+//! It fails closed on ambiguous planes, VIP pools overlapping plane subnets,
+//! DPDK service interfaces that reuse a VFIO NIC, RoCE VIP advertisement, and
+//! any two-sided BGP mismatch between Kubernetes and the DC Gateway.
+
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct NetworkFabricError(pub String);
+
+impl NetworkFabricError {
+    fn new(code: &str) -> Self {
+        Self(code.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<T, NetworkFabricError>;
+
+#[derive(Clone, Copy, Debug)]
+struct Cidr {
+    bits: u32,
+    prefix: u8,
+}
+
+fn parse_cidr(value: &Value, code: &str) -> Result<Cidr> {
+    let text = value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    let (address, prefix) = text
+        .split_once('/')
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    let address: Ipv4Addr = address.parse().map_err(|_| NetworkFabricError::new(code))?;
+    let prefix: u8 = prefix.parse().map_err(|_| NetworkFabricError::new(code))?;
+    if !(8..=32).contains(&prefix) {
+        return Err(NetworkFabricError::new(code));
+    }
+    let bits = u32::from(address);
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix as u32)
+    };
+    if bits & !mask != 0 {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(Cidr { bits, prefix })
+}
+
+fn contains(cidr: Cidr, ip: Ipv4Addr) -> bool {
+    let bits = u32::from(ip);
+    let mask = if cidr.prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - cidr.prefix as u32)
+    };
+    bits & mask == cidr.bits
+}
+
+fn overlaps(a: Cidr, b: Cidr) -> bool {
+    let prefix = a.prefix.min(b.prefix);
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix as u32)
+    };
+    a.bits & mask == b.bits & mask
+}
+
+fn valid_interface(value: &Value, code: &str) -> Result<String> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    if text.is_empty() || text.len() > 15 {
+        return Err(NetworkFabricError::new(code));
+    }
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(text.to_string())
+}
+
+fn valid_vrf(value: &Value) -> Result<String> {
+    let text = value
+        .as_str()
+        .filter(|text| !text.is_empty() && text.len() <= 15)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_PLANE_VRF_INVALID"))?;
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_PLANE_VRF_INVALID"));
+    }
+    Ok(text.to_string())
+}
+
+fn asn(value: &Value, code: &str) -> Result<u32> {
+    let number = value
+        .as_u64()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    if number == 0 || number > u32::MAX as u64 {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(number as u32)
+}
+
+fn router_id(value: &Value, code: &str) -> Result<Ipv4Addr> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    text.parse().map_err(|_| NetworkFabricError::new(code))
+}
+
+fn bool_field(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Validate a `NetworkFabric` document (`apiVersion/kind/spec` or a bare spec).
+pub fn validate(value: &Value) -> Result<Value> {
+    let spec = match value.get("spec") {
+        Some(spec) if spec.is_object() => spec,
+        _ => value,
+    };
+    if !spec.is_object() {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_SPEC_INVALID"));
+    }
+    if !bool_field(spec, "enabled") {
+        return Ok(json!({"enabled": false}));
+    }
+
+    let metallb = spec.get("addons").and_then(|a| a.get("metallb"));
+    let metallb_mode = metallb
+        .and_then(|m| m.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("bgp");
+    if !matches!(metallb_mode, "bgp" | "layer2") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_METALLB_MODE_INVALID",
+        ));
+    }
+    let frr = spec.get("addons").and_then(|a| a.get("frr_k8s"));
+    let frr_enabled = frr.map(|f| bool_field(f, "enabled")).unwrap_or(false);
+    if metallb_mode == "bgp" && !frr_enabled {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_BGP_MODE_REQUIRES_FRR",
+        ));
+    }
+
+    let planes_value = spec
+        .get("planes")
+        .and_then(Value::as_object)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_PLANES_REQUIRED"))?;
+    let mut enabled_planes = BTreeSet::new();
+    let mut plane_cidrs: Vec<(String, Cidr)> = Vec::new();
+    let mut pool_cidrs: Vec<(String, Cidr)> = Vec::new();
+    let mut data_interfaces = BTreeSet::new();
+    for name in ["external_data", "ovs_dpdk", "roce_v2"] {
+        let Some(plane) = planes_value.get(name) else {
+            continue;
+        };
+        if !bool_field(plane, "enabled") {
+            continue;
+        }
+        enabled_planes.insert(name.to_string());
+        let interface = valid_interface(
+            plane.get("interface").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_PLANE_INTERFACE_INVALID",
+        )?;
+        if !data_interfaces.insert(interface.clone()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_PLANE_INTERFACE_DUPLICATED",
+            ));
+        }
+        if let Some(vrf) = plane.get("vrf") {
+            valid_vrf(vrf)?;
+        }
+        let cidr = parse_cidr(
+            plane.get("cidr").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_PLANE_CIDR_INVALID",
+        )?;
+        plane_cidrs.push((name.to_string(), cidr));
+        if name == "ovs_dpdk" {
+            let service = plane.get("service_interface").ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")
+            })?;
+            let service =
+                valid_interface(service, "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")?;
+            if service == interface {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC",
+                ));
+            }
+        }
+        let advertise = bool_field(plane, "advertise");
+        if name == "roce_v2" && advertise && !bool_field(spec, "allow_roce_service_advertisement") {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
+            ));
+        }
+        if let Some(pool) = plane.get("service_pool").filter(|p| p.is_object()) {
+            let pool_cidr = parse_cidr(
+                pool.get("cidr").unwrap_or(&Value::Null),
+                "NETWORK_FABRIC_SERVICE_POOL_CIDR_INVALID",
+            )?;
+            if overlaps(pool_cidr, cidr) {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_PLANE",
+                ));
+            }
+            for (other, existing) in &pool_cidrs {
+                if overlaps(pool_cidr, *existing) {
+                    return Err(NetworkFabricError::new(&format!(
+                        "NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_{}",
+                        other.to_uppercase()
+                    )));
+                }
+            }
+            pool_cidrs.push((name.to_string(), pool_cidr));
+        }
+    }
+    if enabled_planes.is_empty() {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_NO_ENABLED_PLANE"));
+    }
+
+    let bgp = spec
+        .get("routing")
+        .and_then(|r| r.get("bgp"))
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_REQUIRED"))?;
+    let local_asn = asn(
+        bgp.get("local_asn").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_BGP_LOCAL_ASN_INVALID",
+    )?;
+    let k8s_router_id = router_id(
+        bgp.get("router_id").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_BGP_ROUTER_ID_INVALID",
+    )?;
+    let peers = bgp
+        .get("peers")
+        .and_then(Value::as_array)
+        .filter(|peers| !peers.is_empty())
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEERS_REQUIRED"))?;
+    let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String)> = Vec::new();
+    for peer in peers {
+        let name = peer
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty() && name.len() <= 63)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_INVALID"))?
+            .to_string();
+        let plane = peer
+            .get("plane")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID"))?
+            .to_string();
+        if !enabled_planes.contains(&plane) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE",
+            ));
+        }
+        let local_ip: Ipv4Addr = peer
+            .get("local_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_LOCAL_IP_INVALID"))?
+            .parse()
+            .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_LOCAL_IP_INVALID"))?;
+        let peer_ip: Ipv4Addr = peer
+            .get("peer_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?
+            .parse()
+            .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?;
+        if local_ip == peer_ip {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
+        }
+        let peer_asn = asn(
+            peer.get("peer_asn").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_BGP_PEER_ASN_INVALID",
+        )?;
+        let peer_type = peer
+            .get("peer_type")
+            .and_then(Value::as_str)
+            .unwrap_or("external");
+        if peer_type == "external" && peer_asn == local_asn {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_EXTERNAL_ASN_EQUALS_LOCAL",
+            ));
+        }
+        if peer_type == "internal" && peer_asn != local_asn {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_INTERNAL_ASN_MISMATCH",
+            ));
+        }
+        let plane_cidr = plane_cidrs
+            .iter()
+            .find(|(n, _)| n == &plane)
+            .map(|(_, c)| *c)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE"))?;
+        if !contains(plane_cidr, local_ip) {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{}_LOCAL_IP_OUTSIDE_PLANE",
+                name.to_uppercase()
+            )));
+        }
+        if !contains(plane_cidr, peer_ip) {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{}_PEER_IP_OUTSIDE_PLANE",
+                name.to_uppercase()
+            )));
+        }
+        peer_map.push((name, local_ip, peer_ip, peer_asn, plane));
+    }
+
+    let switch = spec
+        .get("switch_bgp")
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_BGP_REQUIRED"))?;
+    let switch_asn = asn(
+        switch.get("local_asn").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_SWITCH_BGP_LOCAL_ASN_INVALID",
+    )?;
+    let switch_router_id = router_id(
+        switch.get("router_id").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_SWITCH_BGP_ROUTER_ID_INVALID",
+    )?;
+    if switch_asn == local_asn {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_BGP_LOCAL_ASN_CONFLICT",
+        ));
+    }
+    if switch_router_id == k8s_router_id {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_ROUTER_ID_CONFLICT"));
+    }
+    let neighbors = switch
+        .get("neighbors")
+        .and_then(Value::as_array)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBORS_REQUIRED"))?;
+    if neighbors.len() != peer_map.len() {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
+        ));
+    }
+    for (name, local_ip, peer_ip, peer_asn, plane) in &peer_map {
+        let upper = name.to_uppercase();
+        let Some(neighbor) = neighbors.iter().find(|n| {
+            n.get("name").and_then(Value::as_str) == Some(name.as_str())
+                || n.get("plane").and_then(Value::as_str) == Some(plane.as_str())
+        }) else {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
+            ));
+        };
+        let neighbor_local: Ipv4Addr = neighbor
+            .get("local_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
+            })?
+            .parse()
+            .map_err(|_| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
+            })?;
+        let neighbor_peer: Ipv4Addr = neighbor
+            .get("peer_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
+            })?
+            .parse()
+            .map_err(|_| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
+            })?;
+        let neighbor_asn = asn(
+            neighbor.get("peer_asn").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_SWITCH_NEIGHBOR_ASN_INVALID",
+        )?;
+        if neighbor_local != *peer_ip {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_SWITCH_LOCAL_IP_MISMATCH"
+            )));
+        }
+        if neighbor_peer != *local_ip {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_LOCAL_IP_MISMATCH"
+            )));
+        }
+        if neighbor_asn != local_asn || switch_asn != *peer_asn {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_ASN_MISMATCH"
+            )));
+        }
+    }
+
+    if metallb_mode == "bgp" && !bool_field(spec, "allow_roce_service_advertisement") {
+        if planes_value
+            .get("roce_v2")
+            .map(|p| bool_field(p, "advertise"))
+            .unwrap_or(false)
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
+            ));
+        }
+    }
+
+    let api = spec.get("services").and_then(|s| s.get("kubernetes_api"));
+    let managed_by = api
+        .and_then(|a| a.get("managed_by"))
+        .and_then(Value::as_str)
+        .unwrap_or("external_ha");
+    if matches!(managed_by, "metallb" | "bgp") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB",
+        ));
+    }
+    if !matches!(managed_by, "external_ha" | "control_plane") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_API_VIP_MANAGER_INVALID",
+        ));
+    }
+
+    let mut normalized = spec.clone();
+    normalized["enabled"] = json!(true);
+    normalized["addons"]["metallb"]["mode"] = json!(metallb_mode);
+    Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Value {
+        json!({
+            "enabled": true,
+            "addons": {
+                "metallb": {"enabled": true, "mode": "bgp", "version": "v0.14.9"},
+                "frr_k8s": {"enabled": true, "version": "v0.0.21"},
+                "ingress": {"enabled": true, "controller": "ingress-nginx"}
+            },
+            "routing": {"bgp": {
+                "local_asn": 65010,
+                "router_id": "10.10.10.11",
+                "peers": [{"name": "dc-gateway-external", "local_ip": "10.10.10.11",
+                    "peer_ip": "10.10.10.1", "peer_asn": 65000, "peer_type": "external",
+                    "plane": "external_data", "vrf": "vrf-external"}]
+            }},
+            "planes": {
+                "external_data": {"enabled": true, "interface": "bond_external",
+                    "vrf": "vrf-external", "cidr": "10.10.10.0/24", "advertise": true,
+                    "service_pool": {"cidr": "10.10.20.0/24"}},
+                "ovs_dpdk": {"enabled": true, "interface": "bond_dpdk",
+                    "service_interface": "bond-dpdk-svc", "vrf": "vrf-dpdk",
+                    "cidr": "10.20.10.0/24", "advertise": false},
+                "roce_v2": {"enabled": true, "interface": "bond_roce",
+                    "vrf": "vrf-roce", "cidr": "10.30.10.0/24", "advertise": false}
+            },
+            "switch_bgp": {"local_asn": 65000, "router_id": "10.10.10.1",
+                "neighbors": [{"name": "dc-gateway-external", "local_ip": "10.10.10.1",
+                    "peer_ip": "10.10.10.11", "peer_asn": 65010, "plane": "external_data"}]},
+            "services": {"kubernetes_api": {"managed_by": "external_ha"}}
+        })
+    }
+
+    #[test]
+    fn accepts_two_sided_bgp() {
+        let normalized = validate(&sample()).expect("valid fabric");
+        assert_eq!(normalized["enabled"], json!(true));
+    }
+
+    #[test]
+    fn rejects_switch_peer_asn_mismatch() {
+        let mut value: Value = sample();
+        value["switch_bgp"]["neighbors"][0]["peer_asn"] = json!(65001);
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError(
+                "NETWORK_FABRIC_BGP_PEER_DC-GATEWAY-EXTERNAL_K8S_ASN_MISMATCH".into()
+            )
+        );
+    }
+
+    #[test]
+    fn rejects_dpdk_service_interface_reusing_vfio_nic() {
+        let mut value: Value = sample();
+        value["planes"]["ovs_dpdk"]["service_interface"] = json!("bond_dpdk");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC".into())
+        );
+    }
+
+    #[test]
+    fn rejects_api_vip_on_metallb() {
+        let mut value: Value = sample();
+        value["services"]["kubernetes_api"]["managed_by"] = json!("metallb");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB".into())
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_service_pool() {
+        let mut value: Value = sample();
+        value["planes"]["external_data"]["service_pool"]["cidr"] = json!("10.10.10.0/25");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_PLANE".into())
+        );
+    }
+}

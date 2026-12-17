@@ -84,11 +84,20 @@ fn image_manifest(root: &Path) -> Vec<serde_json::Value> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Vec::new();
     };
-    let list = value
-        .get("images")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let images = value.get("images");
+    let list: Vec<serde_json::Value> = match images {
+        Some(serde_json::Value::Array(items)) => items.clone(),
+        Some(serde_json::Value::Object(map)) => map
+            .iter()
+            .map(|(name, reference)| {
+                json!({
+                    "name": name,
+                    "reference": reference.as_str().unwrap_or(""),
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     list.into_iter()
         .map(|item| {
             json!({

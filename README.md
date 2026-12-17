@@ -179,6 +179,7 @@ Target Workers ---> Calico eBPF data plane / CNI / SR-IOV
 - Kubernetes Control Plane management uses ordinary NIC connectivity. Pod traffic uses a separate Data Plane, with Multus and SR-IOV/DPDK where required.
 - The optional Rook-Ceph storage addon keeps storage traffic off both the control and data planes: Ceph replication uses an `internal` Multus network, Ceph public/client traffic uses an `external` Multus network, and all storage CIDRs and NICs must be disjoint from the control and data contracts.
 - Rook-Ceph v1.17.4 manifests and Ceph v19.2.2 images are vendored for offline target installation; the Target Agent installs the operator, waits for a `Ready` CephCluster, then creates the requested block (`ceph-rbd`) and filesystem (`cephfs`) StorageClasses.
+- MetalLB and FRR-K8s are a platform Network Fabric addon, not part of the Metal3 bootstrap path. The contract checks both sides of the eBGP peering (Local ASN, peer ASN and peer IP must cross-match), keeps separate VIP pools and VRFs per data plane, and never puts the Kubernetes API VIP or Registry bootstrap behind MetalLB. The Target Agent applies pinned offline manifests only after SHA-256 verification and keeps the deployment gate closed until every BGP session is `Established`. See `docs/network-fabric.md`.
 
 The complete lifecycle is implemented at code-baseline and mock-test level. Real Live ISO, BMC, IPA, CAPI Pivot, physical Worker and Calico eBPF end-to-end acceptance remain outstanding.
 

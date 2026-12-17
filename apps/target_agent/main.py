@@ -124,6 +124,7 @@ from .leader_election import (
     LeaseElectionError,
 )
 from .metal3_ownership import Metal3OwnershipError, verify_metal3_ownership
+from .network_fabric import NetworkFabricInstallError, execute_network_fabric
 from .network_plugins import NetworkStackError, plan_network_stack
 from .network_stack_adapter import (
     NetworkStackAdapterError,
@@ -209,6 +210,9 @@ CAPABILITIES = [
     "target.eph.cleanup",
     "target.worker.provision",
     "target.network.apply",
+    "target.network.fabric.plan",
+    "target.network.fabric.apply",
+    "target.network.fabric.status",
     "target.os_image.build",
     "target.os.user_data.render",
     "target.pod_image.build",
@@ -1553,6 +1557,73 @@ def execute(
             "output": evidence,
             "side_effects": evidence["side_effects"],
         }
+    if action in {
+        "target.network.fabric.plan",
+        "target.network.fabric.apply",
+    }:
+        payload = command.get("payload", {})
+        if not isinstance(payload, dict):
+            payload = {}
+        try:
+            if action.endswith(".apply"):
+                verify_write_permissions(
+                    "target.network.fabric.apply",
+                    namespace=command.get("namespace") if isinstance(command, dict) else None,
+                )
+            evidence = execute_network_fabric(
+                payload.get("network_fabric"),
+                runner=_kubectl,
+                lease_lost_event=None,
+                mode="plan" if action.endswith(".plan") else "execute",
+                change_approval_id=str(payload.get("change_approval_id") or ""),
+                deployment_id=str(payload.get("deployment_id") or ""),
+            )
+        except NetworkFabricInstallError as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "NETWORK_FABRIC_OPERATION_FAILED",
+                "output": {},
+                "side_effects": getattr(exc, "side_effects", False),
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": evidence["side_effects"],
+        }
+    if action == "target.network.fabric.status":
+        payload = command.get("payload", {})
+        if not isinstance(payload, dict):
+            payload = {}
+        deployment_id = str(payload.get("deployment_id") or "").strip()
+        if not deployment_id:
+            return {
+                "status": "blocked",
+                "error_code": "NETWORK_FABRIC_DEPLOYMENT_ID_REQUIRED",
+                "output": {},
+                "side_effects": False,
+            }
+        try:
+            evidence = execute_network_fabric(
+                payload.get("network_fabric"),
+                runner=_kubectl,
+                lease_lost_event=None,
+                mode="status",
+                deployment_id=deployment_id,
+            )
+        except NetworkFabricInstallError as exc:
+            return {
+                "status": "blocked",
+                "error_code": str(exc) or "NETWORK_FABRIC_OPERATION_FAILED",
+                "output": {},
+                "side_effects": False,
+            }
+        return {
+            "status": "succeeded",
+            "error_code": None,
+            "output": evidence,
+            "side_effects": False,
+        }
     if action == "target.network.apply":
         checkpoint = command.get("deployment_checkpoint", {})
         current_phase = checkpoint.get("phase") if isinstance(checkpoint, dict) else None
@@ -1656,6 +1727,14 @@ def execute(
                 runner=_kubectl,
                 lease_lost_event=lease_lost_event,
             )
+            network_fabric_config = payload.get("network_fabric")
+            if network_fabric_config is None and isinstance(spec, dict):
+                network_fabric_config = spec.get("network_fabric")
+            network_fabric_evidence = execute_network_fabric(
+                network_fabric_config,
+                runner=_kubectl,
+                lease_lost_event=lease_lost_event,
+            )
             evidence = {
                 **previous_evidence,
                 **applied,
@@ -1664,11 +1743,13 @@ def execute(
                 **sriov_evidence,
                 **kubeovn_evidence,
                 **kubevirt_evidence,
+                **network_fabric_evidence,
             }
         except (
             NetworkStackAdapterError,
             NetworkStackError,
             StorageAddonInstallError,
+            NetworkFabricInstallError,
             SriovOperatorError,
             KubeOvnOperatorError,
             KubeVirtOperatorError,
@@ -1690,7 +1771,8 @@ def execute(
             or storage_evidence.get("side_effects", False)
             or sriov_evidence.get("side_effects", False)
             or kubeovn_evidence.get("side_effects", False)
-            or kubevirt_evidence.get("side_effects", False),
+            or kubevirt_evidence.get("side_effects", False)
+            or network_fabric_evidence.get("side_effects", False),
         }
     if action in MEMORY_ACTIONS:
         payload = command.get("payload", {})

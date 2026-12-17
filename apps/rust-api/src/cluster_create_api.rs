@@ -564,6 +564,18 @@ pub async fn create_deployment(
             }
         }
     }
+    if let Some(fabric) = spec.get("network_fabric").cloned().filter(Value::is_object) {
+        match crate::network_fabric::validate(&fabric) {
+            Ok(normalized) => spec["network_fabric"] = normalized,
+            Err(error) => {
+                return fail(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_CLUSTER_SPEC",
+                    &format!("network_fabric: {}", error.0),
+                )
+            }
+        }
+    }
     if let Some(addon) = spec.get("storage_addon").cloned().filter(Value::is_object) {
         let contract = crate::storage_addon::worker_contract(&spec);
         match crate::storage_addon::plan(&addon, contract.as_ref()) {

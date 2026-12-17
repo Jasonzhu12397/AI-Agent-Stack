@@ -63,6 +63,23 @@ USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
 
 #: Resources the network / storage / SR-IOV apply path may write. The operator
 #: bundles are vendored by the platform; this is the exact surface they use.
+NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
+    Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("create", "deployments.apps"),
+    Permission("patch", "deployments.apps"),
+    Permission("create", "daemonsets.apps"),
+    Permission("patch", "daemonsets.apps"),
+    Permission("create", "services"),
+    Permission("patch", "services"),
+    Permission("create", "configmaps"),
+    Permission("patch", "configmaps"),
+    Permission("create", "ipaddresspools.metallb.io"),
+    Permission("patch", "ipaddresspools.metallb.io"),
+    Permission("create", "bgpadvertisements.metallb.io"),
+    Permission("patch", "bgpadvertisements.metallb.io"),
+    Permission("create", "frrconfigurations.frrk8s.metallb.io"),
+    Permission("patch", "frrconfigurations.frrk8s.metallb.io"),
+)
 NETWORK_APPLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
     Permission("create", "network-attachment-definitions.k8s.cni.cncf.io"),
@@ -132,6 +149,9 @@ def verify_write_permissions(
     if action == "target.worker.provision":
         required = WORKER_PROVISION_PERMISSIONS
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
+    elif action in {"target.network.fabric.apply"}:
+        required = NETWORK_FABRIC_PERMISSIONS
+        target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
     elif action == "target.network.apply":
         required = NETWORK_APPLY_PERMISSIONS
         target_namespace = _namespace(namespace or values.get("TARGET_CAPI_NAMESPACE"))
@@ -145,6 +165,5 @@ def verify_write_permissions(
         scope = target_namespace if permission.namespace_scoped else None
         if not _allowed(runner, permission, scope, lease_lost_event):
             raise WritePermissionError(
-                "TARGET_RBAC_INSUFFICIENT:"
-                f"{permission.verb}:{permission.resource}"
+                f"TARGET_RBAC_INSUFFICIENT:{permission.verb}:{permission.resource}"
             )
