@@ -203,7 +203,7 @@ fn normalize_dhcp(value: &Value, ironic_version: &str) -> Result<Value, String> 
     }
     let dns = object.get("dns_address").filter(|value| !value.is_null());
     let serve_dns = object.get("serve_dns").filter(|value| !value.is_null());
-    if dns.is_some() && serve_dns.and_then(Value::as_bool) == Some(true) {
+    if dns.is_some() && serve_dns.is_some() {
         return Err("IRONIC_DHCP_DNS_CONFLICT".into());
     }
     if let Some(dns) = dns {
@@ -224,7 +224,11 @@ fn normalize_dhcp(value: &Value, ironic_version: &str) -> Result<Value, String> 
                 .ok_or_else(|| "IRONIC_DHCP_CONFIG_INVALID".to_string())?;
             if list.iter().any(|item| {
                 item.as_str()
-                    .is_none_or(|text| text.trim().is_empty() || text.len() > 512)
+                    .is_none_or(|text| {
+                        text.trim().is_empty()
+                            || text.len() > 512
+                            || text.chars().any(char::is_control)
+                    })
             }) {
                 return Err("IRONIC_DHCP_CONFIG_INVALID".into());
             }
