@@ -91,31 +91,48 @@ inputs and the required secret names. The Fleet Inventory shows this as the lab
 workflow tag; secret presence is reported as `not_observable` on purpose,
 because the platform cannot see GitHub secrets.
 
-## Bonded control path and the VLAN that boots
+## Network separation and PXE-first boot policy
 
-The reference lab reaches every machine over one bonded control path. `bond_control`
-carries the untagged control address (management, BMC virtual media, the Live ISO
-and the control plane), and VLAN 70 (`provisioning`) stacks on that same bond as the
-provisioning network. Everything the firmware and the installer touch therefore
-rides the control members; the data bond is a separate fabric for storage and
-tenant traffic.
+The profile must model the management/control network and the provisioning
+network as separate logical segments. The control segment carries Kubernetes
+API, etcd and agent/control-stack traffic. The provisioning segment carries
+DHCP/ProxyDHCP, PXE or UEFI HTTP Boot, iPXE, Ironic provisioning and OS image
+transfer. They may share a physical trunk/bond when the site design requires it,
+but must retain distinct VLAN/VRF, CIDR, address pools and firewall policy. A
+site may instead dedicate separate NICs/bonds; declare those links explicitly
+rather than relying on the implicit control-link inheritance.
+
+BMC is a separate out-of-band network domain. Redfish/IPMI addresses are BMC
+endpoints, not host interfaces and not PXE addresses. Do not place BMC endpoints
+inside the provisioning or Kubernetes control CIDR merely because the same
+EPH host can route to them. EPH bootstrap services must be available before the
+Target cluster exists; Target PXE must never depend on MetalLB or the Target API
+being ready.
+
+The default BMH boot policy is PXE (boot_method: pxe) with UEFI firmware and a
+hardware-observed bootMACAddress. UEFI HTTP Boot is an explicit network-boot
+mode (boot_method: uefi_http, BMC driver redfish-uefihttp). VirtualMedia is
+not a normal provisioning path: it is accepted only when the inventory
+explicitly sets boot_method: virtualmedia_fallback and uses the
+redfish-virtualmedia driver. The generated BMH carries the selected method in
+ai-agent-stack.io/boot-method. After successful installation the machine
+boots from its local disk; one-time network boot must not become a persistent
+PXE loop. Fleet discovery's one-time PXE override remains a discovery operation,
+not a substitute for the Ironic deployment state machine.
 
 Two consequences are enforced in code, not in the profile editor:
 
-* A profile may name the VLAN segment by its sub-interface (`bond_control.70`).
-  `plan_infra_networks` stores the base link and derives `<base>.<vlan>` itself,
-  so networkData, the PXE port resolver and the host link check all name the same
-  interface, and the sub-interface is never emitted as a bare physical NIC.
+* A profile may name the provisioning VLAN by its sub-interface
+  (bond_control.70). plan_infra_networks stores the base link and derives the
+  sub-interface itself, so networkData, the PXE port resolver and the host link
+  check all name the same interface. Firmware PXE selects a physical member NIC,
+  never the OS-created bond or VLAN device.
 * A role that joins only a VLAN (storage, SR-IOV) still gets the bond and its
   members rendered in its networkData. nmstate cannot bring up a VLAN over a link
-  it was not told to create, and a worker that boots with a missing bond is a
-  provisioning failure that only shows up after the install.
+  it was not told to create.
 
-`pxe_boot_ports` walks one VLAN hop back to the physical members, because a bond
-and a VLAN are assembled by the OS and firmware PXE can boot only from a member
-NIC. `boot_mac_from_inventory` then picks the MAC of those members from the PXE
-inventory, so `bootMACAddress` never has to be typed into the UI.
-
+pxe_boot_ports walks one VLAN hop back to the physical members, and
+boot_mac_from_inventory chooses a MAC only from those observed members.
 A data bond may also be described by the PCI addresses PXE reported, with no
 interface list at all: `bond.interfaces` then derives as `pci@<address>` for each
 declared address, so the operator never retypes kernel names that the inventory
