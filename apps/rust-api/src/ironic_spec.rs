@@ -3,6 +3,8 @@
 //! The normaliser never invents a value: every absent required key fails with
 //! its own code so the console can report the exact gap.
 
+use std::net::Ipv4Addr;
+
 use serde_json::{json, Map, Value};
 
 const CR_NAMESPACE: &str = "baremetal-operator-system";
@@ -45,9 +47,144 @@ fn network_boolean_key(key: &str) -> Option<&'static str> {
     match key {
         "disable_host_network" => Some("disableHostNetwork"),
         "bind_interface" => Some("bindInterface"),
-        "dhcp" => Some("dhcp"),
         _ => None,
     }
+}
+
+
+fn ipv4(value: Option<&Value>, code: &str) -> Result<Ipv4Addr, String> {
+    value
+        .and_then(Value::as_str)
+        .and_then(|text| text.parse::<Ipv4Addr>().ok())
+        .ok_or_else(|| code.to_string())
+}
+
+fn ipv4_network(value: Option<&Value>, code: &str) -> Result<(Ipv4Addr, u8), String> {
+    let text = value
+        .and_then(Value::as_str)
+        .ok_or_else(|| code.to_string())?;
+    let (address, prefix) = text.split_once('/').ok_or_else(|| code.to_string())?;
+    let address = address.parse::<Ipv4Addr>().map_err(|_| code.to_string())?;
+    let prefix = prefix.parse::<u8>().map_err(|_| code.to_string())?;
+    if prefix > 32 {
+        return Err(code.to_string());
+    }
+    Ok((address, prefix))
+}
+
+fn in_network(address: Ipv4Addr, network: Ipv4Addr, prefix: u8) -> bool {
+    let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+    (u32::from(address) & mask) == (u32::from(network) & mask)
+}
+
+fn normalize_dhcp_range(value: &Value) -> Result<Value, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "IRONIC_DHCP_RANGE_INVALID".to_string())?;
+    let (network, prefix) = ipv4_network(
+        object.get("network_cidr"),
+        "IRONIC_DHCP_RANGE_INVALID",
+    )?;
+    let start = ipv4(object.get("range_begin"), "IRONIC_DHCP_RANGE_INVALID")?;
+    let end = ipv4(object.get("range_end"), "IRONIC_DHCP_RANGE_INVALID")?;
+    if u32::from(start) > u32::from(end)
+        || !in_network(start, network, prefix)
+        || !in_network(end, network, prefix)
+    {
+        return Err("IRONIC_DHCP_RANGE_INVALID".into());
+    }
+    let mut result = Map::new();
+    result.insert(
+        "networkCIDR".into(),
+        json!(format!("{network}/{prefix}")),
+    );
+    result.insert("rangeBegin".into(), json!(start.to_string()));
+    result.insert("rangeEnd".into(), json!(end.to_string()));
+    if let Some(gateway) = object.get("gateway_address").filter(|value| !value.is_null()) {
+        let address = ipv4(Some(gateway), "IRONIC_DHCP_GATEWAY_INVALID")?;
+        if !in_network(address, network, prefix) {
+            return Err("IRONIC_DHCP_GATEWAY_INVALID".into());
+        }
+        result.insert("gatewayAddress".into(), json!(address.to_string()));
+    }
+    Ok(Value::Object(result))
+}
+
+fn normalize_dhcp(value: &Value) -> Result<Value, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "IRONIC_DHCP_CONFIG_INVALID".to_string())?;
+    let mut result = Map::new();
+    let has_main = ["network_cidr", "range_begin", "range_end"]
+        .iter()
+        .any(|key| object.get(*key).is_some_and(|value| !value.is_null()));
+    let extra = object.get("extra_ranges");
+    let extra = match extra {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) if items.len() <= 32 => items.clone(),
+        _ => return Err("IRONIC_DHCP_RANGE_INVALID".into()),
+    };
+    if has_main {
+        let main = normalize_dhcp_range(value)?;
+        result.extend(main.as_object().expect("range object").clone());
+    } else if extra.is_empty() {
+        return Err("IRONIC_DHCP_RANGE_REQUIRED".into());
+    }
+    if !extra.is_empty() {
+        let ranges = extra
+            .iter()
+            .map(normalize_dhcp_range)
+            .collect::<Result<Vec<_>, _>>()?;
+        result.insert("extraRanges".into(), json!(ranges));
+    }
+    if let Some(gateway) = object.get("gateway_address").filter(|value| !value.is_null()) {
+        if !has_main {
+            return Err("IRONIC_DHCP_GATEWAY_INVALID".into());
+        }
+        let address = ipv4(Some(gateway), "IRONIC_DHCP_GATEWAY_INVALID")?;
+        let (network, prefix) = ipv4_network(
+            object.get("network_cidr"),
+            "IRONIC_DHCP_GATEWAY_INVALID",
+        )?;
+        if !in_network(address, network, prefix) {
+            return Err("IRONIC_DHCP_GATEWAY_INVALID".into());
+        }
+        result.insert("gatewayAddress".into(), json!(address.to_string()));
+    }
+    let dns = object.get("dns_address").filter(|value| !value.is_null());
+    let serve_dns = object.get("serve_dns").filter(|value| !value.is_null());
+    if dns.is_some() && serve_dns.and_then(Value::as_bool) == Some(true) {
+        return Err("IRONIC_DHCP_DNS_CONFLICT".into());
+    }
+    if let Some(dns) = dns {
+        let address = ipv4(Some(dns), "IRONIC_DHCP_DNS_INVALID")?;
+        result.insert("dnsAddress".into(), json!(address.to_string()));
+    }
+    if let Some(serve_dns) = serve_dns {
+        let flag = serve_dns
+            .as_bool()
+            .ok_or_else(|| "IRONIC_DHCP_CONFIG_INVALID".to_string())?;
+        result.insert("serveDNS".into(), json!(flag));
+    }
+    for key in ["hosts", "ignore"] {
+        if let Some(items) = object.get(key).filter(|value| !value.is_null()) {
+            let list = items
+                .as_array()
+                .filter(|items| items.len() <= 4096)
+                .ok_or_else(|| "IRONIC_DHCP_CONFIG_INVALID".to_string())?;
+            if list.iter().any(|item| {
+                item.as_str()
+                    .is_none_or(|text| text.trim().is_empty() || text.len() > 512)
+            }) {
+                return Err("IRONIC_DHCP_CONFIG_INVALID".into());
+            }
+            result.insert(
+                key.into(),
+                json!(list.iter().filter_map(Value::as_str).map(str::trim).collect::<Vec<_>>()),
+            );
+        }
+    }
+    Ok(Value::Object(result))
 }
 
 fn required_string(value: Option<&Value>, code: &str) -> Result<String, String> {
@@ -103,15 +240,13 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
             "IRONIC_INTERFACE_REQUIRED"
         )?),
     );
-    if networking_value.get("dhcp").and_then(Value::as_bool) != Some(true) {
-        networking.insert(
-            "ipAddress".into(),
-            json!(required_string(
-                networking_value.get("ip_address"),
-                "IRONIC_IP_ADDRESS_REQUIRED"
-            )?),
-        );
-    }
+    networking.insert(
+        "ipAddress".into(),
+        json!(required_string(
+            networking_value.get("ip_address"),
+            "IRONIC_IP_ADDRESS_REQUIRED"
+        )?),
+    );
     for key in [
         "external_ip",
         "external_callback_url",
@@ -146,7 +281,7 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
             json!(port),
         );
     }
-    for key in ["disable_host_network", "bind_interface", "dhcp"] {
+    for key in ["disable_host_network", "bind_interface"] {
         let Some(value) = networking_value.get(key).filter(|value| !value.is_null()) else {
             continue;
         };
@@ -157,6 +292,21 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
             network_boolean_key(key).unwrap_or(key).to_string(),
             json!(flag),
         );
+    }
+    if let Some(dhcp) = networking_value.get("dhcp").filter(|value| !value.is_null()) {
+        if networking.get("disableHostNetwork").and_then(Value::as_bool) == Some(true) {
+            return Err("IRONIC_DHCP_HOST_NETWORK_REQUIRED".into());
+        }
+        networking.insert("dhcp".into(), normalize_dhcp(dhcp)?);
+    }
+    let high_availability = object.get("high_availability").filter(|value| !value.is_null());
+    if let Some(high_availability) = high_availability {
+        let enabled = high_availability
+            .as_bool()
+            .ok_or_else(|| "IRONIC_HIGH_AVAILABILITY_INVALID".to_string())?;
+        if enabled && networking.contains_key("dhcp") {
+            return Err("IRONIC_DHCP_HA_UNSUPPORTED".into());
+        }
     }
     if let Some(value) = networking_value.get("mac_addresses") {
         let list = value
@@ -191,6 +341,9 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
     );
     normalized.insert("images".into(), Value::Object(images));
     normalized.insert("networking".into(), Value::Object(networking));
+    if let Some(high_availability) = high_availability {
+        normalized.insert("highAvailability".into(), high_availability.clone());
+    }
     Ok(Value::Object(normalized))
 }
 
@@ -284,12 +437,47 @@ mod tests {
     }
 
     #[test]
-    fn dhcp_does_not_require_a_static_address() {
+    fn dhcp_service_uses_a_validated_range_object() {
         let mut spec = valid();
-        spec["networking"] = json!({"interface": "eno1", "dhcp": true});
+        spec["networking"]["dhcp"] = json!({
+            "network_cidr": "10.0.0.0/24",
+            "range_begin": "10.0.0.100",
+            "range_end": "10.0.0.180",
+            "gateway_address": "10.0.0.1",
+            "serve_dns": true
+        });
         let normalized = normalize(&spec).unwrap();
-        assert!(normalized["networking"].get("ipAddress").is_none());
-        assert_eq!(normalized["networking"]["dhcp"], json!(true));
+        assert_eq!(normalized["networking"]["dhcp"]["rangeBegin"], json!("10.0.0.100"));
+        assert_eq!(normalized["networking"]["dhcp"]["gatewayAddress"], json!("10.0.0.1"));
+        assert_eq!(normalized["networking"]["ipAddress"], json!("10.0.0.5"));
+    }
+
+    #[test]
+    fn dhcp_service_rejects_boolean_and_invalid_ranges() {
+        let mut spec = valid();
+        spec["networking"]["dhcp"] = json!(true);
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_CONFIG_INVALID");
+        spec["networking"]["dhcp"] = json!({
+            "network_cidr": "10.0.0.0/24",
+            "range_begin": "10.0.1.10",
+            "range_end": "10.0.1.20"
+        });
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_RANGE_INVALID");
+    }
+
+    #[test]
+    fn dhcp_service_rejects_ha_and_disabled_host_network() {
+        let mut spec = valid();
+        spec["networking"]["dhcp"] = json!({
+            "network_cidr": "10.0.0.0/24",
+            "range_begin": "10.0.0.100",
+            "range_end": "10.0.0.180"
+        });
+        spec["high_availability"] = json!(true);
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_HA_UNSUPPORTED");
+        spec["high_availability"] = json!(false);
+        spec["networking"]["disable_host_network"] = json!(true);
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_HOST_NETWORK_REQUIRED");
     }
 
     #[test]
