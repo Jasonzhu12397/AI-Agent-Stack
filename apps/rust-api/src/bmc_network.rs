@@ -172,7 +172,7 @@ pub fn findings(fleet: &[Value], plan: &Value, spec: &Value, node_ip: Option<&st
         } else if let Ok(parsed) = host.parse::<Ipv4Addr>() {
             if !subnets.is_empty() && !subnets.iter().any(|subnet| in_subnet(parsed, *subnet)) {
                 code = "BMC_OFF_OOB_NETWORK";
-                detail = format!("{host} is outside {}", control_subnets(plan).join(", "));
+                detail = format!("{host} is outside the BMC/OOB subnets {}", control_subnets(plan).join(", "));
             }
         } else {
             code = "BMC_ADDRESS_UNVERIFIABLE";
