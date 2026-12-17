@@ -2197,7 +2197,7 @@ export type IronicTemplatePreview = {
       deploy_ramdisk_downloader: string;
       keepalived: string;
     };
-    networking: { interface?: string; ip_address?: string; dhcp?: boolean };
+    networking: { interface?: string; ip_address?: string; dhcp?: { network_cidr?: string; range_begin?: string; range_end?: string; gateway_address?: string; dns_address?: string; serve_dns?: boolean; extra_ranges?: Array<{ network_cidr: string; range_begin: string; range_end: string; gateway_address?: string }>; hosts?: string[]; ignore?: string[] } };
   };
   provisioning_network: string | null;
   defaults_sources: string[];
