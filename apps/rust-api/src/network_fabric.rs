@@ -396,18 +396,6 @@ pub fn validate(value: &Value) -> Result<Value> {
         }
     }
 
-    if metallb_mode == "bgp" && !bool_field(spec, "allow_roce_service_advertisement") {
-        if planes_value
-            .get("roce_v2")
-            .map(|p| bool_field(p, "advertise"))
-            .unwrap_or(false)
-        {
-            return Err(NetworkFabricError::new(
-                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
-            ));
-        }
-    }
-
     let api = spec.get("services").and_then(|s| s.get("kubernetes_api"));
     let managed_by = api
         .and_then(|a| a.get("managed_by"))
