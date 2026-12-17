@@ -74,3 +74,42 @@ test("template renders the exact payload or names what is missing", () => {
     "Missing: Keepalived image",
   );
 });
+
+
+test("Ironic DHCP range config is rendered separately from EPH addressing", () => {
+  const result = buildIronicWorkload({
+    ...complete,
+    dhcpNetworkCidr: "10.130.60.0/24",
+    dhcpRangeBegin: "10.130.60.100",
+    dhcpRangeEnd: "10.130.60.180",
+    dhcpGatewayAddress: "10.130.60.1",
+    dhcpServeDns: true,
+  });
+  assert.deepEqual(result.spec.networking.dhcp, {
+    network_cidr: "10.130.60.0/24",
+    range_begin: "10.130.60.100",
+    range_end: "10.130.60.180",
+    gateway_address: "10.130.60.1",
+    serve_dns: true,
+  });
+  assert.equal(result.spec.networking.ip_address, complete.ipAddress);
+});
+
+test("partial DHCP ranges and DHCP plus HA are rejected in the UI builder", () => {
+  const partial = buildIronicWorkload({
+    ...complete,
+    dhcpNetworkCidr: "10.130.60.0/24",
+  });
+  assert.equal(partial.spec, null);
+  assert.deepEqual(partial.missing, ["PXE DHCP range start", "PXE DHCP range end"]);
+
+  const ha = buildIronicWorkload({
+    ...complete,
+    highAvailability: true,
+    dhcpNetworkCidr: "10.130.60.0/24",
+    dhcpRangeBegin: "10.130.60.100",
+    dhcpRangeEnd: "10.130.60.180",
+  });
+  assert.equal(ha.spec, null);
+  assert.deepEqual(ha.missing, ["Ironic DHCP cannot be combined with high availability"]);
+});
