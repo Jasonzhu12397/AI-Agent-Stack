@@ -100,7 +100,8 @@ def eph_network_state(
 
     ``addresses`` maps a network role to ``ip/prefix``. The primary role (the
     control network, falling back to provisioning) always needs one unless the
-    profile says DHCP. Other addressed segments are optional.
+    profile says DHCP. A declared BMC/OOB segment also requires an EPH address;
+    other secondary segments remain optional.
 
     Link naming, VLAN parents and default-route ownership come from
     ``infra_networks`` (``network_link_id`` / ``vlan_base_link``) instead of a
