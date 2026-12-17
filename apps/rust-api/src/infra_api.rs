@@ -1497,6 +1497,7 @@ fn lld_role(value: Option<String>) -> String {
         "storageexternal" | "storage-external" => "storage-external".into(),
         "pxe" | "provision" | "provisioning" | "boot" => "provisioning".into(),
         "sriov" | "vf" => "sriov".into(),
+        "bmc" | "oob" | "out-of-band" => "bmc".into(),
         _ => text,
     }
 }
@@ -1508,6 +1509,7 @@ fn lld_host_roles(role: &str) -> Vec<&'static str> {
         "provisioning" => vec!["control_plane", "worker"],
         "storage-internal" | "storage-external" => vec!["storage", "worker"],
         "sriov" => vec!["worker"],
+        "bmc" => vec![],
         _ => vec!["worker"],
     }
 }
@@ -1890,6 +1892,20 @@ networks:
             .as_array()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn bmc_oob_network_is_not_rendered_into_target_network_data() {
+        let profile = json!({"networks": [
+            {"name": "control", "role": "control", "cidr": "10.0.0.0/24", "interface": "eno1", "ip_pools": [{"start": "10.0.0.100", "end": "10.0.0.120"}], "host_roles": ["control_plane", "worker"]},
+            {"name": "data", "role": "data", "cidr": "10.20.0.0/24", "interface": "eno2", "ip_pools": [{"start": "10.20.0.100", "end": "10.20.0.120"}], "host_roles": ["worker"]},
+            {"name": "bmc-oob", "role": "bmc", "cidr": "192.168.50.0/24", "interface": "eno3", "ip_pools": [{"start": "192.168.50.100", "end": "192.168.50.120"}], "host_roles": []}
+        ]});
+        let planned = plan(&profile).expect("BMC OOB profile");
+        let rendered = render(&planned).expect("target network data");
+        let links = rendered["role_network_data"]["worker"]["links"].to_string();
+        assert!(!links.contains("eno3"));
+        assert_eq!(planned["networks"][2]["role"], "bmc");
     }
 
     #[test]
