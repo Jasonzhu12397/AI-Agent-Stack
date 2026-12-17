@@ -190,7 +190,9 @@ def test_factory_error_is_reported_without_claiming_availability(monkeypatch) ->
 def test_target_build_honours_the_official_ubuntu_image_url(tmp_path) -> None:
     seen: dict[str, object] = {}
 
-    def fake_fetch(profile: str, *, assets_dir: Path, base_url: str | None = None) -> dict[str, object]:
+    def fake_fetch(
+        profile: str, *, assets_dir: Path, base_url: str | None = None
+    ) -> dict[str, object]:
         seen["base_url"] = base_url
         return {"profile_sha256": "a" * 64}
 
