@@ -8,8 +8,8 @@ The profile is the single source of truth behind three consumers:
 
 A network is a VLAN-scoped L2 segment with an optional bond, one IPv4 CIDR,
 gateway and Metal3 IP pool. Roles decide which hosts receive the segment in
-their cloud-init network data. Storage, control, data and BMC/OOB CIDRs must never overlap, and no interface
-may be silently reused across conflicting roles.
+their cloud-init network data. Storage, control, data and BMC/OOB CIDRs must
+never overlap, and no interface may be silently reused across conflicting roles.
 """
 
 from __future__ import annotations
@@ -632,7 +632,11 @@ def render_role_network_data(plan: dict[str, Any], host_role: str) -> dict[str, 
     ipv4: list[dict[str, Any]] = []
     ipv4_dhcp: list[dict[str, Any]] = []
     for network in plan["networks"]:
-        if network["role"] == "bmc" or host_role not in network["host_roles"] or network["cidr"] is None:
+        if (
+            network["role"] == "bmc"
+            or host_role not in network["host_roles"]
+            or network["cidr"] is None
+        ):
             continue
         link = network_link_id(plan, network)
         segment = dns_name(network["name"])
