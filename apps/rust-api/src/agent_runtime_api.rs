@@ -956,12 +956,9 @@ async fn inject_switch_credential(
     .await
     .map_err(|_| "NETWORK_FABRIC_SWITCH_CREDENTIAL_LOOKUP_FAILED".to_string())?
     .ok_or_else(|| "NETWORK_FABRIC_SWITCH_CREDENTIAL_UNAVAILABLE".to_string())?;
-    let password = crate::plugin_studio_api::open_scope(
-        secret,
-        "network-fabric-switch-credential",
-        &sealed,
-    )
-    .ok_or_else(|| "NETWORK_FABRIC_SWITCH_CREDENTIAL_INVALID".to_string())?;
+    let password =
+        crate::plugin_studio_api::open_scope(secret, "network-fabric-switch-credential", &sealed)
+            .ok_or_else(|| "NETWORK_FABRIC_SWITCH_CREDENTIAL_INVALID".to_string())?;
     management.insert("password".to_string(), json!(password));
     Ok(serde_json::to_string(&payload).unwrap_or_else(|_| payload_text.to_string()))
 }
