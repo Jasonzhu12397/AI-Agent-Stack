@@ -67,7 +67,9 @@ class Machine:
         if scheme == "redfish-virtualmedia" and self.boot_method != "virtualmedia_fallback":
             raise InventoryError("redfish-virtualmedia requires boot_method=virtualmedia_fallback")
         if self.boot_method == "virtualmedia_fallback" and scheme != "redfish-virtualmedia":
-            raise InventoryError("virtualmedia_fallback requires a redfish-virtualmedia BMC address")
+            raise InventoryError(
+                "virtualmedia_fallback requires a redfish-virtualmedia BMC address"
+            )
         if scheme == "redfish-uefihttp" and self.boot_method != "uefi_http":
             raise InventoryError("redfish-uefihttp requires boot_method=uefi_http")
         if self.boot_method == "uefi_http" and scheme != "redfish-uefihttp":
