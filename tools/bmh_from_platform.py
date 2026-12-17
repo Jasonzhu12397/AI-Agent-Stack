@@ -230,14 +230,15 @@ def load_platform_machines(
             skipped.append(f"{name}: {exc}")
             continue
 
-        machines.append(
-            Machine(
+        try:
+            rendered = Machine(
                 name=name,
                 bmc_address=address,
                 boot_mac=boot_mac,
                 username=str(credential.get("username")),
                 password=str(credential.get("password", "")),
                 boot_mode="UEFI",
+                boot_method=str(machine.get("boot_method") or "pxe").strip().lower(),
                 verify_bmc_ca=bool(machine.get("bmc_tls_verify")),
                 online=True,
                 root_device_hints={},
@@ -246,7 +247,10 @@ def load_platform_machines(
                     "ai-agent-stack.io/project-id": str(machine["project_id"]),
                 },
             )
-        )
+        except InventoryError as exc:
+            skipped.append(f"{name}: {exc}")
+            continue
+        machines.append(rendered)
 
     names = [item.name for item in machines]
     duplicates = sorted({name for name in names if names.count(name) > 1})
