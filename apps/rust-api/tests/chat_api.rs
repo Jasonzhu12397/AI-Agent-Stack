@@ -60,7 +60,7 @@ async fn state() -> AppState {
         .bind(PROJECT).bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_projectmembership (id, project_id, user_id, role, created_at) VALUES (?, ?, 1, 'admin', datetime('now'))")
         .bind(uuid::Uuid::new_v4().to_string()).bind(PROJECT).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, created_at, updated_at) VALUES ('provider-1', ?, 1, 'Local echo', 'fake', 'platform_pool', '', '', '', '{\"response\": \"Echo reply\"}', 1, '', datetime('now'), datetime('now'))")
+    sqlx::query("INSERT INTO core_modelprovider (id, tenant_id, created_by_id, name, provider_type, auth_mode, preset_key, base_url, credential_ref, config, enabled, deployment_region, created_at, updated_at) VALUES ('provider-1', ?, 1, 'Local echo', 'fake', 'platform_pool', '', '', 'test-credential', '{\"response\": \"Echo reply\"}', 1, '', datetime('now'), datetime('now'))")
         .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO core_modelconfig (id, provider_id, display_name, model_name, capabilities, context_window, max_output_tokens, enabled, version) VALUES ('bbbbbbbb-1111-1111-1111-111111111111', 'provider-1', 'Echo', 'demo-echo', '[\"chat\",\"tools\"]', 8192, 2048, 1, 1)")
         .execute(&pool).await.unwrap();
