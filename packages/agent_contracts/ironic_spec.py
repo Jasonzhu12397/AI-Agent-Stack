@@ -47,7 +47,7 @@ _NETWORK_BOOLEAN_KEYS = {
 
 
 
-def _dhcp_config(value: Any) -> dict[str, Any]:
+def _dhcp_config(value: Any, ironic_version: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise IronicSpecError("IRONIC_DHCP_CONFIG_INVALID")
 
@@ -104,6 +104,9 @@ def _dhcp_config(value: Any) -> dict[str, Any]:
     elif not extra:
         raise IronicSpecError("IRONIC_DHCP_RANGE_REQUIRED")
     if extra:
+        major = ironic_version.split(".", 1)[0]
+        if not major.isdigit() or int(major) < 37:
+            raise IronicSpecError("IRONIC_DHCP_EXTRA_RANGES_VERSION_UNSUPPORTED")
         result["extraRanges"] = [address_range(item) for item in extra]
     ranges = ([result] if has_main else []) + result.get("extraRanges", [])
     for index, left in enumerate(ranges):
@@ -232,7 +235,9 @@ def normalize_ironic_config(ironic: Any) -> dict[str, Any]:
     if networking_value.get("dhcp") is not None:
         if networking.get("disableHostNetwork") is True:
             raise IronicSpecError("IRONIC_DHCP_HOST_NETWORK_REQUIRED")
-        networking["dhcp"] = _dhcp_config(networking_value["dhcp"])
+        networking["dhcp"] = _dhcp_config(
+            networking_value["dhcp"], str(ironic.get("version") or "")
+        )
     high_availability = ironic.get("high_availability")
     if high_availability is not None:
         if not isinstance(high_availability, bool):
