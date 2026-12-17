@@ -98,6 +98,7 @@ def test_switch_apply_uploads_config_and_verifies_sessions(monkeypatch):
         "host": "10.10.10.1",
         "port": 22,
         "username": "automation",
+        "transport": "ssh",
     }
     assert any(command.startswith("sudo -n vtysh -f ") for command in client.commands)
     assert 'sudo -n vtysh -c "write"' in client.commands
@@ -214,3 +215,137 @@ def test_private_key_reference_is_a_path_not_file_contents(tmp_path, monkeypatch
         client_factory=factory,
     )
     assert seen["path"] == str(key)
+
+
+def _protocol_management(transport: str, vendor: str) -> dict:
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["vendor"] = vendor
+    management = payload["spec"]["switch_bgp"]["management"]
+    management["transport"] = transport
+    management.pop("privilege", None)
+    if transport == "netconf":
+        management["port"] = 830
+        management["host_key_sha256"] = "b" * 64
+    if transport == "rest":
+        management.pop("host_key_sha256")
+        management["port"] = 443
+        management["rest_path"] = "/ins"
+        management["verify_tls"] = False
+    return payload
+
+
+CISCO_SUMMARY = """
+Neighbor        V           AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd
+10.10.10.11     4        65000        12        10        0    0    0 00:00:12           5
+10.20.10.11     4        65000         8         9        0    0    0 00:00:08           7
+"""
+
+
+class FakeNetconfClient:
+    def __init__(self):
+        self.config = ""
+        self.saved = False
+        self.execs = []
+        self.closed = False
+
+    def edit_config(self, block):
+        self.config = block
+        return "<ok/>"
+
+    def save_config(self):
+        self.saved = True
+        return "<ok/>"
+
+    def exec_text(self, command):
+        self.execs.append(command)
+        return CISCO_SUMMARY
+
+    def close(self):
+        self.closed = True
+
+
+def test_netconf_applies_cli_block_saves_and_reads_operational_state(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    client = FakeNetconfClient()
+    payload = _protocol_management("netconf", "cisco_ios")
+    evidence = apply_switch_bgp(
+        payload,
+        mode="apply",
+        deployment_id="nf-netconf",
+        change_approval_id="CHG-NETCONF",
+        netconf_factory=lambda management, password, private_key: client,
+    )
+    assert evidence["switch_bgp_transport"] == "netconf"
+    assert evidence["switch_bgp_vendor"] == "cisco_ios"
+    assert evidence["switch_bgp_verified"] is True
+    assert evidence["side_effects"] is True
+    assert client.saved is True
+    assert client.execs == ["show bgp ipv4 unicast summary"]
+    assert "router bgp 65000" in client.config
+    assert "configure terminal" not in client.config
+    assert "write memory" not in client.config
+    assert client.closed is True
+
+
+class FakeRestClient:
+    def __init__(self):
+        self.applied = []
+        self.closed = False
+
+    def apply(self, commands):
+        self.applied = commands
+
+    def summary(self):
+        return CISCO_SUMMARY
+
+    def close(self):
+        self.closed = True
+
+
+def test_nxapi_rest_applies_commands_and_reads_operational_state(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    client = FakeRestClient()
+    payload = _protocol_management("rest", "cisco_nxos")
+    evidence = apply_switch_bgp(
+        payload,
+        mode="apply",
+        deployment_id="nf-rest",
+        change_approval_id="CHG-REST",
+        rest_factory=lambda management, password, ca_path: client,
+    )
+    assert evidence["switch_bgp_transport"] == "rest"
+    assert evidence["switch_bgp_vendor"] == "cisco_nxos"
+    assert evidence["switch_bgp_verified"] is True
+    assert evidence["side_effects"] is True
+    assert client.applied[0] == "configure terminal"
+    assert client.applied[-1] == "write memory"
+    assert client.closed is True
+
+
+def test_protocol_transport_rejects_an_unsupported_vendor(monkeypatch):
+    monkeypatch.setenv("SWITCH_PASSWORD", "secret")
+    payload = _protocol_management("netconf", "sonic")
+    with pytest.raises(SwitchFabricError) as error:
+        apply_switch_bgp(
+            payload,
+            mode="status",
+            deployment_id="nf-netconf",
+            netconf_factory=lambda management, password, private_key: FakeNetconfClient(),
+        )
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_NETCONF_VENDOR_UNSUPPORTED"
+
+
+def test_text_summary_treats_numeric_prefix_count_as_established():
+    sessions, error = switch_fabric._parse_text_summary(CISCO_SUMMARY)
+    assert error == ""
+    assert sessions == [
+        {"peer": "10.10.10.11", "state": "established"},
+        {"peer": "10.20.10.11", "state": "established"},
+    ]
+
+
+def test_text_summary_reports_active_sessions():
+    output = "10.10.10.11 4 65000 1 1 0 0 0 00:00:03 Active\n"
+    sessions, error = switch_fabric._parse_text_summary(output)
+    assert error == ""
+    assert sessions == [{"peer": "10.10.10.11", "state": "active"}]

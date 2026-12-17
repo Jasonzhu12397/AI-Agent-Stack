@@ -400,12 +400,11 @@ pub fn validate(value: &Value) -> Result<Value> {
         let management = management
             .as_object()
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_MANAGEMENT_INVALID"))?;
-        if management
+        let transport = management
             .get("transport")
             .and_then(Value::as_str)
-            .unwrap_or("ssh")
-            != "ssh"
-        {
+            .unwrap_or("ssh");
+        if !matches!(transport, "ssh" | "netconf" | "rest") {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_TRANSPORT_UNSUPPORTED",
             ));
@@ -467,24 +466,80 @@ pub fn validate(value: &Value) -> Result<Value> {
             .unwrap_or("")
             .replace(':', "")
             .to_ascii_lowercase();
-        if fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
+        if transport == "rest" {
+            if !fingerprint.is_empty()
+                && (fingerprint.len() != 64
+                    || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
+                ));
+            }
+        } else if fingerprint.len() != 64
+            || !fingerprint.chars().all(|c| c.is_ascii_hexdigit())
+        {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
             ));
         }
-        let port = management.get("port").and_then(Value::as_u64).unwrap_or(22);
+        let default_port = match transport {
+            "netconf" => 830,
+            "rest" => 443,
+            _ => 22,
+        };
+        let port = management
+            .get("port")
+            .and_then(Value::as_u64)
+            .unwrap_or(default_port);
         if !(1..=65535).contains(&port) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_PORT_INVALID",
             ));
         }
+        let default_privilege = if transport == "ssh" { "sudo" } else { "direct" };
         let privilege = management
             .get("privilege")
             .and_then(Value::as_str)
-            .unwrap_or("sudo");
+            .unwrap_or(default_privilege);
         if !matches!(privilege, "sudo" | "direct") {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID",
+            ));
+        }
+        if transport != "ssh" && privilege != "direct" {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID",
+            ));
+        }
+        if let Some(ca_ref) = management.get("ca_ref") {
+            let ca_ref = ca_ref.as_str().unwrap_or("");
+            if !((ca_ref.starts_with("env:") && ca_ref.len() > 4)
+                || (ca_ref.starts_with("file:/") && ca_ref.len() > 6))
+                || ca_ref.contains("..")
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_CA_REF_INVALID",
+                ));
+            }
+        }
+        if let Some(verify_tls) = management.get("verify_tls") {
+            if !verify_tls.is_boolean() {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_TLS_VERIFY_INVALID",
+                ));
+            }
+        }
+        let rest_path = management
+            .get("rest_path")
+            .and_then(Value::as_str)
+            .unwrap_or("/ins");
+        if !rest_path.starts_with('/')
+            || rest_path.len() > 253
+            || rest_path.contains("..")
+            || rest_path.chars().any(char::is_whitespace)
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_REST_PATH_INVALID",
             ));
         }
     }
@@ -622,6 +677,35 @@ mod tests {
         assert_eq!(
             error.0,
             "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID"
+        );
+    }
+
+    #[test]
+    fn switch_management_accepts_netconf_and_nxapi_rest() {
+        let mut value: Value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "transport": "netconf",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 830
+        });
+        assert!(validate(&value).is_ok());
+        value["switch_bgp"]["management"] = json!({
+            "transport": "rest",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "rest_path": "/ins",
+            "verify_tls": false,
+            "port": 443
+        });
+        assert!(validate(&value).is_ok());
+        value["switch_bgp"]["management"]["privilege"] = json!("sudo");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID"
         );
     }
 

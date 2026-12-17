@@ -1,10 +1,17 @@
-"""Real SSH execution for the DC Gateway side of the Network Fabric.
+"""Real switch execution for the DC Gateway side of the Network Fabric.
 
 The Kubernetes side runs MetalLB and FRR-K8s. The switch side is a separate
-device: this module renders the vendor configuration, logs in over SSH, applies
-it, and reads back the BGP sessions. Credentials never live in the command
-payload; `management.credential_ref` points at an environment variable or a
-file, and the SSH host key must be pinned by SHA-256 fingerprint.
+device. This module renders the vendor BGP configuration and applies it over
+one of three management transports:
+
+* ``ssh`` — pinned-host-key SSH with an interactive CLI or FRR ``vtysh``;
+* ``netconf`` — Cisco IOS XE NETCONF/YANG with the CLI block and
+  ``oper-data-format-text-block`` read-back;
+* ``rest`` — Cisco NX-OS NX-API REST (``/ins``) command execution.
+
+Credentials never live in the command payload; ``management.credential_ref``
+points at an environment variable or a file, and SSH/NETCONF host keys must be
+pinned by SHA-256 fingerprint.
 """
 
 from __future__ import annotations
@@ -15,7 +22,9 @@ import io
 import json
 import os
 import re
+import socket
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -26,7 +35,7 @@ from packages.agent_contracts.network_fabric import (
 )
 
 FRR_VENDORS = ("sonic", "cumulus", "frr")
-CISCO_VENDORS = ("cisco_ios", "cisco_ios_xr")
+CISCO_VENDORS = ("cisco_ios", "cisco_ios_xr", "cisco_nxos")
 MAX_SECRET_BYTES = 16384
 PROMPT_ERRORS = (
     "% invalid",
@@ -120,7 +129,7 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
     """Render an ordered, reviewable command list for interactive Cisco CLI."""
 
     switch = plan["switch_bgp"]
-    if switch["vendor"] == "cisco_ios":
+    if switch["vendor"] in ("cisco_ios", "cisco_nxos"):
         commands = ["configure terminal", f"router bgp {switch['local_asn']}"]
         commands.append(f" bgp router-id {switch['router_id']}")
         for neighbor in switch["neighbors"]:
@@ -149,6 +158,31 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands += [" exit-address-family", "commit", "end"]
         return commands
     raise SwitchFabricError("NETWORK_FABRIC_SWITCH_ADAPTER_UNSUPPORTED")
+
+
+def switch_config_block(plan: dict[str, Any]) -> str:
+    """Return the configuration body used by NETCONF ``cli-config-data-block``."""
+
+    commands = switch_config_commands(plan)
+    if not commands:
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_CONFIG_EMPTY")
+    if commands[0] == "configure terminal":
+        commands = commands[1:]
+    for trailer in ("write memory", "commit", "end"):
+        if commands and commands[-1] == trailer:
+            commands = commands[:-1]
+    return "\n".join(commands)
+
+
+def _resolve_ca_path(reference: str, environ: Mapping[str, str] | None) -> str:
+    source = os.environ if environ is None else environ
+    if reference.startswith("env:"):
+        path = source.get(reference[4:], "")
+    else:
+        path = reference[5:]
+    if not path or not os.path.isfile(path):
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_CA_UNAVAILABLE")
+    return path
 
 
 def _exec(client: Any, command: str, timeout: float) -> str:
@@ -216,15 +250,56 @@ def _interactive_apply(client: Any, commands: list[str], timeout: float) -> str:
 
 
 def _parse_text_summary(output: str) -> tuple[list[dict[str, Any]], str]:
+    """Parse IOS/NX-OS/FRR ``show bgp summary`` text.
+
+    In a summary table an established session shows a numeric
+    ``State/PfxRcd`` value; an active/failed session shows a word such as
+    ``Active``, ``Idle`` or ``Connect``. Older FRR output may also print
+    ``Established`` explicitly, so both forms are accepted.
+    """
+
     sessions: list[dict[str, Any]] = []
-    lines = output.splitlines()
-    for index, line in enumerate(lines):
-        match = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", line)
+    seen: set[str] = set()
+    for line in output.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith("neighbor"):
+            continue
+        match = re.match(r"(\d{1,3}(?:\.\d{1,3}){3})\s+(.*)$", stripped)
         if not match:
             continue
-        peer = match.group(1)
-        window = " ".join(lines[index : index + 2])
-        state = "established" if "established" in window.lower() else "unknown"
+        peer, remainder = match.group(1), match.group(2)
+        if peer in seen:
+            continue
+        lowered = remainder.lower()
+        state = "unknown"
+        if "established" in lowered or "estab" in lowered:
+            state = "established"
+        else:
+            tokens = remainder.split()
+            if tokens:
+                last = tokens[-1].strip("()").lower()
+                if last.isdigit() or last == "policy":
+                    state = "established"
+                elif last in {
+                    "active",
+                    "idle",
+                    "connect",
+                    "opensent",
+                    "openconfirm",
+                    "closing",
+                    "nosuchneighbor",
+                }:
+                    state = last
+                elif len(tokens) >= 2 and tokens[-2].strip("()").lower() in {
+                    "active",
+                    "idle",
+                    "connect",
+                    "opensent",
+                    "openconfirm",
+                    "closing",
+                }:
+                    state = tokens[-2].strip("()").lower()
+        seen.add(peer)
         sessions.append({"peer": peer, "state": state})
     if not sessions:
         return [], "NETWORK_FABRIC_SWITCH_BGP_SUMMARY_UNPARSED"
@@ -279,6 +354,266 @@ def _verify_interactive(
     return _parse_text_summary(output)
 
 
+class _NetconfSession:
+    """A minimal NETCONF 1.0 client with an explicitly pinned SSH host key."""
+
+    _DELIMITER = b"]]>]]>"
+
+    def __init__(
+        self,
+        management: Mapping[str, Any],
+        password: str,
+        private_key_path: str | None,
+    ) -> None:
+        import paramiko
+
+        self._management = management
+        self._message_id = 0
+        host = str(management["host"])
+        port = int(management["port"])
+        timeout = float(management["connect_timeout"])
+        expected = str(management["host_key_sha256"])
+        try:
+            self._transport = paramiko.Transport(
+                socket.create_connection((host, port), timeout=timeout)
+            )
+            self._transport.start_client(timeout=timeout)
+            remote_key = self._transport.get_remote_server_key()
+            digest = hashlib.sha256(remote_key.asbytes()).hexdigest()
+            if not hmac.compare_digest(digest, expected):
+                raise SwitchFabricError("NETWORK_FABRIC_SWITCH_HOST_KEY_MISMATCH")
+            if private_key_path:
+                key = _load_private_key(paramiko, private_key_path, password)
+                self._transport.auth_publickey(str(management["username"]), key)
+            else:
+                self._transport.auth_password(str(management["username"]), password)
+            if not self._transport.is_active():
+                raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_AUTH_FAILED")
+            self._channel = self._transport.open_session(timeout=timeout)
+            self._channel.settimeout(float(management["command_timeout"]))
+            self._channel.invoke_subsystem("netconf")
+            self._channel.send(
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">'
+                b"<capabilities><capability>urn:ietf:params:netconf:base:1.0"
+                b"</capability></capabilities></hello>" + self._DELIMITER
+            )
+            hello = self._read_reply()
+            if b"<hello" not in hello:
+                raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_HELLO_FAILED")
+        except SwitchFabricError:
+            self.close()
+            raise
+        except Exception as exc:
+            self.close()
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_CONNECT_FAILED") from exc
+
+    def _read_reply(self) -> bytes:
+        buffer = b""
+        deadline = time.monotonic() + float(self._management["command_timeout"])
+        while time.monotonic() < deadline:
+            try:
+                chunk = self._channel.recv(65535)
+            except Exception as exc:
+                raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_TIMEOUT") from exc
+            if not chunk:
+                raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_CLOSED")
+            buffer += chunk
+            if self._DELIMITER in buffer:
+                return buffer.split(self._DELIMITER, 1)[0]
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_TIMEOUT")
+
+    def rpc(self, body: str) -> str:
+        self._message_id += 1
+        envelope = (
+            f'<rpc message-id="{self._message_id}" '
+            'xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">'
+            f"{body}</rpc>"
+        )
+        self._channel.send(envelope.encode("utf-8") + self._DELIMITER)
+        reply = self._read_reply().decode("utf-8", "replace")
+        try:
+            root = ET.fromstring(reply)
+        except ET.ParseError as exc:
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_REPLY_INVALID") from exc
+        errors = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "error"]
+        if errors:
+            messages = [
+                (node.text or "").strip()
+                for node in root.iter()
+                if node.tag.rsplit("}", 1)[-1] == "error-message"
+            ]
+            detail = messages[0] if messages else "NETCONF rpc error"
+            raise SwitchFabricError(
+                f"NETWORK_FABRIC_SWITCH_NETCONF_RPC_FAILED: {detail[:300]}"
+            )
+        return reply
+
+    def edit_config(self, config_block: str) -> str:
+        escaped = (
+            config_block.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+        return self.rpc(
+            "<edit-config><target><running/></target><config>"
+            f"<cli-config-data-block>{escaped}</cli-config-data-block>"
+            "</config></edit-config>"
+        )
+
+    def save_config(self) -> str:
+        return self.rpc(
+            '<cisco-ia:save-config xmlns:cisco-ia="http://cisco.com/yang/cisco-ia"/>'
+        )
+
+    def exec_text(self, command: str) -> str:
+        escaped = (
+            command.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        )
+        reply = self.rpc(
+            "<get><filter><oper-data-format-text-block>"
+            f"<exec>{escaped}</exec>"
+            "</oper-data-format-text-block></filter></get>"
+        )
+        try:
+            root = ET.fromstring(reply)
+        except ET.ParseError as exc:
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_REPLY_INVALID") from exc
+        chunks = [
+            (node.text or "")
+            for node in root.iter()
+            if node.tag.rsplit("}", 1)[-1] == "response"
+        ]
+        if not chunks:
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_OPER_DATA_UNAVAILABLE")
+        return "\n".join(chunks)
+
+    def close(self) -> None:
+        for resource in ("_channel", "_transport"):
+            try:
+                item = getattr(self, resource, None)
+                if item is not None:
+                    item.close()
+            except Exception:
+                pass
+
+
+def _load_private_key(paramiko: Any, path: str, password: str) -> Any:
+    errors: list[Exception] = []
+    for key_class in (
+        paramiko.RSAKey,
+        paramiko.ECDSAKey,
+        getattr(paramiko, "Ed25519Key", None),
+    ):
+        if key_class is None:
+            continue
+        try:
+            return key_class.from_private_key_file(path, password=password)
+        except Exception as exc:  # try the next key type
+            errors.append(exc)
+    raise SwitchFabricError("NETWORK_FABRIC_SWITCH_KEY_UNREADABLE") from (
+        errors[-1] if errors else None
+    )
+
+
+class _NxapiClient:
+    """Cisco NX-API REST (``/ins``) command client."""
+
+    def __init__(
+        self,
+        management: Mapping[str, Any],
+        password: str,
+        ca_path: str | None,
+    ) -> None:
+        import httpx
+
+        self._management = management
+        verify: bool | str = bool(management["verify_tls"])
+        if ca_path:
+            verify = ca_path
+        self._client = httpx.Client(
+            base_url=f"https://{management['host']}:{management['port']}",
+            auth=(str(management["username"]), password),
+            verify=verify,
+            timeout=float(management["command_timeout"]),
+        )
+
+    def _post(self, command: str, output_format: str = "text") -> str:
+        payload = {
+            "ins_api": {
+                "version": "1.0",
+                "type": "cli",
+                "chunk": "0",
+                "sid": "1",
+                "input": command,
+                "output_format": output_format,
+            }
+        }
+        try:
+            response = self._client.post(str(self._management["rest_path"]), json=payload)
+            response.raise_for_status()
+            document = response.json()
+        except Exception as exc:
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_REST_REQUEST_FAILED") from exc
+        try:
+            output = document["ins_api"]["outputs"][0]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_REST_REPLY_INVALID") from exc
+        code = str(output.get("code", "200"))
+        if code not in ("200", "0"):
+            detail = str(output.get("msg") or output.get("body") or "NX-API error")
+            raise SwitchFabricError(
+                f"NETWORK_FABRIC_SWITCH_REST_COMMAND_FAILED: {detail[:300]}"
+            )
+        body = output.get("body")
+        if isinstance(body, str):
+            return body
+        if isinstance(body, dict):
+            return json.dumps(body, ensure_ascii=False)
+        return ""
+
+    def apply(self, commands: list[str]) -> None:
+        self._post(" ; ".join(commands))
+
+    def summary(self) -> str:
+        return self._post("show bgp ipv4 unicast summary")
+
+    def close(self) -> None:
+        try:
+            self._client.close()
+        except Exception:
+            pass
+
+
+def _default_netconf_factory(
+    management: Mapping[str, Any], password: str, private_key_path: str | None
+) -> _NetconfSession:
+    return _NetconfSession(management, password, private_key_path)
+
+
+def _default_rest_factory(
+    management: Mapping[str, Any], password: str, ca_path: str | None
+) -> _NxapiClient:
+    return _NxapiClient(management, password, ca_path)
+
+
+def _apply_netconf(client: Any, plan: dict[str, Any], management: Mapping[str, Any]) -> None:
+    client.edit_config(switch_config_block(plan))
+    client.save_config()
+
+
+def _verify_netconf(client: Any) -> tuple[list[dict[str, Any]], str]:
+    return _parse_text_summary(client.exec_text("show bgp ipv4 unicast summary"))
+
+
+def _apply_rest(client: Any, plan: dict[str, Any], management: Mapping[str, Any]) -> None:
+    client.apply(switch_config_commands(plan))
+
+
+def _verify_rest(client: Any) -> tuple[list[dict[str, Any]], str]:
+    return _parse_text_summary(client.summary())
+
+
 def apply_switch_bgp(
     value: Any,
     *,
@@ -287,6 +622,8 @@ def apply_switch_bgp(
     change_approval_id: str | None = None,
     environ: Mapping[str, str] | None = None,
     client_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
+    netconf_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
+    rest_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
 ) -> dict[str, Any]:
     """Log in to the switch, apply BGP and read back sessions."""
 
@@ -313,20 +650,45 @@ def apply_switch_bgp(
     private_key_path = None
     if management.get("private_key_ref"):
         private_key_path = _resolve_key_path(str(management["private_key_ref"]), environ)
-    factory = client_factory or _default_client_factory
-    client = factory(management, password, private_key_path)
+    transport = str(management["transport"])
+    ca_path = None
+    if transport == "rest" and management.get("ca_ref"):
+        ca_path = _resolve_ca_path(str(management["ca_ref"]), environ)
+    if transport == "netconf":
+        if switch["vendor"] != "cisco_ios":
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_NETCONF_VENDOR_UNSUPPORTED")
+        factory = netconf_factory or _default_netconf_factory
+        client = factory(management, password, private_key_path)
+    elif transport == "rest":
+        if switch["vendor"] != "cisco_nxos":
+            raise SwitchFabricError("NETWORK_FABRIC_SWITCH_REST_VENDOR_UNSUPPORTED")
+        factory = rest_factory or _default_rest_factory
+        client = factory(management, password, ca_path)
+    else:
+        factory = client_factory or _default_client_factory
+        client = factory(management, password, private_key_path)
 
     side_effects = False
     try:
-        if mode == "apply":
-            if switch["vendor"] in FRR_VENDORS:
+        if transport == "netconf":
+            if mode == "apply":
+                _apply_netconf(client, plan, management)
+                side_effects = True
+            sessions, observation_error = _verify_netconf(client)
+        elif transport == "rest":
+            if mode == "apply":
+                _apply_rest(client, plan, management)
+                side_effects = True
+            sessions, observation_error = _verify_rest(client)
+        elif switch["vendor"] in FRR_VENDORS:
+            if mode == "apply":
                 _apply_frr(client, plan, management)
-            else:
-                _apply_interactive(client, plan, management)
-            side_effects = True
-        if switch["vendor"] in FRR_VENDORS:
+                side_effects = True
             sessions, observation_error = _verify_frr(client, management)
         else:
+            if mode == "apply":
+                _apply_interactive(client, plan, management)
+                side_effects = True
             sessions, observation_error = _verify_interactive(client, management)
     finally:
         try:
@@ -342,20 +704,23 @@ def apply_switch_bgp(
     expected = [neighbor["peer_ip"] for neighbor in switch["neighbors"]]
     missing = [address for address in expected if address not in established]
     verified = bool(expected) and not missing and not observation_error
-    config_text = (
-        render_switch_bgp_config(plan)
-        if switch["vendor"] in FRR_VENDORS
-        else "\n".join(switch_config_commands(plan)) + "\n"
-    )
+    if transport == "netconf":
+        config_text = switch_config_block(plan) + "\n"
+    elif switch["vendor"] in FRR_VENDORS:
+        config_text = render_switch_bgp_config(plan)
+    else:
+        config_text = "\n".join(switch_config_commands(plan)) + "\n"
     return {
         "switch_bgp_mode": mode,
         "switch_bgp_deployment_id": deployment_id,
         "switch_bgp_change_approval_id": (change_approval_id or "").strip() or None,
         "switch_bgp_vendor": switch["vendor"],
+        "switch_bgp_transport": transport,
         "switch_bgp_management": {
             "host": management["host"],
             "port": management["port"],
             "username": management["username"],
+            "transport": transport,
         },
         "switch_bgp_config_sha256": hashlib.sha256(config_text.encode("utf-8")).hexdigest(),
         "switch_bgp_sessions": sessions,

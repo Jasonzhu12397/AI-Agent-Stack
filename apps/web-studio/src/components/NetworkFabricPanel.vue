@@ -99,6 +99,7 @@ const peers = ref([
 
 const switchBgp = ref({ vendor: "sonic", local_asn: 65000, router_id: "10.10.10.1" });
 const switchManagement = ref({
+  transport: "ssh",
   host: "",
   port: 22,
   username: "",
@@ -106,21 +107,49 @@ const switchManagement = ref({
   private_key_ref: "",
   host_key_sha256: "",
   privilege: "sudo",
+  rest_path: "/ins",
+  verify_tls: true,
+  ca_ref: "",
 });
 const switchResult = ref<Record<string, unknown> | null>(null);
 const apiManager = ref("external_ha");
 
+watch(
+  () => switchManagement.value.transport,
+  (transport) => {
+    if (transport === "netconf") {
+      switchManagement.value.port = 830;
+      switchManagement.value.privilege = "direct";
+    } else if (transport === "rest") {
+      switchManagement.value.port = 443;
+      switchManagement.value.privilege = "direct";
+    } else {
+      switchManagement.value.port = 22;
+      switchManagement.value.privilege = "sudo";
+    }
+    if (transport === "rest" && switchBgp.value.vendor !== "cisco_nxos") {
+      switchBgp.value.vendor = "cisco_nxos";
+    }
+    if (transport === "netconf" && switchBgp.value.vendor !== "cisco_ios") {
+      switchBgp.value.vendor = "cisco_ios";
+    }
+  },
+);
+
 function switchManagementPayload(): Record<string, unknown> | null {
   if (!switchManagement.value.host.trim()) return null;
   return {
-    transport: "ssh",
+    transport: switchManagement.value.transport,
     host: switchManagement.value.host.trim(),
     port: switchManagement.value.port,
     username: switchManagement.value.username.trim(),
     credential_ref: switchManagement.value.credential_ref.trim(),
     private_key_ref: switchManagement.value.private_key_ref.trim() || undefined,
-    host_key_sha256: switchManagement.value.host_key_sha256.trim(),
+    host_key_sha256: switchManagement.value.host_key_sha256.trim() || undefined,
     privilege: switchManagement.value.privilege,
+    rest_path: switchManagement.value.rest_path,
+    verify_tls: switchManagement.value.verify_tls,
+    ca_ref: switchManagement.value.ca_ref.trim() || undefined,
   };
 }
 
@@ -351,9 +380,13 @@ async function runSwitch(action: "apply" | "status"): Promise<void> {
   if (
     !switchManagement.value.host.trim() ||
     !switchManagement.value.username.trim() ||
-    !switchManagement.value.host_key_sha256.trim()
+    (switchManagement.value.transport !== "rest" &&
+      !switchManagement.value.host_key_sha256.trim())
   ) {
-    error.value = "Switch management host, username and pinned host key are required.";
+    error.value =
+      switchManagement.value.transport === "rest"
+        ? "Switch management host and username are required."
+        : "Switch management host, username and pinned host key are required.";
     return;
   }
   if (action === "apply") {
@@ -502,6 +535,7 @@ const renderedObjects = computed(
               <el-option label="NVIDIA Cumulus" value="cumulus" />
               <el-option label="Cisco IOS" value="cisco_ios" />
               <el-option label="Cisco IOS XR" value="cisco_ios_xr" />
+              <el-option label="Cisco NX-OS" value="cisco_nxos" />
               <el-option label="FRR" value="frr" />
             </el-select>
           </el-form-item>
@@ -514,24 +548,44 @@ const renderedObjects = computed(
               <template #default>{{ bgp.local_asn }}</template>
             </el-table-column>
           </el-table>
-          <el-divider content-position="left">SSH executor</el-divider>
+          <el-divider content-position="left">Switch management transport</el-divider>
+          <el-form-item label="Transport">
+            <el-select v-model="switchManagement.transport">
+              <el-option label="SSH CLI / vtysh" value="ssh" />
+              <el-option label="NETCONF (Cisco IOS XE)" value="netconf" />
+              <el-option label="REST API (Cisco NX-API)" value="rest" />
+            </el-select>
+            <div class="nf-hint">
+              NETCONF uses Cisco IOS XE CLI blocks and NETCONF operational read-back. REST uses
+              Cisco NX-API <code>/ins</code>.
+            </div>
+          </el-form-item>
           <el-form-item label="Management host / port">
             <div class="nf-inline">
               <el-input v-model="switchManagement.host" placeholder="switch management IP or DNS" />
               <el-input-number v-model="switchManagement.port" :min="1" :max="65535" controls-position="right" />
             </div>
           </el-form-item>
-          <el-form-item label="SSH username"><el-input v-model="switchManagement.username" /></el-form-item>
+          <el-form-item label="Management username"><el-input v-model="switchManagement.username" /></el-form-item>
           <el-form-item label="Password or passphrase reference">
             <el-input v-model="switchManagement.credential_ref" placeholder="env:SWITCH_PASSWORD or file:/run/secrets/switch" />
           </el-form-item>
-          <el-form-item label="Private key reference (optional)">
+          <el-form-item v-if="switchManagement.transport !== 'rest'" label="Private key reference (optional)">
             <el-input v-model="switchManagement.private_key_ref" placeholder="env:SWITCH_KEY_PATH or file:/run/secrets/switch_key" />
           </el-form-item>
-          <el-form-item label="Pinned SSH host key SHA-256">
+          <el-form-item v-if="switchManagement.transport !== 'rest'" label="Pinned SSH host key SHA-256">
             <el-input v-model="switchManagement.host_key_sha256" placeholder="64 hex characters, no literal secret in the payload" />
           </el-form-item>
-          <el-form-item label="Privilege escalation">
+          <el-form-item v-if="switchManagement.transport === 'rest'" label="REST path">
+            <el-input v-model="switchManagement.rest_path" placeholder="/ins" />
+          </el-form-item>
+          <el-form-item v-if="switchManagement.transport === 'rest'" label="Verify switch TLS certificate">
+            <el-switch v-model="switchManagement.verify_tls" />
+          </el-form-item>
+          <el-form-item v-if="switchManagement.transport === 'rest'" label="CA file reference (optional)">
+            <el-input v-model="switchManagement.ca_ref" placeholder="env:SWITCH_CA_PATH or file:/run/secrets/switch-ca.pem" />
+          </el-form-item>
+          <el-form-item v-if="switchManagement.transport === 'ssh'" label="Privilege escalation">
             <el-select v-model="switchManagement.privilege">
               <el-option label="sudo -n" value="sudo" />
               <el-option label="direct login" value="direct" />

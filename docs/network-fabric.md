@@ -30,13 +30,17 @@ peering before anything is applied:
 
 The contract renders `IPAddressPool`, `BGPAdvertisement` and one
 `FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`, `frr`,
-`cisco_ios` and `cisco_ios_xr`.
+`cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
 
 `switch_bgp.management` is optional for plan-only rendering and required before
-the switch can be contacted. It declares the SSH host, port, username,
-credential reference, optional private-key reference, pinned host-key SHA-256,
-privilege mode (`sudo -n` or direct) and timeouts. The payload never contains a
-literal password or key; references are limited to `env:NAME` or `file:/path`.
+the switch can be contacted. `transport` selects `ssh`, `netconf` or `rest`.
+SSH declares a pinned host key, username, credential reference, optional
+private-key reference and privilege mode (`sudo -n` or direct). NETCONF reuses
+the same username/key material, defaults to port 830 and requires a pinned
+host key. REST uses Cisco NX-API at `/ins`, defaults to port 443, verifies TLS
+unless explicitly disabled and may reference a CA file. The payload never
+contains a literal password or key; references are limited to `env:NAME` or
+`file:/path`.
 
 The Rust API validates the same document when `network_fabric` is part of a
 cluster create spec, so a malformed two-sided peering is rejected before a
@@ -54,11 +58,20 @@ Commands:
   and live `show bgp summary json` sessions.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
-- `target.network.fabric.switch.apply` — requires `change_approval_id`; logs in
-  over SSH with a pinned host key, applies the rendered switch configuration,
-  persists it, and reads back the BGP sessions.
-- `target.network.fabric.switch.status` — logs in over SSH and reads the switch
-  BGP summary without changing configuration.
+- `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
+  the rendered BGP configuration over the selected transport, persists it
+  where the protocol requires an explicit save, and reads back sessions.
+- `target.network.fabric.switch.status` — read-only protocol query that reads
+  the switch BGP summary without changing configuration.
+
+Transport behaviour:
+
+| Transport | Vendor | Apply | Read-back |
+| --- | --- | --- | --- |
+| `ssh` | SONiC, Cumulus, FRR | `vtysh -f` plus `write` | `show bgp summary json` |
+| `ssh` | Cisco IOS / IOS XR | interactive CLI plus persistence | `show bgp ipv4 unicast summary` |
+| `netconf` | Cisco IOS XE | NETCONF `edit-config` with `cli-config-data-block`, then `cisco-ia:save-config` | NETCONF `<get>` with `oper-data-format-text-block` and `exec` |
+| `rest` | Cisco NX-OS | NX-API `/ins` CLI with `configure terminal ... end`, including `write memory` | NX-API `show bgp ipv4 unicast summary` |
 
 The deployment gate stays closed until the addon objects exist **and** every
 configured peer is `Established`. `bgp_missing_peers` lists the peers that are
@@ -94,9 +107,13 @@ never installs from the network.
 
 ## Known limits
 
-- The SSH executor covers BGP only. SONiC, Cumulus and FRR use `vtysh`; Cisco
-  IOS and IOS XR use interactive CLI commands. PFC/ECN/QoS, VLAN and ACL
-  changes still need vendor-specific controllers and are not applied here.
+- The switch executor covers BGP only. SSH covers SONiC, Cumulus, FRR, Cisco
+  IOS and IOS XR; NETCONF covers Cisco IOS XE; REST covers Cisco NX-OS NX-API.
+  PFC/ECN/QoS, VLAN and ACL changes still need vendor-specific controllers and
+  are not applied here.
+- NETCONF uses the Cisco IOS XE CLI-block model and NETCONF operational
+  read-back. NX-API REST sends CLI commands to `/ins`; both paths are covered
+  by unit tests with injected protocol clients, not by physical hardware.
 - Switch credentials must be provisioned out of band as environment variables
   or files. The API stores references, never secrets.
 - BGP 179 reachability is probed by `status`/`execute`, but VLAN/MTU/VRF
@@ -104,9 +121,9 @@ never installs from the network.
   not read from the host interfaces before apply.
 - No physical hardware acceptance has been run for OVS-DPDK, HugePages, RoCE
   PFC or VFIO IOMMU groups.
-- No physical switch or vendor emulator was available for the SSH executor.
-  The transport, command sequence, credential resolution and session parsing
-  are covered by unit tests with an injected SSH client; prompt behaviour on a
-  real Cisco IOS/IOS XR device still needs a lab run.
-- `host_key_sha256` is the SHA-256 of the SSH server key blob (64 hex digits),
-  not the OpenSSH `SHA256:...` display string.
+- No physical switch or vendor emulator was available for any transport.
+  Credential resolution, configuration rendering, protocol envelopes and session
+  parsing are covered by unit tests with an injected client; prompt behaviour
+  and vendor firmware differences still need a lab run.
+- `host_key_sha256` is the SHA-256 of the SSH/NETCONF server key blob (64 hex
+  digits), not the OpenSSH `SHA256:...` display string.
