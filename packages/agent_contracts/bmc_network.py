@@ -1,24 +1,16 @@
-"""Check that every BMC sits on the control network the EPH provisions from.
+"""Check that BMC endpoints belong to the dedicated out-of-band network.
 
-In this deployment one L2 segment carries the whole out-of-band path: the BMC
-(virtual media and Redfish) of every server, the PXE/DHCP hand-out, the IPA ramdisk
-and the Live ISO. The EPH reaches a machine's BMC on the control network and then
-boots it from the provisioning VLAN on the same link stack, so a BMC that lives in
-a different subnet cannot be powered or provisioned without an extra route that
-this deployment deliberately does not have.
-
-Nothing here invents a network: the accepted subnets come from the profile, and a
-BMC endpoint that is a hostname is reported as unverifiable rather than assumed to
-be reachable.
+BMC Redfish/IPMI traffic is separate from Kubernetes control and PXE provisioning.
+The EPH host must have an explicitly addressed BMC/OOB interface or route, and
+this contract verifies endpoints against only the declared bmc segment.
 """
-
 from __future__ import annotations
 
 import ipaddress
 from typing import Any
 from urllib.parse import urlsplit
 
-CONTROL_ROLES = ("provisioning", "control")
+CONTROL_ROLES = ("bmc",)
 
 CODE_OFF_NETWORK = "BMC_OFF_CONTROL_NETWORK"
 CODE_UNVERIFIABLE = "BMC_ADDRESS_UNVERIFIABLE"
@@ -79,7 +71,7 @@ def emulated_bmc_ports(services: Any) -> list[int]:
 
 
 def control_subnets(plan: dict[str, Any]) -> list[ipaddress.IPv4Network]:
-    """Return the IPv4 subnets an EPH can reach a BMC on."""
+    """Return the IPv4 subnets declared for the BMC/OOB network."""
 
     subnets: list[ipaddress.IPv4Network] = []
     for network in plan.get("networks", []):
@@ -109,7 +101,7 @@ def bmc_network_findings(
     node_ip: str | None = None,
     emulated_ports: tuple[int, ...] = (),
 ) -> dict[str, Any]:
-    """Judge every machine's BMC endpoint against the control network.
+    """Judge every machine's BMC endpoint against the dedicated BMC network.
 
     The result is JSON-only so the platform can store it in the deployment
     preflight snapshot and the console can render it: one verdict per machine
