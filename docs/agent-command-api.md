@@ -294,8 +294,9 @@ from the deployment profile. The address sources, in order:
    or `.control`), entered in the UI.
 2. `ip_address_subnet` — the first free host of the provisioning subnet,
    skipping the segment's first usable host and every declared allocation pool.
-3. `dhcp` — set to `true` when the provisioning network is DHCP-addressed; the
-   `Ironic` CR then needs no static `ipAddress` (`IRONIC_IP_ADDRESS_REQUIRED`
+3. `dhcp` — an object configuring Ironic dnsmasq PXE address ranges. It is
+   independent of how the EPH obtains its own address; Ironic still requires a
+   static `ipAddress`. The DHCP object is incompatible with Ironic HA and requires host networking
    applies only to static links).
 
 The subnet gateway is never used as the provisioning address: it belongs to the
