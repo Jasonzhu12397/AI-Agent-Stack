@@ -61,6 +61,7 @@ const EPH_ADDRESS_ROLES = [
   "provisioning",
   "storage-internal",
   "storage-external",
+  "bmc",
 ] as const;
 const selectedTenantId = ref("");
 const selectedProjectId = ref("");
@@ -142,12 +143,24 @@ const NETWORK_ROLES = [
   { value: "storage-external", label: "Ceph external public" },
   { value: "sriov", label: "SR-IOV / DPDK" },
   { value: "provisioning", label: "Metal3 provisioning" },
+  { value: "bmc", label: "BMC / out-of-band management" },
 ];
 const HOST_ROLES = [
   { value: "control_plane", label: "Control plane" },
   { value: "worker", label: "Worker" },
   { value: "storage", label: "Storage" },
 ];
+
+watch(
+  () => networkDraft.value.role,
+  (role) => {
+    if (role === "bmc") {
+      networkDraft.value.hostRoles = [];
+    } else if (networkDraft.value.hostRoles.length === 0) {
+      networkDraft.value.hostRoles = ["control_plane", "worker"];
+    }
+  },
+);
 const buildIronicEnabled = ref(false);
 const buildIronicCredentialsName = ref("");
 const buildIronicVersion = ref("");
