@@ -129,7 +129,7 @@ pub fn findings(fleet: &[Value], plan: &Value, spec: &Value, node_ip: Option<&st
     let published = emulated_ports(spec);
     let mut machines = Vec::new();
     let mut warnings = Vec::new();
-    if subnets.is_empty() {
+    if subnets.is_empty() && !emulated {
         warnings.push(json!("BMC_ADDRESS_UNAVAILABLE"));
     }
     for item in fleet {
