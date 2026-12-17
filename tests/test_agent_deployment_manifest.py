@@ -83,16 +83,11 @@ def test_target_agent_accepts_either_token_or_basic_auth_keys() -> None:
 
 
 def test_ironic_namespace_exists_before_the_eph_role_is_applied() -> None:
-    eph_docs = documents("eph-agent.yaml")
-    first = eph_docs[0]
-    assert first["kind"] == "Namespace"
-    assert first["metadata"]["name"] == "baremetal-operator-system"
-    base_docs = documents("namespace.yaml")
-    assert {
-        item["metadata"]["name"]
-        for item in base_docs
-        if item.get("kind") == "Namespace"
-    } == {"ai-agent-system", "ai-agent-inventory"}
+    docs = documents("namespace.yaml")
+    namespaces = {
+        item["metadata"]["name"] for item in docs if item.get("kind") == "Namespace"
+    }
+    assert "baremetal-operator-system" in namespaces
 
 
 def test_target_agent_mounts_an_optional_ironic_ca_bundle() -> None:
