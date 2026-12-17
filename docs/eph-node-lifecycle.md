@@ -78,6 +78,19 @@ All environment-specific values are required from the deployment spec:
 | `ironic.networking.{api_port,rpc_port,image_server_port,image_server_tls_port}` | no | ports |
 | `ironic.networking.{external_ip,external_callback_url,image_server_external_url,ip_address_manager}` | no | networking strings |
 | `ironic.networking.{mac_addresses,disable_host_network,bind_interface}` | no | list / booleans |
+| `ironic.networking.dhcp` | no | dnsmasq PXE DHCP service object |
+| `ironic.high_availability` | no | Ironic high-availability mode |
+
+The Ironic DHCP object is distinct from the EPH interface's `dhcp: true`
+client setting. It configures the DHCP server that answers bare-metal PXE
+requests and requires `network_cidr`, `range_begin` and `range_end` (plus
+optional gateway, DNS, host and ignore settings). Keep this on a dedicated
+provisioning VLAN with one DHCP authority: if the provisioning interface
+already uses an external DHCP server, do not also enable Ironic dnsmasq there.
+The EPH/Ironic endpoint still needs its own static `ip_address`. The Operator
+requires host networking for this DHCP service and does not support combining
+it with `high_availability: true`; the platform rejects that combination.
+Ironic `extra_ranges` are accepted only with Ironic 37.0 or newer.
 
 The namespace is fixed to `baremetal-operator-system` because that is where the
 readiness probe looks; any other value is rejected
