@@ -364,7 +364,7 @@ pub fn apply_provisioning_defaults(
         .cloned()
         .unwrap_or_default();
     let mut filled = Vec::new();
-    for key in ["interface", "ip_address", "dhcp"] {
+    for key in ["interface", "ip_address"] {
         let present = match networking.get(key) {
             None | Some(Value::Null) => false,
             Some(Value::String(text)) => !text.is_empty(),
@@ -395,7 +395,6 @@ pub fn apply_provisioning_defaults(
             let key = match label.as_str() {
                 "interface" => "interface",
                 "ip_address" | "ip_address_subnet" => "ip_address",
-                "dhcp" => "dhcp",
                 _ => return false,
             };
             filled.iter().any(|filled| filled == key)
