@@ -101,7 +101,7 @@ fn normalize_dhcp_range(value: &Value) -> Result<Value, String> {
     let mut result = Map::new();
     result.insert(
         "networkCIDR".into(),
-        json!(format!("{network}/{prefix}")),
+        json!(format!("{}/{prefix}", Ipv4Addr::from(network_number))),
     );
     result.insert("rangeBegin".into(), json!(start.to_string()));
     result.insert("rangeEnd".into(), json!(end.to_string()));
@@ -117,7 +117,7 @@ fn normalize_dhcp_range(value: &Value) -> Result<Value, String> {
     Ok(Value::Object(result))
 }
 
-fn normalize_dhcp(value: &Value) -> Result<Value, String> {
+fn normalize_dhcp(value: &Value, ironic_version: &str) -> Result<Value, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "IRONIC_DHCP_CONFIG_INVALID".to_string())?;
@@ -138,10 +138,9 @@ fn normalize_dhcp(value: &Value) -> Result<Value, String> {
         return Err("IRONIC_DHCP_RANGE_REQUIRED".into());
     }
     if !extra.is_empty() {
-        let major = object
-            .get("version")
-            .and_then(Value::as_str)
-            .and_then(|version| version.split('.').next())
+        let major = ironic_version
+            .split('.')
+            .next()
             .and_then(|value| value.parse::<u32>().ok())
             .unwrap_or(0);
         if major < 37 {
@@ -348,7 +347,13 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
         if networking.get("disableHostNetwork").and_then(Value::as_bool) == Some(true) {
             return Err("IRONIC_DHCP_HOST_NETWORK_REQUIRED".into());
         }
-        networking.insert("dhcp".into(), normalize_dhcp(dhcp)?);
+        networking.insert(
+            "dhcp".into(),
+            normalize_dhcp(
+                dhcp,
+                object.get("version").and_then(Value::as_str).unwrap_or_default(),
+            )?,
+        );
     }
     let high_availability = object.get("high_availability").filter(|value| !value.is_null());
     if let Some(high_availability) = high_availability {
