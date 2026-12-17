@@ -368,6 +368,8 @@ def _network(value: Any, index: int) -> dict[str, Any]:
             direct_interface = _interface(
                 declared_interface, "INFRA_NETWORK_INTERFACE_INVALID"
             )
+    if role == "bmc" and vlan is not None and bond is None and direct_interface is None:
+        raise InfraNetworkError("INFRA_NETWORK_BMC_INTERFACE_REQUIRED")
     pci_addresses = value.get("pci_addresses", [])
     if not isinstance(pci_addresses, list) or len(pci_addresses) > 16:
         raise InfraNetworkError("INFRA_NETWORK_PCI_ADDRESSES_INVALID")
