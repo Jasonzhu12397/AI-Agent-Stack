@@ -347,6 +347,9 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
             direct_interface = Some(value);
         }
     }
+    if role == "bmc" && vlan.is_some() && bond.is_none() && direct_interface.is_none() {
+        return Err("INFRA_NETWORK_BMC_INTERFACE_REQUIRED".into());
+    }
     let num_vfs = match object.get("num_vfs") {
         None => 8,
         Some(Value::Number(value))
