@@ -398,7 +398,7 @@ pub fn normalize(value: &Value) -> Result<Value, String> {
     Ok(Value::Object(normalized))
 }
 
-/// Fill only absent `networking.interface` / `ip_address` / `dhcp` keys.
+/// Fill only absent `networking.interface` and `ip_address` keys.
 ///
 /// Returns the updated config and the provenance labels actually used.
 pub fn apply_provisioning_defaults(
@@ -513,6 +513,51 @@ mod tests {
             "range_end": "10.0.1.20"
         });
         assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_RANGE_INVALID");
+    }
+
+    #[test]
+    fn dhcp_service_rejects_overlapping_ranges_and_gateway_inside_pool() {
+        let mut spec = valid();
+        spec["networking"]["dhcp"] = json!({
+            "network_cidr": "10.0.0.0/24",
+            "range_begin": "10.0.0.100",
+            "range_end": "10.0.0.180",
+            "gateway_address": "10.0.0.120"
+        });
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_GATEWAY_INVALID");
+
+        spec["networking"]["dhcp"] = json!({
+            "extra_ranges": [
+                {
+                    "network_cidr": "10.1.0.0/24",
+                    "range_begin": "10.1.0.100",
+                    "range_end": "10.1.0.180"
+                },
+                {
+                    "network_cidr": "10.2.0.0/24",
+                    "range_begin": "10.1.0.150",
+                    "range_end": "10.1.0.200"
+                }
+            ]
+        });
+        spec["version"] = json!("37.0.0");
+        assert_eq!(normalize(&spec).unwrap_err(), "IRONIC_DHCP_RANGE_OVERLAP");
+    }
+
+    #[test]
+    fn dhcp_extra_ranges_require_ironic_37_or_newer() {
+        let mut spec = valid();
+        spec["networking"]["dhcp"] = json!({
+            "extra_ranges": [{
+                "network_cidr": "10.1.0.0/24",
+                "range_begin": "10.1.0.100",
+                "range_end": "10.1.0.180"
+            }]
+        });
+        assert_eq!(
+            normalize(&spec).unwrap_err(),
+            "IRONIC_DHCP_EXTRA_RANGES_VERSION_UNSUPPORTED"
+        );
     }
 
     #[test]
