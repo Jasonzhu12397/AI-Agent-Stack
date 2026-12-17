@@ -93,7 +93,7 @@ def provisioning_networking(
             networking["ip_address"] = derived
             sources.append("ip_address_subnet")
         elif network.get("dhcp"):
-            networking["dhcp"] = True
+            warnings.append(WARNING_ADDRESS_UNAVAILABLE)
         else:
             warnings.append(WARNING_ADDRESS_UNAVAILABLE)
     return networking, sources, warnings
