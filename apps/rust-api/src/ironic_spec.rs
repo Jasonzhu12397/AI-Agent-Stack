@@ -138,6 +138,15 @@ fn normalize_dhcp(value: &Value) -> Result<Value, String> {
         return Err("IRONIC_DHCP_RANGE_REQUIRED".into());
     }
     if !extra.is_empty() {
+        let major = object
+            .get("version")
+            .and_then(Value::as_str)
+            .and_then(|version| version.split('.').next())
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        if major < 37 {
+            return Err("IRONIC_DHCP_EXTRA_RANGES_VERSION_UNSUPPORTED".into());
+        }
         let ranges = extra
             .iter()
             .map(normalize_dhcp_range)
