@@ -1638,7 +1638,7 @@ onUnmounted(() => {
                 </el-button>
                 <small>
                   Interface {{ provisioningDefaults.interfaceName || "not declared" }} · address
-                  {{ provisioningDefaults.ipAddress || "not available (DHCP or no free host)" }}.
+                  {{ provisioningDefaults.ipAddress || "not available (no EPH address or no free host)" }}.
                   The address is the first free host of the provisioning subnet (never the
                   gateway); edit it if the EPH owns a different address.
                 </small>
