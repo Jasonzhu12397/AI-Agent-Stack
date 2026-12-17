@@ -103,6 +103,37 @@ each absent required key produces its own error code
 `IRONIC_IP_ADDRESS_REQUIRED`) and the action returns `status=failed` without
 touching the cluster.
 
+## Ironic API authentication and discovery
+
+EPH and Target Agent read Ironic through one shared client,
+`packages/agent_contracts/ironic_api.py`. Two authentication modes are
+supported and they are mutually exclusive:
+
+- Static token: `IRONIC_API_TOKEN` is sent as `X-Auth-Token`.
+- HTTP Basic: `IRONIC_API_USERNAME` plus `IRONIC_API_PASSWORD`. Supplying only
+  one half fails with `IRONIC_API_CONFIGURATION_INCOMPLETE`; supplying both
+  modes fails with `IRONIC_API_AUTH_AMBIGUOUS`.
+
+The endpoint comes from `IRONIC_API_URL` when set. Otherwise, when
+`IRONIC_API_DISCOVERY=true`, `apps/eph_agent/ironic_auth.py` reads the Ironic
+custom resource `ironics.ironic.metal3.io/ironic` in
+`baremetal-operator-system`, resolves its `spec.apiCredentialsName` Secret and
+discovers a `6385/TCP` Service in that namespace. The selected endpoint uses
+`IRONIC_API_SCHEME` (`https` by default). Plain HTTP is refused unless
+`IRONIC_API_ALLOW_HTTP=true`; this is intended for isolated labs only.
+`IRONIC_API_CA_FILE` points at the trusted CA bundle for a private PKI. When
+the endpoint was discovered inside the cluster and no CA file is set, the
+resolver reads the public `tls.crt` from the `ironic-cacert` Secret and writes a
+private temporary bundle; the CA private key is never copied into the Agent.
+
+The EPH ServiceAccount needs read-only access to the Ironic CR, its Credential
+Secret and Services in `baremetal-operator-system`; `deploy/agents/eph-agent.yaml`
+grants exactly those verbs through the `eph-agent-ironic-observer` Role.
+Credentials are never written to command output or evidence. Authentication
+failures surface as `PXE_CHAIN_IRONIC_AUTH_UNAVAILABLE:<code>` and block the
+BMH readiness gate when discovery or explicit Ironic credentials are enabled.
+Static tokens remain supported for environments that already issue one.
+
 The rules live once in `packages/agent_contracts/ironic_spec.py`; the EPH
 renderer, the platform validator and the deployment form all consume the same
 contract instead of re-implementing it. The platform validates the contract at
@@ -488,8 +519,8 @@ provisions a Target node. It is intentionally **not** a provisioning trigger:
   It does not prove the machine then booted from its local disk; that requires a
   BMC-side boot observation, so the result reports
   `local_disk_boot: "not_verified"` rather than claiming success.
-* During `eph.metal3.bmh.wait_ready`, when `IRONIC_API_URL` and
-  `IRONIC_API_TOKEN` are set, the same snapshot is required in addition to the
+* During `eph.metal3.bmh.wait_ready`, when explicit Ironic credentials exist or
+  `IRONIC_API_DISCOVERY=true`, the same snapshot is required in addition to the
   BMH status. A BMH stuck at `available` while its Ironic node is failed or
   in maintenance therefore blocks the deployment instead of advancing it.
 * The EPH and Target agents now share one read-only Ironic client

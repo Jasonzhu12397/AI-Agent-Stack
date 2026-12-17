@@ -77,6 +77,34 @@ def require_context(context: str, code: str) -> None:
     kubectl(context, "get", "--raw=/readyz")
 
 
+def require_ironic_auth_keys(context: str, secret: str) -> None:
+    template = '{{range $key, $value := .data}}{{printf "%s\\n" $key}}{{end}}'
+    result = subprocess.run(
+        [
+            "kubectl",
+            "--context",
+            context,
+            "--namespace",
+            SYSTEM_NAMESPACE,
+            "get",
+            "secret",
+            secret,
+            "-o",
+            f"go-template={template}",
+        ],
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        fail(f"REQUIRED_SECRET_NOT_FOUND:{context}:{secret}")
+    present = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    if "ironic-api-token" in present:
+        return
+    if {"ironic-api-username", "ironic-api-password"} <= present:
+        return
+    fail(f"REQUIRED_SECRET_KEY_MISSING:{context}:{secret}:ironic-api-auth")
+
+
 def require_secret_keys(context: str, secret: str, *keys: str) -> None:
     template = '{{range $key, $value := .data}}{{printf "%s\\n" $key}}{{end}}'
     result = subprocess.run(
@@ -389,9 +417,9 @@ def main() -> None:
         "installation-id",
         "cluster-id",
         "ironic-api-url",
-        "ironic-api-token",
         "ironic-internal-ntp-ip",
     )
+    require_ironic_auth_keys(target_context, "target-agent-credentials")
     require_secret_keys(
         target_context, "agent-control-plane-mtls", "ca.crt", "tls.crt", "tls.key"
     )
@@ -472,6 +500,8 @@ def main() -> None:
         ("clusterrolebinding", "eph-agent-preflight", SYSTEM_NAMESPACE),
         ("role", "eph-agent-metal3-deployer", "metal3"),
         ("rolebinding", "eph-agent-metal3-deployer", "metal3"),
+        ("role", "eph-agent-ironic-observer", "baremetal-operator-system"),
+        ("rolebinding", "eph-agent-ironic-observer", "baremetal-operator-system"),
         ("serviceaccount", "target-agent-source-operator", SYSTEM_NAMESPACE),
         ("clusterrole", "target-agent-source-operator", SYSTEM_NAMESPACE),
         ("clusterrolebinding", "target-agent-source-operator", SYSTEM_NAMESPACE),

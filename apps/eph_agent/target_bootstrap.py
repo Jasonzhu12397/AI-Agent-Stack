@@ -41,12 +41,15 @@ REQUIRED_CREDENTIAL_KEYS = frozenset(
         "installation-id",
         "cluster-id",
         "ironic-api-url",
-        "ironic-api-token",
         "ironic-internal-ntp-ip",
         "approved-external-ntp-sources",
         "worker-network-cidrs",
         "required-controller-deployments",
     }
+)
+IRONIC_AUTH_ALTERNATIVES = (
+    frozenset({"ironic-api-token"}),
+    frozenset({"ironic-api-username", "ironic-api-password"}),
 )
 REQUIRED_MTLS_KEYS = frozenset({"ca.crt", "tls.crt", "tls.key"})
 ALLOWED_KINDS = frozenset(
@@ -180,6 +183,11 @@ def _validate_bundle(documents: list[dict[str, Any]]) -> dict[str, Any]:
     if missing:
         raise TargetBootstrapError(
             "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:" + ",".join(missing)
+        )
+    present = set(credentials_data)
+    if not any(group <= present for group in IRONIC_AUTH_ALTERNATIVES):
+        raise TargetBootstrapError(
+            "TARGET_AGENT_BOOTSTRAP_CREDENTIALS_INCOMPLETE:ironic-api-auth"
         )
 
     mtls = [

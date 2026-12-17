@@ -405,11 +405,16 @@ def wait_for_baremetalhosts_ready(
 
     from .pxe_chain import PxeChainError, observe_pxe_chain
 
+    discovery = str(os.environ.get("IRONIC_API_DISCOVERY", "")).lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     try:
         configured = ironic_api_configured()
     except IronicObservationError as exc:
         raise Metal3SkillError("METAL3_BMH_IRONIC_API_CONFIGURATION_INVALID:" + str(exc)) from exc
-    if configured:
+    if configured or discovery:
         try:
             chain = observe_pxe_chain(
                 {"namespace": namespace, "host_names": sorted(observed)},

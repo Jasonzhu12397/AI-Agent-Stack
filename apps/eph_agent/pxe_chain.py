@@ -25,6 +25,7 @@ from packages.agent_contracts.ironic_api import (
     ironic_api_configured,
 )
 
+from .ironic_auth import IronicAuthError, resolve_ironic_api_environment
 from .metal3_skill import Metal3SkillError, observe_baremetalhosts
 
 _NAMESPACE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
@@ -133,8 +134,18 @@ def observe_pxe_chain(
     namespace = _namespace(payload.get("namespace", "metal3"))
     host_names = _host_names(payload.get("host_names"))
     try:
-        if not ironic_api_configured(environ):
+        resolved = resolve_ironic_api_environment(
+            runner,
+            environ=environ,
+            namespace=environ.get("IRONIC_NAMESPACE", "baremetal-operator-system"),
+        )
+        if not ironic_api_configured(resolved):
             raise PxeChainError("PXE_CHAIN_IRONIC_API_NOT_CONFIGURED")
+    except IronicAuthError as exc:
+        raise PxeChainError(
+            "PXE_CHAIN_IRONIC_AUTH_UNAVAILABLE",
+            f"{exc.code}:{exc.detail}" if exc.detail else exc.code,
+        ) from exc
     except IronicObservationError as exc:
         raise PxeChainError("PXE_CHAIN_IRONIC_API_CONFIGURATION_INVALID", str(exc)) from exc
     try:
@@ -175,7 +186,7 @@ def observe_pxe_chain(
             continue
         try:
             node_uuid = _uuid(provisioning_id)
-            node = get_ironic_node(node_uuid, environ=environ, opener=opener)
+            node = get_ironic_node(node_uuid, environ=resolved, opener=opener)
         except IronicObservationError as exc:
             blockers.append({"host": name, "code": f"PXE_CHAIN_IRONIC_OBSERVATION_FAILED:{exc}"})
             hosts.append({

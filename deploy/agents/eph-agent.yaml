@@ -43,6 +43,36 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eph-agent-ironic-observer
+  namespace: baremetal-operator-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list"]
+  - apiGroups: ["ironic.metal3.io"]
+    resources: ["ironics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eph-agent-ironic-observer
+  namespace: baremetal-operator-system
+subjects:
+  - kind: ServiceAccount
+    name: eph-agent
+    namespace: ai-agent-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eph-agent-ironic-observer
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: eph-agent-metal3-deployer
@@ -297,6 +327,12 @@ spec:
               value: /var/run/secrets/ai-agent/target-agent-bootstrap
             - name: EPH_CAPI_NAMESPACE
               value: metal3
+            - name: IRONIC_API_DISCOVERY
+              value: "true"
+            - name: IRONIC_NAMESPACE
+              value: baremetal-operator-system
+            - name: IRONIC_API_SCHEME
+              value: https
             - name: EPH_KUBECONFIG
               value: /var/run/secrets/ai-agent/capi-pivot/source/kubeconfig
           resources:

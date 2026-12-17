@@ -74,6 +74,13 @@ def bmh_document(
 
 def runner_for(document: dict[str, Any]) -> Any:
     def runner(arguments: list[str], timeout: int = 60, **kwargs):
+        if arguments[1] == "services":
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": '{"items": []}',
+                "stderr": "",
+            }
         assert arguments[:3] == [
             "get",
             "baremetalhosts.metal3.io",
@@ -182,14 +189,14 @@ def test_bmh_and_ironic_disagreement_is_not_treated_as_ready():
     assert {"host": "bmh-1", "code": "BMH_AND_IRONIC_DISAGREE"} in result["blockers"]
 
 
-def test_ironic_api_must_be_configured():
+def test_ironic_auth_discovery_failure_is_explicit():
     with pytest.raises(PxeChainError) as raised:
         observe(
             bmh_document(),
             node_document(),
             env={},
         )
-    assert raised.value.code == "PXE_CHAIN_IRONIC_API_NOT_CONFIGURED"
+    assert raised.value.code == "PXE_CHAIN_IRONIC_AUTH_UNAVAILABLE"
 
 
 def test_unknown_host_name_is_rejected():

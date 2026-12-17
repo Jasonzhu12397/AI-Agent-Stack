@@ -350,6 +350,19 @@ spec:
                 secretKeyRef:
                   name: target-agent-credentials
                   key: ironic-api-token
+                  optional: true
+            - name: IRONIC_API_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: target-agent-credentials
+                  key: ironic-api-username
+                  optional: true
+            - name: IRONIC_API_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: target-agent-credentials
+                  key: ironic-api-password
+                  optional: true
             - name: IRONIC_API_MICROVERSION
               value: "1.82"
             - name: IRONIC_INTERNAL_NTP_IP
