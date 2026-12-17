@@ -287,17 +287,19 @@ the mutations themselves, not only against a pass/fail summary.
 
 ## Provisioning network defaults are derived, never borrowed
 
-The Ironic template pre-fills `networking.interface` and `networking.ipAddress`
-from the deployment profile. The address sources, in order:
+The Ironic template pre-fills `networking.interface` and
+`networking.ipAddress` from the deployment profile. Address sources are:
 
 1. `ip_address` — the address the EPH owns (`eph_network_addresses.provisioning`
    or `.control`), entered in the UI.
 2. `ip_address_subnet` — the first free host of the provisioning subnet,
    skipping the segment's first usable host and every declared allocation pool.
-3. `dhcp` — an object configuring Ironic dnsmasq PXE address ranges. It is
-   independent of how the EPH obtains its own address; Ironic still requires a
-   static `ipAddress`. The DHCP object is incompatible with Ironic HA and requires host networking
-   applies only to static links).
+
+Ironic's optional `networking.dhcp` is a separate object configuring its
+dnsmasq PXE DHCP service (`networkCIDR`, `rangeBegin`, `rangeEnd`, and
+optional gateway/DNS/host options). It is not the EPH DHCP-client setting.
+Ironic still requires a static `networking.ipAddress`; DHCP service requires
+host networking and cannot be combined with Ironic high availability.
 
 The subnet gateway is never used as the provisioning address: it belongs to the
 router on that segment, so writing it into `networking.ipAddress` would put the
