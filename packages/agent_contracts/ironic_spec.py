@@ -134,7 +134,7 @@ def _dhcp_config(value: Any, ironic_version: str) -> dict[str, Any]:
         result["gatewayAddress"] = str(gateway_ip)
     dns = value.get("dns_address")
     serve_dns = value.get("serve_dns")
-    if dns is not None and serve_dns is True:
+    if dns is not None and serve_dns is not None:
         raise IronicSpecError("IRONIC_DHCP_DNS_CONFLICT")
     if dns is not None:
         result["dnsAddress"] = str(ipv4(dns, "IRONIC_DHCP_DNS_INVALID"))
@@ -146,7 +146,10 @@ def _dhcp_config(value: Any, ironic_version: str) -> dict[str, Any]:
         items = value.get(key)
         if items is not None:
             if not isinstance(items, list) or len(items) > 4096 or any(
-                not isinstance(item, str) or not item.strip() or len(item) > 512
+                not isinstance(item, str)
+                or not item.strip()
+                or len(item) > 512
+                or any(ord(char) < 32 or ord(char) == 127 for char in item)
                 for item in items
             ):
                 raise IronicSpecError("IRONIC_DHCP_CONFIG_INVALID")
