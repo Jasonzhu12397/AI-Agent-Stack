@@ -248,11 +248,11 @@ def _physical_ports(plan: dict[str, Any], link: str) -> list[str]:
 def pxe_boot_ports(plan: dict[str, Any]) -> list[str]:
     """Return the physical NICs the PXE / Live ISO boot path rides on.
 
-    The provisioning segment (VLAN 70 in the reference lab) is the network the
-    machine boots from, and it stacks on the control link alongside the control
-    planes. Resolving its base link down to the member ports tells an installer
-    which MAC can appear as ``bootMACAddress`` — the bond MAC never can, because
-    a bond is assembled by the OS rather than by the firmware PXE client.
+    The provisioning segment is the network the machine boots from. It may be
+    a dedicated physical link or a tagged VLAN on a shared control bond.
+    Resolving its base link down to physical member ports tells the installer
+    which observed MAC can appear as bootMACAddress — firmware cannot boot
+    from an OS-created bond or VLAN device.
     """
 
     network = network_by_role(plan, "provisioning") or network_by_role(plan, "control")
