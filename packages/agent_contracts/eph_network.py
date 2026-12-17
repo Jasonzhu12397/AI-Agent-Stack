@@ -24,7 +24,7 @@ BOND_OPTIONS = {
     "xmit_hash_policy": "layer3+4",
 }
 DEFAULT_BOND_MODE = "802.3ad"
-ADDRESSED_ROLES = ("provisioning", "control")
+ADDRESSED_ROLES = ("provisioning", "control", "bmc")
 _NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
 
 
@@ -250,9 +250,9 @@ def eph_network_state(
                 )
             add_default_route(network, link)
         elif network.get("dhcp"):
-            # A secondary segment may be addressed by DHCP (the provisioning
-            # network does this); disabling IPv4 there left the link dead.
             document["ipv4"] = {"enabled": True, "dhcp": True}
+        elif role == "bmc":
+            raise EphNetworkError("EPH_NETWORK_ADDRESS_REQUIRED:bmc")
         else:
             document["ipv4"] = {"enabled": False}
         document["ipv6"] = {"enabled": False, "dhcp": False}
