@@ -82,7 +82,8 @@ def provisioning_networking(
     # Only an address the EPH actually owns may be pre-filled, or one derived
     # from the provisioning subnet itself. The gateway belongs to the router on
     # that subnet, so handing it to ironic would put the router's IP on the EPH
-    # NIC. A DHCP-addressed provisioning link needs no static address at all.
+    # NIC. The EPH DHCP-client setting does not configure Ironic's DHCP server
+    # and does not remove Ironic's requirement for its own static address.
     address = (eph_address or "").split("/", 1)[0].strip()
     if address:
         networking["ip_address"] = address
