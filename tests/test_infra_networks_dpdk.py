@@ -51,6 +51,7 @@ def test_unknown_data_plane_is_rejected():
         _network(_network_payload(data_plane="userspace"), 0)
     assert error.value.args[0] == "INFRA_NETWORK_DATA_PLANE_INVALID"
 
+
 def _four_plane_profile(roce_members=None):
     return {
         "networks": [
