@@ -1190,7 +1190,7 @@ const pendingLoadBalancerServices = computed(
           <el-divider content-position="left">Fabric switch inventory</el-divider>
           <p class="nf-hint">
             Add switches to the same fabric. Assign each node-to-switch BGP session to one or more devices.
-            Execution is staged spine → border leaf → leaf → gateway and stops at the first failed read-back.
+            Apply is staged spine → border leaf → leaf → gateway; peer read-back starts only after all switch configurations are applied.
           </p>
           <div class="nf-peer-actions">
             <el-button size="small" @click="addFabricSwitch">Add switch to fabric</el-button>
