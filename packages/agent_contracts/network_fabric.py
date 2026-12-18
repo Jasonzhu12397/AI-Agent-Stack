@@ -251,6 +251,10 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
         value.get("local_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_LOCAL_IP_INVALID"
     )
     peer_ip = _ipv4(value.get("peer_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_PEER_IP_INVALID")
+    router_id = _ipv4(
+        value.get("router_id", local_ip),
+        f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_ROUTER_ID_INVALID",
+    )
     peer_asn = _asn(
         value.get("peer_asn"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_PEER_ASN_INVALID"
     )
@@ -283,6 +287,7 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
         "node_name": node_name,
         "local_ip": local_ip,
         "peer_ip": peer_ip,
+        "router_id": router_id,
         "peer_asn": peer_asn,
         "peer_type": peer_type,
         "vrf": _vrf(value.get("vrf", f"vrf-{plane.replace('_', '-')}")),
@@ -472,6 +477,8 @@ def _cross_check_bgp(
             raise NetworkFabricError(
                 f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_PEER_IP_OUTSIDE_PLANE"
             )
+        if peer["router_id"] == switch["router_id"]:
+            raise NetworkFabricError("NETWORK_FABRIC_ROUTER_ID_CONFLICT")
         if peer["peer_asn"] != switch["local_asn"]:
             raise NetworkFabricError(
                 f"NETWORK_FABRIC_BGP_PEER_{peer['name'].upper()}_PEER_ASN_MISMATCH"
@@ -593,6 +600,9 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     peer_endpoints = [(peer["node_name"], peer["peer_ip"]) for peer in routing["peers"]]
     if len(peer_endpoints) != len(set(peer_endpoints)):
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE")
+    peer_router_ids = [peer["router_id"] for peer in routing["peers"]]
+    if len(peer_router_ids) != len(set(peer_router_ids)):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE")
     if any(peer["plane"] != "external_data" for peer in routing["peers"]):
         raise NetworkFabricError("NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA")
 
@@ -693,7 +703,7 @@ def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]
             "peerAddress": peer["peer_ip"],
             "sourceAddress": peer["local_ip"],
             "peerPort": 179,
-            "routerID": plan["routing"]["router_id"],
+            "routerID": peer["router_id"],
         }
         if peer["bfd_enabled"]:
             peer_spec["bfdProfile"] = bfd_profile
