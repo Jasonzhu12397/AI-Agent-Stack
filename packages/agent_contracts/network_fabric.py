@@ -180,6 +180,8 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
     advertise = _bool(
         value.get("advertise"), f"NETWORK_FABRIC_PLANE_{key.upper()}_ADVERTISE_INVALID"
     )
+    if key == "roce_v2" and advertise:
+        raise NetworkFabricError("NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN")
     if key != "external_data" and advertise:
         raise NetworkFabricError("NETWORK_FABRIC_METALLB_ADVERTISEMENT_REQUIRES_BOND_DATA")
     auto_assign = _bool(
