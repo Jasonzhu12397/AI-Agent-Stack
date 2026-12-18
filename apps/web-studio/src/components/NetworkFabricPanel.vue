@@ -114,19 +114,6 @@ watch(
   },
 );
 watch(
-  () => switchBgp.value.local_asn,
-  (localAsn) => {
-    if (fabricTopologyEnabled.value) {
-      for (const device of additionalSwitches.value) device.local_asn = localAsn;
-    }
-  },
-);
-watch(fabricTopologyEnabled, (enabled) => {
-  if (enabled) {
-    for (const device of additionalSwitches.value) device.local_asn = switchBgp.value.local_asn;
-  }
-});
-watch(
   peerGroups,
   (groups) => {
     const names = new Set(groups.map((group) => group.name));
@@ -214,6 +201,19 @@ const calicoNodes = ref<Array<{
   transport_ip: string;
   route_reflector: boolean;
 }>>([]);
+watch(
+  () => switchBgp.value.local_asn,
+  (localAsn) => {
+    if (fabricTopologyEnabled.value) {
+      for (const device of additionalSwitches.value) device.local_asn = localAsn;
+    }
+  },
+);
+watch(fabricTopologyEnabled, (enabled) => {
+  if (enabled) {
+    for (const device of additionalSwitches.value) device.local_asn = switchBgp.value.local_asn;
+  }
+});
 watch(
   peers,
   (items) => {
