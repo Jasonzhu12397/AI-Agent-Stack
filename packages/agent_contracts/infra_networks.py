@@ -28,7 +28,7 @@ _PCI = re.compile(
 )
 _BOND_MODE = frozenset({"active-backup", "802.3ad", "balance-rr", "balance-xor"})
 _ROLES = frozenset(
-    {"control", "data", "storage-internal", "storage-external", "sriov", "provisioning", "bmc"}
+    {"control", "data", "storage-internal", "storage-external", "sriov", "roce", "provisioning", "bmc"}
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
 _MAX_NETWORKS = 64
@@ -458,7 +458,7 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         raise InfraNetworkError("INFRA_NETWORK_CONTROL_REQUIRED")
     if "data" not in roles:
         raise InfraNetworkError("INFRA_NETWORK_DATA_REQUIRED")
-    for role in ("control", "data", "storage-internal", "storage-external", "bmc"):
+    for role in ("control", "data", "storage-internal", "storage-external", "sriov", "roce", "bmc"):
         if sum(1 for network in networks if network["role"] == role) > 1:
             raise InfraNetworkError("INFRA_NETWORK_ROLE_DUPLICATE")
     cidr_networks = [
