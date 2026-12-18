@@ -90,15 +90,15 @@ def fabric_payload():
                     "vrf": "vrf-external",
                     "service_pool": "10.10.20.0/24",
                     "advertise": True,
+                    "auto_assign": True,
                 },
                 "ovs_dpdk": {
                     "enabled": True,
-                    "interface": "ens5f0",
-                    "service_interface": "bond-dpdk-svc",
+                    "interface": "bond-dpdk",
+                    "service_interface": "bond-data",
                     "cidr": "10.20.10.0/24",
                     "vrf": "vrf-dpdk",
-                    "service_pool": "10.20.20.0/24",
-                    "advertise": True,
+                    "advertise": False,
                 },
                 "roce_v2": {
                     "enabled": True,
@@ -133,12 +133,19 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     plan = plan_network_fabric(fabric_payload())
     assert plan["routing"]["local_asn"] == 65010
     assert plan["switch_bgp"]["local_asn"] == 65000
-    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
+    assert plan["planes"]["ovs_dpdk"]["interface"] == "bond-dpdk"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
     documents = render_network_fabric_manifests(plan)
     kinds = [item["kind"] for item in documents]
-    assert kinds.count("IPAddressPool") == 2
-    assert kinds.count("BGPAdvertisement") == 2
+    assert kinds.count("IPAddressPool") == 1
+    assert kinds.count("BGPAdvertisement") == 1
     assert kinds.count("FRRConfiguration") == 1
+    pool = next(item for item in documents if item["kind"] == "IPAddressPool")
+    assert pool["spec"]["addresses"] == ["10.10.20.0/24"]
+    assert pool["spec"]["autoAssign"] is True
+    advertisement = next(item for item in documents if item["kind"] == "BGPAdvertisement")
+    assert advertisement["spec"]["ipAddressPools"] == ["external-data-vip"]
+    assert advertisement["spec"]["peers"] == ["10.10.10.1"]
     frr = next(item for item in documents if item["kind"] == "FRRConfiguration")
     neighbors = frr["spec"]["routers"][0]["neighbors"]
     assert {item["address"] for item in neighbors} == {"10.10.10.1", "10.20.10.1"}
@@ -150,8 +157,8 @@ def test_network_fabric_allows_dpdk_service_interface_to_share_business_data_nic
     payload = fabric_payload()
     plan = plan_network_fabric(payload)
     assert plan["planes"]["external_data"]["interface"] == "bond-data"
-    assert plan["planes"]["ovs_dpdk"]["interface"] == "ens5f0"
-    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
+    assert plan["planes"]["ovs_dpdk"]["interface"] == "bond-dpdk"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
 
 
 def test_network_fabric_rejects_dpdk_service_interface_on_roce_nic():
@@ -206,6 +213,33 @@ def test_network_fabric_rejects_dpdk_vfio_for_bgp():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED"
+
+
+def test_network_fabric_rejects_dpdk_load_balancer_pool():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["ovs_dpdk"]["service_pool"] = "10.20.20.0/24"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA"
+
+
+def test_network_fabric_rejects_bgp_peer_on_dpdk_plane():
+    payload = fabric_payload()
+    payload["spec"]["routing"]["bgp"]["peers"][0]["plane"] = "ovs_dpdk"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA"
+
+
+def test_network_fabric_can_disable_automatic_load_balancer_ip_assignment():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["external_data"]["auto_assign"] = False
+    plan = plan_network_fabric(payload)
+    pool = next(
+        item for item in render_network_fabric_manifests(plan)
+        if item["kind"] == "IPAddressPool"
+    )
+    assert pool["spec"]["autoAssign"] is False
 
 
 def test_network_fabric_rejects_roce_vip_advertisement():
