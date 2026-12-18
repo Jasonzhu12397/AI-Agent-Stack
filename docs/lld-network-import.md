@@ -20,7 +20,7 @@ networks:
     gateway: 172.18.0.1
     ip_pool_start: 172.18.0.10
     ip_pool_end: 172.18.0.250
-    bond_name: bond_control
+    bond_name: bond-control
     bond_interfaces: [eno1, eno2]
     bond_mode: active-backup
     default_route: true
@@ -37,7 +37,7 @@ networks:
     role: data
     vlan: 3220
     cidr: 10.0.10.0/24
-    bond_name: bond_data
+    bond_name: bond-data
     bond_interfaces: [ens1f0, ens1f1]
     bond_mode: 802.3ad
     host_roles: [worker]
