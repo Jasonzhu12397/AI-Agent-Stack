@@ -1719,6 +1719,12 @@ mod tests {
             }]
         });
         assert!(validate(&value).is_ok());
+        value["fabric_topology"]["links"][0]["endpoints"][1]["device_id"] = json!("spine-01");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_UNDERLAY_LINK_DEVICE_DUPLICATE"
+        );
+        value["fabric_topology"]["links"][0]["endpoints"][1]["device_id"] = json!("leaf-01");
         value["fabric_topology"]["links"][0]["endpoints"][0].as_object_mut().unwrap().remove("interface");
         assert_eq!(
             validate(&value).unwrap_err().0,
