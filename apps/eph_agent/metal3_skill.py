@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -198,6 +199,7 @@ def apply_baremetalhosts(
         payload.get("required_host_links"),
         required_mtus=payload.get("required_host_link_mtus"),
     )
+    provisioning = _check_eph_provisioning_address(payload.get("eph_provisioning"))
     bmc_mode = os.environ.get("METAL3_BMC_PREFLIGHT", "").strip().lower()
     bmc = None
     if bmc_mode in {"1", "true", "report", "strict"}:
@@ -205,6 +207,7 @@ def apply_baremetalhosts(
     evidence = _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
     evidence["ironic_api"] = ironic
     evidence["host_links"] = links
+    evidence["eph_provisioning"] = provisioning
     evidence["bmc_reachability"] = {
         "checked": bmc is not None,
         "strict": bmc_mode == "strict",
@@ -574,6 +577,82 @@ def _check_required_host_links(
         "missing": [],
         "down": [],
     }
+
+
+def _observe_host_addresses(link: str) -> list[str]:
+    if (
+        os.environ.get("AGENT_RUNTIME", "").strip().lower() == "pod"
+        and os.environ.get("EPH_HOST_LINK_NETNS", "").strip().lower() != "host"
+    ):
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_ISOLATED_NETNS")
+    completed = subprocess.run(
+        ["ip", "-j", "addr", "show", link],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE")
+    try:
+        items = json.loads(completed.stdout or "[]")
+    except (TypeError, ValueError) as exc:
+        raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE") from exc
+    if not isinstance(items, list):
+        raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE")
+    addresses = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE")
+        for entry in item.get("addr_info") or []:
+            local = entry.get("local") if isinstance(entry, dict) else None
+            family = entry.get("family") if isinstance(entry, dict) else None
+            if family == "inet" and isinstance(local, str):
+                addresses.append(local)
+    return addresses
+
+
+def _check_eph_provisioning_address(
+    provisioning: Any,
+    address_reader: Callable[[str], list[str]] | None = None,
+) -> dict[str, Any]:
+    """The EPH must already own an address on the provisioning segment.
+
+    PXE/DHCP traffic is served from this interface; if the EPH has no address
+    in the provisioning CIDR, machines cannot boot even though every Kubernetes
+    object is Ready.
+    """
+
+    if provisioning is None:
+        return {"checked": False}
+    if (
+        not isinstance(provisioning, dict)
+        or not isinstance(provisioning.get("link"), str)
+        or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", provisioning["link"])
+        or not isinstance(provisioning.get("cidr"), str)
+    ):
+        raise Metal3SkillError("METAL3_EPH_PROVISIONING_CONFIG_INVALID")
+    link = provisioning["link"]
+    try:
+        network = ipaddress.ip_network(provisioning["cidr"], strict=False)
+    except ValueError as exc:
+        raise Metal3SkillError("METAL3_EPH_PROVISIONING_CONFIG_INVALID") from exc
+    addresses = (address_reader or _observe_host_addresses)(link)
+    if not isinstance(addresses, list) or any(not isinstance(ip, str) for ip in addresses):
+        raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE")
+    matched = []
+    for address in addresses:
+        try:
+            if ipaddress.ip_address(address) in network:
+                matched.append(address)
+        except ValueError:
+            continue
+    if not matched:
+        raise Metal3SkillError(
+            f"METAL3_EPH_PROVISIONING_ADDRESS_MISSING:{link}:{provisioning['cidr']}"
+        )
+    return {"checked": True, "link": link, "cidr": provisioning["cidr"], "addresses": matched}
 
 
 def _discover_capi_api_versions(

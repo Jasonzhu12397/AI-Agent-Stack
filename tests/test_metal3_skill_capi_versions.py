@@ -312,6 +312,30 @@ def test_stale_host_inventory_is_rejected(monkeypatch, tmp_path):
         metal3_skill._observe_host_link_states()
 
 
+def test_eph_must_hold_an_address_on_the_provisioning_segment():
+    evidence = metal3_skill._check_eph_provisioning_address(
+        {"link": "eno1.70", "cidr": "192.168.70.0/24"},
+        lambda _link: ["192.168.70.10"],
+    )
+    assert evidence == {
+        "checked": True,
+        "link": "eno1.70",
+        "cidr": "192.168.70.0/24",
+        "addresses": ["192.168.70.10"],
+    }
+
+
+def test_eph_without_a_provisioning_address_fails_closed():
+    with pytest.raises(
+        Metal3SkillError,
+        match=r"METAL3_EPH_PROVISIONING_ADDRESS_MISSING:eno1\.70:192\.168\.70\.0/24",
+    ):
+        metal3_skill._check_eph_provisioning_address(
+            {"link": "eno1.70", "cidr": "192.168.70.0/24"},
+            lambda _link: ["10.0.0.5"],
+        )
+
+
 def test_eph_link_mtus_follow_the_planned_segments():
     from packages.agent_contracts.infra_networks import eph_host_link_mtus
 

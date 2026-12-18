@@ -124,6 +124,13 @@ default 300) rejects stale files. A pod without either source fails with
 `METAL3_HOST_LINK_INVENTORY_ISOLATED_NETNS` instead of reading pod interfaces
 and reporting a misleading missing link.
 
+When the profile declares a provisioning segment with a CIDR, the EPH must
+already hold an IPv4 address inside that CIDR on the provisioning link before
+any BMH is registered; otherwise PXE/DHCP has no serving address and the apply
+fails with
+`METAL3_EPH_PROVISIONING_ADDRESS_MISSING:<link>:<cidr>`. The matching addresses
+are recorded in the apply evidence.
+
 ## What still requires real hardware
 
 The repository unit tests mock Redfish and kubectl responses. They do not prove:

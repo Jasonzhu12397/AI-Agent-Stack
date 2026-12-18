@@ -673,12 +673,15 @@ def execute(
                 raise Metal3SkillError("METAL3_BMH_HOST_PLAN_REQUIRED")
             required_host_links = payload.get("required_host_links")
             required_host_link_mtus = payload.get("required_host_link_mtus")
+            eph_provisioning = payload.get("eph_provisioning")
             profile = payload.get("infra_network_profile")
             if isinstance(profile, dict):
                 from packages.agent_contracts.infra_networks import (
                     InfraNetworkError,
                     eph_host_link_mtus,
                     eph_host_links,
+                    network_by_role,
+                    network_link_id,
                     plan_infra_networks,
                 )
 
@@ -686,6 +689,16 @@ def execute(
                     plan = plan_infra_networks(profile)
                     required_host_links = eph_host_links(plan)
                     required_host_link_mtus = eph_host_link_mtus(plan)
+                    provisioning = network_by_role(plan, "provisioning")
+                    if (
+                        provisioning is not None
+                        and provisioning.get("enabled", True)
+                        and isinstance(provisioning.get("cidr"), str)
+                    ):
+                        eph_provisioning = {
+                            "link": network_link_id(plan, provisioning),
+                            "cidr": provisioning["cidr"],
+                        }
                 except InfraNetworkError as exc:
                     raise Metal3SkillError(
                         "INFRA_NETWORK_PROFILE_INVALID:" + str(exc)
@@ -700,6 +713,7 @@ def execute(
                     "manifests": rendered,
                     "required_host_links": required_host_links,
                     "required_host_link_mtus": required_host_link_mtus,
+                    "eph_provisioning": eph_provisioning,
                 },
                 _run_kubectl,
                 lease_lost_event,
