@@ -426,6 +426,9 @@ class FakeRunner:
                 }]}),
             }
         if argv[:2] == ["get", "frrnodestates.frrk8s.metallb.io"]:
+            running_config = "router bgp 65010\\n"
+            if self.advertise_vip:
+                running_config += " network 10.10.20.10/32"
             return {
                 "available": True,
                 "returncode": 0,
@@ -434,7 +437,7 @@ class FakeRunner:
                     "status": {
                         "lastConversionResult": "success",
                         "lastReloadResult": "success",
-                        "runningConfig": "router bgp 65010\\n" + (" network 10.10.20.10/32" if self.advertise_vip else ""),
+                        "runningConfig": running_config,
                     },
                 }]}),
             }
