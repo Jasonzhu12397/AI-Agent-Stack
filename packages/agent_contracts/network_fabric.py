@@ -837,7 +837,8 @@ def render_switch_bgp_config(plan: dict[str, Any], vendor: str | None = None) ->
             f" neighbor {name} timers {group['keepalive_seconds']} {group['hold_seconds']}"
         )
         if group["bfd_enabled"]:
-            lines.append(f" neighbor {name} fall-over bfd")
+            bfd_command = "fall-over bfd" if syntax == "ios" else "bfd"
+            lines.append(f" neighbor {name} {bfd_command}")
     for neighbor in switch["neighbors"]:
         if neighbor.get("peer_group"):
             lines.append(f" neighbor {neighbor['peer_ip']} peer-group {neighbor['peer_group']}")
