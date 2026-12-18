@@ -197,7 +197,12 @@ pub fn validate(value: &Value) -> Result<Value> {
                 .filter(|roce| bool_field(roce, "enabled"))
                 .and_then(|roce| roce.get("interface"))
                 .and_then(Value::as_str);
-            if service == interface || roce_interface == Some(service.as_str()) {
+            if service == interface {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC",
+                ));
+            }
+            if roce_interface == Some(service.as_str()) {
                 return Err(NetworkFabricError::new(
                     "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_DATA_NIC",
                 ));
