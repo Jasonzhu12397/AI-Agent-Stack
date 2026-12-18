@@ -257,7 +257,11 @@ def _observe_load_balancer_services(
         metadata = item.get("metadata", {})
         spec = item.get("spec", {})
         status = item.get("status", {})
-        if not isinstance(metadata, dict) or not isinstance(spec, dict) or not isinstance(status, dict):
+        if (
+            not isinstance(metadata, dict)
+            or not isinstance(spec, dict)
+            or not isinstance(status, dict)
+        ):
             continue
         if spec.get("type") != "LoadBalancer":
             continue
@@ -455,7 +459,9 @@ def execute_network_fabric(
 
             if (
                 not _crd_installed("ipaddresspools.metallb.io", runner)
-                or not _resource_exists("deployment/metallb-controller", metallb["namespace"], runner)
+                or not _resource_exists(
+                    "deployment/metallb-controller", metallb["namespace"], runner
+                )
                 or not _resource_exists("daemonset/speaker", metallb["namespace"], runner)
             ):
                 text = _read_manifest(files["metallb"])
@@ -567,7 +573,9 @@ def execute_network_fabric(
                 continue
             node_name = endpoint.get("nodeName")
             if isinstance(node_name, str) and node_name:
-                endpoint_nodes_by_service.setdefault((namespace, service_name), set()).add(node_name)
+                endpoint_nodes_by_service.setdefault(
+                    (namespace, service_name), set()
+                ).add(node_name)
     unadvertised_services: list[dict[str, Any]] = []
     for service in load_balancer_services:
         pool_addresses = []
