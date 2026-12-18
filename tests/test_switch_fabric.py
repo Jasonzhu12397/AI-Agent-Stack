@@ -401,3 +401,91 @@ def test_cisco_cli_renders_peer_group_before_members():
     assert group_index < member_index
     assert " neighbor leaf-to-spine timers 3 9" in commands
     assert " neighbor leaf-to-spine fall-over bfd" in commands
+
+
+def _fleet_payload():
+    return {
+        "apiVersion": "infrastructure.ai/v1",
+        "kind": "NetworkFabric",
+        "spec": {
+            "switch_bgp": {
+                "enabled": True,
+                "vendor": "frr",
+                "local_asn": 65000,
+                "peer_groups": [{"name": "leaf-to-spine", "peer_asn": 65010}],
+                "devices": [
+                    {
+                        "id": "leaf-01",
+                        "role": "leaf",
+                        "vendor": "frr",
+                        "local_asn": 65000,
+                        "router_id": "10.0.0.2",
+                        "management": {"transport": "ssh", "host": "192.0.2.2"},
+                        "neighbors": [{"name": "spine-01", "peer_ip": "10.0.0.1"}],
+                    },
+                    {
+                        "id": "spine-01",
+                        "role": "spine",
+                        "vendor": "frr",
+                        "local_asn": 65000,
+                        "router_id": "10.0.0.1",
+                        "management": {"transport": "ssh", "host": "192.0.2.1"},
+                        "neighbors": [{"name": "leaf-01", "peer_ip": "10.0.0.2"}],
+                    },
+                ],
+            }
+        },
+    }
+
+
+def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
+    calls = []
+
+    def fake_apply(value, **kwargs):
+        switch = value["spec"]["switch_bgp"]
+        calls.append(switch["management"]["host"])
+        return {
+            "switch_bgp_verified": True,
+            "switch_bgp_sessions": [{"peer": switch["neighbors"][0]["peer_ip"], "state": "established"}],
+            "side_effects": kwargs["mode"] == "apply",
+        }
+
+    monkeypatch.setattr(switch_fabric, "apply_switch_bgp", fake_apply)
+    evidence = switch_fabric.apply_switch_bgp_fleet(
+        _fleet_payload(), mode="apply", deployment_id="nf-fleet", change_approval_id="CHG-1"
+    )
+    assert calls == ["192.0.2.1", "192.0.2.2"]
+    assert evidence["switch_fabric_verified"] is True
+    assert evidence["switch_fabric_device_count"] == 2
+    assert evidence["side_effects"] is True
+
+
+def test_switch_fleet_halts_after_first_failed_device_and_returns_evidence(monkeypatch):
+    calls = []
+
+    def fake_apply(value, **kwargs):
+        switch = value["spec"]["switch_bgp"]
+        host = switch["management"]["host"]
+        calls.append(host)
+        if host == "192.0.2.1":
+            return {"switch_bgp_verified": True, "side_effects": True}
+        raise switch_fabric.SwitchFabricError("DEVICE_AUTH_FAILED", side_effects=False)
+
+    monkeypatch.setattr(switch_fabric, "apply_switch_bgp", fake_apply)
+    with pytest.raises(switch_fabric.SwitchFabricFleetError) as error:
+        switch_fabric.apply_switch_bgp_fleet(
+            _fleet_payload(), mode="apply", deployment_id="nf-fleet", change_approval_id="CHG-1"
+        )
+    assert calls == ["192.0.2.1", "192.0.2.2"]
+    assert error.value.side_effects is True
+    assert error.value.evidence["switch_fabric_failed_device"] == "leaf-01"
+    assert len(error.value.evidence["switch_fabric_devices"]) == 1
+
+
+def test_switch_fleet_rejects_duplicate_device_ids_before_side_effects():
+    payload = _fleet_payload()
+    payload["spec"]["switch_bgp"]["devices"][1]["id"] = "leaf-01"
+    with pytest.raises(switch_fabric.SwitchFabricFleetError) as error:
+        switch_fabric.apply_switch_bgp_fleet(payload, mode="plan", deployment_id="nf-fleet")
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID"
+    assert error.value.side_effects is False
