@@ -49,8 +49,8 @@ peering before anything is applied:
 - The Kubernetes API VIP must use `external_ha` or `control_plane`, never
   MetalLB.
 
-The contract renders a business `IPAddressPool`, one `BGPPeer` per
-business gateway, optional `BFDProfile` resources, and a `BGPAdvertisement`
+The contract renders a business `IPAddressPool`, one node-scoped `BGPPeer` per
+node-to-gateway session, optional `BFDProfile` resources, and a `BGPAdvertisement`
 whose `peers` field references the BGPPeer resource names (not peer IPs).
 MetalLB's FRR-K8s backend generates the per-node `FRRConfiguration`; the
 Target Agent does not create a competing duplicate neighbor configuration.
