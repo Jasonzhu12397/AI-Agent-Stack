@@ -1498,3 +1498,37 @@ webhooks:
     resources:
     - frrconfigurations
   sideEffects: None
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metallb-speaker-frrk8s
+  namespace: frr-k8s-system
+rules:
+- apiGroups:
+  - frrk8s.metallb.io
+  resources:
+  - frrconfigurations
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metallb-speaker-frrk8s
+  namespace: frr-k8s-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metallb-speaker-frrk8s
+subjects:
+- kind: ServiceAccount
+  name: speaker
+  namespace: metallb-system
