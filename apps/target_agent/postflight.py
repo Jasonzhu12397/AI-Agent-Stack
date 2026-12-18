@@ -203,8 +203,6 @@ def verify_target_postflight(
         "calico_enabled",
         "multus_enabled",
         "ovs_enabled",
-        "sriov_cni_enabled",
-        "sriov_dpdk_enabled",
     )
     if any(worker_network_contract.get(flag) is not True for flag in contract_flags):
         raise PostflightError("POSTFLIGHT_NETWORK_CONTRACT_COMPONENT_DISABLED")
@@ -475,7 +473,7 @@ def verify_target_postflight(
     ovs_nads = []
     sriov_resource_names = set()
     required_attachments = worker_network_contract.get("required_network_attachments")
-    if not isinstance(required_attachments, list) or not required_attachments:
+    if not isinstance(required_attachments, list):
         raise PostflightError("POSTFLIGHT_REQUIRED_NETWORK_ATTACHMENTS_INVALID")
     observed_nads = {}
     for nad in nads:
@@ -548,10 +546,14 @@ def verify_target_postflight(
             sriov_resource_names.add(expected_resource)
         else:
             ovs_nads.append(nad)
-    if not sriov_nads or not sriov_resource_names:
-        raise PostflightError("POSTFLIGHT_SRIOV_DATA_PLANE_NAD_MISSING")
     if not ovs_nads:
         raise PostflightError("POSTFLIGHT_OVS_DATA_PLANE_NAD_MISSING")
+    if sriov_resource_names and not sriov_nads:
+        raise PostflightError("POSTFLIGHT_SRIOV_DATA_PLANE_NAD_MISSING")
+    if sriov_resource_names and worker_network_contract.get("sriov_cni_enabled") is not True:
+        raise PostflightError("POSTFLIGHT_SRIOV_CNI_DISABLED")
+    if worker_network_contract.get("dpdk_interface") and worker_network_contract.get("sriov_dpdk_enabled") is not True:
+        raise PostflightError("POSTFLIGHT_DPDK_FEATURE_DISABLED")
 
     worker_allocatable = {}
     for node in ready_workers:
