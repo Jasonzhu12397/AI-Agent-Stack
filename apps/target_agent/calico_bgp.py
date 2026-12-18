@@ -6,7 +6,7 @@ ROLE_LABEL = "ai-agent-stack.io/calico-role"
 MANAGED_LABEL = "ai-agent-stack.io/managed-by"
 
 
-def render_calico_bgp_manifests(plan: dict) -> list[dict[str, Any]]:
+def render_calico_bgp_manifests(plan: dict) -> list[dict]:
     """Render explicit Calico node addresses and the selected iBGP topology."""
     config = plan.get("calico_bgp")
     if not config or not config.get("enabled"):
