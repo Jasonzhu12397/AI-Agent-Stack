@@ -7,7 +7,7 @@ require_root
 require_command ip
 require_command hostname
 
-interface=${EPH_MANAGEMENT_INTERFACE:-$(detect_primary_interface)}
+interface=${EPH_MANAGEMENT_INTERFACE:-bond-control}
 [[ -n "$interface" ]] || fatal "no management interface with a global IPv4 address was found"
 
 if [[ -n "${EPH_MANAGEMENT_INTERFACE:-}" ]]; then
