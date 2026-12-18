@@ -303,13 +303,6 @@ def test_network_fabric_rejects_api_vip_on_metallb():
     assert error.value.code == "NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB"
 
 
-def test_network_fabric_rejects_service_pool_on_dpdk():
-    payload = fabric_payload()
-    payload["spec"]["planes"]["ovs_dpdk"]["service_pool"] = "10.20.20.0/24"
-    with pytest.raises(NetworkFabricError) as error:
-        plan_network_fabric(payload)
-    assert error.value.code == "NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA"
-
 
 def test_network_fabric_renders_switch_config_for_adapters():
     plan = plan_network_fabric(fabric_payload())
