@@ -90,7 +90,20 @@ const peers = ref([
     vrf: "vrf-external",
     bfd: true,
   },
+  {
+    name: "dc-gateway-dpdk",
+    plane: "ovs_dpdk",
+    local_ip: "10.20.10.11",
+    peer_ip: "10.20.10.1",
+    peer_asn: 65000,
+    peer_type: "external",
+    vrf: "vrf-dpdk",
+    bfd: true,
+  },
 ]);
+const activePeers = computed(() =>
+  peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled),
+);
 
 const switchBgp = ref({ vendor: "sonic", local_asn: 65000, router_id: "10.10.10.1" });
 const switchManagement = ref({
@@ -208,7 +221,7 @@ function buildPayload(): Record<string, unknown> {
           bgp: {
             local_asn: bgp.value.local_asn,
             router_id: bgp.value.router_id,
-            peers: peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled).map((peer) => ({
+            peers: activePeers.value.map((peer) => ({
               ...peer,
               local_ip: peer.local_ip,
               peer_ip: peer.peer_ip,
@@ -224,7 +237,7 @@ function buildPayload(): Record<string, unknown> {
           vendor: switchBgp.value.vendor,
           local_asn: switchBgp.value.local_asn,
           router_id: switchBgp.value.router_id,
-          neighbors: peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled).map((peer) => ({
+          neighbors: activePeers.value.map((peer) => ({
             name: peer.name,
             plane: peer.plane,
             local_ip: peer.peer_ip,
@@ -243,7 +256,7 @@ function buildPayload(): Record<string, unknown> {
 }
 
 function peerFor(plane: string) {
-  return peers.value.find((peer) => peer.plane === plane);
+  return planes.value[plane as keyof typeof planes.value]?.enabled\n    ? peers.value.find((peer) => peer.plane === plane)\n    : undefined;
 }
 
 async function waitForCommand(
@@ -545,7 +558,7 @@ const renderedObjects = computed(
         <el-form label-position="top" size="small">
           <el-form-item label="Local ASN"><el-input-number v-model="bgp.local_asn" :min="1" controls-position="right" /></el-form-item>
           <el-form-item label="Router ID"><el-input v-model="bgp.router_id" /></el-form-item>
-          <el-table :data="peers" size="small">
+          <el-table :data="activePeers" size="small">
             <el-table-column prop="plane" label="Plane" width="120" />
             <el-table-column prop="local_ip" label="Local IP" width="130" />
             <el-table-column prop="peer_ip" label="Peer IP" width="130" />
