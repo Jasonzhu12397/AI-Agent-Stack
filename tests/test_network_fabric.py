@@ -7,6 +7,7 @@ from apps.target_agent.network_fabric import (
     NetworkFabricInstallError,
     execute_network_fabric,
 )
+from packages.agent_contracts.customer_peering import render_customer_edge_frr
 from packages.agent_contracts.network_fabric import (
     NetworkFabricError,
     plan_network_fabric,
@@ -728,3 +729,79 @@ def test_switch_bgp_peer_group_rejects_unsupported_ios_xr_adapter():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_VENDOR_UNSUPPORTED"
+
+
+
+def customer_edge_payload():
+    payload = fabric_payload()
+    payload["spec"]["switch_inventory"] = [
+        {"id": "bl-01", "role": "border_leaf"},
+        {"id": "leaf-01", "role": "leaf"},
+        {"id": "spine-01", "role": "spine"},
+    ]
+    payload["spec"]["customer_edge"] = {
+        "border_leaf_id": "bl-01",
+        "local_asn": 65100,
+        "router_id": "192.0.2.10",
+        "vrf": "customer-a",
+        "peers": [
+            {
+                "name": "customer-a-pe-01",
+                "local_ip": "192.0.2.10",
+                "peer_ip": "192.0.2.11",
+                "peer_asn": 65200,
+                "import_policy": "CUSTOMER_A_IN",
+                "export_policy": "CUSTOMER_A_OUT",
+                "max_prefix": 5000,
+                "address_families": ["ipv4"],
+                "bfd": True,
+            }
+        ],
+    }
+    return payload
+
+
+def test_customer_peering_is_separate_from_metallb_and_targets_border_leaf():
+    payload = customer_edge_payload()
+    plan = plan_network_fabric(payload)
+    edge = plan["customer_edge"]
+    assert edge["target_switch_id"] == "bl-01"
+    assert edge["target_role"] == "border_leaf"
+    assert edge["session_class"] == "customer_edge"
+    assert edge["peers"][0]["peer_asn"] == 65200
+    manifest_peers = [
+        item["spec"]["peerAddress"]
+        for item in render_network_fabric_manifests(plan)
+        if item["kind"] == "BGPPeer"
+    ]
+    assert manifest_peers == ["10.10.10.1"]
+    rendered = render_customer_edge_frr(edge)
+    assert "neighbor 192.0.2.11 remote-as 65200" in rendered
+    assert "neighbor 192.0.2.11 maximum-prefix 5000" in rendered
+    assert "neighbor 192.0.2.11 route-map CUSTOMER_A_IN in" in rendered
+    assert "neighbor 192.0.2.11 route-map CUSTOMER_A_OUT out" in rendered
+
+
+@pytest.mark.parametrize("role", ["leaf", "spine", "gateway"])
+def test_customer_peering_rejects_non_border_leaf_targets(role):
+    payload = customer_edge_payload()
+    payload["spec"]["switch_inventory"][0]["role"] = role
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "CUSTOMER_EDGE_TARGET_MUST_BE_BORDER_LEAF"
+
+
+def test_customer_peering_requires_explicit_import_and_export_policies():
+    payload = customer_edge_payload()
+    del payload["spec"]["customer_edge"]["peers"][0]["import_policy"]
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "CUSTOMER_EDGE_IMPORT_POLICY_REQUIRED_OR_INVALID"
+
+
+def test_customer_peering_rejects_peer_collision_with_workload_bgp():
+    payload = customer_edge_payload()
+    payload["spec"]["customer_edge"]["peers"][0]["peer_ip"] = "10.10.10.1"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP"
