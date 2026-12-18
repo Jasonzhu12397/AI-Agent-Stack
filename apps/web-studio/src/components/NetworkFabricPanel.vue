@@ -803,6 +803,7 @@ const pendingLoadBalancerServices = computed(
         <el-table-column prop="detail" label="Detail" min-width="200" />
       </el-table>
       <el-table v-if="sessions.length" :data="sessions" size="small">
+        <el-table-column prop="node" label="Kubernetes node" min-width="150" />
         <el-table-column prop="peer" label="Peer" min-width="140" />
         <el-table-column prop="state" label="State" width="120" />
         <el-table-column prop="asn" label="Remote ASN" width="110" />
