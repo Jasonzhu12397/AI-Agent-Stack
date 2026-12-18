@@ -394,6 +394,7 @@ async function refreshStatus(): Promise<void> {
       .filter((fabric): fabric is NonNullable<typeof fabric> => Boolean(fabric));
     const serviceAssignments = new Map<string, Record<string, unknown>>();
     const observedPools = new Map<string, Record<string, unknown>>();
+    const observedPeers = new Map<string, Record<string, unknown>>();
     for (const fabric of fabrics) {
       for (const service of fabric.load_balancer_services ?? []) {
         const key = `${String(service.namespace ?? "default")}/${String(service.name ?? "")}`;
@@ -402,6 +403,10 @@ async function refreshStatus(): Promise<void> {
       for (const pool of fabric.metallb_pools ?? []) {
         const key = String(pool.name ?? "");
         if (key) observedPools.set(key, pool);
+      }
+      for (const peer of fabric.metallb_bgp_peers ?? []) {
+        const key = String(peer.name ?? "");
+        if (key) observedPeers.set(key, peer);
       }
     }
     result.value = {
@@ -413,6 +418,7 @@ async function refreshStatus(): Promise<void> {
       bgp_sessions: fabrics.flatMap((fabric) => fabric.bgp_sessions ?? []),
       network_fabric_load_balancer_services: Array.from(serviceAssignments.values()),
       network_fabric_pools: Array.from(observedPools.values()),
+      network_fabric_bgp_peers: Array.from(observedPeers.values()),
     };
     if (!snapshot.node_count) {
       error.value = "No fabric command has been recorded for this deployment id.";
@@ -558,6 +564,9 @@ const loadBalancerServices = computed(
 );
 const metallbPools = computed(
   () => (result.value?.network_fabric_pools as Array<Record<string, unknown>>) ?? [],
+);
+const metallbPeers = computed(
+  () => (result.value?.network_fabric_bgp_peers as Array<Record<string, unknown>>) ?? [],
 );
 const pendingLoadBalancerServices = computed(
   () => loadBalancerServices.value.filter((service) => service.pending),
@@ -843,6 +852,15 @@ const pendingLoadBalancerServices = computed(
         <el-table-column prop="asn" label="Remote ASN" width="110" />
         <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
       </el-table>
+      <div v-if="metallbPeers.length" class="nf-lb-status">
+        <strong>MetalLB BGPPeer resources</strong>
+        <el-table :data="metallbPeers" size="small">
+          <el-table-column prop="name" label="Peer resource" min-width="180" />
+          <el-table-column prop="node_name" label="Kubernetes node" min-width="150" />
+          <el-table-column prop="peer_address" label="Gateway IP" min-width="140" />
+          <el-table-column prop="peer_asn" label="Gateway ASN" width="120" />
+        </el-table>
+      </div>
       <div v-if="metallbPools.length" class="nf-lb-status">
         <strong>MetalLB IPAddressPool</strong>
         <el-table :data="metallbPools" size="small">
