@@ -455,6 +455,7 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
         calls.append(switch["management"]["host"])
         return {
             "switch_bgp_verified": True,
+            "switch_bgp_gate_ready": True,
             "switch_bgp_sessions": [
                 {"peer": switch["neighbors"][0]["peer_ip"], "state": "established"}
             ],
@@ -467,6 +468,7 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
     )
     assert calls == ["192.0.2.1", "192.0.2.2"]
     assert evidence["switch_fabric_verified"] is True
+    assert evidence["switch_fabric_gate_ready"] is True
     assert evidence["switch_fabric_device_count"] == 2
     assert evidence["side_effects"] is True
 
@@ -500,3 +502,20 @@ def test_switch_fleet_rejects_duplicate_device_ids_before_side_effects():
         switch_fabric.apply_switch_bgp_fleet(payload, mode="plan", deployment_id="nf-fleet")
     assert error.value.code == "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID"
     assert error.value.side_effects is False
+
+
+def test_switch_fleet_gate_requires_every_device_gate_to_be_ready(monkeypatch):
+    def fake_apply(value, **kwargs):
+        switch = value["spec"]["switch_bgp"]
+        return {
+            "switch_bgp_verified": True,
+            "switch_bgp_gate_ready": switch["management"]["host"] != "192.0.2.2",
+            "side_effects": False,
+        }
+
+    monkeypatch.setattr(switch_fabric, "apply_switch_bgp", fake_apply)
+    evidence = switch_fabric.apply_switch_bgp_fleet(
+        _fleet_payload(), mode="status", deployment_id="nf-fleet"
+    )
+    assert evidence["switch_fabric_verified"] is True
+    assert evidence["switch_fabric_gate_ready"] is False
