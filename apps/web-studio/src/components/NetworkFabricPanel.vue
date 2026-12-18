@@ -680,7 +680,7 @@ const pendingLoadBalancerServices = computed(
         <el-form label-position="top" size="small">
           <el-form-item label="Local ASN"><el-input-number v-model="bgp.local_asn" :min="1" controls-position="right" /></el-form-item>
           <p class="fleet-hint">
-            Configure one peer per node. Each BGPPeer is restricted by
+            Configure one peer per node-to-gateway session; a node may have multiple gateway peers. Each BGPPeer is restricted by
             kubernetes.io/hostname so every speaker uses that node's bond-data IP.
             The node's BGP router ID is derived from its bond-data IP.
           </p>
