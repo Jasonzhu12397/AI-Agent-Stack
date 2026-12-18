@@ -574,7 +574,7 @@ def execute_network_fabric(
         and advertisements_ready
         and frr_configs_ready
     )
-        bgp_verified = (
+    bgp_verified = (
         bool(peers)
         and not missing_peers
         and not missing_peer_resources
