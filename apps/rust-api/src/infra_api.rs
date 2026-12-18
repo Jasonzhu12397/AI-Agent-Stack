@@ -536,6 +536,9 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
             if network.role == "roce" {
                 return Err("INFRA_NETWORK_ROCE_BOND_REQUIRED".into());
             }
+            if network.role == "sriov" && network.data_plane == "vfio-pci" {
+                return Err("INFRA_NETWORK_DPDK_BOND_REQUIRED".into());
+            }
             continue;
         };
         let bond_name = bond.get("name").and_then(Value::as_str).unwrap_or("");
@@ -543,6 +546,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
             "control" => Some("bond-control"),
             "data" => Some("bond-data"),
             "roce" => Some("bond-roce"),
+            "sriov" if network.data_plane == "vfio-pci" => Some("bond-dpdk"),
             _ => None,
         };
         if expected_name.is_some_and(|expected| expected != bond_name) {
