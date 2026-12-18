@@ -771,6 +771,28 @@ mod tests {
     }
 
     #[test]
+    fn accepts_redundant_gateways_for_one_node() {
+        let mut value = sample();
+        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-secondary",
+            "node_name": "worker-1",
+            "plane": "external_data",
+            "local_ip": "10.10.10.11",
+            "peer_ip": "10.10.10.2",
+            "peer_asn": 65000,
+            "peer_type": "external"
+        }));
+        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-secondary",
+            "plane": "external_data",
+            "local_ip": "10.10.10.2",
+            "peer_ip": "10.10.10.11",
+            "peer_asn": 65010
+        }));
+        assert!(validate(&value).is_ok());
+    }
+
+    #[test]
     fn rejects_duplicate_node_peer_endpoint() {
         let mut value = sample();
         value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
