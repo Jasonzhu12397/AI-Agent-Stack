@@ -5,7 +5,7 @@ This directory is the offline input for the `Network Fabric` addon installed by
 
 Files:
 
-- `metallb-native.yaml` — MetalLB v0.14.9 (CRDs, controller, speaker, webhook).
+- `metallb-frr-k8s.yaml` — MetalLB v0.14.9 (CRDs, controller, speaker, webhook).
 - `frr-k8s.yaml` — FRR-K8s v0.0.21 plus FRR 10.4.1 and kube-rbac-proxy.
 - `ingress-nginx.yaml` — ingress-nginx controller v1.12.1 (bare-metal provider).
 - `lock.json` — pinned versions, SHA256 and image list.
