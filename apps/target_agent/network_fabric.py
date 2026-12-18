@@ -1,8 +1,9 @@
 """Target Agent installer for the MetalLB + FRR Network Fabric addon.
 
 The addon is platform infrastructure: MetalLB owns Service VIP allocation,
-FRR-K8s owns the BGP sessions, and every data plane keeps its own VIP pool
-and routing domain.  The installer applies vendored offline manifests, the
+FRR-K8s owns the per-node BGP sessions, and only the ordinary business
+network on bond-data advertises LoadBalancer VIPs.  DPDK and RoCE remain
+isolated data paths.  The installer applies vendored offline manifests, the
 validated CRs and then reads back addon objects and live BGP sessions.  A
 missing offline bundle fails explicitly instead of being replaced by a
 simulated success.
