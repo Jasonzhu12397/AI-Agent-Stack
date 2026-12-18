@@ -1050,14 +1050,14 @@ mod tests {
     fn validates_switch_bgp_peer_groups_and_member_asn() {
         let mut value = sample();
         value["switch_bgp"]["peer_groups"] = json!([{
-            "name": "LEAF-TO-SPINE",
+            "name": "leaf-to-spine",
             "peer_asn": 65010,
             "keepalive_seconds": 3,
             "hold_seconds": 9,
             "bfd_enabled": true,
             "address_families": ["ipv4"]
         }]);
-        value["switch_bgp"]["neighbors"][0]["peer_group"] = json!("LEAF-TO-SPINE");
+        value["switch_bgp"]["neighbors"][0]["peer_group"] = json!("leaf-to-spine");
         assert!(validate(&value).is_ok());
         value["switch_bgp"]["peer_groups"][0]["peer_asn"] = json!(65011);
         assert_eq!(
@@ -1070,7 +1070,7 @@ mod tests {
     fn rejects_invalid_switch_bgp_peer_group_timers() {
         let mut value = sample();
         value["switch_bgp"]["peer_groups"] = json!([{
-            "name": "LEAF-TO-SPINE",
+            "name": "leaf-to-spine",
             "peer_asn": 65010,
             "keepalive_seconds": 3,
             "hold_seconds": 8
