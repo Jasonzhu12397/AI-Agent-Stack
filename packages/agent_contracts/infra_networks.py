@@ -603,6 +603,31 @@ def eph_host_links(plan: dict[str, Any]) -> list[str]:
     return links
 
 
+def eph_host_link_mtus(plan: dict[str, Any]) -> dict[str, int]:
+    """Return the minimum MTU each EPH link must carry.
+
+    A link can be shared by several roles (the provisioning VLAN sits on the
+    control link). The EPH must satisfy the largest MTU declared among those
+    roles, otherwise frames from the higher-MTU segment are dropped locally.
+    """
+
+    mtus: dict[str, int] = {}
+    for role in ("control", "provisioning", "data", "bmc"):
+        network = network_by_role(plan, role)
+        if network is None or not network.get("enabled", True):
+            continue
+        try:
+            link = network_link_id(plan, network)
+        except InfraNetworkError:
+            continue
+        mtu = network.get("mtu")
+        if not isinstance(mtu, int):
+            continue
+        if mtu > mtus.get(link, 0):
+            mtus[link] = mtu
+    return mtus
+
+
 def required_host_links(plan: dict[str, Any]) -> list[str]:
     """Return every host link the rendered plan needs on a machine.
 

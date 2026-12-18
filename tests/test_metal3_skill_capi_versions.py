@@ -261,3 +261,56 @@ def test_eph_host_link_evidence_records_operstate():
     )
     assert evidence["checked"] is True
     assert evidence["down"] == []
+
+
+def test_eph_link_mtus_follow_the_planned_segments():
+    from packages.agent_contracts.infra_networks import eph_host_link_mtus
+
+    plan = {
+        "networks": [
+            {
+                "role": "control",
+                "enabled": True,
+                "mtu": 1500,
+                "vlan": None,
+                "interface": "eno1",
+                "bond": None,
+            },
+            {
+                "role": "provisioning",
+                "enabled": True,
+                "mtu": 9000,
+                "vlan": 70,
+                "interface": "eno1",
+                "bond": None,
+            },
+        ]
+    }
+    assert eph_host_link_mtus(plan) == {"eno1": 1500, "eno1.70": 9000}
+
+
+def test_eph_host_link_mtu_must_cover_the_planned_segment():
+    states = [
+        {"name": "bond_data", "operstate": "up", "flags": ["BROADCAST", "UP"], "mtu": 1500},
+    ]
+    with pytest.raises(
+        Metal3SkillError,
+        match=r"METAL3_HOST_LINK_MTU_TOO_SMALL:bond_data:1500:9000",
+    ):
+        metal3_skill._check_required_host_links(
+            ["bond_data"],
+            lambda: states,
+            {"bond_data": 9000},
+        )
+
+
+def test_unreadable_link_mtu_fails_closed_when_an_mtu_is_required():
+    states = [
+        {"name": "bond_data", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+    ]
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_MTU_UNVERIFIED:bond_data"):
+        metal3_skill._check_required_host_links(
+            ["bond_data"],
+            lambda: states,
+            {"bond_data": 9000},
+        )

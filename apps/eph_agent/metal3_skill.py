@@ -194,7 +194,10 @@ def apply_baremetalhosts(
         "METAL3_BMO_NOT_READY",
     )
     ironic = _probe_ironic_api()
-    links = _check_required_host_links(payload.get("required_host_links"))
+    links = _check_required_host_links(
+        payload.get("required_host_links"),
+        required_mtus=payload.get("required_host_link_mtus"),
+    )
     bmc_mode = os.environ.get("METAL3_BMC_PREFLIGHT", "").strip().lower()
     bmc = None
     if bmc_mode in {"1", "true", "report", "strict"}:
@@ -420,6 +423,7 @@ def _observe_host_link_names() -> list[str]:
 def _check_required_host_links(
     required: Any,
     link_reader: Callable[[], list[Any]] | None = None,
+    required_mtus: Any = None,
 ) -> dict[str, Any]:
     """Check the EPH's own links before touching Metal3.
 
@@ -448,7 +452,7 @@ def _check_required_host_links(
     states: list[dict[str, Any]] = []
     for item in names:
         if isinstance(item, str):
-            states.append({"name": item, "operstate": "", "flags": []})
+            states.append({"name": item, "operstate": "", "flags": [], "mtu": None})
         elif isinstance(item, dict) and isinstance(item.get("name"), str):
             raw_flags = item.get("flags")
             flags = (
@@ -461,6 +465,7 @@ def _check_required_host_links(
                     "name": item["name"],
                     "operstate": str(item.get("operstate") or "").lower(),
                     "flags": flags,
+                    "mtu": item.get("mtu") if isinstance(item.get("mtu"), int) else None,
                 }
             )
         else:
@@ -481,6 +486,38 @@ def _check_required_host_links(
     ]
     if down:
         raise Metal3SkillError("METAL3_HOST_LINK_NOT_UP:" + ",".join(sorted(down)))
+    if required_mtus is not None:
+        if (
+            not isinstance(required_mtus, dict)
+            or len(required_mtus) > 64
+            or any(
+                not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", name)
+                or not isinstance(mtu, int)
+                or isinstance(mtu, bool)
+                or not 576 <= mtu <= 9216
+                for name, mtu in required_mtus.items()
+            )
+            or any(name not in required for name in required_mtus)
+        ):
+            raise Metal3SkillError("METAL3_HOST_LINK_MTU_LIST_INVALID")
+        by_name = {state["name"]: state for state in states}
+        too_small = []
+        unverified = []
+        for name, minimum in sorted(required_mtus.items()):
+            actual = by_name[name]["mtu"]
+            if actual is None:
+                unverified.append(name)
+            elif actual < minimum:
+                too_small.append(f"{name}:{actual}:{minimum}")
+        if too_small:
+            raise Metal3SkillError(
+                "METAL3_HOST_LINK_MTU_TOO_SMALL:" + ",".join(too_small)
+            )
+        if unverified:
+            raise Metal3SkillError(
+                "METAL3_HOST_LINK_MTU_UNVERIFIED:" + ",".join(sorted(unverified))
+            )
     return {
         "checked": True,
         "required": list(required),

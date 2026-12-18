@@ -107,8 +107,12 @@ required links with `eph_host_links(plan_infra_networks(profile))` and checks
 them through `ip -j link show` before BMH registration. A missing link fails
 with `METAL3_HOST_LINK_MISSING:<link>`; a link that exists but is
 administratively down, has no carrier, or is `notpresent` fails with
-`METAL3_HOST_LINK_NOT_UP:<link>`. Target-host bonds and VLANs are deliberately
-not checked here: cloud-init creates them after provisioning.
+`METAL3_HOST_LINK_NOT_UP:<link>`. Where the profile declares an MTU, the EPH
+link must carry at least that value, or apply fails with
+`METAL3_HOST_LINK_MTU_TOO_SMALL:<link>:<actual>:<required>`; if `ip` cannot
+report the MTU the check fails with
+`METAL3_HOST_LINK_MTU_UNVERIFIED:<link>`. Target-host bonds and VLANs are
+deliberately not checked here: cloud-init creates them after provisioning.
 
 ## What still requires real hardware
 

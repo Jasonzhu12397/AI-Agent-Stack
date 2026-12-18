@@ -672,16 +672,20 @@ def execute(
             if not isinstance(payload, dict) or "hosts" not in payload:
                 raise Metal3SkillError("METAL3_BMH_HOST_PLAN_REQUIRED")
             required_host_links = payload.get("required_host_links")
+            required_host_link_mtus = payload.get("required_host_link_mtus")
             profile = payload.get("infra_network_profile")
             if isinstance(profile, dict):
                 from packages.agent_contracts.infra_networks import (
                     InfraNetworkError,
+                    eph_host_link_mtus,
                     eph_host_links,
                     plan_infra_networks,
                 )
 
                 try:
-                    required_host_links = eph_host_links(plan_infra_networks(profile))
+                    plan = plan_infra_networks(profile)
+                    required_host_links = eph_host_links(plan)
+                    required_host_link_mtus = eph_host_link_mtus(plan)
                 except InfraNetworkError as exc:
                     raise Metal3SkillError(
                         "INFRA_NETWORK_PROFILE_INVALID:" + str(exc)
@@ -695,6 +699,7 @@ def execute(
                     **payload,
                     "manifests": rendered,
                     "required_host_links": required_host_links,
+                    "required_host_link_mtus": required_host_link_mtus,
                 },
                 _run_kubectl,
                 lease_lost_event,
