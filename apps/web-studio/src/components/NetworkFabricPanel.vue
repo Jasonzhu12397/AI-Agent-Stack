@@ -94,6 +94,17 @@ const peers = ref([
     peer_type: "external",
     vrf: "vrf-external",
     bfd: true,
+    peer_group: "LEAF-TO-SPINE",
+  },
+]);
+const peerGroups = ref([
+  {
+    name: "LEAF-TO-SPINE",
+    peer_asn: 65010,
+    keepalive_seconds: 3,
+    hold_seconds: 9,
+    bfd_enabled: true,
+    address_families: ["ipv4"],
   },
 ]);
 const activePeers = computed(() =>
@@ -234,12 +245,21 @@ function buildPayload(): Record<string, unknown> {
           vendor: switchBgp.value.vendor,
           local_asn: switchBgp.value.local_asn,
           router_id: switchBgp.value.router_id,
+          peer_groups: peerGroups.value.map((group) => ({
+            name: group.name.trim(),
+            peer_asn: group.peer_asn,
+            keepalive_seconds: group.keepalive_seconds,
+            hold_seconds: group.hold_seconds,
+            bfd_enabled: group.bfd_enabled,
+            address_families: group.address_families,
+          })),
           neighbors: activePeers.value.map((peer) => ({
             name: peer.name,
             plane: peer.plane,
             local_ip: peer.peer_ip,
             peer_ip: peer.local_ip,
             peer_asn: bgp.value.local_asn,
+            peer_group: peer.peer_group || undefined,
           })),
           management: switchManagementPayload() ?? undefined,
         },
@@ -265,7 +285,29 @@ function addPeer(): void {
     peer_type: "external",
     vrf: "vrf-external",
     bfd: true,
+    peer_group: peerGroups.value[0]?.name ?? "",
   });
+}
+
+function addPeerGroup(): void {
+  const index = peerGroups.value.length + 1;
+  peerGroups.value.push({
+    name: `LEAF-TO-SPINE-${index}`,
+    peer_asn: bgp.value.local_asn,
+    keepalive_seconds: 3,
+    hold_seconds: 9,
+    bfd_enabled: true,
+    address_families: ["ipv4"],
+  });
+}
+
+function removePeerGroup(name: string): void {
+  if (activePeers.value.some((peer) => peer.peer_group === name)) {
+    ElMessage.warning("Move all assigned peers to another group before removing this group.");
+    return;
+  }
+  if (peerGroups.value.length <= 1) return;
+  peerGroups.value = peerGroups.value.filter((group) => group.name !== name);
 }
 
 function removePeer(name: string): void {
@@ -746,8 +788,46 @@ const pendingLoadBalancerServices = computed(
           </el-form-item>
           <el-form-item label="Switch Local ASN"><el-input-number v-model="switchBgp.local_asn" :min="1" controls-position="right" /></el-form-item>
           <el-form-item label="Switch Router ID"><el-input v-model="switchBgp.router_id" /></el-form-item>
+          <el-divider content-position="left">BGP Peer Groups</el-divider>
+          <p class="nf-hint">
+            Define shared neighbour policy once, then bind multiple switch peers to the group.
+            Group ASN must match the Kubernetes BGP local ASN. IPv4 is currently supported by this executor.
+          </p>
+          <div class="nf-peer-actions">
+            <el-button size="small" @click="addPeerGroup">Add BGP Group</el-button>
+          </div>
+          <el-table :data="peerGroups" size="small">
+            <el-table-column label="Group name" min-width="150">
+              <template #default="{ row }"><el-input v-model="row.name" /></template>
+            </el-table-column>
+            <el-table-column label="Remote ASN" width="120">
+              <template #default="{ row }"><el-input-number v-model="row.peer_asn" :min="1" /></template>
+            </el-table-column>
+            <el-table-column label="Keepalive" width="110">
+              <template #default="{ row }"><el-input-number v-model="row.keepalive_seconds" :min="1" :max="65535" /></template>
+            </el-table-column>
+            <el-table-column label="Hold" width="100">
+              <template #default="{ row }"><el-input-number v-model="row.hold_seconds" :min="3" :max="65535" /></template>
+            </el-table-column>
+            <el-table-column label="BFD" width="75">
+              <template #default="{ row }"><el-checkbox v-model="row.bfd_enabled" /></template>
+            </el-table-column>
+            <el-table-column label="Action" width="90">
+              <template #default="{ row }">
+                <el-button link type="danger" :disabled="peerGroups.length <= 1" @click="removePeerGroup(row.name)">Remove</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-divider content-position="left">Group members / BGP Peers</el-divider>
           <el-table :data="activePeers" size="small">
             <el-table-column prop="name" label="Neighbour" min-width="160" />
+            <el-table-column label="BGP Group" min-width="160">
+              <template #default="{ row }">
+                <el-select v-model="row.peer_group" placeholder="Select group">
+                  <el-option v-for="group in peerGroups" :key="group.name" :label="group.name" :value="group.name" />
+                </el-select>
+              </template>
+            </el-table-column>
             <el-table-column prop="peer_ip" label="K8s Peer IP" width="130" />
             <el-table-column label="K8s Peer ASN" width="120">
               <template #default>{{ bgp.local_asn }}</template>
