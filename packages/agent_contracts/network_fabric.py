@@ -711,6 +711,7 @@ def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]
         })
     return documents
 
+
 def _switch_neighbor_line(neighbor: dict[str, Any], syntax: str) -> list[str]:
     if syntax == "frr":
         return [
