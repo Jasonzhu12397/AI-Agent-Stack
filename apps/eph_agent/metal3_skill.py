@@ -28,19 +28,13 @@ CAPI_KINDS = {
     "KubeadmConfigTemplate",
     "MachineDeployment",
 }
-CAPI_API_VERSIONS = {
-    "Cluster": {"cluster.x-k8s.io/v1beta2"},
-    "MachineDeployment": {"cluster.x-k8s.io/v1beta2"},
-    "Metal3Cluster": {"infrastructure.cluster.x-k8s.io/v1beta2"},
-    "Metal3MachineTemplate": {"infrastructure.cluster.x-k8s.io/v1beta2"},
-    "Metal3DataTemplate": {"infrastructure.cluster.x-k8s.io/v1beta2"},
-    "KubeadmControlPlane": {"controlplane.cluster.x-k8s.io/v1beta2"},
-    "KubeadmConfigTemplate": {"bootstrap.cluster.x-k8s.io/v1beta2"},
-}
+
+
 BMH_KIND = "BareMetalHost"
 FIELD_MANAGER = "ai-agent-eph-agent"
 MAX_MANIFESTS = 200
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+MAX_CLUSTER_INVENTORY_BYTES = 16 * 1024 * 1024
 MAC_PATTERN = re.compile(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 
 
@@ -128,8 +122,9 @@ def _invoke(
     runner: Callable[..., dict[str, Any]],
     arguments: list[str],
     timeout: int,
+    max_output_bytes: int = MAX_MANIFEST_BYTES,
 ) -> dict[str, Any]:
-    result = runner(arguments, timeout=timeout, max_output_bytes=MAX_MANIFEST_BYTES)
+    result = runner(arguments, timeout=timeout, max_output_bytes=max_output_bytes)
     if not isinstance(result, dict) or result.get("available") is not True:
         raise Metal3SkillError("METAL3_KUBERNETES_API_UNAVAILABLE")
     if result.get("returncode") != 0:
@@ -171,6 +166,68 @@ def apply_baremetalhosts(
     return _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
 
 
+def _discover_capi_api_versions(
+    manifests: list[dict[str, Any]],
+    runner: Callable[..., dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Read served CAPI API versions from the cluster instead of a pinned table."""
+
+    required_kinds = {item["kind"] for item in manifests}
+    result = _invoke(
+        runner,
+        ["get", "crds", "-o", "json"],
+        60,
+        MAX_CLUSTER_INVENTORY_BYTES,
+    )
+    try:
+        document = yaml.safe_load(result.get("stdout", ""))
+    except (TypeError, ValueError, yaml.YAMLError) as exc:
+        raise Metal3SkillError("METAL3_CAPI_CRD_INVENTORY_INVALID") from exc
+    items = document.get("items") if isinstance(document, dict) else None
+    if not isinstance(items, list) or len(items) > 2500:
+        raise Metal3SkillError("METAL3_CAPI_CRD_INVENTORY_INVALID")
+
+    served: dict[str, set[str]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        spec = item.get("spec")
+        if not isinstance(spec, dict):
+            continue
+        names = spec.get("names")
+        group = spec.get("group")
+        if not isinstance(names, dict) or not isinstance(group, str):
+            continue
+        kind = names.get("kind")
+        if kind not in required_kinds:
+            continue
+        versions = spec.get("versions")
+        if not isinstance(versions, list):
+            continue
+        for version in versions:
+            if not isinstance(version, dict) or version.get("served") is not True:
+                continue
+            name = version.get("name")
+            if isinstance(name, str):
+                served.setdefault(kind, set()).add(f"{group}/{name}")
+
+    missing = required_kinds - set(served)
+    if missing:
+        raise Metal3SkillError(
+            "METAL3_CAPI_CRD_NOT_INSTALLED:" + ",".join(sorted(missing))
+        )
+    for manifest in manifests:
+        allowed = served[manifest["kind"]]
+        if manifest["apiVersion"] not in allowed:
+            raise Metal3SkillError(
+                "METAL3_RESOURCE_API_VERSION_NOT_ALLOWED:"
+                + manifest["kind"]
+                + ":"
+                + manifest["apiVersion"]
+            )
+    return {kind: sorted(values) for kind, values in served.items()}
+
+
 def apply_capi_cluster_resources(
     payload: dict[str, Any],
     runner: Callable[..., dict[str, Any]],
@@ -181,9 +238,11 @@ def apply_capi_cluster_resources(
         payload.get("manifests"),
         namespace,
         CAPI_KINDS,
-        CAPI_API_VERSIONS,
     )
-    return _apply_bundle(manifests, runner, lease_lost_event, "CAPI_CLUSTER")
+    api_versions = _discover_capi_api_versions(manifests, runner)
+    evidence = _apply_bundle(manifests, runner, lease_lost_event, "CAPI_CLUSTER")
+    evidence["capi_api_versions"] = api_versions
+    return evidence
 
 
 def _apply_bundle(

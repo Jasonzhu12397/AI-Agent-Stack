@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from apps.eph_agent.metal3_skill import (
+    Metal3SkillError,
+    apply_capi_cluster_resources,
+)
+
+
+def _manifest(kind: str, api_version: str, name: str) -> dict:
+    return {
+        "apiVersion": api_version,
+        "kind": kind,
+        "metadata": {"name": name, "namespace": "metal3"},
+    }
+
+
+def _crd(kind: str, group: str, version: str, *, served: bool = True) -> dict:
+    return {
+        "metadata": {"name": f"{kind.lower()}s.{group}"},
+        "spec": {
+            "group": group,
+            "names": {"kind": kind},
+            "versions": [{"name": version, "served": served, "storage": True}],
+        },
+    }
+
+
+def _runner(crds: list[dict], calls: list[list[str]] | None = None):
+    class Runner:
+        def __call__(self, arguments, timeout=60, max_output_bytes=0):
+            if calls is not None:
+                calls.append(list(arguments))
+            if arguments[:2] == ["get", "crds"]:
+                return {
+                    "available": True,
+                    "returncode": 0,
+                    "stdout": json.dumps({"items": crds}),
+                }
+            if arguments[0] == "apply":
+                return {"available": True, "returncode": 0, "stdout": "applied"}
+            return {"available": False, "returncode": 1, "stdout": ""}
+
+    return Runner()
+
+
+def _capi_crds(version: str = "v1beta1") -> list[dict]:
+    return [
+        _crd("Cluster", "cluster.x-k8s.io", version),
+        _crd("Metal3Cluster", "infrastructure.cluster.x-k8s.io", version),
+        _crd("Metal3MachineTemplate", "infrastructure.cluster.x-k8s.io", version),
+        _crd("Metal3DataTemplate", "infrastructure.cluster.x-k8s.io", version),
+        _crd("KubeadmControlPlane", "controlplane.cluster.x-k8s.io", version),
+        _crd("KubeadmConfigTemplate", "bootstrap.cluster.x-k8s.io", version),
+        _crd("MachineDeployment", "cluster.x-k8s.io", version),
+    ]
+
+
+def _bundle(version: str = "v1beta1") -> list[dict]:
+    return [
+        _manifest("Cluster", f"cluster.x-k8s.io/{version}", "target"),
+        _manifest(
+            "Metal3Cluster",
+            f"infrastructure.cluster.x-k8s.io/{version}",
+            "target",
+        ),
+        _manifest(
+            "KubeadmControlPlane",
+            f"controlplane.cluster.x-k8s.io/{version}",
+            "target-control-plane",
+        ),
+    ]
+
+
+def test_capi_versions_are_read_from_served_crds_not_a_pinned_table():
+    calls: list[list[str]] = []
+    evidence = apply_capi_cluster_resources(
+        {"namespace": "metal3", "manifests": _bundle("v1beta1")},
+        _runner(_capi_crds("v1beta1"), calls),
+    )
+
+    assert evidence["server_side_apply_succeeded"] is True
+    assert evidence["capi_api_versions"]["Cluster"] == ["cluster.x-k8s.io/v1beta1"]
+    assert calls[0][:2] == ["get", "crds"]
+
+
+def test_unserved_capi_version_is_rejected_before_apply():
+    calls: list[list[str]] = []
+    with pytest.raises(
+        Metal3SkillError,
+        match="METAL3_RESOURCE_API_VERSION_NOT_ALLOWED:Cluster",
+    ):
+        apply_capi_cluster_resources(
+            {"namespace": "metal3", "manifests": _bundle("v1beta9")},
+            _runner(_capi_crds("v1beta1"), calls),
+        )
+    assert not [call for call in calls if call[0] == "apply"]
+
+
+def test_missing_capi_crd_fails_closed():
+    crds = _capi_crds("v1beta1")
+    crds = [item for item in crds if item["spec"]["names"]["kind"] != "Metal3Cluster"]
+    with pytest.raises(Metal3SkillError, match="METAL3_CAPI_CRD_NOT_INSTALLED"):
+        apply_capi_cluster_resources(
+            {"namespace": "metal3", "manifests": _bundle("v1beta1")},
+            _runner(crds),
+        )
