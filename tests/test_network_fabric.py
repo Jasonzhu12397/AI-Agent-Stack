@@ -514,6 +514,7 @@ def test_executor_reads_back_live_bgp_sessions():
     assert evidence["network_fabric_bfd_profiles"] == ["dc-gateway-business-bfd"]
     assert evidence["network_fabric_missing_bgp_peer_resources"] == []
     assert evidence["network_fabric_missing_bfd_profiles"] == []
+    assert evidence["network_fabric_missing_bfd_sessions"] == []
     assert evidence["network_fabric_load_balancer_pending_services"] == ["apps/pending"]
     assert evidence["network_fabric_load_balancer_services"][0]["advertised"] is True
     assert evidence["network_fabric_unadvertised_load_balancer_services"] == []
