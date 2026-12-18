@@ -385,7 +385,7 @@ def test_cisco_cli_renders_peer_group_before_members():
     payload["spec"]["switch_bgp"]["vendor"] = "cisco_ios"
     payload["spec"]["switch_bgp"]["peer_groups"] = [
         {
-            "name": "LEAF-TO-SPINE",
+            "name": "leaf-to-spine",
             "peer_asn": 65010,
             "keepalive_seconds": 3,
             "hold_seconds": 9,
@@ -393,11 +393,11 @@ def test_cisco_cli_renders_peer_group_before_members():
             "address_families": ["ipv4"],
         }
     ]
-    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "LEAF-TO-SPINE"
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "leaf-to-spine"
     plan = switch_fabric.plan_network_fabric(payload)
     commands = switch_fabric.switch_config_commands(plan)
-    group_index = commands.index(" neighbor LEAF-TO-SPINE peer-group")
-    member_index = commands.index(" neighbor 10.10.10.11 peer-group LEAF-TO-SPINE")
+    group_index = commands.index(" neighbor leaf-to-spine peer-group")
+    member_index = commands.index(" neighbor 10.10.10.11 peer-group leaf-to-spine")
     assert group_index < member_index
-    assert " neighbor LEAF-TO-SPINE timers 3 9" in commands
-    assert " neighbor LEAF-TO-SPINE fall-over bfd" in commands
+    assert " neighbor leaf-to-spine timers 3 9" in commands
+    assert " neighbor leaf-to-spine fall-over bfd" in commands
