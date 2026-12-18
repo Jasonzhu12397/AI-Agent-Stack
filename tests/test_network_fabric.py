@@ -700,3 +700,31 @@ def test_switch_bgp_peer_group_requires_existing_group_and_matching_asn():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING"
+
+
+def test_switch_bgp_peer_group_rejects_remote_asn_mismatch():
+    payload = fabric_payload()
+    payload["spec"]["switch_bgp"]["peer_groups"] = [
+        {
+            "name": "leaf-to-spine",
+            "peer_asn": 65011,
+            "keepalive_seconds": 3,
+            "hold_seconds": 9,
+        }
+    ]
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "leaf-to-spine"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_MISMATCH"
+
+
+def test_switch_bgp_peer_group_rejects_unsupported_ios_xr_adapter():
+    payload = fabric_payload()
+    payload["spec"]["switch_bgp"]["vendor"] = "cisco_ios_xr"
+    payload["spec"]["switch_bgp"]["peer_groups"] = [
+        {"name": "leaf-to-spine", "peer_asn": 65010}
+    ]
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "leaf-to-spine"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_VENDOR_UNSUPPORTED"
