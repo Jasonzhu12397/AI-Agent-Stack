@@ -676,9 +676,15 @@ pub fn validate(value: &Value) -> Result<Value> {
             .get("credential_ref")
             .and_then(Value::as_str)
             .unwrap_or("");
+        let plugin_id = reference.strip_prefix("plugin://").unwrap_or("");
+        let valid_plugin_reference = !plugin_id.is_empty()
+            && plugin_id.len() <= 64
+            && plugin_id
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == '-');
         let valid_reference = (reference.starts_with("env:") && reference.len() > 4)
             || (reference.starts_with("file:/") && reference.len() > 6)
-            || (reference.starts_with("plugin://") && reference.len() > 9);
+            || valid_plugin_reference;
         if !valid_reference || reference.contains("..") {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID",
