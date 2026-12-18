@@ -107,6 +107,12 @@ const peerGroups = ref([
     address_families: ["ipv4"],
   },
 ]);
+watch(
+  () => bgp.value.local_asn,
+  (localAsn) => {
+    for (const group of peerGroups.value) group.peer_asn = localAsn;
+  },
+);
 const activePeers = computed(() =>
   peers.value.filter((peer) => peer.plane === "external_data" && planes.value.external_data.enabled),
 );
