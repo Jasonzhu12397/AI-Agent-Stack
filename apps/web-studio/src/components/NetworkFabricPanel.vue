@@ -415,6 +415,18 @@ async function refreshStatus(): Promise<void> {
 }
 
 async function run(action: "plan" | "execute"): Promise<void> {
+  if (
+    activePeers.value.some(
+      (peer) =>
+        !peer.name.trim() ||
+        !peer.node_name.trim() ||
+        !peer.local_ip.trim() ||
+        !peer.peer_ip.trim(),
+    )
+  ) {
+    error.value = "Complete each BGP peer name, Kubernetes node, bond-data IP and gateway IP.";
+    return;
+  }
   if (!agentId.value) {
     error.value = "Select an online Target Agent first.";
     return;
@@ -452,6 +464,18 @@ async function run(action: "plan" | "execute"): Promise<void> {
 }
 
 async function runSwitch(action: "apply" | "status"): Promise<void> {
+  if (
+    activePeers.value.some(
+      (peer) =>
+        !peer.name.trim() ||
+        !peer.node_name.trim() ||
+        !peer.local_ip.trim() ||
+        !peer.peer_ip.trim(),
+    )
+  ) {
+    error.value = "Complete each per-node BGP peer before configuring switch neighbors.";
+    return;
+  }
   if (!agentId.value) {
     error.value = "Select an online Target Agent first.";
     return;
