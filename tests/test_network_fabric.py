@@ -517,7 +517,7 @@ def test_executor_keeps_gate_closed_until_load_balancer_vip_is_in_frr_config():
     )
     assert evidence["network_fabric_deployment_gate_ready"] is False
     assert evidence["network_fabric_unadvertised_load_balancer_services"] == [
-        {"namespace": "apps", "name": "demo", "addresses": ["10.10.20.10"]}
+        {"namespace": "apps", "name": "demo", "addresses": ["10.10.20.10"], "nodes": ["worker-1"]}
     ]
 
 
