@@ -250,6 +250,11 @@ function buildPayload(): Record<string, unknown> {
   };
 }
 
+function assignedAddresses(row: Record<string, unknown>): string {
+  const addresses = row.assigned_addresses;
+  return Array.isArray(addresses) ? addresses.join(", ") : "Pending";
+}
+
 function peerFor(plane: string) {
   return planes.value[plane as keyof typeof planes.value]?.enabled
     ? peers.value.find((peer) => peer.plane === plane)
@@ -359,6 +364,20 @@ async function refreshStatus(): Promise<void> {
         });
       }
     }
+    const fabrics = snapshot.nodes
+      .map((node) => node.fabric)
+      .filter((fabric): fabric is NonNullable<typeof fabric> => Boolean(fabric));
+    result.value = {
+      network_fabric_mode: "status",
+      network_fabric_deployment_gate_ready:
+        fabrics.length > 0 && fabrics.every((fabric) => fabric.deployment_gate_ready),
+      network_fabric_plan_sha256: fabrics[0]?.plan_sha256 ?? "",
+      bgp_missing_peers: [...new Set(fabrics.flatMap((fabric) => fabric.bgp_missing_peers ?? []))],
+      bgp_sessions: fabrics.flatMap((fabric) => fabric.bgp_sessions ?? []),
+      network_fabric_load_balancer_services: fabrics.flatMap(
+        (fabric) => fabric.load_balancer_services ?? [],
+      ),
+    };
     if (!snapshot.node_count) {
       error.value = "No fabric command has been recorded for this deployment id.";
     }
@@ -747,7 +766,7 @@ const pendingLoadBalancerServices = computed(
           <el-table-column prop="name" label="Service" min-width="160" />
           <el-table-column prop="requested_ip" label="Requested IP" min-width="140" />
           <el-table-column label="Assigned addresses" min-width="180">
-            <template #default="{ row }">{{ (row.assigned_addresses as string[]).join(", ") || "Pending" }}</template>
+            <template #default="{ row }">{{ assignedAddresses(row) || "Pending" }}</template>
           </el-table-column>
           <el-table-column prop="external_traffic_policy" label="Traffic policy" width="130" />
         </el-table>
