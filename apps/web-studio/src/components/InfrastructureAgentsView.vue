@@ -165,7 +165,7 @@ watch(
       ? (networkDraft.value.dataPlane === "vfio-pci" ? "bond-dpdk" : "")
       : DEFAULT_BOND_BY_ROLE[role];
     const currentBond = networkDraft.value.bondName;
-    if (!currentBond || Object.values(DEFAULT_BOND_BY_ROLE).includes(currentBond)) {
+    if (!currentBond || [...Object.values(DEFAULT_BOND_BY_ROLE), "bond-dpdk"].includes(currentBond)) {
       networkDraft.value.bondName = suggestedBond ?? "";
     }
     if (role === "bmc") {
