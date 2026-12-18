@@ -185,7 +185,7 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
     auto_assign = _bool(
         value.get("auto_assign"),
         f"NETWORK_FABRIC_PLANE_{key.upper()}_AUTO_ASSIGN_INVALID",
-        key == "external_data",
+        key == "external_data" and bool(value.get("service_pool")),
     )
     pool_text = value.get("service_pool")
     pool = None
