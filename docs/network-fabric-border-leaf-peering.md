@@ -213,3 +213,21 @@ The validation gate must reject overlapping address pools across these
 domains, require an explicit Calico BGP identity for every Kubernetes node,
 and block a fabric deployment if any switch link is assigned from an existing
 network pool. These are product invariants, not optional operator hints.
+
+
+## Fixed product-reserved Fabric IP plan (mandatory)
+
+The switch fabric internal addressing is a fixed product reservation, not a user-selected or dynamically borrowed network. The product MUST use these exact IPv4 blocks for the default Fabric routing domain:
+
+| Purpose | Fixed prefix | Allocation | Example |
+| --- | --- | --- | --- |
+| Switch-to-switch routed underlay links | `10.254.0.0/16` | One unique `/31` per point-to-point link | `10.254.0.0/31`, `10.254.0.2/31` |
+| Switch loopbacks / iBGP endpoints | `10.255.0.0/16` | One unique `/32` per managed switch | `10.255.0.1/32`, `10.255.0.2/32` |
+
+The Fabric Controller allocates link prefixes deterministically from the reserved underlay block and allocates one stable loopback address per switch from the loopback block. A switch loopback is its iBGP update-source and stable router ID identity; iBGP neighbors are always other fabric switch loopbacks. Physical link interface addresses are used only by the underlay transport and must not be substituted as iBGP neighbor endpoints.
+
+These prefixes are reserved exclusively for switch fabric infrastructure. They MUST NOT be used by or overlap with host bonds, management networks, Kubernetes Calico node/Pod/Service ranges, MetalLB VIP pools, API/registry VIPs, customer/DC prefixes, DPDK or RoCE networks. They MUST NOT be exposed as user-configurable pool fields or silently changed when an overlap is found. If either fixed prefix conflicts with an existing connected, static, or advertised route in the deployment routing inventory, validation fails closed with an address-plan conflict. The operator must resolve the conflict in the external network plan before enabling this Fabric design; the product must not silently select a replacement prefix or reuse another network.
+
+The `/31` point-to-point allocation is for routed switch links (Spine–Leaf and Leaf–Border-Leaf, and any explicitly modeled redundant fabric link). Each allocation records both endpoint switch IDs and ports, both endpoint addresses, prefix, MTU and link state. Loopback allocations are stable across restarts and ordinary topology edits; they are released only through an explicit decommission workflow and deployment revision.
+
+The fixed blocks are an IPv4 product default and must be documented in the UI, API schema, generated plans, validation errors and deployment evidence. Any future support for a different site-wide address plan must be a separately versioned product capability with explicit migration; it is not an implicit per-deployment override.
