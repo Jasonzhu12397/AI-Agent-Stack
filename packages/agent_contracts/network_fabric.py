@@ -705,7 +705,12 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     customer_edge = None
     customer_edge_value = spec.get("customer_edge")
     if customer_edge_value is not None:
-        inventory_value = spec.get("switch_inventory")
+        switch_inventory = spec.get("switch_bgp")
+        inventory_value = (
+            switch_inventory.get("devices")
+            if isinstance(switch_inventory, dict)
+            else None
+        )
         if not isinstance(inventory_value, list):
             raise NetworkFabricError("NETWORK_FABRIC_SWITCH_INVENTORY_REQUIRED")
         managed_switches: dict[str, dict[str, Any]] = {}
