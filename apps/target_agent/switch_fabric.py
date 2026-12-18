@@ -1072,7 +1072,8 @@ def apply_switch_bgp_fleet(
         "switch_fabric_failed_device": None,
     }
     side_effects = False
-    for _, device in ordered:
+
+    def device_value(device: dict[str, Any]) -> dict[str, Any]:
         switch = {
             "enabled": True,
             "vendor": device.get("vendor", shared.get("vendor")),
@@ -1096,24 +1097,31 @@ def apply_switch_bgp_fleet(
         ]
         device_routing["bgp"] = device_bgp_routing
         device_spec["routing"] = device_routing
-        device_value = dict(value)
-        device_value["spec"] = device_spec
+        device_payload = dict(value)
+        device_payload["spec"] = device_spec
+        return device_payload
+
+    def run_device(device: dict[str, Any], requested_mode: str) -> dict[str, Any]:
+        result = apply_switch_bgp(
+            device_value(device),
+            mode=requested_mode,
+            deployment_id=deployment_id,
+            change_approval_id=change_approval_id,
+            environ=environ,
+            client_factory=client_factory,
+            netconf_factory=netconf_factory,
+            rest_factory=rest_factory,
+        )
+        result["switch_device_id"] = device["id"]
+        result["switch_device_role"] = device["role"]
+        return result
+
+    for _, device in ordered:
         try:
-            result = apply_switch_bgp(
-                device_value,
-                mode=mode,
-                deployment_id=deployment_id,
-                change_approval_id=change_approval_id,
-                environ=environ,
-                client_factory=client_factory,
-                netconf_factory=netconf_factory,
-                rest_factory=rest_factory,
-            )
-            result["switch_device_id"] = device["id"]
-            result["switch_device_role"] = device["role"]
+            result = run_device(device, mode)
             evidence["switch_fabric_devices"].append(result)
             side_effects = side_effects or bool(result.get("side_effects"))
-            if not result.get("switch_bgp_verified"):
+            if mode == "status" and not result.get("switch_bgp_verified"):
                 evidence["switch_fabric_failed_device"] = device["id"]
                 evidence["switch_fabric_failure_code"] = "NETWORK_FABRIC_SWITCH_DEVICE_NOT_VERIFIED"
                 evidence["side_effects"] = side_effects
@@ -1130,6 +1138,34 @@ def apply_switch_bgp_fleet(
             raise SwitchFabricFleetError(
                 "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_FAILED", evidence, side_effects
             ) from exc
+
+    if mode == "apply":
+        for index, (_, device) in enumerate(ordered):
+            try:
+                status_result = run_device(device, "status")
+                applied_result = evidence["switch_fabric_devices"][index]
+                merged_result = {
+                    **applied_result,
+                    **status_result,
+                    "side_effects": bool(applied_result.get("side_effects")),
+                }
+                evidence["switch_fabric_devices"][index] = merged_result
+                if not status_result.get("switch_bgp_verified"):
+                    evidence["switch_fabric_failed_device"] = device["id"]
+                    evidence["switch_fabric_failure_code"] = "NETWORK_FABRIC_SWITCH_DEVICE_NOT_VERIFIED"
+                    evidence["side_effects"] = side_effects
+                    raise SwitchFabricFleetError(
+                        "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_NOT_VERIFIED", evidence, side_effects
+                    )
+            except SwitchFabricFleetError:
+                raise
+            except SwitchFabricError as exc:
+                evidence["switch_fabric_failed_device"] = device["id"]
+                evidence["switch_fabric_failure_code"] = exc.code
+                evidence["side_effects"] = side_effects
+                raise SwitchFabricFleetError(
+                    "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_FAILED", evidence, side_effects
+                ) from exc
 
     evidence["switch_fabric_verified"] = bool(evidence["switch_fabric_devices"]) and all(
         item.get("switch_bgp_verified") for item in evidence["switch_fabric_devices"]
