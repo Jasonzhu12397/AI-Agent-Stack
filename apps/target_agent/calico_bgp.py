@@ -1,14 +1,12 @@
 """Calico BGP domain manifest rendering for the Target Agent."""
 
-from typing import Any
-
 
 CALICO_API_VERSION = "projectcalico.org/v3"
 ROLE_LABEL = "ai-agent-stack.io/calico-role"
 MANAGED_LABEL = "ai-agent-stack.io/managed-by"
 
 
-def render_calico_bgp_manifests(plan: dict[str, Any]) -> list[dict[str, Any]]:
+def render_calico_bgp_manifests(plan: dict) -> list[dict[str, Any]]:
     """Render explicit Calico node addresses and the selected iBGP topology."""
     config = plan.get("calico_bgp")
     if not config or not config.get("enabled"):
@@ -17,7 +15,7 @@ def render_calico_bgp_manifests(plan: dict[str, Any]) -> list[dict[str, Any]]:
     mode = config["mode"]
     reflectors = set(config.get("route_reflectors", []))
     nodes = config["nodes"]
-    documents: list[dict[str, Any]] = [
+    documents: list[dict] = [
         {
             "apiVersion": CALICO_API_VERSION,
             "kind": "BGPConfiguration",
@@ -37,7 +35,7 @@ def render_calico_bgp_manifests(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
     for node in nodes:
         is_reflector = node["name"] in reflectors
-        bgp_spec: dict[str, Any] = {"ipv4Address": f'{node["transport_ip"]}/32'}
+        bgp_spec: dict = {"ipv4Address": f'{node["transport_ip"]}/32'}
         if is_reflector:
             bgp_spec["routeReflectorClusterID"] = cluster_id
         documents.append({
