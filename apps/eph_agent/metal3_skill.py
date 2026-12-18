@@ -28,6 +28,23 @@ CAPI_KINDS = {
     "KubeadmConfigTemplate",
     "MachineDeployment",
 }
+CAPI_CONTROLLERS: dict[str, tuple[str, str]] = {
+    "Cluster": ("capi-system", "capi-controller-manager"),
+    "MachineDeployment": ("capi-system", "capi-controller-manager"),
+    "Metal3Cluster": ("capm3-system", "capm3-controller-manager"),
+    "Metal3MachineTemplate": ("capm3-system", "capm3-controller-manager"),
+    "Metal3DataTemplate": ("metal3-ipam-system", "ipam-controller-manager"),
+    "KubeadmControlPlane": (
+        "capi-kubeadm-control-plane-system",
+        "capi-kubeadm-control-plane-controller-manager",
+    ),
+    "KubeadmConfigTemplate": (
+        "capi-kubeadm-bootstrap-system",
+        "capi-kubeadm-bootstrap-controller-manager",
+    ),
+}
+BMH_CONTROLLER = ("baremetal-operator-system", "baremetal-operator-controller-manager")
+BMH_CRD = "baremetalhosts.metal3.io"
 
 
 BMH_KIND = "BareMetalHost"
@@ -163,7 +180,72 @@ def apply_baremetalhosts(
             raise Metal3SkillError(
                 "METAL3_BMC_CREDENTIAL_SECRET_MISSING"
             ) from exc
+    _require_crd_installed(runner, BMH_CRD)
+    _require_ready_deployment(
+        runner,
+        BMH_CONTROLLER[0],
+        BMH_CONTROLLER[1],
+        "METAL3_BMO_NOT_READY",
+    )
     return _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
+
+
+def _require_crd_installed(
+    runner: Callable[..., dict[str, Any]],
+    name: str,
+) -> None:
+    try:
+        result = _invoke(
+            runner,
+            ["get", "crd", name, "-o", "name"],
+            30,
+        )
+    except Metal3SkillError as exc:
+        raise Metal3SkillError("METAL3_REQUIRED_CRD_NOT_INSTALLED:" + name) from exc
+    if not str(result.get("stdout", "")).strip():
+        raise Metal3SkillError("METAL3_REQUIRED_CRD_NOT_INSTALLED:" + name)
+
+
+def _require_ready_deployment(
+    runner: Callable[..., dict[str, Any]],
+    namespace: str,
+    name: str,
+    code: str,
+) -> None:
+    """Refuse to mutate before the owning controller reports all replicas ready."""
+
+    try:
+        result = _invoke(
+            runner,
+            ["get", "deployment", name, "--namespace", namespace, "-o", "json"],
+            60,
+        )
+        document = yaml.safe_load(result.get("stdout", ""))
+    except (Metal3SkillError, TypeError, ValueError, yaml.YAMLError) as exc:
+        raise Metal3SkillError(f"{code}:{namespace}/{name}") from exc
+    status = document.get("status") if isinstance(document, dict) else None
+    if not isinstance(status, dict):
+        raise Metal3SkillError(f"{code}:{namespace}/{name}")
+    desired = status.get("replicas")
+    ready = status.get("readyReplicas", 0)
+    if (
+        not isinstance(desired, int)
+        or isinstance(desired, bool)
+        or desired < 1
+        or not isinstance(ready, int)
+        or isinstance(ready, bool)
+        or ready != desired
+    ):
+        raise Metal3SkillError(f"{code}:{namespace}/{name}")
+
+
+def _require_ready_controllers(
+    runner: Callable[..., dict[str, Any]],
+    controllers: set[tuple[str, str]],
+    code: str,
+) -> None:
+    for namespace, name in sorted(controllers):
+        _require_ready_deployment(runner, namespace, name, code)
 
 
 def _discover_capi_api_versions(
@@ -240,6 +322,12 @@ def apply_capi_cluster_resources(
         CAPI_KINDS,
     )
     api_versions = _discover_capi_api_versions(manifests, runner)
+    controllers = {CAPI_CONTROLLERS[manifest["kind"]] for manifest in manifests}
+    _require_ready_controllers(
+        runner,
+        controllers,
+        "METAL3_CAPI_CONTROLLER_NOT_READY",
+    )
     evidence = _apply_bundle(manifests, runner, lease_lost_event, "CAPI_CLUSTER")
     evidence["capi_api_versions"] = api_versions
     return evidence

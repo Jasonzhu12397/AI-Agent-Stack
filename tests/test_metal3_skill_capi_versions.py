@@ -6,6 +6,7 @@ import pytest
 
 from apps.eph_agent.metal3_skill import (
     Metal3SkillError,
+    apply_baremetalhosts,
     apply_capi_cluster_resources,
 )
 
@@ -29,7 +30,7 @@ def _crd(kind: str, group: str, version: str, *, served: bool = True) -> dict:
     }
 
 
-def _runner(crds: list[dict], calls: list[list[str]] | None = None):
+def _runner(crds: list[dict], calls: list[list[str]] | None = None, *, ready: bool = True):
     class Runner:
         def __call__(self, arguments, timeout=60, max_output_bytes=0):
             if calls is not None:
@@ -39,6 +40,14 @@ def _runner(crds: list[dict], calls: list[list[str]] | None = None):
                     "available": True,
                     "returncode": 0,
                     "stdout": json.dumps({"items": crds}),
+                }
+            if arguments[:2] == ["get", "deployment"]:
+                return {
+                    "available": True,
+                    "returncode": 0,
+                    "stdout": json.dumps(
+                        {"status": {"replicas": 1, "readyReplicas": 1 if ready else 0}}
+                    ),
                 }
             if arguments[0] == "apply":
                 return {"available": True, "returncode": 0, "stdout": "applied"}
@@ -75,6 +84,45 @@ def _bundle(version: str = "v1beta1") -> list[dict]:
     ]
 
 
+def test_bmh_apply_requires_the_baremetal_operator_to_be_ready():
+    manifest = {
+        "apiVersion": "metal3.io/v1alpha1",
+        "kind": "BareMetalHost",
+        "metadata": {"name": "node-1", "namespace": "metal3"},
+        "spec": {
+            "online": True,
+            "bootMACAddress": "aa:bb:cc:dd:ee:ff",
+            "bmc": {
+                "address": "redfish://10.0.0.8",
+                "credentialsName": "bmc-secret",
+            },
+        },
+    }
+    calls: list[list[str]] = []
+
+    class Runner:
+        def __call__(self, arguments, timeout=60, max_output_bytes=0):
+            calls.append(list(arguments))
+            if arguments[:2] == ["get", "secret"]:
+                return {"available": True, "returncode": 0, "stdout": "secret/bmc"}
+            if arguments[:2] == ["get", "crd"]:
+                return {"available": True, "returncode": 0, "stdout": "crd/bmh"}
+            if arguments[:2] == ["get", "deployment"]:
+                return {
+                    "available": True,
+                    "returncode": 0,
+                    "stdout": json.dumps({"status": {"replicas": 1, "readyReplicas": 0}}),
+                }
+            return {"available": False, "returncode": 1, "stdout": ""}
+
+    with pytest.raises(Metal3SkillError, match="METAL3_BMO_NOT_READY:"):
+        apply_baremetalhosts(
+            {"namespace": "metal3", "manifests": [manifest]},
+            Runner(),
+        )
+    assert not [call for call in calls if call[0] == "apply"]
+
+
 def test_capi_versions_are_read_from_served_crds_not_a_pinned_table():
     calls: list[list[str]] = []
     evidence = apply_capi_cluster_resources(
@@ -96,6 +144,19 @@ def test_unserved_capi_version_is_rejected_before_apply():
         apply_capi_cluster_resources(
             {"namespace": "metal3", "manifests": _bundle("v1beta9")},
             _runner(_capi_crds("v1beta1"), calls),
+        )
+    assert not [call for call in calls if call[0] == "apply"]
+
+
+def test_capi_apply_waits_for_the_owning_controller_to_be_ready():
+    calls: list[list[str]] = []
+    with pytest.raises(
+        Metal3SkillError,
+        match="METAL3_CAPI_CONTROLLER_NOT_READY:",
+    ):
+        apply_capi_cluster_resources(
+            {"namespace": "metal3", "manifests": _bundle("v1beta1")},
+            _runner(_capi_crds("v1beta1"), calls, ready=False),
         )
     assert not [call for call in calls if call[0] == "apply"]
 
