@@ -456,6 +456,13 @@ def execute_network_fabric(
     try:
         if mode == "execute":
             if calico_documents:
+                required_calico_crds = (
+                    "bgpconfigurations.crd.projectcalico.org",
+                    "bgppeers.crd.projectcalico.org",
+                    "nodes.crd.projectcalico.org",
+                )
+                if not all(_crd_installed(name, runner) for name in required_calico_crds):
+                    raise NetworkFabricInstallError("NETWORK_FABRIC_CALICO_CRD_MISSING")
                 _apply_documents(calico_documents, runner, lease_lost_event)
                 side_effects = True
             if frr.get("enabled") and (
