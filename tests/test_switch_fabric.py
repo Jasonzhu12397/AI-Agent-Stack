@@ -421,7 +421,11 @@ def _fleet_payload():
                         "vendor": "frr",
                         "local_asn": 65000,
                         "router_id": "10.0.0.2",
-                        "management": {"transport": "ssh", "host": "192.0.2.2", "credential_ref": "env:SWITCH_PASSWORD"},
+                        "management": {
+                            "transport": "ssh",
+                            "host": "192.0.2.2",
+                            "credential_ref": "env:SWITCH_PASSWORD",
+                        },
                         "neighbors": [{"name": "spine-01", "peer_ip": "10.0.0.1"}],
                     },
                     {
@@ -430,7 +434,11 @@ def _fleet_payload():
                         "vendor": "frr",
                         "local_asn": 65000,
                         "router_id": "10.0.0.1",
-                        "management": {"transport": "ssh", "host": "192.0.2.1", "credential_ref": "env:SWITCH_PASSWORD"},
+                        "management": {
+                            "transport": "ssh",
+                            "host": "192.0.2.1",
+                            "credential_ref": "env:SWITCH_PASSWORD",
+                        },
                         "neighbors": [{"name": "leaf-01", "peer_ip": "10.0.0.2"}],
                     },
                 ],
@@ -447,7 +455,9 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
         calls.append(switch["management"]["host"])
         return {
             "switch_bgp_verified": True,
-            "switch_bgp_sessions": [{"peer": switch["neighbors"][0]["peer_ip"], "state": "established"}],
+            "switch_bgp_sessions": [
+                {"peer": switch["neighbors"][0]["peer_ip"], "state": "established"}
+            ],
             "side_effects": kwargs["mode"] == "apply",
         }
 
