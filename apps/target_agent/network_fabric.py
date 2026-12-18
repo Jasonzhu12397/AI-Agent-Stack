@@ -444,7 +444,7 @@ def execute_network_fabric(
                 _apply_file(files["frr_k8s"], runner, lease_lost_event)
                 side_effects = True
             if frr.get("enabled"):
-                _wait_rollout("daemonset/frr-k8s", frr["namespace"], runner, 300)
+                _wait_rollout("daemonset/frr-k8s-daemon", frr["namespace"], runner, 300)
 
             if not _crd_installed("ipaddresspools.metallb.io", runner):
                 text = _read_manifest(files["metallb"])
