@@ -162,7 +162,7 @@ from .post_pivot_lifecycle import (
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
-from .switch_fabric import SwitchFabricError, apply_switch_bgp
+from .switch_fabric import SwitchFabricError, SwitchFabricFleetError, apply_switch_bgp, apply_switch_bgp_fleet
 from .user_data_binding import (
     UserDataBindingError,
     bind_user_data,
@@ -1620,8 +1620,12 @@ def execute(
                     namespace=command.get("namespace") if isinstance(command, dict) else None,
                     lease_lost_event=lease_lost_event,
                 )
-            evidence = apply_switch_bgp(
-                payload.get("network_fabric"),
+            fabric_value = payload.get("network_fabric")
+            fabric_spec = fabric_value.get("spec", {}) if isinstance(fabric_value, dict) else {}
+            switch_spec = fabric_spec.get("switch_bgp", {}) if isinstance(fabric_spec, dict) else {}
+            executor = apply_switch_bgp_fleet if isinstance(switch_spec, dict) and switch_spec.get("devices") else apply_switch_bgp
+            evidence = executor(
+                fabric_value,
                 mode="apply" if apply_mode else "status",
                 deployment_id=deployment_id,
                 change_approval_id=str(payload.get("change_approval_id") or ""),
@@ -1630,7 +1634,7 @@ def execute(
             return {
                 "status": "blocked",
                 "error_code": str(exc) or "NETWORK_FABRIC_SWITCH_OPERATION_FAILED",
-                "output": {},
+                "output": getattr(exc, "evidence", {}),
                 "side_effects": getattr(exc, "side_effects", False),
             }
         return {
