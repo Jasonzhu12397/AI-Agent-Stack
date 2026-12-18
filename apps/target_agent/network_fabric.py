@@ -794,13 +794,20 @@ def execute_network_fabric(
         for node in calico["nodes"]:
             observed = nodes_by_name.get(node["name"])
             observed_bgp = observed.get("spec", {}).get("bgp", {}) if isinstance(observed, dict) else {}
-            if observed_bgp.get("ipv4Address") != f'{node["transport_ip"]}/32':
+            observed_metadata = observed.get("metadata", {}) if isinstance(observed, dict) else {}
+            observed_labels = observed_metadata.get("labels", {}) if isinstance(observed_metadata, dict) else {}
+            is_reflector = node["name"] in calico["route_reflectors"]
+            expected_role_label = "route-reflector" if is_reflector else node["role"]
+            if (
+                observed_bgp.get("ipv4Address") != f'{node["transport_ip"]}/32'
+                or observed_labels.get("ai-agent-stack.io/calico-role") != expected_role_label
+                or observed_labels.get("ai-agent-stack.io/managed-by") != "ai-agent-stack"
+            ):
                 calico_config_ready = False
                 break
-            if node["name"] in calico["route_reflectors"]:
-                if observed_bgp.get("routeReflectorClusterID") != expected_cluster_id:
-                    calico_config_ready = False
-                    break
+            if is_reflector and observed_bgp.get("routeReflectorClusterID") != expected_cluster_id:
+                calico_config_ready = False
+                break
         expected_calico_peers = {}
         if calico["mode"] == "route_reflector":
             expected_calico_peers = {
