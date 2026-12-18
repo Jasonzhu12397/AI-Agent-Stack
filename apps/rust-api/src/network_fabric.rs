@@ -776,6 +776,124 @@ pub fn validate(value: &Value) -> Result<Value> {
         }
     }
 
+    if let Some(devices_value) = switch.get("devices") {
+        let devices = devices_value
+            .as_array()
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_FLEET_DEVICES_INVALID"))?;
+        if devices.is_empty() || devices.len() > 128 {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_LIMIT_INVALID",
+            ));
+        }
+        let routing_peer_names: BTreeSet<String> =
+            peer_map.iter().map(|peer| peer.0.clone()).collect();
+        let routing_peers = spec
+            .get("routing")
+            .and_then(|routing| routing.get("bgp"))
+            .and_then(|bgp| bgp.get("peers"))
+            .and_then(Value::as_array)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEERS_REQUIRED"))?;
+        let mut device_ids = BTreeSet::new();
+        let mut covered_peer_names = BTreeSet::new();
+        for device in devices {
+            let device = device
+                .as_object()
+                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_INVALID"))?;
+            let device_id = device
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if device_id.is_empty()
+                || device_id.len() > 63
+                || !device_id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                || !device_ids.insert(device_id.to_string())
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID",
+                ));
+            }
+            let role = device.get("role").and_then(Value::as_str).unwrap_or("");
+            if !matches!(role, "spine" | "border_leaf" | "leaf" | "gateway") {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ROLE_INVALID",
+                ));
+            }
+            let deployment_order = device.get("deployment_order");
+            if deployment_order.is_some_and(|value| {
+                value.as_u64().is_none_or(|order| order > 65535)
+            }) {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_FLEET_DEPLOYMENT_ORDER_INVALID",
+                ));
+            }
+            let neighbors = device
+                .get("neighbors")
+                .and_then(Value::as_array)
+                .filter(|neighbors| !neighbors.is_empty())
+                .ok_or_else(|| {
+                    NetworkFabricError::new("NETWORK_FABRIC_SWITCH_FLEET_NEIGHBORS_REQUIRED")
+                })?;
+            let mut selected_names = BTreeSet::new();
+            for neighbor in neighbors {
+                let name = neighbor
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if name.is_empty()
+                    || !routing_peer_names.contains(name)
+                    || !selected_names.insert(name.to_string())
+                {
+                    return Err(NetworkFabricError::new(
+                        "NETWORK_FABRIC_SWITCH_FLEET_NEIGHBOR_REFERENCE_INVALID",
+                    ));
+                }
+            }
+            covered_peer_names.extend(selected_names.iter().cloned());
+            let management = device
+                .get("management")
+                .filter(|management| management.is_object())
+                .cloned()
+                .ok_or_else(|| {
+                    NetworkFabricError::new("NETWORK_FABRIC_SWITCH_MANAGEMENT_REQUIRED")
+                })?;
+            let device_switch = json!({
+                "enabled": true,
+                "vendor": device.get("vendor").cloned().unwrap_or_else(|| {
+                    switch.get("vendor").cloned().unwrap_or(json!("sonic"))
+                }),
+                "local_asn": device.get("local_asn").cloned().unwrap_or_else(|| {
+                    switch.get("local_asn").cloned().unwrap_or(Value::Null)
+                }),
+                "router_id": device.get("router_id").cloned().unwrap_or(Value::Null),
+                "peer_groups": device.get("peer_groups").cloned().unwrap_or_else(|| {
+                    switch.get("peer_groups").cloned().unwrap_or(json!([]))
+                }),
+                "neighbors": neighbors,
+                "management": management,
+            });
+            let selected_peers: Vec<Value> = routing_peers
+                .iter()
+                .filter(|peer| {
+                    peer.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| selected_names.contains(name))
+                })
+                .cloned()
+                .collect();
+            let mut device_spec = spec.clone();
+            device_spec["routing"]["bgp"]["peers"] = json!(selected_peers);
+            device_spec["switch_bgp"] = device_switch;
+            validate(&device_spec)?;
+        }
+        if covered_peer_names != routing_peer_names {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_FLEET_PEER_COVERAGE_INCOMPLETE",
+            ));
+        }
+    }
+
     let api = spec.get("services").and_then(|s| s.get("kubernetes_api"));
     let managed_by = api
         .and_then(|a| a.get("managed_by"))
