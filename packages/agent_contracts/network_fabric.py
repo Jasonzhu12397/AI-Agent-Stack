@@ -22,6 +22,11 @@ import ipaddress
 import re
 from typing import Any
 
+from packages.agent_contracts.customer_peering import (
+    CustomerPeeringError,
+    validate_customer_edge,
+)
+
 PLANES = ("external_data", "ovs_dpdk", "roce_v2")
 ADDONS = ("metallb", "frr_k8s", "ingress")
 _VENDORS = ("sonic", "cumulus", "frr", "cisco_ios", "cisco_ios_xr", "cisco_nxos")
@@ -695,6 +700,35 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     switch = _switch(spec.get("switch_bgp"), routing["peers"])
     _cross_check_bgp(routing, switch, planes)
 
+    # Customer PE eBGP is a separate routing domain. It may only target an
+    # explicitly inventoried Border Leaf and is never rendered as a MetalLB peer.
+    customer_edge = None
+    customer_edge_value = spec.get("customer_edge")
+    if customer_edge_value is not None:
+        inventory_value = spec.get("switch_inventory")
+        if not isinstance(inventory_value, list):
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_INVENTORY_REQUIRED")
+        managed_switches: dict[str, dict[str, Any]] = {}
+        for entry in inventory_value:
+            if not isinstance(entry, dict):
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_INVENTORY_ENTRY_INVALID")
+            switch_id = _name(
+                entry.get("id"), "NETWORK_FABRIC_SWITCH_INVENTORY_ID_INVALID"
+            )
+            if switch_id in managed_switches:
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_INVENTORY_ID_DUPLICATE")
+            role = entry.get("role")
+            if role not in ("border_leaf", "leaf", "spine", "gateway"):
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_INVENTORY_ROLE_INVALID")
+            managed_switches[switch_id] = {"role": role}
+        try:
+            customer_edge = validate_customer_edge(customer_edge_value, managed_switches)
+        except CustomerPeeringError as exc:
+            raise NetworkFabricError(str(exc)) from exc
+        workload_peer_addresses = {peer["peer_ip"] for peer in routing["peers"]}
+        if any(peer["peer_ip"] in workload_peer_addresses for peer in customer_edge["peers"]):
+            raise NetworkFabricError("NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP")
+
     pools: list[ipaddress.IPv4Network] = []
     for key, plane in planes.items():
         if plane.get("service_pool"):
@@ -715,6 +749,7 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
         "addons": {"metallb": metallb, "frr_k8s": frr, "ingress": ingress},
         "routing": routing,
         "switch_bgp": switch,
+        "customer_edge": customer_edge,
         "planes": planes,
         "services": services,
     }
