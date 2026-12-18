@@ -49,10 +49,13 @@ peering before anything is applied:
 - The Kubernetes API VIP must use `external_ha` or `control_plane`, never
   MetalLB.
 
-The contract renders one business `IPAddressPool` on `bond-data`,
-one `BGPAdvertisement` scoped to the business gateway peer, and one
-`FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`,
-`frr`, `cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
+The contract renders a business `IPAddressPool`, one `BGPPeer` per
+business gateway, optional `BFDProfile` resources, and a `BGPAdvertisement`
+whose `peers` field references the BGPPeer resource names (not peer IPs).
+MetalLB's FRR-K8s backend generates the per-node `FRRConfiguration`; the
+Target Agent does not create a competing duplicate neighbor configuration.
+Switch-side BGP text is rendered for `sonic`, `cumulus`, `frr`,
+`cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
 
 Example business LoadBalancer configuration:
 
@@ -103,8 +106,9 @@ Commands:
   switch configuration, returns a plan hash, never touches the cluster.
 - `target.network.fabric.apply` — requires `change_approval_id`; applies the
   vendored offline manifests, waits for MetalLB/FRR rollout, applies the CRs,
-  then reads back `ipaddresspools`, `bgpadvertisements`, `frrconfigurations`
-  and live `show bgp summary json` sessions.
+  then reads back `ipaddresspools`, `bgppeers`, `bfdprofiles`,
+  `bgpadvertisements`, MetalLB LoadBalancer Service IPs and FRR-K8s
+  `BGPSessionState` resources.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
 - `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
@@ -122,8 +126,9 @@ Transport behaviour:
 | `netconf` | Cisco IOS XE | NETCONF `edit-config` with `cli-config-data-block`, then `cisco-ia:save-config` | NETCONF `<get>` with `oper-data-format-text-block` and `exec` |
 | `rest` | Cisco NX-OS | NX-API `/ins` CLI with `configure terminal ... end`, including `write memory` | NX-API `show bgp ipv4 unicast summary` |
 
-The deployment gate stays closed until the addon objects exist **and** every
-configured peer is `Established`. `bgp_missing_peers` lists the peers that are
+The deployment gate stays closed until the requested pool, BGPPeer,
+BGPAdvertisement and FRR-K8s configuration objects exist **and** every
+configured peer reports `Established` through FRR-K8s BGPSessionState. `bgp_missing_peers` lists the peers that are
 not up; `restart_required`-style shortcuts are not turned into fake success.
 The TCP/179 preflight is an additional observation: it proves reachability but
 does not replace a session in `Established` state.
@@ -144,7 +149,8 @@ every Target Agent.
 
 `deploy/offline/addons/network-fabric/` contains:
 
-- `metallb-native.yaml` (v0.14.9)
+- `metallb-native.yaml` (v0.14.9 CRDs/controller/speaker with the speaker explicitly
+  configured to use the FRR-K8s backend and the external `frr-k8s-system` namespace)
 - `frr-k8s.yaml` (v0.0.21, FRR 10.4.1)
 - `ingress-nginx.yaml` (v1.12.1, bare-metal provider)
 - `lock.json` with pinned versions, SHA-256 and image references
