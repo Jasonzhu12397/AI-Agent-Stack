@@ -85,7 +85,7 @@ def fabric_payload():
             "planes": {
                 "external_data": {
                     "enabled": True,
-                    "interface": "bond_external",
+                    "interface": "bond-data",
                     "cidr": "10.10.10.0/24",
                     "vrf": "vrf-external",
                     "service_pool": "10.10.20.0/24",
@@ -102,7 +102,7 @@ def fabric_payload():
                 },
                 "roce_v2": {
                     "enabled": True,
-                    "interface": "ens6f0",
+                    "interface": "bond-roce",
                     "cidr": "10.30.10.0/24",
                     "vrf": "vrf-roce",
                     "advertise": False,
@@ -133,7 +133,7 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     plan = plan_network_fabric(fabric_payload())
     assert plan["routing"]["local_asn"] == 65010
     assert plan["switch_bgp"]["local_asn"] == 65000
-    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
     documents = render_network_fabric_manifests(plan)
     kinds = [item["kind"] for item in documents]
     assert kinds.count("IPAddressPool") == 2
@@ -143,6 +143,43 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     neighbors = frr["spec"]["routers"][0]["neighbors"]
     assert {item["address"] for item in neighbors} == {"10.10.10.1", "10.20.10.1"}
     assert neighbors[0]["bfdEnabled"] is True
+
+
+
+def test_network_fabric_allows_dpdk_service_interface_to_share_business_data_nic():
+    payload = fabric_payload()
+    plan = plan_network_fabric(payload)
+    assert plan["planes"]["external_data"]["interface"] == "bond-data"
+    assert plan["planes"]["ovs_dpdk"]["interface"] == "bond-dpdk"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
+
+
+def test_network_fabric_rejects_dpdk_service_interface_on_roce_nic():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["ovs_dpdk"]["service_interface"] = "bond-roce"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_DATA_NIC"
+
+
+def test_network_fabric_rejects_duplicate_data_plane_interfaces():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["roce_v2"]["interface"] = "bond-data"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code.startswith("NETWORK_FABRIC_PLANE_INTERFACE_DUPLICATED")
+
+
+def test_network_fabric_can_disable_dpdk_and_roce_for_ordinary_ovs():
+    payload = fabric_payload()
+    payload["spec"]["planes"]["ovs_dpdk"]["enabled"] = False
+    payload["spec"]["planes"]["roce_v2"]["enabled"] = False
+    payload["spec"]["routing"]["bgp"]["peers"] = payload["spec"]["routing"]["bgp"]["peers"][:1]
+    payload["spec"]["switch_bgp"]["neighbors"] = payload["spec"]["switch_bgp"]["neighbors"][:1]
+    plan = plan_network_fabric(payload)
+    assert plan["planes"]["external_data"]["enabled"] is True
+    assert plan["planes"]["ovs_dpdk"]["enabled"] is False
+    assert plan["planes"]["roce_v2"]["enabled"] is False
 
 
 def test_network_fabric_rejects_switch_asn_mismatch():
