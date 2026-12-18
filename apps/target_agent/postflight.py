@@ -558,7 +558,10 @@ def verify_target_postflight(
         raise PostflightError("POSTFLIGHT_SRIOV_DATA_PLANE_NAD_MISSING")
     if sriov_resource_names and worker_network_contract.get("sriov_cni_enabled") is not True:
         raise PostflightError("POSTFLIGHT_SRIOV_CNI_DISABLED")
-    if worker_network_contract.get("dpdk_interface") and worker_network_contract.get("sriov_dpdk_enabled") is not True:
+    if (
+        worker_network_contract.get("dpdk_interface")
+        and worker_network_contract.get("sriov_dpdk_enabled") is not True
+    ):
         raise PostflightError("POSTFLIGHT_DPDK_FEATURE_DISABLED")
 
     worker_allocatable = {}
