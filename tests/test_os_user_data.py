@@ -19,7 +19,7 @@ PROFILE = {
             "gateway_ipv4": "10.0.0.1",
             "ip_pools": [{"start": "10.0.0.10", "end": "10.0.0.50"}],
             "bond": {
-                "name": "bond_control",
+                "name": "bond-control",
                 "interfaces": ["eno1", "eno2"],
                 "mode": "active-backup",
             },
@@ -34,7 +34,7 @@ PROFILE = {
             "gateway_ipv4": "10.10.0.1",
             "ip_pools": [{"start": "10.10.0.10", "end": "10.10.0.50"}],
             "bond": {
-                "name": "bond_data",
+                "name": "bond-data",
                 "interfaces": ["eno3", "eno4"],
                 "mode": "802.3ad",
             },
@@ -92,8 +92,8 @@ def test_render_emits_cloud_config_without_identity_or_vendor_names():
 
 def test_network_profile_links_are_merged_into_the_assertion():
     result = render_user_data(_payload(network_profile=PROFILE))
-    assert "bond_control" in result["expected_links"]
-    assert "bond_data" in result["expected_links"]
+    assert "bond-control" in result["expected_links"]
+    assert "bond-data" in result["expected_links"]
 
 
 def test_plaintext_password_and_missing_keys_are_refused():
