@@ -584,7 +584,7 @@ const renderedObjects = computed(
           </el-form-item>
           <el-form-item label="Switch Local ASN"><el-input-number v-model="switchBgp.local_asn" :min="1" controls-position="right" /></el-form-item>
           <el-form-item label="Switch Router ID"><el-input v-model="switchBgp.router_id" /></el-form-item>
-          <el-table :data="peers" size="small">
+          <el-table :data="activePeers" size="small">
             <el-table-column prop="name" label="Neighbour" min-width="160" />
             <el-table-column prop="peer_ip" label="K8s Peer IP" width="130" />
             <el-table-column label="K8s Peer ASN" width="120">
