@@ -159,7 +159,9 @@ def _fabric_device(plan: dict[str, Any]) -> dict[str, Any] | None:
             (device["role"] == "spine" and peer["role"] in ("leaf", "border_leaf"))
             or (device["role"] in ("leaf", "border_leaf") and peer["role"] == "spine")
         ):
-            peers_by_id[peer["id"]] = {**peer, "next_hop": remote_endpoint["ip"]}
+            entry = peers_by_id.setdefault(peer["id"], {**peer, "next_hops": []})
+            if remote_endpoint["ip"] not in entry["next_hops"]:
+                entry["next_hops"].append(remote_endpoint["ip"])
     peers = list(peers_by_id.values())
     if not peers:
         raise SwitchFabricError("NETWORK_FABRIC_SWITCH_IBGP_UNDERLAY_PEER_REQUIRED")
@@ -194,8 +196,9 @@ def _fabric_cisco_static_routes(plan: dict[str, Any], vendor: str) -> list[str]:
     if selected is None:
         return []
     routes = [
-        (peer["loopback"].split("/")[0], peer["next_hop"])
+        (peer["loopback"].split("/")[0], next_hop)
         for peer in selected["peers"]
+        for next_hop in peer["next_hops"]
     ]
     if vendor != "cisco_ios_xr":
         return [
@@ -220,7 +223,8 @@ def _fabric_frr_config(plan: dict[str, Any]) -> str:
             "!",
         ])
     for peer in selected["peers"]:
-        lines.append(f"ip route {peer['loopback'].split('/')[0]}/32 {peer['next_hop']}")
+        for next_hop in peer["next_hops"]:
+            lines.append(f"ip route {peer['loopback'].split('/')[0]}/32 {next_hop}")
     lines.extend([
         "interface lo",
         f" ip address {selected['device']['loopback']}/32",
