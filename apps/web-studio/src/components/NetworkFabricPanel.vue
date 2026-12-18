@@ -256,7 +256,9 @@ function buildPayload(): Record<string, unknown> {
 }
 
 function peerFor(plane: string) {
-  return planes.value[plane as keyof typeof planes.value]?.enabled\n    ? peers.value.find((peer) => peer.plane === plane)\n    : undefined;
+  return planes.value[plane as keyof typeof planes.value]?.enabled
+    ? peers.value.find((peer) => peer.plane === plane)
+    : undefined;
 }
 
 async function waitForCommand(

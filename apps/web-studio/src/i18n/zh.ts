@@ -2560,6 +2560,7 @@ export const zhCN: Record<string, string> = {
   "K8s Peer IP": "K8s 对端 IP",
   "K8s Peer ASN": "K8s 对端 ASN",
   "Data NIC (VFIO for DPDK)": "数据网卡（DPDK 使用 VFIO）",
+  "May share the ordinary business interface; must not use the DPDK VFIO or RoCE NIC.": "可与普通业务网卡共用；不得使用 DPDK VFIO 或 RoCE 网卡。",
   "Service VIP pool CIDR (blank = none)": "Service VIP 地址池 CIDR（留空表示无）",
   "Kubernetes API VIP owner": "Kubernetes API VIP 归属",
   "External HA": "外部 HA",

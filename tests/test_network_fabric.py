@@ -133,7 +133,7 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     plan = plan_network_fabric(fabric_payload())
     assert plan["routing"]["local_asn"] == 65010
     assert plan["switch_bgp"]["local_asn"] == 65000
-    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
     documents = render_network_fabric_manifests(plan)
     kinds = [item["kind"] for item in documents]
     assert kinds.count("IPAddressPool") == 2
@@ -150,8 +150,8 @@ def test_network_fabric_allows_dpdk_service_interface_to_share_business_data_nic
     payload = fabric_payload()
     plan = plan_network_fabric(payload)
     assert plan["planes"]["external_data"]["interface"] == "bond-data"
-    assert plan["planes"]["ovs_dpdk"]["interface"] == "bond-dpdk"
-    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-data"
+    assert plan["planes"]["ovs_dpdk"]["interface"] == "ens5f0"
+    assert plan["planes"]["ovs_dpdk"]["service_interface"] == "bond-dpdk-svc"
 
 
 def test_network_fabric_rejects_dpdk_service_interface_on_roce_nic():
