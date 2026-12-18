@@ -207,9 +207,13 @@ def _observe_documents(
     resource: str,
     namespace: str | None,
     runner: Callable[..., dict[str, Any]],
+    *,
+    all_namespaces: bool = False,
 ) -> list[dict[str, Any]]:
     command = ["get", resource]
-    if namespace:
+    if all_namespaces:
+        command.append("--all-namespaces")
+    elif namespace:
         command.extend(["--namespace", namespace])
     command.extend(["-o", "json"])
     result = runner(
@@ -488,7 +492,7 @@ def execute_network_fabric(
             _apply_documents(render_network_fabric_manifests(plan), runner, lease_lost_event)
             side_effects = True
         load_balancer_services = _observe_load_balancer_services(runner)
-        endpoint_slices = _observe_documents("endpointslices.discovery.k8s.io", None, runner)
+        endpoint_slices = _observe_documents("endpointslices.discovery.k8s.io", None, runner, all_namespaces=True)
         pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
         bgp_peers = _observe_documents("bgppeers.metallb.io", metallb["namespace"], runner)
         bfd_profiles = _observe_documents("bfdprofiles.metallb.io", metallb["namespace"], runner)
