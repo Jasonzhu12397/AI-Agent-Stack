@@ -307,7 +307,8 @@ function addPeer(): void {
 }
 
 function addPeerGroup(): void {
-  const index = peerGroups.value.length + 1;
+  let index = peerGroups.value.length + 1;
+  while (peerGroups.value.some((group) => group.name === `leaf-to-spine-${index}`)) index += 1;
   peerGroups.value.push({
     name: `leaf-to-spine-${index}`,
     peer_asn: bgp.value.local_asn,
@@ -824,7 +825,7 @@ const pendingLoadBalancerServices = computed(
               <template #default="{ row }"><el-input-number v-model="row.keepalive_seconds" :min="1" :max="65535" /></template>
             </el-table-column>
             <el-table-column label="Hold" width="100">
-              <template #default="{ row }"><el-input-number v-model="row.hold_seconds" :min="3" :max="65535" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.hold_seconds" :min="row.keepalive_seconds * 3" :max="65535" /></template>
             </el-table-column>
             <el-table-column label="BFD" width="75">
               <template #default="{ row }"><el-checkbox v-model="row.bfd_enabled" /></template>
