@@ -233,11 +233,11 @@ def _fabric_frr_config(plan: dict[str, Any]) -> str:
             f" neighbor {peer['loopback']} remote-as {plan['switch_bgp']['local_asn']}",
             f" neighbor {peer['loopback']} update-source lo",
         ])
-        if selected["device"]["role"] == "spine":
-            lines.append(f" neighbor {peer['loopback']} route-reflector-client")
     lines.extend([" address-family ipv4 unicast"])
     for peer in selected["peers"]:
         lines.append(f"  neighbor {peer['loopback']} activate")
+        if selected["device"]["role"] == "spine":
+            lines.append(f"  neighbor {peer['loopback']} route-reflector-client")
     lines.extend([" exit-address-family", "!"])
     return "\n".join(lines) + "\n"
 
