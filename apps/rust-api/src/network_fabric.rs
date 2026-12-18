@@ -243,11 +243,6 @@ pub fn validate(value: &Value) -> Result<Value> {
             }
         }
         let advertise = bool_field(plane, "advertise");
-        if name == "roce_v2" && advertise && !bool_field(spec, "allow_roce_service_advertisement") {
-            return Err(NetworkFabricError::new(
-                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
-            ));
-        }
         if let Some(pool) = plane.get("service_pool").filter(|p| p.is_object()) {
             let pool_cidr = parse_cidr(
                 pool.get("cidr").unwrap_or(&Value::Null),
