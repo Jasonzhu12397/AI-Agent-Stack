@@ -290,6 +290,7 @@ def _bgp_peer_node_name(item: dict[str, Any]) -> str | None:
     node_name = labels.get("kubernetes.io/hostname")
     return node_name if isinstance(node_name, str) else None
 
+
 def _observe_bgp_sessions(
     namespace: str,
     runner: Callable[..., dict[str, Any]],
