@@ -100,7 +100,7 @@ const networkDraft = ref({
   poolEnd: "",
   prefix: 24,
   interface: "",
-  bondName: "",
+  bondName: "bond-control",
   bondInterfaces: "",
   defaultRoute: false,
   pciAddresses: "",
