@@ -482,6 +482,7 @@ def execute_network_fabric(
             _apply_documents(render_network_fabric_manifests(plan), runner, lease_lost_event)
             side_effects = True
         load_balancer_services = _observe_load_balancer_services(runner)
+        endpoint_slices = _observe_documents("endpointslices.discovery.k8s.io", None, runner)
         pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
         bgp_peers = _observe_documents("bgppeers.metallb.io", metallb["namespace"], runner)
         bfd_profiles = _observe_documents("bfdprofiles.metallb.io", metallb["namespace"], runner)
@@ -543,6 +544,30 @@ def execute_network_fabric(
             "last_reload_result": status.get("lastReloadResult"),
             "running_config_present": isinstance(running_config, str) and bool(running_config),
         })
+    endpoint_nodes_by_service: dict[tuple[str, str], set[str]] = {}
+    for endpoint_slice in endpoint_slices:
+        metadata = endpoint_slice.get("metadata", {})
+        if not isinstance(metadata, dict):
+            continue
+        labels = metadata.get("labels", {})
+        if not isinstance(labels, dict):
+            continue
+        service_name = labels.get("kubernetes.io/service-name")
+        namespace = metadata.get("namespace", "default")
+        if not isinstance(service_name, str) or not service_name:
+            continue
+        endpoints = endpoint_slice.get("endpoints", [])
+        if not isinstance(endpoints, list):
+            continue
+        for endpoint in endpoints:
+            if not isinstance(endpoint, dict):
+                continue
+            conditions = endpoint.get("conditions", {})
+            if isinstance(conditions, dict) and conditions.get("ready") is False:
+                continue
+            node_name = endpoint.get("nodeName")
+            if isinstance(node_name, str) and node_name:
+                endpoint_nodes_by_service.setdefault((namespace, service_name), set()).add(node_name)
     unadvertised_services: list[dict[str, Any]] = []
     for service in load_balancer_services:
         pool_addresses = []
@@ -555,9 +580,20 @@ def execute_network_fabric(
                 pool_addresses.append(address)
         service["pool_addresses"] = pool_addresses
         service["advertisement_enabled"] = bool(business.get("advertise"))
-        expected_nodes = {peer["node_name"] for peer in peers}
+        configured_nodes = {peer["node_name"] for peer in peers}
+        service_key = (service["namespace"], service["name"])
+        endpoint_nodes = endpoint_nodes_by_service.get(service_key, set())
+        service["local_endpoint_nodes"] = sorted(endpoint_nodes)
+        if service["external_traffic_policy"] == "Local":
+            expected_nodes = endpoint_nodes & configured_nodes
+            missing_peer_nodes = endpoint_nodes - configured_nodes
+        else:
+            expected_nodes = configured_nodes
+            missing_peer_nodes = set()
         missing_nodes_by_address = {
-            address: sorted(expected_nodes - advertised_nodes_by_ip.get(address, set()))
+            address: sorted(
+                (expected_nodes - advertised_nodes_by_ip.get(address, set())) | missing_peer_nodes
+            )
             for address in pool_addresses
         }
         service["advertised_addresses"] = [
@@ -571,10 +607,23 @@ def execute_network_fabric(
         })
         service["advertised"] = (
             bool(pool_addresses)
+            and bool(expected_nodes)
             and all(not missing for missing in missing_nodes_by_address.values())
-            if business.get("advertise")
+            if business.get("advertise") and not (
+                service["external_traffic_policy"] == "Local" and not endpoint_nodes
+            )
             else None
         )
+        if not business.get("advertise"):
+            service["advertisement_state"] = "disabled"
+        elif not pool_addresses:
+            service["advertisement_state"] = "not-in-pool"
+        elif service["external_traffic_policy"] == "Local" and not endpoint_nodes:
+            service["advertisement_state"] = "no-local-endpoints"
+        elif service["unadvertised_addresses"]:
+            service["advertisement_state"] = "not-advertised"
+        else:
+            service["advertisement_state"] = "advertised"
         if business.get("advertise") and service["unadvertised_addresses"]:
             unadvertised_services.append({
                 "namespace": service["namespace"],
