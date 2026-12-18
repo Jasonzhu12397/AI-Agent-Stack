@@ -6,6 +6,83 @@ Border Leaf is the Layer-3 demarcation between the customer/provider edge and th
 
 The platform must not place customer PE neighbors on Spine or Access Leaf devices. Spine/Leaf BGP, when used by the selected fabric topology, is a separate underlay or overlay routing domain and must not inherit customer-facing peer groups or route policies.
 
+# Fabric Routing Architecture: iBGP Core, Worker eBGP and Customer Edge
+
+## Default routing design
+
+A newly onboarded managed switch is enrolled into the fabric routing domain by default. The default fabric protocol is iBGP with one fabric-wide private ASN (or an explicitly declared ASN per routing domain where multi-AS designs are required). Spine, Leaf and Border Leaf are all members of this internal routing domain.
+
+The default scalable topology is **Spine Route Reflectors (RRs) with Leaf and Border Leaf RR clients**, not a full-mesh iBGP session between every switch:
+
+- Every Spine participates as an RR. For resilience, use at least two Spines/RRs where the physical design permits.
+- Every Leaf and Border Leaf establishes iBGP to the configured RR set using stable loopback addresses.
+- Border Leafs are both iBGP members of the fabric and eBGP edge routers. These are separate BGP neighbor groups, address families and route policies.
+- A new switch must be assigned a stable device ID, role, loopback/router ID, fabric ASN, RR membership, management credentials and link topology before it is eligible for configuration.
+- The controller generates iBGP peer groups and neighbor sessions from the topology. Operators may override the default only through an explicit topology mode and reviewed change.
+- The physical underlay must already provide IP reachability between the loopbacks (static routing, IGP or another explicitly selected underlay). iBGP does not replace underlay reachability.
+- Use unique router IDs per switch. The fabric ASN is shared by iBGP members in the same routing domain. Do not silently infer iBGP from a role name or reuse the Kubernetes worker ASN.
+
+A full-mesh iBGP mode may be supported for small fabrics, but it is not the default. If there is only one Spine, the controller must warn that the RR layer has no control-plane redundancy.
+
+## Three BGP domains and ownership
+
+| Domain | Endpoints | Protocol | Configuration owner | Purpose |
+| --- | --- | --- | --- | --- |
+| Fabric core | Spine RR ↔ Leaf / Border Leaf | iBGP | Fabric Controller / switch agents | Distribute approved fabric and external routes inside the switch fabric |
+| Kubernetes edge | Each eligible Worker FRR-K8s instance ↔ Border Leaf | eBGP | MetalLB + FRR-K8s CRDs, reconciled by Kubernetes controllers | Advertise only approved Service VIPs and receive only approved worker routes |
+| Customer/DC edge | Border Leaf ↔ Customer PE Router or DC Gateway | eBGP | Fabric Controller / Border Leaf switch agent | Exchange approved customer/DC prefixes |
+
+These are three independent session classes: `fabric_ibgp`, `workload_ebgp` and `customer_edge_ebgp`. They must have separate peer groups, policy namespaces, telemetry and deployment revisions. A session from one domain must never be copied into another domain's device payload.
+
+The Border Leaf is the policy boundary between the Kubernetes edge and the customer/DC edge. Customer PE and DC Gateway BGP neighbors are configured only on Border Leafs. They are never configured on Spine or ordinary Leaf devices.
+
+## Kubernetes worker FRR-K8s placement and control
+
+- MetalLB Speaker runs on each node selected for service advertisement. The FRR-K8s daemon is deployed as a DaemonSet on the nodes where FRR-K8s is required; each daemon pod embeds its own FRR instance.
+- Each eligible Worker therefore has a local FRR instance and its own eBGP session(s) to the selected Border Leaf(s), sourced from the worker's `bond-data` address. A worker may peer with both Border Leafs for redundancy.
+- MetalLB consumes `BGPPeer`, `BGPAdvertisement` and Service state. In FRR-K8s mode, MetalLB generates a node-scoped `FRRConfiguration` for each node where a Speaker runs. FRR-K8s merges this with compatible user/controller `FRRConfiguration` resources and reports per-node observed state.
+- The FRR-K8s DaemonSet is the per-node protocol data plane. The MetalLB controller, FRR-K8s operator/controller components and the platform's Fabric Controller are control-plane workloads; they are not a single process that must run only on the Kubernetes Master. Use normal Kubernetes scheduling, leader election/HA and node selectors/affinity. Do not pin the entire BGP control plane to one master unless an explicit operational constraint requires it.
+- The platform's Fabric Controller owns desired topology and policy. It writes Kubernetes CRDs through the Kubernetes API; it must not SSH into Workers to create a second, competing FRR configuration. MetalLB owns its generated configuration; other actors may add only compatible FRR-K8s configuration resources.
+- Worker FRR-K8s must use `bond-data` / `external_data`. It must not establish service BGP over `bond-control`, `bond-dpdk` or `bond-roce`. Ordinary Linux OVS may share the business path; DPDK and RoCE remain separate.
+- Do not advertise Pod CIDRs, node-management routes, cluster-internal service ranges or arbitrary host routes to customers by default. Service VIPs are advertised only when selected by MetalLB BGPAdvertisement and allowed by the Border Leaf import policy.
+
+FRR-K8s is a DaemonSet with an FRR instance per participating node; MetalLB creates node-scoped FRRConfiguration resources for nodes with Speakers. The control components are not equivalent to a single FRR process on the Kubernetes Master. See the upstream behavior references: MetalLB BGP concepts and FRR-K8s integration.
+
+## Route publication workflow (ordered)
+
+1. **Inventory and topology** — onboard Spine, Leaf and Border Leaf devices; collect NOS/version, management trust, loopbacks, fabric ASN, links, VLANs/VRFs and role. External PE/DC Gateway records remain unmanaged peer endpoints unless separately authorized.
+2. **Fabric iBGP bootstrap** — validate underlay loopback reachability, unique router IDs, common fabric ASN, RR cluster IDs, RR-client membership and address-family compatibility. Render and apply Spine RR configuration first, then Leaf and Border Leaf clients. Read back all expected iBGP sessions before proceeding.
+3. **Worker eBGP onboarding** — deploy/verify MetalLB and FRR-K8s on eligible Workers; generate per-node `BGPPeer` and `BGPAdvertisement` resources for Border Leaf peers. Apply to one canary Worker first, then the remaining eligible Workers. Verify each FRR-K8s node state and BGP Established state.
+4. **Service route validation** — advertise only the approved Service VIP prefixes from Worker FRR-K8s to Border Leaf. Border Leaf import policy for workload peers must be explicit and prefix-limited. Verify received prefixes and next-hop reachability before external export.
+5. **Customer/DC eBGP onboarding** — configure Customer PE or DC Gateway sessions on Border Leafs only. Apply import/export policy, prefix lists, communities, local preference/MED, max-prefix, BFD and graceful-restart settings. Start with one peer/one Border Leaf and retain an alternate path when redundant.
+6. **Controlled route propagation** — Border Leaf exports only approved workload Service VIPs and approved fabric/customer routes to the external peer. The Border Leaf distributes approved customer/DC routes into fabric iBGP through the RR layer. Leaf/Spine do not originate customer-facing eBGP sessions. Worker FRR-K8s receives external routes only if a separate explicit workload import policy requests them.
+7. **End-to-end verification** — verify session state, accepted/rejected prefix counts, advertised/received routes, route origin, next hop, communities, best path and reachability at Worker, Border Leaf, Spine RR and external peer. A successful CLI command is not sufficient.
+8. **Promotion and rollback** — after canary verification, roll out to the next device cohort. Stop on the first failed read-back, preserve the last known-good revision and rollback snapshot, and do not withdraw a working path until an alternate path is verified.
+
+## Route policy and loop prevention
+
+- Use explicit default-deny import/export policies at all three boundaries.
+- Tag routes by origin/domain with communities (for example, worker-service, customer, dc-internal and fabric-infrastructure); define which communities may cross each boundary.
+- Prevent customer-learned routes from being re-advertised back to the same customer or another customer without an explicit transit policy.
+- Prevent Service VIPs from being exported to a customer unless an explicit service-publication policy allows them.
+- Apply max-prefix and prefix-length filters to every eBGP session; configure BFD and graceful restart only where supported by the NOS and peer.
+- Keep control/management routes, DPDK transport routes and RoCE fabric routes out of the service/customer route domain unless separately modeled and approved.
+- Use a separate VRF and routing policy for each tenant/customer where isolation is required. Never assume that a shared fabric ASN implies shared routing policy.
+
+## Resource model additions
+
+The Fabric model must explicitly represent:
+- `fabric_asn`, `underlay_mode`, `ibgp_mode`, RR devices, RR cluster IDs and RR-client membership.
+- Per-switch loopback/router ID, role, fabric ASN, RR peers and fabric address families.
+- Per-worker FRR-K8s eligibility, node selector, `bond-data` address, local ASN, Border Leaf peer set and advertised service address families.
+- `fabric_ibgp`, `workload_ebgp` and `customer_edge_ebgp` session classes with separate peer-group and route-policy references.
+- Route origin communities, import/export policy, max-prefix, BFD/GR capability, observed session state and prefix counters.
+- A deployment graph with dependencies: RR/core first → worker-to-Border-Leaf sessions → Border Leaf-to-customer/DC sessions → route export promotion.
+
+## Implementation boundary
+
+The current repository contains a workload BGP contract for MetalLB/FRR-K8s and switch BGP fleet execution primitives. It does not yet implement this complete three-domain topology controller, automatic RR membership, per-worker-to-each-Border-Leaf session generation, route-origin community policy, or end-to-end route propagation verification. These are required implementation items, not completed features. Existing customer-edge contract validation is an initial isolated slice and must be extended to the three-domain model without changing the meaning of existing `routing.bgp.peers`.
+
 ## Device domains
 
 | Domain | Resource | Ownership | BGP responsibility |
