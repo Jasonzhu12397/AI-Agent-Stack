@@ -771,7 +771,7 @@ async function runSwitch(action: "apply" | "status"): Promise<void> {
       return;
     }
     await ElMessageBox.confirm(
-      `Apply BGP to switch ${switchBgp.value.router_id} under ${approvalId.value}?`,
+      `Apply BGP to ${additionalSwitches.value.length + 1} fabric switch(es) under ${approvalId.value}?`,
       "Apply switch BGP",
       { type: "warning" },
     );
@@ -790,7 +790,7 @@ async function runSwitch(action: "apply" | "status"): Promise<void> {
     );
     switchResult.value = await waitForCommand(submitted.id);
     if (switchResult.value) {
-      ElMessage.success(action === "apply" ? "Switch BGP applied." : "Switch BGP checked.");
+      ElMessage.success(action === "apply"\n        ? (additionalSwitches.value.length ? "Fabric BGP batch applied." : "Switch BGP applied.")\n        : "Switch BGP checked.");
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
