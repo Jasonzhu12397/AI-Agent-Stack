@@ -597,7 +597,9 @@ def execute_network_fabric(
             for address in pool_addresses
         }
         service["advertised_addresses"] = [
-            address for address, missing in missing_nodes_by_address.items() if not missing
+            address
+            for address, missing in missing_nodes_by_address.items()
+            if expected_nodes and not missing
         ]
         service["unadvertised_addresses"] = [
             address for address, missing in missing_nodes_by_address.items() if missing
