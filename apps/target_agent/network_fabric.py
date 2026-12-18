@@ -651,6 +651,17 @@ def execute_network_fabric(
         for peer in peers
         if (peer["peer_ip"], peer["node_name"]) not in established
     ]
+    sessions_by_peer = {(session["peer"], session["node"]): session for session in sessions}
+    missing_bfd_sessions = [
+        f"{peer['node_name']}/{peer['peer_ip']}"
+        for peer in peers
+        if peer["bfd_enabled"]
+        and (
+            sessions_by_peer.get((peer["peer_ip"], peer["node_name"])) is None
+            or sessions_by_peer[(peer["peer_ip"], peer["node_name"])]["bfd_state"].lower()
+            not in ("up", "established")
+        )
+    ]
     observed_peers_by_name = {
         item.get("metadata", {}).get("name"): item
         for item in bgp_peers
@@ -735,6 +746,7 @@ def execute_network_fabric(
     bgp_verified = (
         bool(peers)
         and not missing_peers
+        and not missing_bfd_sessions
         and not missing_peer_resources
         and not missing_bfd_profiles
         and frr_configs_ready
@@ -781,6 +793,7 @@ def execute_network_fabric(
             item.get("metadata", {}).get("name") for item in bfd_profiles
         ],
         "network_fabric_missing_bfd_profiles": missing_bfd_profiles,
+        "network_fabric_missing_bfd_sessions": missing_bfd_sessions,
         "network_fabric_frr_node_states": frr_node_state_evidence,
         "network_fabric_unadvertised_load_balancer_services": unadvertised_services,
         "network_fabric_load_balancer_services": load_balancer_services,
