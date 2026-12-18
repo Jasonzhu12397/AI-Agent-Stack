@@ -1792,6 +1792,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
+        - name: METALLB_BGP_TYPE
+          value: frr-k8s
+        - name: FRRK8S_NAMESPACE
+          value: frr-k8s-system
         - name: METALLB_HOST
           valueFrom:
             fieldRef:
