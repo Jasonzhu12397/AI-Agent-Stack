@@ -82,7 +82,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
   },
 });
 
-const bgp = ref({ local_asn: 65010, router_id: "10.10.10.11" });
+const bgp = ref({ local_asn: 65010 });
 const peers = ref([
   {
     name: "dc-gateway-business",
@@ -216,9 +216,10 @@ function buildPayload(): Record<string, unknown> {
         routing: {
           bgp: {
             local_asn: bgp.value.local_asn,
-            router_id: bgp.value.router_id,
+            router_id: activePeers.value[0]?.local_ip,
             peers: activePeers.value.map((peer) => ({
               ...peer,
+              router_id: peer.local_ip,
               local_ip: peer.local_ip,
               peer_ip: peer.peer_ip,
               peer_asn: peer.peer_asn,
@@ -665,10 +666,10 @@ const pendingLoadBalancerServices = computed(
         <div class="addon-card-head"><strong>MetalLB / FRR-K8s BGP peers</strong></div>
         <el-form label-position="top" size="small">
           <el-form-item label="Local ASN"><el-input-number v-model="bgp.local_asn" :min="1" controls-position="right" /></el-form-item>
-          <el-form-item label="Router ID"><el-input v-model="bgp.router_id" /></el-form-item>
           <p class="fleet-hint">
             Configure one peer per node. Each BGPPeer is restricted by
             kubernetes.io/hostname so every speaker uses that node's bond-data IP.
+            The node's BGP router ID is derived from its bond-data IP.
           </p>
           <div class="nf-peer-actions">
             <el-button size="small" @click="addPeer">Add node peer</el-button>
