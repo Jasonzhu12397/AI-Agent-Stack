@@ -48,6 +48,7 @@ struct Network {
     interface: Option<String>,
     pci_addresses: Vec<String>,
     num_vfs: i64,
+    data_plane: String,
     host_roles: Vec<String>,
 }
 
@@ -351,6 +352,14 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
     if role == "bmc" && vlan.is_some() && bond.is_none() && direct_interface.is_none() {
         return Err("INFRA_NETWORK_BMC_INTERFACE_REQUIRED".into());
     }
+    let data_plane = match object.get("data_plane").and_then(Value::as_str).unwrap_or("netdevice") {
+        "netdevice" => "netdevice".to_string(),
+        "dpdk" | "vfio-pci" if role == "sriov" => "vfio-pci".to_string(),
+        _ => return Err("INFRA_NETWORK_DATA_PLANE_INVALID".into()),
+    };
+    if role != "sriov" && data_plane != "netdevice" {
+        return Err("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV".into());
+    }
     let num_vfs = match object.get("num_vfs") {
         None => 8,
         Some(Value::Number(value))
@@ -398,6 +407,7 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
         interface: direct_interface,
         pci_addresses,
         num_vfs,
+        data_plane,
         host_roles,
     })
 }
@@ -630,6 +640,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
             "interface": network.interface,
             "pci_addresses": network.pci_addresses,
             "num_vfs": network.num_vfs,
+            "data_plane": network.data_plane,
             "host_roles": network.host_roles,
         }));
     }
