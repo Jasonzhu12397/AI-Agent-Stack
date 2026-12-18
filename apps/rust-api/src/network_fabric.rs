@@ -204,6 +204,16 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
                 if !contains(network, ip) {
                     return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_OUTSIDE_LINK"));
                 }
+                let interface = endpoint.get("interface").and_then(Value::as_str).unwrap_or("");
+                if interface.is_empty()
+                    || interface.len() > 64
+                    || !interface.chars().enumerate().all(|(index, ch)| {
+                        if index == 0 { ch.is_ascii_alphabetic() }
+                        else { ch.is_ascii_alphanumeric() || "_.:/-".contains(ch) }
+                    })
+                {
+                    return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID"));
+                }
                 if !endpoint_ips.insert(ip) {
                     return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_DUPLICATE"));
                 }
@@ -1677,8 +1687,8 @@ mod tests {
                 "id": "spine-leaf-01",
                 "cidr": "10.254.0.0/31",
                 "endpoints": [
-                    {"device_id": "spine-01", "ip": "10.254.0.0"},
-                    {"device_id": "leaf-01", "ip": "10.254.0.1"}
+                    {"device_id": "spine-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+                    {"device_id": "leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"}
                 ]
             }]
         });
