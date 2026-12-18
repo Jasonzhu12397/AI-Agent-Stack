@@ -263,15 +263,13 @@ def _network_contract(
         "calico_enabled",
         "multus_enabled",
         "ovs_enabled",
-        "sriov_cni_enabled",
-        "sriov_dpdk_enabled",
     )
     if any(contract.get(feature) is not True for feature in required_features):
         raise WorkerProvisioningError("WORKER_PROVISIONING_DATA_PLANE_FEATURES_INCOMPLETE")
     if contract.get("pod_traffic_network") != "data":
         raise WorkerProvisioningError("WORKER_PROVISIONING_POD_TRAFFIC_MUST_USE_DATA_PLANE")
     required_attachments = contract.get("required_network_attachments")
-    if not isinstance(required_attachments, list) or not required_attachments:
+    if not isinstance(required_attachments, list):
         raise WorkerProvisioningError("WORKER_PROVISIONING_REQUIRED_NETWORK_ATTACHMENTS_INVALID")
     attachment_keys = set()
     required_sriov_resources = set()
@@ -304,10 +302,12 @@ def _network_contract(
             required_sriov_resources.add(resource_name)
         else:
             required_ovs_count += 1
-    if not required_sriov_resources or required_ovs_count < 1:
-        raise WorkerProvisioningError(
-            "WORKER_PROVISIONING_REQUIRED_NETWORK_ATTACHMENT_TYPES_INCOMPLETE"
-        )
+    if required_ovs_count < 1:
+        raise WorkerProvisioningError("WORKER_PROVISIONING_OVS_NETWORK_ATTACHMENT_REQUIRED")
+    if required_sriov_resources and contract.get("sriov_cni_enabled") is not True:
+        raise WorkerProvisioningError("WORKER_PROVISIONING_SRIOV_CNI_REQUIRED")
+    if "dpdk_interface" in optional_interfaces and contract.get("sriov_dpdk_enabled") is not True:
+        raise WorkerProvisioningError("WORKER_PROVISIONING_DPDK_FEATURE_REQUIRED")
 
     network_data = data_template.get("spec", {}).get("networkData")
     if not isinstance(network_data, dict):
