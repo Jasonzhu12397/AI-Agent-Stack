@@ -141,7 +141,8 @@ const NETWORK_ROLES = [
   { value: "data", label: "Data plane" },
   { value: "storage-internal", label: "Ceph internal replication" },
   { value: "storage-external", label: "Ceph external public" },
-  { value: "sriov", label: "SR-IOV / DPDK" },
+  { value: "sriov", label: "SR-IOV / DPDK (bond-dpdk when VFIO is enabled)" },
+  { value: "roce", label: "RoCEv2 / RDMA (bond-roce)" },
   { value: "provisioning", label: "Metal3 provisioning" },
   { value: "bmc", label: "BMC / out-of-band management" },
 ];
