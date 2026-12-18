@@ -348,9 +348,10 @@ def test_network_fabric_renders_switch_config_for_adapters():
 
 
 class FakeRunner:
-    def __init__(self):
+    def __init__(self, advertise_vip=True):
         self.commands = []
         self.installed = True
+        self.advertise_vip = advertise_vip
 
     def __call__(self, argv, timeout=30, max_output_bytes=262144):
         self.commands.append(argv)
@@ -433,7 +434,7 @@ class FakeRunner:
                     "status": {
                         "lastConversionResult": "success",
                         "lastReloadResult": "success",
-                        "runningConfig": "router bgp 65010\\n network 10.10.20.10/32",
+                        "runningConfig": "router bgp 65010\\n" + (" network 10.10.20.10/32" if self.advertise_vip else ""),
                     },
                 }]}),
             }
@@ -500,6 +501,21 @@ def test_executor_fails_when_offline_bundle_missing(tmp_path):
             environ={"NETWORK_FABRIC_MANIFEST_DIR": str(tmp_path)},
         )
     assert error.value.code == "NETWORK_FABRIC_ADDON_MANIFESTS_MISSING"
+
+
+def test_executor_keeps_gate_closed_until_load_balancer_vip_is_in_frr_config():
+    runner = FakeRunner(advertise_vip=False)
+    evidence = execute_network_fabric(
+        fabric_payload(),
+        mode="execute",
+        deployment_id="deployment-1",
+        approval="approved",
+        runner=runner,
+    )
+    assert evidence["network_fabric_deployment_gate_ready"] is False
+    assert evidence["network_fabric_unadvertised_load_balancer_services"] == [
+        {"namespace": "apps", "name": "demo", "addresses": ["10.10.20.10"]}
+    ]
 
 
 def test_executor_marks_gate_closed_when_bgp_not_established():
