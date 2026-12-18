@@ -1026,4 +1026,40 @@ mod tests {
         });
         assert!(validate(&value).is_ok());
     }
+
+    #[test]
+    fn validates_switch_bgp_peer_groups_and_member_asn():
+        let mut value = sample();
+        value["switch_bgp"]["peer_groups"] = json!([{
+            "name": "LEAF-TO-SPINE",
+            "peer_asn": 65010,
+            "keepalive_seconds": 3,
+            "hold_seconds": 9,
+            "bfd_enabled": true,
+            "address_families": ["ipv4"]
+        }]);
+        value["switch_bgp"]["neighbors"][0]["peer_group"] = json!("LEAF-TO-SPINE");
+        assert!(validate(&value).is_ok());
+        value["switch_bgp"]["peer_groups"][0]["peer_asn"] = json!(65011);
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_MISMATCH"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_switch_bgp_peer_group_timers():
+        let mut value = sample();
+        value["switch_bgp"]["peer_groups"] = json!([{
+            "name": "LEAF-TO-SPINE",
+            "peer_asn": 65010,
+            "keepalive_seconds": 3,
+            "hold_seconds": 8
+        }]);
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID"
+        );
+    }
+
 }
