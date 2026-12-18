@@ -125,13 +125,105 @@ def _default_client_factory(
     return client
 
 
+def _fabric_device(plan: dict[str, Any]) -> dict[str, Any] | None:
+    topology = plan.get("fabric_topology")
+    switch = plan.get("switch_bgp") or {}
+    device_id = switch.get("device_id")
+    if not topology or not device_id:
+        return None
+    device = next((item for item in topology["devices"] if item["id"] == device_id), None)
+    if device is None:
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_TOPOLOGY_DEVICE_MISSING")
+    endpoints = []
+    for link in topology["links"]:
+        for endpoint in link["endpoints"]:
+            if endpoint["device_id"] == device_id:
+                endpoints.append({**endpoint, "cidr": link["cidr"]})
+    if not endpoints:
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_UNDERLAY_LINK_REQUIRED")
+    peers = [
+        item for item in topology["devices"]
+        if item["id"] != device_id
+        and (
+            (device["role"] == "spine" and item["role"] in ("leaf", "border_leaf"))
+            or (device["role"] in ("leaf", "border_leaf") and item["role"] == "spine")
+        )
+    ]
+    return {"device": device, "endpoints": endpoints, "peers": peers}
+
+
+def _fabric_cisco_interface_commands(plan: dict[str, Any]) -> list[str]:
+    selected = _fabric_device(plan)
+    if selected is None:
+        return []
+    commands = []
+    for endpoint in selected["endpoints"]:
+        commands.extend([
+            f"interface {endpoint['interface']}",
+            f" ip address {endpoint['ip']} 255.255.255.254",
+            " no shutdown",
+            " exit",
+        ])
+    commands.extend([
+        "interface Loopback0",
+        f" ip address {selected['device']['loopback']} 255.255.255.255",
+        " exit",
+    ])
+    return commands
+
+
+def _fabric_frr_config(plan: dict[str, Any]) -> str:
+    selected = _fabric_device(plan)
+    if selected is None:
+        return ""
+    lines = []
+    for endpoint in selected["endpoints"]:
+        lines.extend([
+            f"interface {endpoint['interface']}",
+            f" ip address {endpoint['ip']}/31",
+            "!",
+        ])
+    lines.extend([
+        "interface lo",
+        f" ip address {selected['device']['loopback']}/32",
+        "!",
+        f"router bgp {plan['switch_bgp']['local_asn']}",
+        f" bgp router-id {selected['device']['loopback']}",
+    ])
+    for peer in selected["peers"]:
+        lines.extend([
+            f" neighbor {peer['loopback']} remote-as {plan['switch_bgp']['local_asn']}",
+            f" neighbor {peer['loopback']} update-source lo",
+        ])
+        if selected["device"]["role"] == "spine":
+            lines.append(f" neighbor {peer['loopback']} route-reflector-client")
+    lines.extend([" address-family ipv4 unicast"])
+    for peer in selected["peers"]:
+        lines.append(f"  neighbor {peer['loopback']} activate")
+    lines.extend([" exit-address-family", "!"])
+    return "\n".join(lines) + "\n"
+
+
 def switch_config_commands(plan: dict[str, Any]) -> list[str]:
     """Render an ordered, reviewable command list for interactive Cisco CLI."""
 
     switch = plan["switch_bgp"]
     if switch["vendor"] in ("cisco_ios", "cisco_nxos"):
-        commands = ["configure terminal", f"router bgp {switch['local_asn']}"]
-        commands.append(f" bgp router-id {switch['router_id']}")
+        commands = ["configure terminal"]
+        commands.extend(_fabric_cisco_interface_commands(plan))
+        commands.append(f"router bgp {switch['local_asn']}")
+        selected_fabric = _fabric_device(plan)
+        commands.append(
+            f" bgp router-id {selected_fabric['device']['loopback'] if selected_fabric else switch['router_id']}"
+        )
+        if selected_fabric:
+            for peer in selected_fabric["peers"]:
+                commands += [
+                    f" neighbor {peer['loopback']} remote-as {switch['local_asn']}",
+                    f" neighbor {peer['loopback']} update-source Loopback0",
+                ]
+                if selected_fabric["device"]["role"] == "spine":
+                    commands.append(f" neighbor {peer['loopback']} route-reflector-client")
         groups = switch.get("peer_groups", [])
         grouped = {
             neighbor.get("peer_group")
@@ -169,8 +261,23 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands += [" exit-address-family", "end", "write memory"]
         return commands
     if switch["vendor"] == "cisco_ios_xr":
-        commands = ["configure terminal", f"router bgp {switch['local_asn']}"]
-        commands.append(f" bgp router-id {switch['router_id']}")
+        commands = ["configure terminal"]
+        commands.extend(_fabric_cisco_interface_commands(plan))
+        commands.append(f"router bgp {switch['local_asn']}")
+        selected_fabric = _fabric_device(plan)
+        commands.append(
+            f" bgp router-id {selected_fabric['device']['loopback'] if selected_fabric else switch['router_id']}"
+        )
+        if selected_fabric:
+            for peer in selected_fabric["peers"]:
+                commands += [
+                    f" neighbor {peer['loopback']}",
+                    f"  remote-as {switch['local_asn']}",
+                    "  update-source Loopback0",
+                ]
+                if selected_fabric["device"]["role"] == "spine":
+                    commands.append("  route-reflector-client")
+                commands.append(" exit")
         for neighbor in switch["neighbors"]:
             commands += [
                 f" neighbor {neighbor['peer_ip']} remote-as {neighbor['peer_asn']}",
@@ -334,6 +441,7 @@ def _parse_text_summary(output: str) -> tuple[list[dict[str, Any]], str]:
 def _apply_frr(client: Any, plan: dict[str, Any], management: Mapping[str, Any]) -> None:
     timeout = float(management["command_timeout"])
     config = render_switch_bgp_config(plan)
+    config += _fabric_frr_config(plan)
     digest = hashlib.sha256(config.encode("utf-8")).hexdigest()
     remote = f"/tmp/network-fabric-{digest[:16]}.conf"
     sftp = client.open_sftp()
@@ -734,7 +842,7 @@ def apply_switch_bgp(
     if transport == "netconf":
         config_text = switch_config_block(plan) + "\n"
     elif switch["vendor"] in FRR_VENDORS:
-        config_text = render_switch_bgp_config(plan)
+        config_text = render_switch_bgp_config(plan) + _fabric_frr_config(plan)
     else:
         config_text = "\n".join(switch_config_commands(plan)) + "\n"
     return {
