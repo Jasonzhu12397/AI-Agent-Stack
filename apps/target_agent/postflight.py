@@ -208,10 +208,19 @@ def verify_target_postflight(
         raise PostflightError("POSTFLIGHT_NETWORK_CONTRACT_COMPONENT_DISABLED")
     if worker_network_contract.get("pod_traffic_network") != "data":
         raise PostflightError("POSTFLIGHT_POD_TRAFFIC_NOT_BOUND_TO_DATA_PLANE")
-    if worker_network_contract.get("control_plane_interface") == worker_network_contract.get(
-        "data_plane_interface"
-    ):
+    control_interface = worker_network_contract.get("control_plane_interface")
+    data_interface = worker_network_contract.get("data_plane_interface")
+    if control_interface == data_interface:
         raise PostflightError("POSTFLIGHT_CONTROL_DATA_INTERFACE_COLLISION")
+    plane_interfaces = [control_interface, data_interface]
+    for field in ("dpdk_interface", "roce_interface"):
+        interface = worker_network_contract.get(field)
+        if interface is not None:
+            if not isinstance(interface, str) or not interface:
+                raise PostflightError("POSTFLIGHT_NETWORK_INTERFACE_INVALID")
+            plane_interfaces.append(interface)
+    if len(plane_interfaces) != len(set(plane_interfaces)):
+        raise PostflightError("POSTFLIGHT_NETWORK_INTERFACE_COLLISION")
     try:
         control_cidr = ipaddress.ip_network(
             worker_network_contract.get("control_plane_cidr"),
