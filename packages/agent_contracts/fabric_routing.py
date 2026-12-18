@@ -38,13 +38,21 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
         if not isinstance(raw, dict):
             _fail("NETWORK_FABRIC_TOPOLOGY_DEVICE_INVALID")
         device_id, role = raw.get("id"), raw.get("role")
-        if not isinstance(device_id, str) or not device_id or role not in {"spine", "leaf", "border_leaf"}:
+        if (
+            not isinstance(device_id, str)
+            or not device_id
+            or role not in {"spine", "leaf", "border_leaf"}
+        ):
             _fail("NETWORK_FABRIC_TOPOLOGY_DEVICE_INVALID")
         try:
             address = ipaddress.ip_interface(raw.get("loopback"))
         except (TypeError, ValueError):
             _fail("NETWORK_FABRIC_LOOPBACK_INVALID")
-        if not isinstance(address, ipaddress.IPv4Interface) or address.network.prefixlen != 32 or address.ip not in LOOPBACKS:
+        if (
+            not isinstance(address, ipaddress.IPv4Interface)
+            or address.network.prefixlen != 32
+            or address.ip not in LOOPBACKS
+        ):
             _fail("NETWORK_FABRIC_LOOPBACK_OUTSIDE_RESERVED_RANGE")
         ip = str(address.ip)
         if device_id in devices:
@@ -68,7 +76,11 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             network = ipaddress.ip_network(raw.get("cidr"), strict=True)
         except (TypeError, ValueError):
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_CIDR_INVALID")
-        if not isinstance(network, ipaddress.IPv4Network) or network.prefixlen != 31 or not network.subnet_of(UNDERLAY):
+        if (
+            not isinstance(network, ipaddress.IPv4Network)
+            or network.prefixlen != 31
+            or not network.subnet_of(UNDERLAY)
+        ):
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_OUTSIDE_RESERVED_RANGE")
         endpoints = raw.get("endpoints")
         if not isinstance(endpoints, list) or len(endpoints) != 2:
@@ -78,7 +90,11 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             if not isinstance(endpoint, dict):
                 _fail("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINT_INVALID")
             device_id = endpoint.get("device_id")
-            if not isinstance(device_id, str) or device_id not in devices or device_id in endpoint_devices:
+            if (
+                not isinstance(device_id, str)
+                or device_id not in devices
+                or device_id in endpoint_devices
+            ):
                 _fail("NETWORK_FABRIC_UNDERLAY_DEVICE_UNKNOWN")
             try:
                 ip = ipaddress.IPv4Address(endpoint.get("ip"))
@@ -91,7 +107,10 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             endpoint_devices.add(device_id)
             used_ips.add(str(ip))
             interface = endpoint.get("interface")
-            if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:/-]{0,63}", interface):
+            if (
+                not isinstance(interface, str)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:/-]{0,63}", interface)
+            ):
                 _fail("NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID")
             normalized.append({"device_id": device_id, "ip": str(ip), "interface": interface})
         if len(endpoint_devices) != 2:
@@ -161,10 +180,23 @@ def validate_calico_bgp(value: Any) -> dict[str, Any] | None:
             transport = ipaddress.IPv4Address(raw.get("transport_ip"))
         except (TypeError, ValueError):
             _fail("NETWORK_FABRIC_CALICO_NODE_ADDRESS_INVALID")
-        if name in names or router in routers or transport in transports or router.is_unspecified or transport.is_unspecified:
+        if (
+            name in names
+            or router in routers
+            or transport in transports
+            or router.is_unspecified
+            or transport.is_unspecified
+        ):
             _fail("NETWORK_FABRIC_CALICO_NODE_IDENTITY_DUPLICATE")
-        names.add(name); routers.add(router); transports.add(transport)
-        nodes.append({"name": name, "role": role, "router_id": str(router), "transport_ip": str(transport)})
+        names.add(name)
+        routers.add(router)
+        transports.add(transport)
+        nodes.append({
+            "name": name,
+            "role": role,
+            "router_id": str(router),
+            "transport_ip": str(transport),
+        })
     if names != set(expected):
         _fail("NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH")
     reflectors = value.get("route_reflectors", [])
@@ -173,7 +205,10 @@ def validate_calico_bgp(value: Any) -> dict[str, Any] | None:
         or len(reflectors) != len(set(reflectors))):
         _fail("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_INVALID")
     if mode == "route_reflector":
-        if not reflectors or not any(n["name"] in reflectors and n["role"] == "control_plane" for n in nodes):
+        if not reflectors or not any(
+            node["name"] in reflectors and node["role"] == "control_plane"
+            for node in nodes
+        ):
             _fail("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_REQUIRED")
     elif reflectors:
         _fail("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_UNEXPECTED")
