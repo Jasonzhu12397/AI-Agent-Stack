@@ -324,6 +324,15 @@ def _network_contract(
         }
     else:
         interface_ids = set()
+    for link_type in ("bonds", "vlans"):
+        definitions = links.get(link_type, []) if isinstance(links, dict) else []
+        if isinstance(definitions, dict):
+            interface_ids.update(definitions)
+        elif isinstance(definitions, list):
+            interface_ids.update(
+                item.get("id") for item in definitions
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            )
     if not set(all_interfaces).issubset(interface_ids):
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACE_NOT_IN_DATA_TEMPLATE")
     networks = network_data.get("networks")
