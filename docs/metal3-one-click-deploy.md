@@ -37,8 +37,8 @@ The infrastructure step resolves the network profile from one of three sources:
    the same network contract as manual entry, then saves it. The wizard reloads
    the saved profile before it enables **Create cluster**.
 3. **System default VLAN profile** — used when no LLD exists. It creates
-   `bond_control` (untagged `172.18.0.0/24`, VLAN 70 provisioning
-   `172.18.37.0/24`) and `bond_data` (tenant `10.0.10.0/24`, VLAN 3200 storage
+   `bond-control` (untagged `172.18.0.0/24`, VLAN 70 provisioning
+   `172.18.37.0/24`) and `bond-data` (tenant `10.0.10.0/24`, VLAN 3200 storage
    `10.130.60.0/24`). Default member NIC names are `eno1/eno2` and
    `ens1f0/ens1f1`; review them against the site wiring before deployment.
 
