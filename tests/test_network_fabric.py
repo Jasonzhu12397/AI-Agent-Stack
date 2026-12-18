@@ -925,3 +925,11 @@ def test_calico_bgp_requires_control_plane_route_reflector():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_REQUIRED"
+
+
+def test_fabric_topology_requires_explicit_switch_physical_interface():
+    payload = fabric_topology_payload()
+    del payload["spec"]["fabric_topology"]["links"][0]["endpoints"][0]["interface"]
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID"
