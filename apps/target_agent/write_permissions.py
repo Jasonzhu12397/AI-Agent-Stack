@@ -66,6 +66,7 @@ USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
 NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
     Permission("get", "services"),
+    Permission("list", "services"),
     Permission("get", "bgpsessionstates.frrk8s.metallb.io"),
     Permission("list", "bgpsessionstates.frrk8s.metallb.io"),
     Permission("get", "frrconfigurations.frrk8s.metallb.io"),
@@ -94,8 +95,6 @@ NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
     Permission("patch", "bfdprofiles.metallb.io"),
     Permission("create", "bgpadvertisements.metallb.io"),
     Permission("patch", "bgpadvertisements.metallb.io"),
-    Permission("create", "frrconfigurations.frrk8s.metallb.io"),
-    Permission("patch", "frrconfigurations.frrk8s.metallb.io"),
 )
 NETWORK_APPLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
