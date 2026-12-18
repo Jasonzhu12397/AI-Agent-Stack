@@ -358,6 +358,12 @@ async function refreshStatus(): Promise<void> {
       if (fabric && !detail && fabric.missing_bfd_profiles.length) {
         detail = "missing BFD profiles: " + fabric.missing_bfd_profiles.join(", ");
       }
+      if (fabric && !detail && fabric.unadvertised_load_balancer_services.length) {
+        detail = "LoadBalancer VIPs not present in FRR running config: " +
+          fabric.unadvertised_load_balancer_services
+            .map((service) => String(service.namespace) + "/" + String(service.name))
+            .join(", ");
+      }
       if (fabric && !detail && fabric.bgp_missing_peers.length) {
         detail = "BGP sessions not established: " + fabric.bgp_missing_peers.join(", ");
       }
@@ -905,6 +911,19 @@ const pendingLoadBalancerServices = computed(
           <el-table-column prop="requested_ip" label="Requested IP" min-width="140" />
           <el-table-column label="Assigned addresses" min-width="180">
             <template #default="{ row }">{{ assignedAddresses(row) || "Pending" }}</template>
+          </el-table-column>
+          <el-table-column label="BGP route" width="150">
+            <template #default="{ row }">
+              {{
+                row.pending
+                  ? "Waiting for IP"
+                  : row.advertised === true
+                    ? "Advertised"
+                    : row.advertised === false
+                      ? "Not advertised"
+                      : "Not in this pool"
+              }}
+            </template>
           </el-table-column>
           <el-table-column prop="external_traffic_policy" label="Traffic policy" width="130" />
         </el-table>
