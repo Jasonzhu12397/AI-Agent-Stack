@@ -63,6 +63,7 @@ def _node_label(value: Any, code: str) -> str:
         raise NetworkFabricError(code)
     return value
 
+
 def _policy(value: Any, code: str, default: str) -> str:
     if value is None:
         return default
