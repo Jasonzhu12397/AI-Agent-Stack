@@ -377,6 +377,7 @@ class FakeRunner:
                         "myASN": 65010,
                         "peerAddress": "10.10.10.1",
                         "sourceAddress": "10.10.10.11",
+                        "routerID": "10.10.10.11",
                         "peerASN": 65000,
                         "nodeSelectors": [{
                             "matchLabels": {"kubernetes.io/hostname": "worker-1"}
@@ -441,6 +442,7 @@ def test_executor_reads_back_live_bgp_sessions():
         "10.10.20.10"
     ]
     assert evidence["network_fabric_bgp_peers"][0]["name"] == "dc-gateway-business"
+    assert evidence["network_fabric_bgp_peers"][0]["router_id"] == "10.10.10.11"
     assert evidence["network_fabric_bfd_profiles"] == ["dc-gateway-business-bfd"]
     assert evidence["network_fabric_missing_bgp_peer_resources"] == []
     assert evidence["network_fabric_missing_bfd_profiles"] == []
