@@ -1218,6 +1218,60 @@ mod tests {
     }
 
     #[test]
+    fn validates_each_fabric_switch_against_its_assigned_bgp_peers() {
+        let mut value = sample();
+        let neighbors = value["switch_bgp"]["neighbors"].clone();
+        let device = json!({
+            "id": "spine-01",
+            "role": "spine",
+            "vendor": "frr",
+            "local_asn": 65000,
+            "router_id": "10.10.10.2",
+            "management": {
+                "transport": "ssh",
+                "host": "192.0.2.1",
+                "username": "automation",
+                "credential_ref": "plugin://6f3a2b1c9d8e4f70a1b2c3d4e5f60718",
+                "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "port": 22
+            },
+            "neighbors": neighbors
+        });
+        value["switch_bgp"]["devices"] = json!([device]);
+        assert!(validate(&value).is_ok());
+
+        value["switch_bgp"]["devices"][0]["local_asn"] = json!(65001);
+        assert!(validate(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_fabric_switch_ids_before_deployment() {
+        let mut value = sample();
+        let neighbors = value["switch_bgp"]["neighbors"].clone();
+        let device = json!({
+            "id": "spine-01",
+            "role": "spine",
+            "vendor": "frr",
+            "local_asn": 65000,
+            "router_id": "10.10.10.2",
+            "management": {
+                "transport": "ssh",
+                "host": "192.0.2.1",
+                "username": "automation",
+                "credential_ref": "env:SWITCH_PASSWORD",
+                "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "port": 22
+            },
+            "neighbors": neighbors
+        });
+        value["switch_bgp"]["devices"] = json!([device.clone(), device]);
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID"
+        );
+    }
+
+    #[test]
     fn rejects_invalid_switch_bgp_peer_group_timers() {
         let mut value = sample();
         value["switch_bgp"]["peer_groups"] = json!([{
