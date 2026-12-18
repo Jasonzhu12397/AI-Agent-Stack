@@ -744,7 +744,9 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
             raise NetworkFabricError(str(exc)) from exc
         workload_peer_addresses = {peer["peer_ip"] for peer in routing["peers"]}
         if any(peer["peer_ip"] in workload_peer_addresses for peer in customer_edge["peers"]):
-            raise NetworkFabricError("NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP")
+            raise NetworkFabricError(
+                "NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP"
+            )
 
     pools: list[ipaddress.IPv4Network] = []
     for key, plane in planes.items():
