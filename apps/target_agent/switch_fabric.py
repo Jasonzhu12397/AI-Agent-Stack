@@ -757,3 +757,121 @@ def apply_switch_bgp(
         "switch_bgp_gate_ready": verified,
         "side_effects": side_effects,
     }
+
+
+class SwitchFabricFleetError(SwitchFabricError):
+    def __init__(self, code: str, evidence: dict[str, Any], side_effects: bool) -> None:
+        super().__init__(code, side_effects=side_effects)
+        self.evidence = evidence
+
+
+def apply_switch_bgp_fleet(
+    value: Any,
+    *,
+    mode: str = "apply",
+    deployment_id: str,
+    change_approval_id: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
+    netconf_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
+    rest_factory: Callable[[Mapping[str, Any], str, str | None], Any] | None = None,
+) -> dict[str, Any]:
+    """Apply or observe a bounded, ordered multi-switch BGP deployment.
+
+    Devices are applied sequentially. A failed apply halts the remaining batch,
+    preserving completed-device evidence so operators can reconcile safely.
+    """
+    if mode not in ("apply", "status"):
+        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_MODE_INVALID", {}, False)
+    if not isinstance(value, dict) or not isinstance(value.get("spec"), dict):
+        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_SPEC_INVALID", {}, False)
+    spec = value["spec"]
+    shared = spec.get("switch_bgp")
+    devices = shared.get("devices") if isinstance(shared, dict) else None
+    if not isinstance(devices, list) or not devices:
+        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICES_REQUIRED", {}, False)
+    if len(devices) > 128:
+        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_LIMIT_EXCEEDED", {}, False)
+
+    role_order = {"spine": 10, "border_leaf": 20, "leaf": 30, "gateway": 40}
+    seen: set[str] = set()
+    ordered: list[tuple[int, dict[str, Any]]] = []
+    for device in devices:
+        if not isinstance(device, dict):
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_INVALID", {}, False)
+        device_id = str(device.get("id") or "")
+        role = str(device.get("role") or "")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", device_id) or device_id in seen:
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID", {}, False)
+        if role not in role_order:
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ROLE_INVALID", {}, False)
+        if not isinstance(device.get("neighbors"), list) or not device["neighbors"]:
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_NEIGHBORS_REQUIRED", {}, False)
+        seen.add(device_id)
+        order = device.get("deployment_order", role_order[role])
+        if isinstance(order, bool) or not isinstance(order, int) or order < 0 or order > 65535:
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEPLOYMENT_ORDER_INVALID", {}, False)
+        ordered.append((order, device))
+
+    ordered.sort(key=lambda item: (item[0], str(item[1]["id"])))
+    evidence: dict[str, Any] = {
+        "switch_fabric_mode": mode,
+        "switch_fabric_deployment_id": deployment_id,
+        "switch_fabric_device_count": len(ordered),
+        "switch_fabric_devices": [],
+        "switch_fabric_verified": False,
+        "switch_fabric_failed_device": None,
+    }
+    side_effects = False
+    for _, device in ordered:
+        switch = {
+            "enabled": True,
+            "vendor": device.get("vendor", shared.get("vendor")),
+            "local_asn": device.get("local_asn", shared.get("local_asn")),
+            "router_id": device.get("router_id"),
+            "peer_groups": device.get("peer_groups", shared.get("peer_groups", [])),
+            "neighbors": device["neighbors"],
+            "management": device.get("management"),
+        }
+        device_spec = dict(spec)
+        device_spec["switch_bgp"] = switch
+        device_value = dict(value)
+        device_value["spec"] = device_spec
+        try:
+            result = apply_switch_bgp(
+                device_value,
+                mode=mode,
+                deployment_id=deployment_id,
+                change_approval_id=change_approval_id,
+                environ=environ,
+                client_factory=client_factory,
+                netconf_factory=netconf_factory,
+                rest_factory=rest_factory,
+            )
+            result["switch_device_id"] = device["id"]
+            result["switch_device_role"] = device["role"]
+            evidence["switch_fabric_devices"].append(result)
+            side_effects = side_effects or bool(result.get("side_effects"))
+            if not result.get("switch_bgp_verified"):
+                evidence["switch_fabric_failed_device"] = device["id"]
+                evidence["switch_fabric_failure_code"] = "NETWORK_FABRIC_SWITCH_DEVICE_NOT_VERIFIED"
+                evidence["side_effects"] = side_effects
+                raise SwitchFabricFleetError(
+                    "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_NOT_VERIFIED", evidence, side_effects
+                )
+        except SwitchFabricFleetError:
+            raise
+        except SwitchFabricError as exc:
+            side_effects = side_effects or exc.side_effects
+            evidence["switch_fabric_failed_device"] = device["id"]
+            evidence["switch_fabric_failure_code"] = exc.code
+            evidence["side_effects"] = side_effects
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_FAILED", evidence, side_effects
+            ) from exc
+
+    evidence["switch_fabric_verified"] = bool(evidence["switch_fabric_devices"]) and all(
+        item.get("switch_bgp_verified") for item in evidence["switch_fabric_devices"]
+    )
+    evidence["side_effects"] = side_effects
+    return evidence
