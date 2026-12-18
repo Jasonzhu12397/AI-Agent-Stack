@@ -189,6 +189,13 @@ pub async fn deployment_status(
                 .and_then(|output| output.get("switch_bgp_verified"))
                 .and_then(Value::as_bool);
             let verified = fleet_verified.or(legacy_verified).unwrap_or(false);
+            let fleet_gate_ready = output
+                .and_then(|output| output.get("switch_fabric_gate_ready"))
+                .and_then(Value::as_bool);
+            let legacy_gate_ready = output
+                .and_then(|output| output.get("switch_bgp_gate_ready"))
+                .and_then(Value::as_bool);
+            let gate_ready = fleet_gate_ready.or(legacy_gate_ready).unwrap_or(verified);
             let fleet_mode = output
                 .and_then(|output| output.get("switch_fabric_mode"))
                 .and_then(Value::as_str);
@@ -215,7 +222,7 @@ pub async fn deployment_status(
                         .and_then(Value::as_str)
                         .unwrap_or(""),
                     "verified": verified,
-                    "gate_ready": verified,
+                    "gate_ready": gate_ready,
                     "missing_peers": if fleet_device_list.is_empty() {
                         output
                             .and_then(|output| output.get("switch_bgp_missing_peers"))
