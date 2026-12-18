@@ -104,9 +104,10 @@ not treated as authoritative unless the operator asks for it.
 
 When a deployment carries `infra_network_profile`, the EPH derives its own
 required links with `eph_host_links(plan_infra_networks(profile))` and checks
-them through `ip -j link show` before BMH registration. A missing control,
-provisioning, data or BMC link fails with
-`METAL3_HOST_LINK_MISSING:<link>`. Target-host bonds and VLANs are deliberately
+them through `ip -j link show` before BMH registration. A missing link fails
+with `METAL3_HOST_LINK_MISSING:<link>`; a link that exists but is
+administratively down, has no carrier, or is `notpresent` fails with
+`METAL3_HOST_LINK_NOT_UP:<link>`. Target-host bonds and VLANs are deliberately
 not checked here: cloud-init creates them after provisioning.
 
 ## What still requires real hardware

@@ -375,7 +375,7 @@ def _probe_bmc_reachability(
     return results
 
 
-def _observe_host_link_names() -> list[str]:
+def _observe_host_link_states() -> list[dict[str, Any]]:
     completed = subprocess.run(
         ["ip", "-j", "link", "show"],
         stdin=subprocess.DEVNULL,
@@ -392,16 +392,34 @@ def _observe_host_link_names() -> list[str]:
         raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE") from exc
     if not isinstance(items, list):
         raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
-    return [
-        item["ifname"]
-        for item in items
-        if isinstance(item, dict) and isinstance(item.get("ifname"), str)
-    ]
+    links = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("ifname"), str):
+            continue
+        flags = item.get("flags")
+        normalized_flags = (
+            [str(flag) for flag in flags if isinstance(flag, str)]
+            if isinstance(flags, list)
+            else []
+        )
+        links.append(
+            {
+                "name": item["ifname"],
+                "flags": normalized_flags,
+                "operstate": str(item.get("operstate") or "").lower(),
+                "mtu": item.get("mtu") if isinstance(item.get("mtu"), int) else None,
+            }
+        )
+    return links
+
+
+def _observe_host_link_names() -> list[str]:
+    return [link["name"] for link in _observe_host_link_states()]
 
 
 def _check_required_host_links(
     required: Any,
-    link_reader: Callable[[], list[str]] | None = None,
+    link_reader: Callable[[], list[Any]] | None = None,
 ) -> dict[str, Any]:
     """Check the EPH's own links before touching Metal3.
 
@@ -424,18 +442,50 @@ def _check_required_host_links(
         raise Metal3SkillError("METAL3_HOST_LINK_LIST_INVALID")
     if not required:
         return {"checked": False, "required": [], "missing": []}
-    names = (link_reader or _observe_host_link_names)()
-    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+    names = (link_reader or _observe_host_link_states)()
+    if not isinstance(names, list):
         raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
-    missing = [name for name in required if name not in names]
+    states: list[dict[str, Any]] = []
+    for item in names:
+        if isinstance(item, str):
+            states.append({"name": item, "operstate": "", "flags": []})
+        elif isinstance(item, dict) and isinstance(item.get("name"), str):
+            raw_flags = item.get("flags")
+            flags = (
+                [flag for flag in raw_flags if isinstance(flag, str)]
+                if isinstance(raw_flags, list)
+                else []
+            )
+            states.append(
+                {
+                    "name": item["name"],
+                    "operstate": str(item.get("operstate") or "").lower(),
+                    "flags": flags,
+                }
+            )
+        else:
+            raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
+    missing = [name for name in required if name not in {s["name"] for s in states}]
     if missing:
         raise Metal3SkillError(
             "METAL3_HOST_LINK_MISSING:" + ",".join(sorted(missing))
         )
+    down = [
+        state["name"]
+        for state in states
+        if state["name"] in required
+        and (
+            (state["flags"] and "UP" not in state["flags"])
+            or state["operstate"] in {"down", "lowerlayerdown", "notpresent"}
+        )
+    ]
+    if down:
+        raise Metal3SkillError("METAL3_HOST_LINK_NOT_UP:" + ",".join(sorted(down)))
     return {
         "checked": True,
         "required": list(required),
         "missing": [],
+        "down": [],
     }
 
 

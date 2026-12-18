@@ -236,3 +236,28 @@ def test_missing_eph_host_link_fails_closed():
             ["bond_control", "bond_control.70"],
             lambda: ["bond_control"],
         )
+
+
+def test_eph_host_link_must_be_administratively_up():
+    states = [
+        {"name": "bond_control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond_control.70", "operstate": "down", "flags": ["BROADCAST"]},
+    ]
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_NOT_UP:bond_control.70"):
+        metal3_skill._check_required_host_links(
+            ["bond_control", "bond_control.70"],
+            lambda: states,
+        )
+
+
+def test_eph_host_link_evidence_records_operstate():
+    states = [
+        {"name": "bond_control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond_control.70", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+    ]
+    evidence = metal3_skill._check_required_host_links(
+        ["bond_control", "bond_control.70"],
+        lambda: states,
+    )
+    assert evidence["checked"] is True
+    assert evidence["down"] == []
