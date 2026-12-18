@@ -925,6 +925,28 @@ def apply_switch_bgp_fleet(
     if len(devices) > 128:
         raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_LIMIT_EXCEEDED", {}, False)
 
+    topology = spec.get("fabric_topology") or {}
+    topology_devices = topology.get("devices", []) if topology.get("enabled") else []
+    topology_by_id = {
+        item.get("id"): item for item in topology_devices if isinstance(item, dict)
+    }
+    if topology.get("enabled"):
+        fleet_ids = {
+            item.get("id") for item in devices if isinstance(item, dict) and item.get("role") != "gateway"
+        }
+        if fleet_ids != set(topology_by_id):
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_TOPOLOGY_COVERAGE_MISMATCH", {}, False
+            )
+        for item in devices:
+            if item.get("role") == "gateway":
+                continue
+            topology_device = topology_by_id.get(item.get("id"))
+            if not topology_device or topology_device.get("role") != item.get("role"):
+                raise SwitchFabricFleetError(
+                    "NETWORK_FABRIC_SWITCH_FLEET_TOPOLOGY_ROLE_MISMATCH", {}, False
+                )
+
     role_order = {"spine": 10, "border_leaf": 20, "leaf": 30, "gateway": 40}
     routing = spec.get("routing")
     bgp_routing = routing.get("bgp") if isinstance(routing, dict) else None
@@ -1018,11 +1040,8 @@ def apply_switch_bgp_fleet(
             "vendor": device.get("vendor", shared.get("vendor")),
             "local_asn": device.get("local_asn", shared.get("local_asn")),
             "router_id": (
-                next(
-                    (item["loopback"].split("/")[0] for item in spec.get("fabric_topology", {}).get("devices", [])
-                     if item.get("id") == device.get("id")),
-                    device.get("router_id"),
-                )
+                topology_by_id[device["id"]]["loopback"].split("/")[0]
+                if device.get("id") in topology_by_id else device.get("router_id")
             ),
             "device_id": device.get("id"),
             "peer_groups": device.get("peer_groups", shared.get("peer_groups", [])),
