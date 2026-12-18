@@ -5,10 +5,14 @@ is not part of the Metal3 bootstrap path and is not a static console page.
 
 - MetalLB allocates and advertises Kubernetes Service VIPs.
 - FRR-K8s runs the BGP sessions, BFD and route policy.
-- `external_data`, `ovs_dpdk` and `roce_v2` are separate data planes. Their
-  data interfaces are distinct; DPDK and RoCE are optional. Ordinary OVS uses
-  `external_data` without requiring DPDK. `ovs_dpdk.service_interface` may
-  intentionally share `external_data.interface` (for example `bond-data`).
+- The host network profile has four independent Bond devices: `bond-control`
+  (management/control), `bond-data` (ordinary business data and Linux/OVS),
+  optional `bond-dpdk` (dedicated OVS-DPDK/VFIO NIC) and optional `bond-roce`
+  (dedicated RoCEv2/RDMA NIC). Control is not a MetalLB/BGP data plane.
+- `external_data`, `ovs_dpdk` and `roce_v2` are separate data planes. DPDK and
+  RoCE are optional. Ordinary OVS uses `external_data` without requiring DPDK.
+  `ovs_dpdk.service_interface` may intentionally share `external_data.interface`
+  (normally `bond-data`); it is a Linux-reachable service path, not a fifth NIC.
 - MetalLB publishes Service VIPs only. It does not replace Multus Pod prefix
   routing, cluster egress NAT, the Kubernetes API VIP or Registry bootstrap.
 
