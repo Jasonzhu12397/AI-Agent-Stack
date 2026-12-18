@@ -239,6 +239,7 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
     plane = value.get("plane")
     if plane not in PLANES:
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID")
+    node_name = _name(value.get("node_name"), "NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID")
     local_ip = _ipv4(
         value.get("local_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_LOCAL_IP_INVALID"
     )
@@ -269,6 +270,7 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
         "index": index,
         "name": name,
         "plane": plane,
+        "node_name": node_name,
         "local_ip": local_ip,
         "peer_ip": peer_ip,
         "peer_asn": peer_asn,
@@ -578,9 +580,9 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     peer_names = [peer["name"] for peer in routing["peers"]]
     if len(peer_names) != len(set(peer_names)):
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NAME_DUPLICATE")
-    peer_planes = [peer["plane"] for peer in routing["peers"]]
-    if len(peer_planes) != len(set(peer_planes)):
-        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_DUPLICATE")
+    peer_endpoints = [(peer["node_name"], peer["peer_ip"]) for peer in routing["peers"]]
+    if len(peer_endpoints) != len(set(peer_endpoints)):
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE")
     if any(peer["plane"] != "external_data" for peer in routing["peers"]):
         raise NetworkFabricError("NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA")
 
@@ -689,7 +691,12 @@ def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]
             "apiVersion": "metallb.io/v1beta2",
             "kind": "BGPPeer",
             "metadata": {"name": peer_name, "namespace": namespace},
-            "spec": peer_spec,
+            "spec": {
+                **peer_spec,
+                "nodeSelectors": [
+                    {"matchLabels": {"kubernetes.io/hostname": peer["node_name"]}}
+                ],
+            },
         })
 
     if business.get("service_pool") and business.get("advertise"):
