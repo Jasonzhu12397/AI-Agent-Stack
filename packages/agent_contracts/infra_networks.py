@@ -18,7 +18,7 @@ import ipaddress
 import re
 from typing import Any
 
-#: Segment and bond names may carry underscores (``bond_control``,
+#: Segment and bond names may carry underscores (``bond-control``,
 #: ``management_vlan``); Kubernetes object names are derived from them by ``dns_name``.
 _NAME = re.compile(r"^[a-z0-9](?:[-_a-z0-9]*[a-z0-9])?$")
 #: Some hosts name NICs ``pci@0000:3b:00.0``; the kernel accepts that, so do we.
@@ -221,7 +221,7 @@ def _link_ports(plan: dict[str, Any], link: str) -> list[str]:
 def _vlan_subinterface(plan: dict[str, Any], name: str) -> str:
     """Return the base of ``<base>.<vlan>`` when ``name`` is such a sub-interface.
 
-    A profile may name the VLAN interface (``bond_control.70``) as the segment's
+    A profile may name the VLAN interface (``bond-control.70``) as the segment's
     interface. That is an OS-built link: firmware PXE cannot boot from it, so
     any caller that needs a physical port must walk back to the base. A NIC named
     ``pci@0000:3b:00.0`` also contains dots and must not be mistaken for one.
@@ -356,7 +356,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         declared_interface = value.get("interface")
         if declared_interface is not None and isinstance(declared_interface, str) and vlan:
             # A VLAN segment may be declared by its sub-interface name
-            # (``bond_control.70``). The contract stores the base and derives
+            # (``bond-control.70``). The contract stores the base and derives
             # ``<base>.<vlan>`` itself, so every consumer — networkData, the boot
             # port resolver, the host link check — names the same interface.
             suffix = f".{vlan}"
