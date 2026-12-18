@@ -140,8 +140,9 @@ def validate_calico_bgp(value: Any) -> dict[str, Any] | None:
     if names != set(expected):
         _fail("NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH")
     reflectors = value.get("route_reflectors", [])
-    if (not isinstance(reflectors, list) or len(reflectors) != len(set(reflectors))
-        or any(not isinstance(name, str) or name not in names for name in reflectors)):
+    if (not isinstance(reflectors, list)
+        or any(not isinstance(name, str) or name not in names for name in reflectors)
+        or len(reflectors) != len(set(reflectors))):
         _fail("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_INVALID")
     if mode == "route_reflector":
         if not reflectors or not any(n["name"] in reflectors and n["role"] == "control_plane" for n in nodes):
