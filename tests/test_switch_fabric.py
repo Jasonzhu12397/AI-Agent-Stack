@@ -378,3 +378,26 @@ def test_text_summary_reports_active_sessions():
     sessions, error = switch_fabric._parse_text_summary(output)
     assert error == ""
     assert sessions == [{"peer": "10.10.10.11", "state": "active"}]
+
+
+def test_cisco_cli_renders_peer_group_before_members():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"]["vendor"] = "cisco_ios"
+    payload["spec"]["switch_bgp"]["peer_groups"] = [
+        {
+            "name": "LEAF-TO-SPINE",
+            "peer_asn": 65010,
+            "keepalive_seconds": 3,
+            "hold_seconds": 9,
+            "bfd_enabled": True,
+            "address_families": ["ipv4"],
+        }
+    ]
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "LEAF-TO-SPINE"
+    plan = switch_fabric.plan_network_fabric(payload)
+    commands = switch_fabric.switch_config_commands(plan)
+    group_index = commands.index(" neighbor LEAF-TO-SPINE peer-group")
+    member_index = commands.index(" neighbor 10.10.10.11 peer-group LEAF-TO-SPINE")
+    assert group_index < member_index
+    assert " neighbor LEAF-TO-SPINE timers 3 9" in commands
+    assert " neighbor LEAF-TO-SPINE fall-over bfd" in commands
