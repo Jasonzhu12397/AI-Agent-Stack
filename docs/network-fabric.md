@@ -57,6 +57,81 @@ Target Agent does not create a competing duplicate neighbor configuration.
 Switch-side BGP text is rendered for `sonic`, `cumulus`, `frr`,
 `cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
 
+### BGP Group / Peer model
+
+The switch BGP contract now supports reusable `switch_bgp.peer_groups`.
+A group owns the remote ASN, IPv4 address-family selection, keepalive/hold
+timers and BFD policy. A switch neighbour references one group by
+`peer_group`; the group ASN must match the neighbour remote ASN. Group names
+are unique, timers are validated (hold must be at least three times
+keepalive), and unsupported address families are rejected instead of being
+silently rendered. The Studio editor exposes a BGP Peer Groups table and a
+Group member selector, and the Rust API repeats the structural validation
+before a deployment is accepted.
+
+Example:
+
+```yaml
+switch_bgp:
+  local_asn: 65000
+  router_id: 10.10.10.1
+  vendor: cisco_ios
+  peer_groups:
+    - name: LEAF-TO-SPINE
+      peer_asn: 65010
+      keepalive_seconds: 3
+      hold_seconds: 9
+      bfd_enabled: true
+      address_families: [ipv4]
+  neighbors:
+    - name: leaf-01
+      plane: external_data
+      local_ip: 10.10.10.1
+      peer_ip: 10.10.10.11
+      peer_asn: 65010
+      peer_group: LEAF-TO-SPINE
+```
+
+The executor currently applies one switch management endpoint per switch
+command. It can render/apply peer-group membership for Cisco IOS/NX-OS CLI and
+the FRR-family text renderer, but Cisco IOS XR peer-group execution is rejected
+until a dedicated XR group adapter is added. This is the first BGP Group
+capability, **not yet an EFA/XCO-equivalent multi-switch Fabric Controller**.
+
+### Fabric Controller target architecture
+
+The intended controller is a separate resource/lifecycle layer above this
+single-device executor:
+
+- `Fabric`: site, fabric identity, topology mode, underlay ASN plan,
+  address pools, routing domains and desired configuration revision.
+- `SwitchInventory`: one record per switch with role (spine, leaf, border
+  leaf, gateway), vendor, model, NOS version, management endpoint reference,
+  credential reference, pinned host key / TLS policy and agent reachability.
+- `Link`: local/remote device and port, link role, speed, LAG membership,
+  VLAN/VRF and underlay addressing.
+- `BGPGroup`: reusable policy and timers, address families, BFD, password
+  secret reference, route-policy references and graceful-restart settings.
+- `BGPPeer`: group reference, local/remote device, local/remote address,
+  remote ASN, interface/VRF and lifecycle state.
+- `DeploymentRevision`: immutable rendered plan, per-device diff, approval,
+  execution order, per-device result, observed state and rollback snapshot.
+
+Desired lifecycle: discover/inventory -> model topology -> validate addressing
+and ASN symmetry -> render per-vendor config -> plan/diff -> approval ->
+bounded batch deployment -> read-back -> drift detection -> remediate or
+rollback. Spine changes must be staged before dependent leaf changes only when
+the topology dependency graph requires it; a failed device halts dependent
+batches. The controller must never report success from command exit status
+alone: it must compare the observed BGP peer state and relevant route state
+with the desired revision.
+
+The current implementation does not yet persist this full inventory/topology,
+orchestrate multiple switch endpoints, calculate topology-wide underlay
+addressing, perform drift reconciliation, or restore device configuration
+snapshots. Those remain explicit follow-on work and must not be represented
+in the UI as completed.
+
 Example business LoadBalancer configuration:
 
 ```yaml
