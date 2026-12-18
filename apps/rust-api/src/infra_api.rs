@@ -18,12 +18,13 @@ use sqlx::Row;
 use crate::proxy::AppState;
 use crate::tenancy::project_access;
 
-const ROLES: [&str; 7] = [
+const ROLES: [&str; 8] = [
     "control",
     "data",
     "storage-internal",
     "storage-external",
     "sriov",
+    "roce",
     "provisioning",
     "bmc",
 ];
@@ -511,6 +512,8 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
         "data",
         "storage-internal",
         "storage-external",
+        "sriov",
+        "roce",
         "bmc",
     ] {
         if parsed.iter().filter(|network| network.role == role).count() > 1 {
