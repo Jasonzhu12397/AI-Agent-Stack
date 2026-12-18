@@ -220,8 +220,8 @@ def test_bmc_preflight_strict_mode_fails_before_apply():
 
 def test_eph_host_links_are_checked_before_metal3_apply():
     evidence = metal3_skill._check_required_host_links(
-        ["bond_control", "bond_control.70"],
-        lambda: ["bond_control", "bond_control.70", "eno1"],
+        ["bond-control", "bond-control.70"],
+        lambda: ["bond-control", "bond-control.70", "eno1"],
     )
     assert evidence["checked"] is True
     assert evidence["missing"] == []
@@ -230,33 +230,33 @@ def test_eph_host_links_are_checked_before_metal3_apply():
 def test_missing_eph_host_link_fails_closed():
     with pytest.raises(
         Metal3SkillError,
-        match="METAL3_HOST_LINK_MISSING:bond_control.70",
+        match="METAL3_HOST_LINK_MISSING:bond-control.70",
     ):
         metal3_skill._check_required_host_links(
-            ["bond_control", "bond_control.70"],
-            lambda: ["bond_control"],
+            ["bond-control", "bond-control.70"],
+            lambda: ["bond-control"],
         )
 
 
 def test_eph_host_link_must_be_administratively_up():
     states = [
-        {"name": "bond_control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
-        {"name": "bond_control.70", "operstate": "down", "flags": ["BROADCAST"]},
+        {"name": "bond-control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond-control.70", "operstate": "down", "flags": ["BROADCAST"]},
     ]
-    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_NOT_UP:bond_control.70"):
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_NOT_UP:bond-control.70"):
         metal3_skill._check_required_host_links(
-            ["bond_control", "bond_control.70"],
+            ["bond-control", "bond-control.70"],
             lambda: states,
         )
 
 
 def test_eph_host_link_evidence_records_operstate():
     states = [
-        {"name": "bond_control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
-        {"name": "bond_control.70", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond-control", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond-control.70", "operstate": "up", "flags": ["BROADCAST", "UP"]},
     ]
     evidence = metal3_skill._check_required_host_links(
-        ["bond_control", "bond_control.70"],
+        ["bond-control", "bond-control.70"],
         lambda: states,
     )
     assert evidence["checked"] is True
@@ -278,7 +278,7 @@ def test_host_inventory_file_is_used_when_the_pod_shares_the_host_netns(monkeypa
             {
                 "links": [
                     {
-                        "name": "bond_control",
+                        "name": "bond-control",
                         "flags": ["BROADCAST", "UP"],
                         "operstate": "up",
                         "mtu": 1500,
@@ -292,14 +292,14 @@ def test_host_inventory_file_is_used_when_the_pod_shares_the_host_netns(monkeypa
     monkeypatch.setenv("EPH_HOST_LINK_INVENTORY", str(inventory))
     states = metal3_skill._observe_host_link_states()
     assert states == [
-        {"name": "bond_control", "flags": ["BROADCAST", "UP"], "operstate": "up", "mtu": 1500}
+        {"name": "bond-control", "flags": ["BROADCAST", "UP"], "operstate": "up", "mtu": 1500}
     ]
 
 
 def test_stale_host_inventory_is_rejected(monkeypatch, tmp_path):
     inventory = tmp_path / "links.json"
     inventory.write_text(
-        json.dumps([{"name": "bond_control", "operstate": "up"}]),
+        json.dumps([{"name": "bond-control", "operstate": "up"}]),
         encoding="utf-8",
     )
     monkeypatch.setenv("EPH_HOST_LINK_INVENTORY", str(inventory))
@@ -387,26 +387,26 @@ def test_eph_link_mtus_follow_the_planned_segments():
 
 def test_eph_host_link_mtu_must_cover_the_planned_segment():
     states = [
-        {"name": "bond_data", "operstate": "up", "flags": ["BROADCAST", "UP"], "mtu": 1500},
+        {"name": "bond-data", "operstate": "up", "flags": ["BROADCAST", "UP"], "mtu": 1500},
     ]
     with pytest.raises(
         Metal3SkillError,
-        match=r"METAL3_HOST_LINK_MTU_TOO_SMALL:bond_data:1500:9000",
+        match=r"METAL3_HOST_LINK_MTU_TOO_SMALL:bond-data:1500:9000",
     ):
         metal3_skill._check_required_host_links(
-            ["bond_data"],
+            ["bond-data"],
             lambda: states,
-            {"bond_data": 9000},
+            {"bond-data": 9000},
         )
 
 
 def test_unreadable_link_mtu_fails_closed_when_an_mtu_is_required():
     states = [
-        {"name": "bond_data", "operstate": "up", "flags": ["BROADCAST", "UP"]},
+        {"name": "bond-data", "operstate": "up", "flags": ["BROADCAST", "UP"]},
     ]
-    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_MTU_UNVERIFIED:bond_data"):
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_MTU_UNVERIFIED:bond-data"):
         metal3_skill._check_required_host_links(
-            ["bond_data"],
+            ["bond-data"],
             lambda: states,
-            {"bond_data": 9000},
+            {"bond-data": 9000},
         )
