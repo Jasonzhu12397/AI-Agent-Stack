@@ -355,7 +355,10 @@ def _network_contract(
             interface_bindings[link] = (network_name, entry)
     control_binding = interface_bindings.get(control_interface)
     data_binding = interface_bindings.get(data_interface)
-    optional_bindings = {field: interface_bindings.get(interface) for field, interface in optional_interfaces.items()}
+    optional_bindings = {
+        field: interface_bindings.get(interface)
+        for field, interface in optional_interfaces.items()
+    }
     if control_binding is None or data_binding is None:
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_LINK_MAPPING_INCOMPLETE")
     if control_binding[0] == data_binding[0]:
