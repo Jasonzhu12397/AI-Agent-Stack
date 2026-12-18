@@ -641,74 +641,68 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
 
 
 def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]]:
-    """Render the Kubernetes addon objects for MetalLB, FRR-K8s and pools."""
+    """Render MetalLB pools, BFD profiles, BGP peers and advertisements."""
 
     if not plan.get("enabled"):
         return []
     metallb = plan["addons"]["metallb"]
-    frr = plan["addons"]["frr_k8s"]
     namespace = metallb["namespace"]
+    business = plan["planes"]["external_data"]
     documents: list[dict[str, Any]] = []
-    for key, plane in plan["planes"].items():
-        if not plane.get("enabled") or not plane.get("service_pool") or not plane.get("advertise"):
-            continue
-        pool_name = f"{key.replace('_', '-')}-vip"
-        documents.append(
-            {
-                "apiVersion": "metallb.io/v1beta1",
-                "kind": "IPAddressPool",
-                "metadata": {"name": pool_name, "namespace": namespace},
-                "spec": {
-                    "addresses": [plane["service_pool"]],
-                    "autoAssign": plane["auto_assign"],
-                },
-            }
-        )
-        documents.append(
-            {
-                "apiVersion": "metallb.io/v1beta1",
-                "kind": "BGPAdvertisement",
-                "metadata": {
-                    "name": f"{key.replace('_', '-')}-bgp",
-                    "namespace": namespace,
-                },
-                "spec": {
-                    "ipAddressPools": [pool_name],
-                    "peers": [
-                        peer["peer_ip"] for peer in plan["routing"]["peers"] if peer["plane"] == key
-                    ],
-                },
-            }
-        )
-    neighbors = []
+    pool_name = "external-data-vip"
+    if business.get("service_pool"):
+        documents.append({
+            "apiVersion": "metallb.io/v1beta1",
+            "kind": "IPAddressPool",
+            "metadata": {"name": pool_name, "namespace": namespace},
+            "spec": {
+                "addresses": [business["service_pool"]],
+                "autoAssign": business["auto_assign"],
+            },
+        })
+
     for peer in plan["routing"]["peers"]:
-        neighbor: dict[str, Any] = {
-            "asn": peer["peer_asn"],
-            "address": peer["peer_ip"],
-            "port": 179,
+        peer_name = peer["name"]
+        bfd_profile = f"{peer_name}-bfd"
+        if peer["bfd_enabled"]:
+            documents.append({
+                "apiVersion": "metallb.io/v1beta1",
+                "kind": "BFDProfile",
+                "metadata": {"name": bfd_profile, "namespace": namespace},
+                "spec": {
+                    "transmitInterval": 300,
+                    "receiveInterval": 300,
+                    "detectMultiplier": 3,
+                },
+            })
+        peer_spec: dict[str, Any] = {
+            "myASN": plan["routing"]["local_asn"],
+            "peerASN": peer["peer_asn"],
+            "peerAddress": peer["peer_ip"],
             "sourceAddress": peer["local_ip"],
+            "peerPort": 179,
+            "routerID": plan["routing"]["router_id"],
         }
         if peer["bfd_enabled"]:
-            neighbor["bfdEnabled"] = True
-        neighbors.append(neighbor)
-    documents.append(
-        {
-            "apiVersion": "frrk8s.metallb.io/v1beta1",
-            "kind": "FRRConfiguration",
-            "metadata": {"name": "network-fabric", "namespace": frr["namespace"]},
-            "spec": {
-                "nodeSelector": {},
-                "routers": [
-                    {
-                        "asn": plan["routing"]["local_asn"],
-                        "neighbors": neighbors,
-                    }
-                ],
-            },
-        }
-    )
-    return documents
+            peer_spec["bfdProfile"] = bfd_profile
+        documents.append({
+            "apiVersion": "metallb.io/v1beta2",
+            "kind": "BGPPeer",
+            "metadata": {"name": peer_name, "namespace": namespace},
+            "spec": peer_spec,
+        })
 
+    if business.get("service_pool") and business.get("advertise"):
+        documents.append({
+            "apiVersion": "metallb.io/v1beta1",
+            "kind": "BGPAdvertisement",
+            "metadata": {"name": "external-data-bgp", "namespace": namespace},
+            "spec": {
+                "ipAddressPools": [pool_name],
+                "peers": [peer["name"] for peer in plan["routing"]["peers"]],
+            },
+        })
+    return documents
 
 def _switch_neighbor_line(neighbor: dict[str, Any], syntax: str) -> list[str]:
     if syntax == "frr":
