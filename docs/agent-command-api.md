@@ -311,20 +311,20 @@ rejected until the operator supplies the address.
 
 A VLAN segment that declares neither `bond` nor `interface` inherits a base by
 role: `provisioning` and `control` stack on the **control** link (the reference
-lab shape puts the PXE/provisioning VLAN 70 on `bond_control`), while `data`,
+lab shape puts the PXE/provisioning VLAN 70 on `bond-control`), while `data`,
 `storage-internal`, `storage-external` and `sriov` stack on the **data** bond.
 A declared base always wins. Both the nmstate document and the Metal3
 `networkData` use the same rule, so the Live ISO, the provisioning VLAN and the
 control planes share one link stack.
 
 Host link names may be `pci@0000:3b:00.0` and segment/bond names may carry
-underscores (`bond_control`, `management_vlan`). Kubernetes object names are derived
+underscores (`bond-control`, `management_vlan`). Kubernetes object names are derived
 with `dns_name` (`management_vlan` → `management-vlan`) and that derived name is used
 consistently for the IPPool, `ipAddressFromIPPool` and SR-IOV policy names.
 
 A physical EPH has bonds and VLAN sub-interfaces, not bridges, so the host check
-verifies declared links: `metal3_deploy.py verify --required-link bond_control
---required-link bond_control.70`.
+verifies declared links: `metal3_deploy.py verify --required-link bond-control
+--required-link bond-control.70`.
 
 ## Verification reuses the recorded network profile
 
