@@ -506,7 +506,7 @@ def check_links(
     """Verify that every declared host link exists on the provisioning host.
 
     On a physical EPH these are the bond and its VLAN sub-interfaces (for
-    example ``bond_control`` and ``bond_control.70``), not bridges.
+    example ``bond-control`` and ``bond-control.70``), not bridges.
     """
 
     if not required_links:
