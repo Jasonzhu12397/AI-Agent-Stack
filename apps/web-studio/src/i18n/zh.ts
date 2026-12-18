@@ -46,7 +46,6 @@ export const zhCN: Record<string, string> = {
   "BGP route": "BGP 路由",
   "Traffic policy": "流量策略",
   "Waiting for IP": "等待 IP",
-  "Disabled": "已禁用",
   "No local endpoints": "没有本地端点",
   "Advertised": "已通告",
   "Not advertised": "未通告",
