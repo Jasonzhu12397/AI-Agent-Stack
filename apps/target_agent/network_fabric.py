@@ -279,72 +279,34 @@ def _observe_load_balancer_services(
     return observed
 
 
-def _frr_pod(namespace: str, runner: Callable[..., dict[str, Any]]) -> str | None:
-    for selector in ("app=frr-k8s", "app=frr-k8s-frr", "k8s-app=frr-k8s"):
-        result = runner(
-            [
-                "get",
-                "pods",
-                "--namespace",
-                namespace,
-                "-l",
-                selector,
-                "-o",
-                "jsonpath={.items[0].metadata.name}",
-            ],
-            timeout=60,
-            max_output_bytes=256 * 1024,
-        )
-        if (
-            isinstance(result, dict)
-            and result.get("available") is True
-            and result.get("returncode") == 0
-            and result.get("stdout", "").strip()
-        ):
-            return result["stdout"].strip()
-    return None
-
-
 def _observe_bgp_sessions(
     namespace: str,
     runner: Callable[..., dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], str]:
-    pod = _frr_pod(namespace, runner)
-    if pod is None:
-        return [], "NETWORK_FABRIC_FRR_POD_NOT_FOUND"
-    result = runner(
-        ["exec", pod, "--namespace", namespace, "--", "vtysh", "-c", "show bgp summary json"],
-        timeout=60,
-        max_output_bytes=1024 * 1024,
-    )
-    if not isinstance(result, dict) or result.get("returncode") != 0:
-        return [], "NETWORK_FABRIC_BGP_SUMMARY_FAILED"
-    try:
-        document = json.loads(result.get("stdout", ""))
-    except (TypeError, ValueError):
-        return [], "NETWORK_FABRIC_BGP_SUMMARY_NOT_JSON"
-    sessions: list[dict[str, Any]] = []
-    for family in ("ipv4Unicast", "ipv4"):
-        peers = (
-            document.get(family, {}).get("peers", {})
-            if isinstance(document.get(family), dict)
-            else {}
-        )
-        if isinstance(peers, dict):
-            for address, detail in peers.items():
-                if not isinstance(detail, dict):
-                    continue
-                state = detail.get("state") or detail.get("peerState") or "unknown"
-                sessions.append(
-                    {
-                        "peer": address,
-                        "state": str(state),
-                        "asn": detail.get("remoteAs"),
-                        "prefixes_received": detail.get("prefixReceivedCount"),
-                    }
-                )
-    return sessions, ""
+    """Read per-node BGP session state reported by FRR-K8s."""
 
+    try:
+        states = _observe_documents("bgpsessionstates.frrk8s.metallb.io", namespace, runner)
+    except NetworkFabricInstallError as exc:
+        return [], str(exc)
+    sessions: list[dict[str, Any]] = []
+    for item in states:
+        status = item.get("status", {})
+        if not isinstance(status, dict):
+            continue
+        peer = status.get("peer")
+        state = status.get("bgpStatus")
+        if not isinstance(peer, str) or not peer:
+            continue
+        sessions.append({
+            "peer": peer,
+            "state": str(state or "unknown"),
+            "bfd_state": str(status.get("bfdStatus") or "unknown"),
+            "node": str(status.get("node") or ""),
+        })
+    if not sessions:
+        return [], "NETWORK_FABRIC_BGP_SESSION_STATE_EMPTY"
+    return sessions, ""
 
 def _probe_bgp_peer(peer_ip: str, timeout: float) -> bool:
     try:
@@ -501,6 +463,8 @@ def execute_network_fabric(
 
         load_balancer_services = _observe_load_balancer_services(runner)
         pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
+        bgp_peers = _observe_documents("bgppeers.metallb.io", metallb["namespace"], runner)
+        bfd_profiles = _observe_documents("bfdprofiles.metallb.io", metallb["namespace"], runner)
         advertisements = _observe_documents(
             "bgpadvertisements.metallb.io", metallb["namespace"], runner
         )
@@ -524,8 +488,14 @@ def execute_network_fabric(
         if session["state"].lower() in ("established", "estab")
     }
     missing_peers = [peer["peer_ip"] for peer in peers if peer["peer_ip"] not in established]
+    advertisements_ready = (
+        bool(advertisements) if plan["planes"]["external_data"].get("advertise") else True
+    )
     addon_ready = (
-        bool(pools) and bool(advertisements) and (bool(frr_configs) if frr.get("enabled") else True)
+        bool(pools)
+        and bool(bgp_peers)
+        and advertisements_ready
+        and (bool(frr_configs) if frr.get("enabled") else True)
     )
     bgp_verified = bool(peers) and not missing_peers and not bgp_error
     return {
@@ -553,6 +523,17 @@ def execute_network_fabric(
                 "auto_assign": item.get("spec", {}).get("autoAssign"),
             }
             for item in pools
+        ],
+        "network_fabric_bgp_peers": [
+            {
+                "name": item.get("metadata", {}).get("name"),
+                "peer_address": item.get("spec", {}).get("peerAddress"),
+                "peer_asn": item.get("spec", {}).get("peerASN"),
+            }
+            for item in bgp_peers
+        ],
+        "network_fabric_bfd_profiles": [
+            item.get("metadata", {}).get("name") for item in bfd_profiles
         ],
         "network_fabric_load_balancer_services": load_balancer_services,
         "network_fabric_load_balancer_pending_services": [
