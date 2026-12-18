@@ -597,3 +597,39 @@ def test_frr_switch_config_renders_loopback_ibgp_and_underlay_interfaces():
     assert "ip route 10.255.0.1/32 10.254.0.0" in config
     assert "neighbor 10.255.0.1 remote-as 65000" in config
     assert "neighbor 10.255.0.1 update-source lo" in config
+
+
+def test_switch_fleet_accepts_fabric_only_spine_and_leaf_devices(monkeypatch):
+    payload = _fleet_payload()
+    payload["spec"]["routing"]["bgp"]["peers"] = []
+    for device in payload["spec"]["switch_bgp"]["devices"]:
+        device["neighbors"] = []
+    payload["spec"]["fabric_topology"] = {
+        "enabled": True,
+        "underlay_cidr": "10.254.0.0/16",
+        "loopback_cidr": "10.255.0.0/16",
+        "ibgp_mode": "spine_route_reflector",
+        "devices": [
+            {"id": "spine-01", "role": "spine", "loopback": "10.255.0.1/32"},
+            {"id": "leaf-01", "role": "leaf", "loopback": "10.255.0.11/32"},
+        ],
+        "links": [{"id": "spine-leaf", "cidr": "10.254.0.0/31", "endpoints": [
+            {"device_id": "spine-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+            {"device_id": "leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"}]}],
+    }
+    observed = []
+
+    def fake_apply(value, **kwargs):
+        switch = value["spec"]["switch_bgp"]
+        observed.append((switch["device_id"], switch["router_id"], switch["neighbors"]))
+        return {"switch_bgp_verified": True, "switch_bgp_gate_ready": True, "side_effects": False}
+
+    monkeypatch.setattr(switch_fabric, "apply_switch_bgp", fake_apply)
+    result = switch_fabric.apply_switch_bgp_fleet(
+        payload, mode="status", deployment_id="nf-fabric-only"
+    )
+    assert observed == [
+        ("spine-01", "10.255.0.1", []),
+        ("leaf-01", "10.255.0.11", []),
+    ]
+    assert result["switch_fabric_verified"] is True
