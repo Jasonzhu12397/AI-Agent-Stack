@@ -550,6 +550,7 @@ def execute_network_fabric(
             {
                 "name": item.get("metadata", {}).get("name"),
                 "addresses": item.get("spec", {}).get("addresses"),
+                "auto_assign": item.get("spec", {}).get("autoAssign"),
             }
             for item in pools
         ],
