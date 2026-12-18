@@ -424,6 +424,19 @@ class FakeRunner:
                                "bfdStatus": "Up", "node": "worker-1"},
                 }]}),
             }
+        if argv[:2] == ["get", "frrnodestates.frrk8s.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{
+                    "metadata": {"name": "worker-1"},
+                    "status": {
+                        "lastConversionResult": "success",
+                        "lastReloadResult": "success",
+                        "runningConfig": "router bgp 65010\\n network 10.10.20.10/32",
+                    },
+                }]}),
+            }
         if argv[:2] == ["get", "ipaddresspools.metallb.io"]:
             return {
                 "available": True,
@@ -471,6 +484,8 @@ def test_executor_reads_back_live_bgp_sessions():
     assert evidence["network_fabric_missing_bgp_peer_resources"] == []
     assert evidence["network_fabric_missing_bfd_profiles"] == []
     assert evidence["network_fabric_load_balancer_pending_services"] == ["apps/pending"]
+    assert evidence["network_fabric_load_balancer_services"][0]["advertised"] is True
+    assert evidence["network_fabric_unadvertised_load_balancer_services"] == []
     assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
 
 
