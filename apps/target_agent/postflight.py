@@ -448,11 +448,19 @@ def verify_target_postflight(
     )
     if not ovs_daemonset or not ovs_runtime_daemonset:
         raise PostflightError("POSTFLIGHT_OVS_DAEMONSET_NOT_READY")
+    configured_attachments = worker_network_contract.get("required_network_attachments")
+    if not isinstance(configured_attachments, list):
+        raise PostflightError("POSTFLIGHT_REQUIRED_NETWORK_ATTACHMENTS_INVALID")
+    needs_sriov = any(
+        isinstance(item, dict) and item.get("cni_type") == "sriov"
+        for item in configured_attachments
+    )
+    needs_dpdk = bool(worker_network_contract.get("dpdk_interface"))
     sriov_daemonset = _find_ready_daemonset(
         daemonsets,
         ("sriov-cni", "sriov-network", "sriov-config-daemon"),
     )
-    if not sriov_daemonset:
+    if needs_sriov and not sriov_daemonset:
         raise PostflightError("POSTFLIGHT_SRIOV_CNI_DAEMONSET_NOT_READY")
 
     nad_document = _query_json(
@@ -472,9 +480,7 @@ def verify_target_postflight(
     sriov_nads = []
     ovs_nads = []
     sriov_resource_names = set()
-    required_attachments = worker_network_contract.get("required_network_attachments")
-    if not isinstance(required_attachments, list):
-        raise PostflightError("POSTFLIGHT_REQUIRED_NETWORK_ATTACHMENTS_INVALID")
+    required_attachments = configured_attachments
     observed_nads = {}
     for nad in nads:
         if not isinstance(nad, dict):
@@ -573,13 +579,13 @@ def verify_target_postflight(
             and _quantity_is_positive(quantity)
         }
         for allocatable in worker_allocatable.values()
-    ]
+    ] if needs_dpdk else []
     dpdk_resource_names = (
         set.intersection(*dpdk_resources_by_worker)
         if dpdk_resources_by_worker
         else set()
     )
-    if not dpdk_resource_names:
+    if needs_dpdk and not dpdk_resource_names:
         raise PostflightError("POSTFLIGHT_DPDK_DEVICE_RESOURCE_MISSING")
     for node in ready_workers:
         allocatable = worker_allocatable[node["metadata"]["name"]]
@@ -590,7 +596,7 @@ def verify_target_postflight(
             raise PostflightError(
                 f"POSTFLIGHT_SRIOV_RESOURCE_NOT_ADVERTISED:{node.get('metadata', {}).get('name')}"
             )
-        if not any(
+        if needs_dpdk and not any(
             _quantity_is_positive(allocatable.get(name))
             for name in dpdk_resource_names
         ):
