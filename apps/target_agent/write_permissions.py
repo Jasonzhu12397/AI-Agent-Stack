@@ -111,6 +111,8 @@ NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
     Permission("patch", "ingressclasses.networking.k8s.io"),
     Permission("get", "bgpsessionstates.frrk8s.metallb.io"),
     Permission("list", "bgpsessionstates.frrk8s.metallb.io"),
+    Permission("get", "frrnodestates.frrk8s.metallb.io"),
+    Permission("list", "frrnodestates.frrk8s.metallb.io"),
     Permission("get", "frrconfigurations.frrk8s.metallb.io"),
     Permission("list", "frrconfigurations.frrk8s.metallb.io"),
     Permission("get", "ipaddresspools.metallb.io"),
