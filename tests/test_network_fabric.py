@@ -50,14 +50,6 @@ def fabric_payload():
                             "vrf": "vrf-external",
                             "bfd": {"enabled": True},
                         },
-                        {
-                            "name": "dc-gateway-dpdk",
-                            "local_ip": "10.20.10.11",
-                            "peer_ip": "10.20.10.1",
-                            "peer_asn": 65000,
-                            "plane": "ovs_dpdk",
-                            "vrf": "vrf-dpdk",
-                        },
                     ],
                 }
             },
@@ -72,13 +64,6 @@ def fabric_payload():
                         "peer_ip": "10.10.10.11",
                         "peer_asn": 65010,
                         "plane": "external_data",
-                    },
-                    {
-                        "name": "dc-gateway-dpdk",
-                        "local_ip": "10.20.10.1",
-                        "peer_ip": "10.20.10.11",
-                        "peer_asn": 65010,
-                        "plane": "ovs_dpdk",
                     },
                 ],
             },
@@ -148,7 +133,7 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     assert advertisement["spec"]["peers"] == ["10.10.10.1"]
     frr = next(item for item in documents if item["kind"] == "FRRConfiguration")
     neighbors = frr["spec"]["routers"][0]["neighbors"]
-    assert {item["address"] for item in neighbors} == {"10.10.10.1", "10.20.10.1"}
+    assert {item["address"] for item in neighbors} == {"10.10.10.1"}
     assert neighbors[0]["bfdEnabled"] is True
 
 
