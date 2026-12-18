@@ -1653,6 +1653,7 @@ export type NetworkFabricFabricState = {
   bgp_verified: boolean;
   bgp_missing_peers: string[];
   missing_bgp_peer_resources: string[];
+  missing_bfd_profiles: string[];
   bgp_sessions: Array<Record<string, unknown>>;
   bgp_preflight: {
     checked?: number;
