@@ -453,6 +453,33 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         networks.append(network)
     if not networks:
         raise InfraNetworkError("INFRA_NETWORK_PROFILE_EMPTY")
+    bond_names: dict[str, tuple[str, tuple[str, ...]]] = {}
+    bond_members: dict[str, str] = {}
+    expected_bonds = {
+        "control": "bond-control",
+        "data": "bond-data",
+        "roce": "bond-roce",
+    }
+    for network in networks:
+        bond = network.get("bond")
+        if network["role"] == "roce" and bond is None:
+            raise InfraNetworkError("INFRA_NETWORK_ROCE_BOND_REQUIRED")
+        if bond is None:
+            continue
+        bond_name = bond["name"]
+        expected_name = expected_bonds.get(network["role"])
+        if expected_name and bond_name != expected_name:
+            raise InfraNetworkError("INFRA_NETWORK_STANDARD_BOND_NAME_MISMATCH")
+        members = tuple(bond["interfaces"])
+        previous = bond_names.get(bond_name)
+        if previous is not None and previous != (network["role"], members):
+            raise InfraNetworkError("INFRA_NETWORK_BOND_DEFINITION_CONFLICT")
+        bond_names[bond_name] = (network["role"], members)
+        for member in members:
+            owner = bond_members.get(member)
+            if owner is not None and owner != bond_name:
+                raise InfraNetworkError("INFRA_NETWORK_BOND_MEMBER_REUSED")
+            bond_members[member] = bond_name
     roles = {network["role"] for network in networks}
     if "control" not in roles:
         raise InfraNetworkError("INFRA_NETWORK_CONTROL_REQUIRED")
