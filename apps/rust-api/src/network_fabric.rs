@@ -291,12 +291,23 @@ pub fn validate(value: &Value) -> Result<Value> {
         .filter(|peers| !peers.is_empty())
         .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEERS_REQUIRED"))?;
     let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String)> = Vec::new();
+    let mut peer_names = BTreeSet::new();
+    let mut peer_endpoints = BTreeSet::new();
     for peer in peers {
         let name = peer
             .get("name")
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty() && name.len() <= 63)
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_INVALID"))?
+            .to_string();
+        if !peer_names.insert(name.clone()) {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_DUPLICATE"));
+        }
+        let node_name = peer
+            .get("node_name")
+            .and_then(Value::as_str)
+            .filter(|node| !node.is_empty() && node.len() <= 63)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID"))?
             .to_string();
         let plane = peer
             .get("plane")
@@ -327,6 +338,11 @@ pub fn validate(value: &Value) -> Result<Value> {
             .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?;
         if local_ip == peer_ip {
             return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
+        }
+        if !peer_endpoints.insert((node_name, peer_ip)) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE",
+            ));
         }
         let peer_asn = asn(
             peer.get("peer_asn").unwrap_or(&Value::Null),
@@ -398,7 +414,6 @@ pub fn validate(value: &Value) -> Result<Value> {
         let upper = name.to_uppercase();
         let Some(neighbor) = neighbors.iter().find(|n| {
             n.get("name").and_then(Value::as_str) == Some(name.as_str())
-                || n.get("plane").and_then(Value::as_str) == Some(plane.as_str())
         }) else {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
