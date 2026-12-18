@@ -77,7 +77,7 @@ switch_bgp:
   router_id: 10.10.10.1
   vendor: cisco_ios
   peer_groups:
-    - name: LEAF-TO-SPINE
+    - name: leaf-to-spine
       peer_asn: 65010
       keepalive_seconds: 3
       hold_seconds: 9
@@ -89,7 +89,7 @@ switch_bgp:
       local_ip: 10.10.10.1
       peer_ip: 10.10.10.11
       peer_asn: 65010
-      peer_group: LEAF-TO-SPINE
+      peer_group: leaf-to-spine
 ```
 
 The executor currently applies one switch management endpoint per switch
