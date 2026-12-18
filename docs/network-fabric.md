@@ -116,8 +116,12 @@ Commands:
 - `target.network.fabric.apply` — requires `change_approval_id`; applies the
   vendored offline manifests, waits for MetalLB/FRR rollout, applies the CRs,
   then reads back `ipaddresspools`, `bgppeers`, `bfdprofiles`,
-  `bgpadvertisements`, MetalLB LoadBalancer Service IPs and FRR-K8s
-  `BGPSessionState` resources.
+  `bgpadvertisements`, MetalLB LoadBalancer Service IPs, FRR-K8s
+  `BGPSessionState` resources and cluster-scoped `FRRNodeState` running
+  configurations. An assigned VIP is not marked advertised until its
+  `network <VIP>/32` route appears in an FRRNodeState running configuration.
+  FRR-K8s updates BGPSessionState periodically, so the first status read can
+  remain pending until the next status refresh.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
 - `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
