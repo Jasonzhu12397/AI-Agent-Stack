@@ -563,6 +563,8 @@ def test_switch_commands_render_reserved_underlay_and_spine_rr_peering():
     assert " ip address 10.254.0.0 255.255.255.254" in commands
     assert "interface Loopback0" in commands
     assert " ip address 10.255.0.1 255.255.255.255" in commands
+    assert "ip route 10.255.0.11 255.255.255.255 10.254.0.1" in commands
+    assert "ip route 10.255.0.21 255.255.255.255 10.254.0.3" in commands
     assert " neighbor 10.255.0.11 route-reflector-client" in commands
     assert " neighbor 10.255.0.21 route-reflector-client" in commands
 
@@ -592,5 +594,6 @@ def test_frr_switch_config_renders_loopback_ibgp_and_underlay_interfaces():
     assert "ip address 10.254.0.1/31" in config
     assert "interface lo" in config
     assert "ip address 10.255.0.11/32" in config
+    assert "ip route 10.255.0.1/32 10.254.0.0" in config
     assert "neighbor 10.255.0.1 remote-as 65000" in config
     assert "neighbor 10.255.0.1 update-source lo" in config
