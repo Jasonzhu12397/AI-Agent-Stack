@@ -641,6 +641,9 @@ async function refreshStatus(): Promise<void> {
       network_fabric_switch_fleet_verified: snapshot.nodes
         .filter((node) => node.switch_bgp)
         .every((node) => Boolean(node.switch_bgp?.verified)),
+      network_fabric_switch_failed_devices: snapshot.nodes
+        .map((node) => node.switch_bgp?.failed_device)
+        .filter((device): device is string => typeof device === "string" && device.length > 0),
       network_fabric_frr_node_states: fabrics.flatMap((fabric) => fabric.frr_node_states ?? []),
       network_fabric_unadvertised_load_balancer_services: fabrics.flatMap(
         (fabric) => fabric.unadvertised_load_balancer_services ?? [],
@@ -831,6 +834,9 @@ const metallbPeers = computed(
 );
 const observedSwitchDevices = computed(
   () => (result.value?.network_fabric_switch_devices as Array<Record<string, unknown>>) ?? [],
+);
+const failedSwitchDevices = computed(
+  () => (result.value?.network_fabric_switch_failed_devices as string[]) ?? [],
 );
 const pendingLoadBalancerServices = computed(
   () => loadBalancerServices.value.filter((service) => service.pending),
@@ -1271,6 +1277,14 @@ const pendingLoadBalancerServices = computed(
         <el-table-column prop="asn" label="Remote ASN" width="110" />
         <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
       </el-table>
+      <div v-if="failedSwitchDevices.length" class="nf-lb-status">
+        <el-alert
+          type="error"
+          title="Fabric batch stopped; see failed device below."
+          :description="failedSwitchDevices.join(', ')"
+          :closable="false"
+        />
+      </div>
       <div v-if="observedSwitchDevices.length" class="nf-lb-status">
         <strong>Fabric switch inventory read-back</strong>
         <el-table :data="observedSwitchDevices" size="small">
