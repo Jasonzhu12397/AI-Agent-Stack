@@ -329,8 +329,11 @@ async function refreshStatus(): Promise<void> {
       } else if (fabric.addon_ready) {
         status = "addons ready, BGP pending";
       }
+      if (fabric && !detail && fabric.missing_bgp_peer_resources.length) {
+        detail = "missing MetalLB BGPPeer resources: " + fabric.missing_bgp_peer_resources.join(", ");
+      }
       if (fabric && !detail && fabric.bgp_missing_peers.length) {
-        detail = "missing peers: " + fabric.bgp_missing_peers.join(", ");
+        detail = "BGP sessions not established: " + fabric.bgp_missing_peers.join(", ");
       }
       const unreachable = fabric?.bgp_preflight?.unreachable ?? [];
       if (!detail && unreachable.length) {
