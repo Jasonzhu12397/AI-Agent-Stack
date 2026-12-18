@@ -174,6 +174,11 @@ pub fn validate(value: &Value) -> Result<Value> {
             .get("service_pool")
             .map(|pool| !pool.is_null())
             .unwrap_or(false);
+        if plane.get("auto_assign").is_some_and(|value| !value.is_boolean()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_PLANE_AUTO_ASSIGN_INVALID",
+            ));
+        }
         let auto_assign = plane
             .get("auto_assign")
             .and_then(Value::as_bool)
@@ -679,6 +684,37 @@ mod tests {
         assert_eq!(
             validate(&value).unwrap_err(),
             NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC".into())
+        );
+    }
+
+    #[test]
+    fn rejects_metallb_pool_on_dpdk() {
+        let mut value = sample();
+        value["planes"]["ovs_dpdk"]["service_pool"] = json!({"cidr": "10.20.20.0/24"});
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA".into())
+        );
+    }
+
+    #[test]
+    fn rejects_bgp_peer_on_dpdk() {
+        let mut value = sample();
+        value["routing"]["bgp"]["peers"][0]["plane"] = json!("ovs_dpdk");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA".into())
+        );
+    }
+
+    #[test]
+    fn rejects_roce_vip_advertisement() {
+        let mut value = sample();
+        value["planes"]["roce_v2"]["advertise"] = json!(true);
+        value["planes"]["roce_v2"]["service_pool"] = json!({"cidr": "10.30.20.0/24"});
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN".into())
         );
     }
 
