@@ -180,6 +180,13 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
     advertise = _bool(
         value.get("advertise"), f"NETWORK_FABRIC_PLANE_{key.upper()}_ADVERTISE_INVALID"
     )
+    if key != "external_data" and advertise:
+        raise NetworkFabricError("NETWORK_FABRIC_METALLB_ADVERTISEMENT_REQUIRES_BOND_DATA")
+    auto_assign = _bool(
+        value.get("auto_assign"),
+        f"NETWORK_FABRIC_PLANE_{key.upper()}_AUTO_ASSIGN_INVALID",
+        key == "external_data",
+    )
     pool_text = value.get("service_pool")
     pool = None
     if pool_text is not None:
@@ -188,6 +195,10 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
         pool = _cidr(pool_text, f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_INVALID")
     if advertise and pool is None:
         raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_REQUIRED")
+    if key != "external_data" and pool is not None:
+        raise NetworkFabricError("NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA")
+    if auto_assign and pool is None:
+        raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_AUTO_ASSIGN_REQUIRES_POOL")
     allow_roce = _bool(
         value.get("allow_roce_service_advertisement"), "NETWORK_FABRIC_ROCE_ADVERTISE_FLAG_INVALID"
     )
@@ -207,6 +218,7 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
         else None,
         "mtu": _mtu(value.get("mtu", 9000), f"NETWORK_FABRIC_PLANE_{key.upper()}_MTU_INVALID"),
         "advertise": advertise,
+        "auto_assign": auto_assign,
         "service_pool": str(pool) if pool is not None else None,
         "allow_roce_service_advertisement": allow_roce,
     }
@@ -567,6 +579,8 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     peer_planes = [peer["plane"] for peer in routing["peers"]]
     if len(peer_planes) != len(set(peer_planes)):
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_DUPLICATE")
+    if any(peer["plane"] != "external_data" for peer in routing["peers"]):
+        raise NetworkFabricError("NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA")
 
     planes_value = spec.get("planes")
     if not isinstance(planes_value, dict):
@@ -644,7 +658,7 @@ def render_network_fabric_manifests(plan: dict[str, Any]) -> list[dict[str, Any]
                 "metadata": {"name": pool_name, "namespace": namespace},
                 "spec": {
                     "addresses": [plane["service_pool"]],
-                    "autoAssign": False,
+                    "autoAssign": plane["auto_assign"],
                 },
             }
         )
