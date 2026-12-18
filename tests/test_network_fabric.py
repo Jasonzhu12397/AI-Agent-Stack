@@ -288,11 +288,21 @@ class FakeRunner:
                         "ipv4Unicast": {
                             "peers": {
                                 "10.10.10.1": {"state": "Established", "remoteAs": 65000},
-                                "10.20.10.1": {"state": "Established", "remoteAs": 65000},
                             }
                         }
                     }
                 ),
+            }
+        if argv[:2] == ["get", "services"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{
+                    "metadata": {"namespace": "apps", "name": "demo"},
+                    "spec": {"type": "LoadBalancer", "loadBalancerIP": None,
+                             "externalTrafficPolicy": "Local"},
+                    "status": {"loadBalancer": {"ingress": [{"ip": "10.10.20.10"}]}},
+                }]}),
             }
         if argv[:2] == ["get", "ipaddresspools.metallb.io"]:
             return {
@@ -323,6 +333,10 @@ def test_executor_reads_back_live_bgp_sessions():
     assert evidence["network_fabric_addon_ready"] is True
     assert evidence["network_fabric_deployment_gate_ready"] is True
     assert evidence["bgp_missing_peers"] == []
+    assert evidence["network_fabric_load_balancer_services"][0]["assigned_addresses"] == [
+        "10.10.20.10"
+    ]
+    assert evidence["network_fabric_load_balancer_pending_services"] == []
     assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
 
 
@@ -357,7 +371,7 @@ def test_executor_marks_gate_closed_when_bgp_not_established():
     evidence = execute_network_fabric(fabric_payload(), runner=no_bgp, change_approval_id="CHG-001")
     assert evidence["bgp_verified"] is False
     assert evidence["network_fabric_deployment_gate_ready"] is False
-    assert "10.20.10.1" in evidence["bgp_missing_peers"]
+    assert "10.10.10.1" in evidence["bgp_missing_peers"]
 
 
 def test_executor_plan_is_read_only_and_renders_objects():
