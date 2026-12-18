@@ -1430,7 +1430,7 @@ mod tests {
                             "peer_ip": "10.10.10.1", "peer_asn": 65000, "peer_type": "external",
                             "plane": "external_data", "vrf": "vrf-external"}]
                     }},
-                    "planes": {"external_data": {"enabled": true, "interface": "bond-external",
+                    "planes": {"external_data": {"enabled": true, "interface": "bond-data",
                         "vrf": "vrf-external", "cidr": "10.10.10.0/24", "advertise": true,
                         "service_pool": {"cidr": "10.10.20.0/24"}}},
                     "switch_bgp": {"local_asn": 65000, "router_id": "10.10.10.1",
