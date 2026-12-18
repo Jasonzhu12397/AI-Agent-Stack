@@ -1,6 +1,6 @@
 from apps.target_agent.calico_bgp import render_calico_bgp_manifests
-from tests.test_network_fabric import fabric_payload
 from packages.agent_contracts.network_fabric import plan_network_fabric
+from tests.test_network_fabric import fabric_payload
 
 
 def _payload(mode="node_mesh"):
@@ -10,9 +10,18 @@ def _payload(mode="node_mesh"):
         "mode": mode,
         "expected_node_names": ["control-1", "worker-1", "worker-2"],
         "nodes": [
-            {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
-            {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"},
-            {"name": "worker-2", "role": "worker", "router_id": "192.0.2.103", "transport_ip": "172.20.0.3"},
+            {
+                "name": "control-1", "role": "control_plane",
+                "router_id": "192.0.2.101", "transport_ip": "172.20.0.1",
+            },
+            {
+                "name": "worker-1", "role": "worker",
+                "router_id": "192.0.2.102", "transport_ip": "172.20.0.2",
+            },
+            {
+                "name": "worker-2", "role": "worker",
+                "router_id": "192.0.2.103", "transport_ip": "172.20.0.3",
+            },
         ],
     }
     if mode == "route_reflector":
@@ -39,7 +48,10 @@ def test_calico_route_reflector_renders_client_and_rr_peer_domains():
     documents = render_calico_bgp_manifests(plan)
     config = next(item for item in documents if item["kind"] == "BGPConfiguration")
     peers = [item for item in documents if item["kind"] == "BGPPeer"]
-    rr_node = next(item for item in documents if item["kind"] == "Node" and item["metadata"]["name"] == "control-1")
+    rr_node = next(
+        item for item in documents
+        if item["kind"] == "Node" and item["metadata"]["name"] == "control-1"
+    )
     assert config["spec"]["nodeToNodeMeshEnabled"] is False
     assert rr_node["spec"]["bgp"]["routeReflectorClusterID"] == "192.0.2.101"
     assert {item["metadata"]["name"] for item in peers} == {
