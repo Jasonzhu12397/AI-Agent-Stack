@@ -955,13 +955,33 @@ async function runSwitch(action: "apply" | "status"): Promise<void> {
 const planGate = computed(() => Boolean(result.value?.network_fabric_deployment_gate_ready));
 const sessions = computed(() => (result.value?.bgp_sessions as Array<Record<string, unknown>>) ?? []);
 const missingPeers = computed(() => (result.value?.bgp_missing_peers as string[]) ?? []);
-const switchSessions = computed(
-  () => (switchResult.value?.switch_bgp_sessions as Array<Record<string, unknown>>) ?? [],
+const switchFleetDevices = computed(
+  () => (switchResult.value?.switch_fabric_devices as Array<Record<string, unknown>>) ?? [],
 );
-const switchMissing = computed(
-  () => (switchResult.value?.switch_bgp_missing_peers as string[]) ?? [],
+const switchSessions = computed(() => {
+  if (switchFleetDevices.value.length) {
+    return switchFleetDevices.value.flatMap((device) =>
+      ((device.switch_bgp_sessions as Array<Record<string, unknown>>) ?? []).map((session) => ({
+        ...session,
+        device_id: device.switch_device_id,
+      })),
+    );
+  }
+  return (switchResult.value?.switch_bgp_sessions as Array<Record<string, unknown>>) ?? [];
+});
+const switchMissing = computed(() => {
+  if (switchFleetDevices.value.length) {
+    return switchFleetDevices.value.flatMap((device) =>
+      ((device.switch_bgp_missing_peers as string[]) ?? []).map((peer) =>
+        `${String(device.switch_device_id)}/${peer}`,
+      ),
+    );
+  }
+  return (switchResult.value?.switch_bgp_missing_peers as string[]) ?? [];
+});
+const switchVerified = computed(() =>
+  Boolean(switchResult.value?.switch_fabric_verified ?? switchResult.value?.switch_bgp_verified),
 );
-const switchVerified = computed(() => Boolean(switchResult.value?.switch_bgp_verified));
 const switchText = computed(
   () => ((result.value?.switch_bgp_config as Record<string, string> | undefined)?.text ?? ""),
 );
@@ -992,11 +1012,15 @@ const calicoPeerRows = computed(() =>
     : [],
 );
 const observedSwitchDevices = computed(
-  () => (result.value?.network_fabric_switch_devices as Array<Record<string, unknown>>) ?? [],
+  () => switchFleetDevices.value.length
+    ? switchFleetDevices.value
+    : (result.value?.network_fabric_switch_devices as Array<Record<string, unknown>>) ?? [],
 );
-const failedSwitchDevices = computed(
-  () => (result.value?.network_fabric_switch_failed_devices as string[]) ?? [],
-);
+const failedSwitchDevices = computed(() => {
+  const failed = switchResult.value?.switch_fabric_failed_device;
+  if (typeof failed === "string" && failed) return [failed];
+  return (result.value?.network_fabric_switch_failed_devices as string[]) ?? [];
+});
 const pendingLoadBalancerServices = computed(
   () => loadBalancerServices.value.filter((service) => service.pending),
 );
@@ -1496,8 +1520,8 @@ const pendingLoadBalancerServices = computed(
         <el-tag :type="switchVerified ? 'success' : 'warning'" size="small">
           Switch BGP: {{ switchVerified ? "verified" : "not verified" }}
         </el-tag>
-        <el-tag size="small" effect="plain">vendor: {{ switchResult.switch_bgp_vendor }}</el-tag>
-        <el-tag size="small" effect="plain">mode: {{ switchResult.switch_bgp_mode }}</el-tag>
+        <el-tag size="small" effect="plain">vendor: {{ switchResult.switch_bgp_vendor ?? "multi-vendor" }}</el-tag>
+        <el-tag size="small" effect="plain">mode: {{ switchResult.switch_fabric_mode ?? switchResult.switch_bgp_mode }}</el-tag>
         <el-tag v-if="switchMissing.length" type="danger" size="small">
           missing switch peers: {{ switchMissing.join(", ") }}
         </el-tag>
@@ -1509,7 +1533,7 @@ const pendingLoadBalancerServices = computed(
         :closable="false"
       />
       <el-table v-if="switchSessions.length" :data="switchSessions" size="small">
-        <el-table-column prop="peer" label="K8s peer" min-width="140" />
+        <el-table-column prop="peer" label="BGP peer" min-width="140" />
         <el-table-column prop="state" label="State" width="120" />
         <el-table-column prop="bfd_state" label="BFD" width="100" />
       </el-table>
