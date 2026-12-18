@@ -306,7 +306,16 @@ pub fn validate(value: &Value) -> Result<Value> {
         let node_name = peer
             .get("node_name")
             .and_then(Value::as_str)
-            .filter(|node| !node.is_empty() && node.len() <= 63)
+            .filter(|node| {
+                let bytes = node.as_bytes();
+                !bytes.is_empty()
+                    && bytes.len() <= 63
+                    && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                    && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+                    && bytes.iter().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                    })
+            })
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID"))?
             .to_string();
         let plane = peer
