@@ -12,10 +12,7 @@ require_ubuntu
 require_command ip
 require_command python3
 
-interface=${TARGET_MANAGEMENT_INTERFACE:-}
-if [[ -z "$interface" ]]; then
-  interface=$(detect_primary_interface)
-fi
+interface=${TARGET_MANAGEMENT_INTERFACE:-bond-control}
 valid_interface_name "$interface" || fatal "TARGET_MANAGEMENT_INTERFACE is invalid"
 ip link show dev "$interface" >/dev/null 2>&1 || fatal "management interface does not exist: $interface"
 
