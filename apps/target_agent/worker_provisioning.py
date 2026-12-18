@@ -364,7 +364,7 @@ def _network_contract(
     if control_binding[0] == data_binding[0]:
         raise WorkerProvisioningError("WORKER_PROVISIONING_CONTROL_DATA_NETWORK_NOT_SEPARATED")
     occupied_networks = {control_binding[0], data_binding[0]}
-    for field, binding in optional_bindings.items():
+    for binding in optional_bindings.values():
         if binding is None:
             raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_LINK_MAPPING_INCOMPLETE")
         if binding[0] in occupied_networks:

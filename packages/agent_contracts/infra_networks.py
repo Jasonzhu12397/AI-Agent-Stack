@@ -28,7 +28,16 @@ _PCI = re.compile(
 )
 _BOND_MODE = frozenset({"active-backup", "802.3ad", "balance-rr", "balance-xor"})
 _ROLES = frozenset(
-    {"control", "data", "storage-internal", "storage-external", "sriov", "roce", "provisioning", "bmc"}
+    {
+        "control",
+        "data",
+        "storage-internal",
+        "storage-external",
+        "sriov",
+        "roce",
+        "provisioning",
+        "bmc",
+    }
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
 _MAX_NETWORKS = 64
