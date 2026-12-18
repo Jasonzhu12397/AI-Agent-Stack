@@ -68,6 +68,7 @@ NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
     Permission("get", "services"),
     Permission("list", "services", False),
+    Permission("list", "endpointslices.discovery.k8s.io", False),
     Permission("get", "deployments.apps"),
     Permission("list", "deployments.apps"),
     Permission("watch", "deployments.apps"),
