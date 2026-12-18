@@ -232,9 +232,6 @@ def _network_contract(
         if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,64}", interface):
             raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
         optional_interfaces[field] = interface
-    all_interfaces = [control_interface, data_interface, *optional_interfaces.values()]
-    if len(all_interfaces) != len(set(all_interfaces)):
-        raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
     if (
         not isinstance(control_interface, str)
         or not control_interface
@@ -242,6 +239,9 @@ def _network_contract(
         or not data_interface
         or control_interface == data_interface
     ):
+        raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
+    all_interfaces = [control_interface, data_interface, *optional_interfaces.values()]
+    if len(all_interfaces) != len(set(all_interfaces)):
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
     try:
         control_network = ipaddress.ip_network(
