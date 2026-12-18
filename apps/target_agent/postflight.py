@@ -210,6 +210,13 @@ def verify_target_postflight(
         raise PostflightError("POSTFLIGHT_POD_TRAFFIC_NOT_BOUND_TO_DATA_PLANE")
     control_interface = worker_network_contract.get("control_plane_interface")
     data_interface = worker_network_contract.get("data_plane_interface")
+    if (
+        not isinstance(control_interface, str)
+        or not control_interface
+        or not isinstance(data_interface, str)
+        or not data_interface
+    ):
+        raise PostflightError("POSTFLIGHT_NETWORK_INTERFACE_INVALID")
     if control_interface == data_interface:
         raise PostflightError("POSTFLIGHT_CONTROL_DATA_INTERFACE_COLLISION")
     plane_interfaces = [control_interface, data_interface]
