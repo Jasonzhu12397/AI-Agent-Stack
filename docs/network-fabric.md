@@ -97,8 +97,11 @@ switch_bgp.devices array carries one inventory record per switch, including
 stable device ID, role, vendor/NOS adapter, router ID, management reference and
 that device's neighbours. Each device's neighbour names must map to the
 Kubernetes-side routing peer list; the fleet executor scopes the two-sided
-contract to that device before rendering. The complete inventory and peer
-coverage are validated before connecting. Devices are applied in deterministic
+contract to that device before rendering. The Rust contract and Target Agent both validate the complete inventory and
+peer coverage before connecting. The Rust validator reuses the two-sided BGP
+contract for each device's assigned peer subset, so a malformed device is
+rejected before an accepted deployment spec can be persisted. Devices are
+applied in deterministic
 order (spine, border leaf, leaf, gateway; deployment_order can override the
 default), read back individually, and the batch stops at the first failed or
 unverified device. Partial evidence is returned with the failed device and
@@ -118,6 +121,46 @@ password storage and explicit peer assignment. The primary gateway retains the
 existing single-switch form for backwards compatibility. Multi-switch apply
 uses the fleet command path; one-switch apply continues to use the legacy
 single-device executor.
+
+Example multi-switch payload shape:
+
+    switch_bgp:
+      enabled: true
+      local_asn: 65000
+      router_id: 10.10.10.1
+      peer_groups:
+        - name: leaf-to-spine
+          peer_asn: 65010
+          keepalive_seconds: 3
+          hold_seconds: 9
+          bfd_enabled: true
+          address_families: [ipv4]
+      devices:
+        - id: spine-01
+          role: spine
+          vendor: sonic
+          local_asn: 65000
+          router_id: 10.10.10.2
+          management:
+            transport: ssh
+            host: 192.0.2.10
+            username: automation
+            credential_ref: plugin://<sealed-credential-id>
+            host_key_sha256: <64-hex-sha256>
+          neighbors:
+            - name: worker-01-spine-01
+              plane: external_data
+              local_ip: 10.10.10.2
+              peer_ip: 10.10.10.11
+              peer_asn: 65010
+              peer_group: leaf-to-spine
+
+The devices[].neighbors[].name values must match the corresponding
+Kubernetes-side routing.bgp.peers[].name values. A peer may be assigned to
+more than one switch for redundant sessions, but every declared Kubernetes
+peer must be covered by at least one switch. The primary single-switch fields
+remain for backwards compatibility and are not a substitute for per-device
+records when a fleet batch is requested.
 
 ### Fabric Controller target architecture
 
@@ -256,8 +299,9 @@ does not replace a session in `Established` state.
 Returns the newest Kubernetes-side and switch-side command per node for that
 deployment, tenant-scoped and project-scoped. Each node has a `fabric` object
 (gate, addon readiness, BGP sessions, missing peers, TCP/179 preflight, plan
-hash, approval id) and a `switch_bgp` object (vendor, verified flag, switch
-sessions, missing peers, config hash). The Studio panel uses this endpoint for
+hash, approval id) and a `switch_bgp` object (fleet verification, per-switch
+inventory/read-back, flattened sessions, missing peers, failed device, config
+hash). The Studio panel uses this endpoint for
 **Refresh by deployment ID** instead of fanning out one status command to
 every Target Agent.
 
