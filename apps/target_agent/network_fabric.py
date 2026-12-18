@@ -553,6 +553,7 @@ def execute_network_fabric(
             if pool_network is not None and parsed_address in pool_network:
                 pool_addresses.append(address)
         service["pool_addresses"] = pool_addresses
+        service["advertisement_enabled"] = bool(business.get("advertise"))
         service["advertised_addresses"] = [
             address for address in pool_addresses if address in advertised_ips
         ]
