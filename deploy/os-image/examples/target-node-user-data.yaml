@@ -20,8 +20,8 @@ write_files:
 - path: /etc/ai-agent-studio/node/identity.json
   owner: root:root
   permissions: '0644'
-  content: "{\n  \"admin_user\": \"aiagent\",\n  \"expected_links\": [\n    \"bond_control\"\
-    ,\n    \"bond_data\"\n  ],\n  \"gro\": {},\n  \"host_role\": \"worker\",\n  \"\
+  content: "{\n  \"admin_user\": \"aiagent\",\n  \"expected_links\": [\n    \"bond-control\"\
+    ,\n    \"bond-data\"\n  ],\n  \"gro\": {},\n  \"host_role\": \"worker\",\n  \"\
     hostname\": \"target-01\",\n  \"ip_family\": \"dualstack\",\n  \"ntp_sources\"\
     : [\n    \"10.0.0.1\"\n  ]\n}\n"
 - path: /etc/sysctl.d/99-ai-agent-node.conf
