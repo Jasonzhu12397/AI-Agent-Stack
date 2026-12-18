@@ -12,7 +12,7 @@ The contract is deliberately strict:
 * A DPDK NIC bound to ``vfio-pci`` cannot carry a Linux BGP session. Its
   ``service_interface`` may intentionally reuse ``external_data.interface``;
   it must not reuse the DPDK or RoCE data NIC.
-* RoCEv2 never publishes ordinary Service VIPs unless explicitly allowed.
+* RoCEv2 never publishes ordinary Service VIPs.
 * The Kubernetes API VIP and registry are never owned by MetalLB.
 """
 
@@ -213,11 +213,6 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
         raise NetworkFabricError("NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA")
     if auto_assign and pool is None:
         raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_AUTO_ASSIGN_REQUIRES_POOL")
-    allow_roce = _bool(
-        value.get("allow_roce_service_advertisement"), "NETWORK_FABRIC_ROCE_ADVERTISE_FLAG_INVALID"
-    )
-    if key == "roce_v2" and advertise and not allow_roce:
-        raise NetworkFabricError("NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN")
     if pool is not None and _overlaps(pool, cidr):
         raise NetworkFabricError(f"NETWORK_FABRIC_PLANE_{key.upper()}_SERVICE_POOL_OVERLAPS_PLANE")
     return {
