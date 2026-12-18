@@ -84,7 +84,8 @@ per-Service address annotation. With `auto_assign: false`, the pool is
 reserved for Services that explicitly select it. The Kubernetes API VIP and
 registry bootstrap VIP remain outside MetalLB.
 
-For BGP, configure one peer entry per Kubernetes node. Each entry includes
+For BGP, configure one peer entry per node-to-gateway session (a node may have
+multiple gateway peers). Each entry includes
 the node's exact `kubernetes.io/hostname` label value, its `bond-data` IP,
 and the DC gateway peer address. The generated MetalLB `BGPPeer` uses a
 `nodeSelectors` match so a speaker on one node never tries to source a
