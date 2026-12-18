@@ -183,6 +183,30 @@ def test_network_fabric_allows_multiple_node_scoped_business_peers():
     }
 
 
+def test_network_fabric_allows_redundant_gateways_on_same_node():
+    payload = fabric_payload()
+    payload["spec"]["routing"]["bgp"]["peers"].append({
+        "name": "dc-gateway-secondary",
+        "node_name": "worker-1",
+        "local_ip": "10.10.10.11",
+        "peer_ip": "10.10.10.2",
+        "peer_asn": 65000,
+        "plane": "external_data",
+        "bfd": {"enabled": True},
+    })
+    payload["spec"]["switch_bgp"]["neighbors"].append({
+        "name": "dc-gateway-secondary",
+        "local_ip": "10.10.10.2",
+        "peer_ip": "10.10.10.11",
+        "peer_asn": 65010,
+        "plane": "external_data",
+    })
+    plan = plan_network_fabric(payload)
+    peers = [item for item in render_network_fabric_manifests(plan) if item["kind"] == "BGPPeer"]
+    assert len(peers) == 2
+    assert {item["spec"]["routerID"] for item in peers} == {"10.10.10.11"}
+
+
 def test_network_fabric_rejects_duplicate_node_peer_endpoint():
     payload = fabric_payload()
     payload["spec"]["routing"]["bgp"]["peers"].append({
