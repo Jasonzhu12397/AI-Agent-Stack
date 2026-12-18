@@ -297,6 +297,9 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands += [" address-family ipv4 unicast"]
         for neighbor in switch["neighbors"]:
             commands.append(f"  neighbor {neighbor['peer_ip']} activate")
+        if selected_fabric:
+            for peer in selected_fabric["peers"]:
+                commands.append(f"  neighbor {peer['loopback']} activate")
         commands += [" exit-address-family", "end", "write memory"]
         return commands
     if switch["vendor"] == "cisco_ios_xr":
