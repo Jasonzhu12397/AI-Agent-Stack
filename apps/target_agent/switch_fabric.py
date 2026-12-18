@@ -318,9 +318,11 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands.extend(_fabric_cisco_static_routes(plan, switch["vendor"]))
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
-        commands.append(
-            f" bgp router-id {selected_fabric['device']['loopback'] if selected_fabric else switch['router_id']}"
+        local_router_id = (
+            selected_fabric["device"]["loopback"]
+            if selected_fabric else switch["router_id"]
         )
+        commands.append(f" bgp router-id {local_router_id}")
         if selected_fabric:
             for peer in selected_fabric["peers"]:
                 commands += [
