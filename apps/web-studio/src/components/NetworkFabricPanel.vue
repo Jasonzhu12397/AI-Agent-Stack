@@ -161,6 +161,8 @@ const additionalSwitches = ref<Array<{
   verify_tls: boolean;
   ca_ref: string;
   peer_names: string[];
+  password: string;
+  saving_password: boolean;
 }>>([]);
 watch(
   peers,
@@ -354,7 +356,8 @@ function addPeer(): void {
 }
 
 function addFabricSwitch(): void {
-  const index = additionalSwitches.value.length + 2;
+  let index = additionalSwitches.value.length + 2;
+  while (additionalSwitches.value.some((device) => device.id === `fabric-switch-${index}`)) index += 1;
   additionalSwitches.value.push({
     id: `fabric-switch-${index}`,
     role: "leaf",
@@ -373,7 +376,35 @@ function addFabricSwitch(): void {
     verify_tls: switchManagement.value.verify_tls,
     ca_ref: switchManagement.value.ca_ref,
     peer_names: [],
+    password: "",
+    saving_password: false,
   });
+}
+
+async function saveFabricSwitchCredential(device: (typeof additionalSwitches.value)[number]): Promise<void> {
+  if (!props.tenantId || !props.projectId) {
+    ElMessage.error("Select a project before storing switch credentials.");
+    return;
+  }
+  if (!device.password) {
+    ElMessage.error("Enter the switch password first.");
+    return;
+  }
+  device.saving_password = true;
+  try {
+    const stored = await createNetworkFabricSwitchCredential(
+      props.tenantId,
+      props.projectId,
+      device.password,
+    );
+    device.credential_ref = stored.credential_ref;
+    device.password = "";
+    ElMessage.success(`Credential stored for ${device.id}.`);
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : "Failed to store switch credential.");
+  } finally {
+    device.saving_password = false;
+  }
 }
 
 function removeFabricSwitch(id: string): void {
@@ -1077,6 +1108,12 @@ const pendingLoadBalancerServices = computed(
               <div class="nf-inline">
                 <el-input-number v-model="device.port" :min="1" :max="65535" />
                 <el-input v-model="device.username" placeholder="Automation username" />
+              </div>
+            </el-form-item>
+            <el-form-item label="Switch password (stored sealed)">
+              <div class="nf-inline">
+                <el-input v-model="device.password" type="password" show-password placeholder="Enter once; never sent in command payload" />
+                <el-button :loading="device.saving_password" @click="saveFabricSwitchCredential(device)">Store password</el-button>
               </div>
             </el-form-item>
             <el-form-item label="Credential reference">
