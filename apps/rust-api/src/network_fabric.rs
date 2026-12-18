@@ -310,8 +310,8 @@ pub fn validate(value: &Value) -> Result<Value> {
                 let bytes = node.as_bytes();
                 !bytes.is_empty()
                     && bytes.len() <= 63
-                    && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
-                    && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+                    && bytes.first().is_some_and(|byte| byte.is_ascii_alphanumeric())
+                    && bytes.last().is_some_and(|byte| byte.is_ascii_alphanumeric())
                     && bytes.iter().all(|byte| {
                         byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.')
                     })
