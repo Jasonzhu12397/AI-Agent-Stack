@@ -37,13 +37,49 @@ peering before anything is applied:
   `external_data.interface`, but cannot equal the DPDK or RoCE data NIC.
 - `roce_v2` is independently optional and uses a dedicated RDMA interface
   (for example `bond-roce`), distinct from both business data and DPDK.
-- `roce_v2` refuses Service VIP advertisement unless explicitly allowed.
+- MetalLB LoadBalancer pools and BGP advertisements belong only to
+  `external_data.interface` (`bond-data`). DPDK and RoCE never own Service VIP
+  pools or BGP peers. The DPDK Linux service interface may share `bond-data`,
+  but the VFIO NIC itself is never used for FRR/BGP.
+- The business pool supports `auto_assign`: when true, ordinary
+  `type: LoadBalancer` Services receive an address automatically; when false,
+  a Service must explicitly request the configured pool/address using MetalLB
+  annotations. The generated `IPAddressPool.spec.autoAssign` reflects this
+  setting.
 - The Kubernetes API VIP must use `external_ha` or `control_plane`, never
   MetalLB.
 
-The contract renders `IPAddressPool`, `BGPAdvertisement` and one
-`FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`, `frr`,
-`cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
+The contract renders one business `IPAddressPool` on `bond-data`,
+one `BGPAdvertisement` scoped to the business gateway peer, and one
+`FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`,
+`frr`, `cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
+
+Example business LoadBalancer configuration:
+
+```yaml
+planes:
+  external_data:
+    enabled: true
+    interface: bond-data
+    cidr: 10.10.10.0/24
+    service_pool:
+      cidr: 10.10.20.0/24
+    auto_assign: true
+    advertise: true
+  ovs_dpdk:
+    enabled: false
+    interface: bond-dpdk
+    service_interface: bond-data
+  roce_v2:
+    enabled: false
+    interface: bond-roce
+```
+
+With `auto_assign: true`, a Kubernetes Service with
+`spec.type: LoadBalancer` receives a VIP from the business pool without a
+per-Service address annotation. With `auto_assign: false`, the pool is
+reserved for Services that explicitly select it. The Kubernetes API VIP and
+registry bootstrap VIP remain outside MetalLB.
 
 `switch_bgp.management` is optional for plan-only rendering and required before
 the switch can be contacted. `transport` selects `ssh`, `netconf` or `rest`.
