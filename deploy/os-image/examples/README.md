@@ -17,7 +17,7 @@ The production document is rendered per node by the Target Agent:
     "ip_family": "dualstack",
     "ssh_authorized_keys": ["ssh-ed25519 AAAA..."],
     "ntp_sources": ["10.0.0.1"],
-    "expected_links": ["bond_control", "bond_data"]
+    "expected_links": ["bond-control", "bond-data"]
   }
 }
 ```
