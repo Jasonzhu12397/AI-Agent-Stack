@@ -2166,6 +2166,7 @@ export type InfraNetwork = {
   bond?: { name: string; interfaces: string[]; mode?: string } | null;
   pci_addresses?: string[];
   num_vfs?: number;
+  data_plane?: "netdevice" | "vfio-pci" | "dpdk";
   host_roles: Array<"control_plane" | "worker" | "storage">;
 };
 
