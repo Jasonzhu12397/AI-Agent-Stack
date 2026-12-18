@@ -1028,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_switch_bgp_peer_groups_and_member_asn():
+    fn validates_switch_bgp_peer_groups_and_member_asn() {
         let mut value = sample();
         value["switch_bgp"]["peer_groups"] = json!([{
             "name": "LEAF-TO-SPINE",
@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_switch_bgp_peer_group_timers():
+    fn rejects_invalid_switch_bgp_peer_group_timers() {
         let mut value = sample();
         value["switch_bgp"]["peer_groups"] = json!([{
             "name": "LEAF-TO-SPINE",
