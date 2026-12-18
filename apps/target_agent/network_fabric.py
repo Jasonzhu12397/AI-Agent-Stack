@@ -205,11 +205,15 @@ def _wait_rollout(
 
 def _observe_documents(
     resource: str,
-    namespace: str,
+    namespace: str | None,
     runner: Callable[..., dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    command = ["get", resource]
+    if namespace:
+        command.extend(["--namespace", namespace])
+    command.extend(["-o", "json"])
     result = runner(
-        ["get", resource, "--namespace", namespace, "-o", "json"],
+        command,
         timeout=60,
         max_output_bytes=2 * 1024 * 1024,
     )
@@ -488,7 +492,7 @@ def execute_network_fabric(
             _observe_bgp_sessions(frr["namespace"], runner) if frr.get("enabled") else ([], "")
         )
         frr_node_states = (
-            _observe_documents("frrnodestates.frrk8s.metallb.io", frr["namespace"], runner)
+            _observe_documents("frrnodestates.frrk8s.metallb.io", None, runner)
             if frr.get("enabled")
             else []
         )
