@@ -464,6 +464,8 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         bond = network.get("bond")
         if network["role"] == "roce" and bond is None:
             raise InfraNetworkError("INFRA_NETWORK_ROCE_BOND_REQUIRED")
+        if network["role"] == "sriov" and network["data_plane"] == "vfio-pci" and bond is None:
+            raise InfraNetworkError("INFRA_NETWORK_DPDK_BOND_REQUIRED")
         if bond is None:
             continue
         bond_name = bond["name"]
