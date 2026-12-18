@@ -628,13 +628,13 @@ mod tests {
                     "plane": "external_data", "vrf": "vrf-external"}]
             }},
             "planes": {
-                "external_data": {"enabled": true, "interface": "bond_external",
+                "external_data": {"enabled": true, "interface": "bond-data",
                     "vrf": "vrf-external", "cidr": "10.10.10.0/24", "advertise": true,
-                    "service_pool": {"cidr": "10.10.20.0/24"}},
-                "ovs_dpdk": {"enabled": true, "interface": "bond_dpdk",
-                    "service_interface": "bond-dpdk-svc", "vrf": "vrf-dpdk",
+                    "service_pool": {"cidr": "10.10.20.0/24"}, "auto_assign": true},
+                "ovs_dpdk": {"enabled": true, "interface": "bond-dpdk",
+                    "service_interface": "bond-data", "vrf": "vrf-dpdk",
                     "cidr": "10.20.10.0/24", "advertise": false},
-                "roce_v2": {"enabled": true, "interface": "bond_roce",
+                "roce_v2": {"enabled": true, "interface": "bond-roce",
                     "vrf": "vrf-roce", "cidr": "10.30.10.0/24", "advertise": false}
             },
             "switch_bgp": {"local_asn": 65000, "router_id": "10.10.10.1",
