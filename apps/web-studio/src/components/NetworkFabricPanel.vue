@@ -94,12 +94,12 @@ const peers = ref([
     peer_type: "external",
     vrf: "vrf-external",
     bfd: true,
-    peer_group: "LEAF-TO-SPINE",
+    peer_group: "leaf-to-spine",
   },
 ]);
 const peerGroups = ref([
   {
-    name: "LEAF-TO-SPINE",
+    name: "leaf-to-spine",
     peer_asn: 65010,
     keepalive_seconds: 3,
     hold_seconds: 9,
@@ -309,7 +309,7 @@ function addPeer(): void {
 function addPeerGroup(): void {
   const index = peerGroups.value.length + 1;
   peerGroups.value.push({
-    name: `LEAF-TO-SPINE-${index}`,
+    name: `leaf-to-spine-${index}`,
     peer_asn: bgp.value.local_asn,
     keepalive_seconds: 3,
     hold_seconds: 9,
