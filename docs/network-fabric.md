@@ -117,7 +117,7 @@ Commands:
   vendored offline manifests, waits for MetalLB/FRR rollout, applies the CRs,
   then reads back `ipaddresspools`, `bgppeers`, `bfdprofiles`,
   `bgpadvertisements`, MetalLB LoadBalancer Service IPs, FRR-K8s
-  `BGPSessionState` resources and cluster-scoped `FRRNodeState` running
+  `BGPSessionState` resources (including BFD `Up` when enabled) and cluster-scoped `FRRNodeState` running
   configurations. An assigned VIP is not marked advertised until its
   `network <VIP>/32` route appears in a successful FRRNodeState running
   configuration on every configured speaker node. FRR-K8s updates
