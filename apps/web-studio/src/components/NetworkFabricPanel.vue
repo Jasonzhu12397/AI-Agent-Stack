@@ -188,11 +188,15 @@ const fabricClients = computed(() =>
 );
 
 watch(
-  () => fabricTopologyDevices.value.map((device) => device.id),
-  (ids) => {
-    const allowed = new Set(ids);
+  () => ({
+    spines: fabricSpines.value.map((device) => device.id),
+    clients: fabricClients.value.map((device) => device.id),
+  }),
+  ({ spines, clients }) => {
+    const allowedSpines = new Set(spines);
+    const allowedClients = new Set(clients);
     fabricLinks.value = fabricLinks.value.filter(
-      (link) => allowed.has(link.device_a) && allowed.has(link.device_b),
+      (link) => allowedSpines.has(link.device_a) && allowedClients.has(link.device_b),
     );
   },
 );
