@@ -1,6 +1,6 @@
 #![allow(clippy::result_large_err)]
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Cursor;
 use std::net::Ipv4Addr;
 
@@ -518,6 +518,32 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
     ] {
         if parsed.iter().filter(|network| network.role == role).count() > 1 {
             return Err("INFRA_NETWORK_ROLE_DUPLICATE".into());
+        }
+    }
+    let mut bond_members: BTreeMap<String, String> = BTreeMap::new();
+    for network in &parsed {
+        let Some(bond) = network.bond.as_ref() else {
+            if network.role == "roce" {
+                return Err("INFRA_NETWORK_ROCE_BOND_REQUIRED".into());
+            }
+            continue;
+        };
+        let bond_name = bond.get("name").and_then(Value::as_str).unwrap_or("");
+        let expected_name = match network.role.as_str() {
+            "control" => Some("bond-control"),
+            "data" => Some("bond-data"),
+            "roce" => Some("bond-roce"),
+            _ => None,
+        };
+        if expected_name.is_some_and(|expected| expected != bond_name) {
+            return Err("INFRA_NETWORK_STANDARD_BOND_NAME_MISMATCH".into());
+        }
+        let members = bond.get("interfaces").and_then(Value::as_array).cloned().unwrap_or_default();
+        for member in members.iter().filter_map(Value::as_str) {
+            if bond_members.get(member).is_some_and(|owner| owner != bond_name) {
+                return Err("INFRA_NETWORK_BOND_MEMBER_REUSED".into());
+            }
+            bond_members.insert(member.to_string(), bond_name.to_string());
         }
     }
     let cidrs: Vec<(Ipv4Addr, u8)> = parsed
