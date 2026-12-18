@@ -285,9 +285,10 @@ pub fn validate(value: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .filter(|peers| !peers.is_empty())
         .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEERS_REQUIRED"))?;
-    let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String)> = Vec::new();
+    let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String, Ipv4Addr)> = Vec::new();
     let mut peer_names = BTreeSet::new();
     let mut peer_endpoints = BTreeSet::new();
+    let mut peer_router_ids = BTreeSet::new();
     for peer in peers {
         let name = peer
             .get("name")
@@ -340,12 +341,24 @@ pub fn validate(value: &Value) -> Result<Value> {
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?
             .parse()
             .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?;
+        let router_id: Ipv4Addr = peer
+            .get("router_id")
+            .and_then(Value::as_str)
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"))?
+            .unwrap_or(local_ip);
         if local_ip == peer_ip {
             return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
         }
         if !peer_endpoints.insert((node_name, peer_ip)) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE",
+            ));
+        }
+        if !peer_router_ids.insert(router_id) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE",
             ));
         }
         let peer_asn = asn(
@@ -393,7 +406,7 @@ pub fn validate(value: &Value) -> Result<Value> {
                 name.to_uppercase()
             )));
         }
-        peer_map.push((name, local_ip, peer_ip, peer_asn, plane));
+        peer_map.push((name, local_ip, peer_ip, peer_asn, plane, router_id));
     }
 
     let switch = spec
@@ -415,6 +428,12 @@ pub fn validate(value: &Value) -> Result<Value> {
     if switch_router_id == k8s_router_id {
         return Err(NetworkFabricError::new("NETWORK_FABRIC_ROUTER_ID_CONFLICT"));
     }
+    if peer_map
+        .iter()
+        .any(|(_, _, _, _, _, peer_router_id)| *peer_router_id == switch_router_id)
+    {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_ROUTER_ID_CONFLICT"));
+    }
     let neighbors = switch
         .get("neighbors")
         .and_then(Value::as_array)
@@ -424,7 +443,7 @@ pub fn validate(value: &Value) -> Result<Value> {
             "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
         ));
     }
-    for (name, local_ip, peer_ip, peer_asn, plane) in &peer_map {
+    for (name, local_ip, peer_ip, peer_asn, plane, _router_id) in &peer_map {
         let upper = name.to_uppercase();
         let Some(neighbor) = neighbors.iter().find(|n| {
             n.get("name").and_then(Value::as_str) == Some(name.as_str())
