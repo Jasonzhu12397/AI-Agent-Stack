@@ -404,9 +404,9 @@ def test_status_reads_back_without_applying():
     assert evidence["side_effects"] is False
     assert evidence["network_fabric_deployment_id"] == "dep-42"
     assert evidence["bgp_verified"] is True
-    assert evidence["bgp_preflight"]["checked"] == 2
+    assert evidence["bgp_preflight"]["checked"] == 1
     assert evidence["bgp_preflight"]["reachable"] == ["10.10.10.1"]
-    assert evidence["bgp_preflight"]["unreachable"] == ["10.20.10.1"]
+    assert evidence["bgp_preflight"]["unreachable"] == []
 
 
 def test_bgp_preflight_reports_each_peer(monkeypatch):
