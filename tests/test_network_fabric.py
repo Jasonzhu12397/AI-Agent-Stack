@@ -167,7 +167,9 @@ def test_network_fabric_allows_multiple_node_scoped_business_peers():
     peers = [item for item in render_network_fabric_manifests(plan) if item["kind"] == "BGPPeer"]
     assert len(peers) == 2
     selectors = {
-        item["metadata"]["name"]: item["spec"]["nodeSelectors"][0]["matchLabels"]["kubernetes.io/hostname"]
+        item["metadata"]["name"]: item["spec"]["nodeSelectors"][0]["matchLabels"][
+            "kubernetes.io/hostname"
+        ]
         for item in peers
     }
     assert selectors == {
@@ -416,7 +418,9 @@ class FakeRunner:
             return {
                 "available": True,
                 "returncode": 0,
-                "stdout": json.dumps({"items": [{"metadata": {"name": "dc-gateway-business-bfd"}}]}),
+                "stdout": json.dumps({
+                    "items": [{"metadata": {"name": "dc-gateway-business-bfd"}}]
+                }),
             }
         if argv[:2] == ["get", "bgpsessionstates.frrk8s.metallb.io"]:
             return {
