@@ -123,18 +123,22 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     documents = render_network_fabric_manifests(plan)
     kinds = [item["kind"] for item in documents]
     assert kinds.count("IPAddressPool") == 1
+    assert kinds.count("BFDProfile") == 1
+    assert kinds.count("BGPPeer") == 1
     assert kinds.count("BGPAdvertisement") == 1
-    assert kinds.count("FRRConfiguration") == 1
+    assert "FRRConfiguration" not in kinds
     pool = next(item for item in documents if item["kind"] == "IPAddressPool")
     assert pool["spec"]["addresses"] == ["10.10.20.0/24"]
     assert pool["spec"]["autoAssign"] is True
+    peer = next(item for item in documents if item["kind"] == "BGPPeer")
+    assert peer["apiVersion"] == "metallb.io/v1beta2"
+    assert peer["metadata"]["name"] == "dc-gateway-business"
+    assert peer["spec"]["peerAddress"] == "10.10.10.1"
+    assert peer["spec"]["sourceAddress"] == "10.10.10.11"
+    assert peer["spec"]["bfdProfile"] == "dc-gateway-business-bfd"
     advertisement = next(item for item in documents if item["kind"] == "BGPAdvertisement")
     assert advertisement["spec"]["ipAddressPools"] == ["external-data-vip"]
-    assert advertisement["spec"]["peers"] == ["10.10.10.1"]
-    frr = next(item for item in documents if item["kind"] == "FRRConfiguration")
-    neighbors = frr["spec"]["routers"][0]["neighbors"]
-    assert {item["address"] for item in neighbors} == {"10.10.10.1"}
-    assert neighbors[0]["bfdEnabled"] is True
+    assert advertisement["spec"]["peers"] == ["dc-gateway-business"]
 
 
 
@@ -303,6 +307,30 @@ class FakeRunner:
                     "status": {"loadBalancer": {"ingress": [{"ip": "10.10.20.10"}]}},
                 }]}),
             }
+        if argv[:2] == ["get", "bgppeers.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{
+                    "metadata": {"name": "dc-gateway-business"},
+                    "spec": {"peerAddress": "10.10.10.1", "peerASN": 65000},
+                }]}),
+            }
+        if argv[:2] == ["get", "bfdprofiles.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{"metadata": {"name": "dc-gateway-business-bfd"}}]}),
+            }
+        if argv[:2] == ["get", "bgpsessionstates.frrk8s.metallb.io"]:
+            return {
+                "available": True,
+                "returncode": 0,
+                "stdout": json.dumps({"items": [{
+                    "status": {"peer": "10.10.10.1", "bgpStatus": "Established",
+                               "bfdStatus": "Up", "node": "worker-1"},
+                }]}),
+            }
         if argv[:2] == ["get", "ipaddresspools.metallb.io"]:
             return {
                 "available": True,
@@ -335,6 +363,8 @@ def test_executor_reads_back_live_bgp_sessions():
     assert evidence["network_fabric_load_balancer_services"][0]["assigned_addresses"] == [
         "10.10.20.10"
     ]
+    assert evidence["network_fabric_bgp_peers"][0]["name"] == "dc-gateway-business"
+    assert evidence["network_fabric_bfd_profiles"] == ["dc-gateway-business-bfd"]
     assert evidence["network_fabric_load_balancer_pending_services"] == []
     assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
 
@@ -357,13 +387,14 @@ def test_executor_marks_gate_closed_when_bgp_not_established():
     original = runner.__call__
 
     def no_bgp(argv, **kwargs):
-        if argv[0] == "exec":
+        if argv[:2] == ["get", "bgpsessionstates.frrk8s.metallb.io"]:
             return {
                 "available": True,
                 "returncode": 0,
-                "stdout": json.dumps(
-                    {"ipv4Unicast": {"peers": {"10.10.10.1": {"state": "Active"}}}}
-                ),
+                "stdout": json.dumps({"items": [{
+                    "status": {"peer": "10.10.10.1", "bgpStatus": "Active",
+                               "bfdStatus": "Down", "node": "worker-1"},
+                }]}),
             }
         return original(argv, **kwargs)
 
@@ -382,7 +413,7 @@ def test_executor_plan_is_read_only_and_renders_objects():
     assert evidence["network_fabric_deployment_gate_ready"] is False
     assert evidence["network_fabric_rendered_objects"]
     assert any(
-        item["kind"] == "FRRConfiguration" for item in evidence["network_fabric_rendered_objects"]
+        item["kind"] == "BGPPeer" for item in evidence["network_fabric_rendered_objects"]
     )
 
 
