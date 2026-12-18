@@ -415,6 +415,45 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
     vendor = value.get("vendor", "sonic")
     if vendor not in _VENDORS:
         raise NetworkFabricError("NETWORK_FABRIC_SWITCH_VENDOR_UNSUPPORTED")
+    groups_value = value.get("peer_groups", [])
+    if not isinstance(groups_value, list):
+        raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUPS_INVALID")
+    peer_groups: list[dict[str, Any]] = []
+    groups_by_name: dict[str, dict[str, Any]] = {}
+    for item in groups_value:
+        if not isinstance(item, dict):
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_INVALID")
+        name = _name(item.get("name"), "NETWORK_FABRIC_SWITCH_PEER_GROUP_NAME_INVALID")
+        if name in groups_by_name:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_NAME_DUPLICATE")
+        peer_asn = _asn(item.get("peer_asn"), "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_INVALID")
+        keepalive = item.get("keepalive_seconds", 3)
+        hold = item.get("hold_seconds", 9)
+        if (
+            isinstance(keepalive, bool)
+            or not isinstance(keepalive, int)
+            or not 1 <= keepalive <= 65535
+            or isinstance(hold, bool)
+            or not isinstance(hold, int)
+            or hold < keepalive * 3
+            or hold > 65535
+        ):
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID")
+        address_families = item.get("address_families", ["ipv4"])
+        if address_families != ["ipv4"]:
+            raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_ADDRESS_FAMILY_UNSUPPORTED")
+        group = {
+            "name": name,
+            "peer_asn": peer_asn,
+            "keepalive_seconds": keepalive,
+            "hold_seconds": hold,
+            "bfd_enabled": _bool(
+                item.get("bfd_enabled"), "NETWORK_FABRIC_SWITCH_PEER_GROUP_BFD_INVALID", False
+            ),
+            "address_families": address_families,
+        }
+        groups_by_name[name] = group
+        peer_groups.append(group)
     neighbors_value = value.get("neighbors", [])
     if not isinstance(neighbors_value, list):
         raise NetworkFabricError("NETWORK_FABRIC_SWITCH_NEIGHBORS_INVALID")
@@ -432,12 +471,23 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
         local_ip = _ipv4(item.get("local_ip"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
         peer_ip = _ipv4(item.get("peer_ip"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
         peer_asn = _asn(item.get("peer_asn"), "NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_ASN_INVALID")
+        group_name = item.get("peer_group")
+        if group_name is not None:
+            group_name = _name(group_name, "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_INVALID")
+            group = groups_by_name.get(group_name)
+            if group is None:
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING")
+            if group["peer_asn"] != peer_asn:
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_MISMATCH")
+            if vendor == "cisco_ios_xr":
+                raise NetworkFabricError("NETWORK_FABRIC_SWITCH_PEER_GROUP_VENDOR_UNSUPPORTED")
         neighbor = {
             "name": name,
             "plane": plane,
             "local_ip": local_ip,
             "peer_ip": peer_ip,
             "peer_asn": peer_asn,
+            "peer_group": group_name,
             "description": str(item.get("description", f"kubernetes-{plane.replace('_', '-')}"))[
                 :255
             ],
@@ -449,6 +499,7 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
         "local_asn": local_asn,
         "router_id": router_id,
         "vendor": vendor,
+        "peer_groups": peer_groups,
         "neighbors": neighbors,
         "management": _switch_management(value.get("management")),
     }
@@ -774,8 +825,26 @@ def render_switch_bgp_config(plan: dict[str, Any], vendor: str | None = None) ->
         lines += [f"router bgp {switch['local_asn']}", f" bgp router-id {switch['router_id']}"]
     else:
         lines += [f"router bgp {switch['local_asn']}", f" bgp router-id {switch['router_id']}"]
+    groups = switch.get("peer_groups", [])
+    grouped = {neighbor.get("peer_group") for neighbor in switch["neighbors"] if neighbor.get("peer_group")}
+    for group in groups:
+        if group["name"] not in grouped:
+            continue
+        name = group["name"]
+        lines.append(f" neighbor {name} peer-group")
+        lines.append(f" neighbor {name} remote-as {group['peer_asn']}")
+        lines.append(
+            f" neighbor {name} timers {group['keepalive_seconds']} {group['hold_seconds']}"
+        )
+        if group["bfd_enabled"]:
+            lines.append(f" neighbor {name} fall-over bfd")
     for neighbor in switch["neighbors"]:
-        lines += _switch_neighbor_line(neighbor, syntax)
+        if neighbor.get("peer_group"):
+            lines.append(f" neighbor {neighbor['peer_ip']} peer-group {neighbor['peer_group']}")
+            lines.append(f" neighbor {neighbor['peer_ip']} description {neighbor['name']}")
+            lines.append(f" neighbor {neighbor['peer_ip']} update-source {neighbor['local_ip']}")
+        else:
+            lines += _switch_neighbor_line(neighbor, syntax)
     lines += [" address-family ipv4 unicast"]
     for neighbor in switch["neighbors"]:
         lines += [f"  neighbor {neighbor['peer_ip']} activate"]
