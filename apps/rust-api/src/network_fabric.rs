@@ -467,7 +467,11 @@ pub fn validate(value: &Value) -> Result<Value> {
         let name = group.get("name").and_then(Value::as_str).unwrap_or("");
         if name.is_empty()
             || name.len() > 63
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            || !name.as_bytes()[0].is_ascii_alphanumeric()
+            || !name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
         {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_NAME_INVALID",
@@ -482,6 +486,13 @@ pub fn validate(value: &Value) -> Result<Value> {
             group.get("peer_asn").unwrap_or(&Value::Null),
             "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_INVALID",
         )?;
+        if group.get("keepalive_seconds").is_some_and(|value| !value.is_u64())
+            || group.get("hold_seconds").is_some_and(|value| !value.is_u64())
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID",
+            ));
+        }
         let keepalive = group.get("keepalive_seconds").and_then(Value::as_u64).unwrap_or(3);
         let hold = group.get("hold_seconds").and_then(Value::as_u64).unwrap_or(9);
         if keepalive == 0 || keepalive > 65535 || hold < keepalive * 3 || hold > 65535 {
@@ -492,6 +503,14 @@ pub fn validate(value: &Value) -> Result<Value> {
         if group.get("bfd_enabled").is_some_and(|value| !value.is_boolean()) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_BFD_INVALID",
+            ));
+        }
+        if group
+            .get("address_families")
+            .is_some_and(|value| !value.is_array())
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_ADDRESS_FAMILY_UNSUPPORTED",
             ));
         }
         let families = group.get("address_families").and_then(Value::as_array);
