@@ -108,3 +108,34 @@ def test_roce_role_requires_a_bond_definition():
         plan_infra_networks(profile)
     assert error.value.code == "INFRA_NETWORK_ROCE_BOND_REQUIRED"
 
+
+def test_vfio_dpdk_requires_its_own_bond():
+    profile = _four_plane_profile()
+    profile["networks"].append({
+        "name": "dpdk",
+        "role": "sriov",
+        "data_plane": "dpdk",
+        "bond": {"name": "bond-dpdk", "interfaces": ["ens7f0", "ens7f1"]},
+        "pci_addresses": [_PCI],
+        "host_roles": ["worker"],
+    })
+    plan = plan_infra_networks(profile)
+    dpdk = next(item for item in plan["networks"] if item["role"] == "sriov")
+    assert dpdk["data_plane"] == "vfio-pci"
+    assert dpdk["bond"]["name"] == "bond-dpdk"
+
+
+def test_vfio_dpdk_without_bond_is_rejected():
+    profile = _four_plane_profile()
+    profile["networks"].append({
+        "name": "dpdk",
+        "role": "sriov",
+        "data_plane": "dpdk",
+        "interface": "ens7f0",
+        "pci_addresses": [_PCI],
+        "host_roles": ["worker"],
+    })
+    with pytest.raises(InfraNetworkError) as error:
+        plan_infra_networks(profile)
+    assert error.value.code == "INFRA_NETWORK_DPDK_BOND_REQUIRED"
+
