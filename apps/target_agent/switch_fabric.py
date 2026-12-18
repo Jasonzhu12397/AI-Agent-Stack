@@ -141,14 +141,28 @@ def _fabric_device(plan: dict[str, Any]) -> dict[str, Any] | None:
                 endpoints.append({**endpoint, "cidr": link["cidr"]})
     if not endpoints:
         raise SwitchFabricError("NETWORK_FABRIC_SWITCH_UNDERLAY_LINK_REQUIRED")
-    peers = [
-        item for item in topology["devices"]
-        if item["id"] != device_id
-        and (
-            (device["role"] == "spine" and item["role"] in ("leaf", "border_leaf"))
-            or (device["role"] in ("leaf", "border_leaf") and item["role"] == "spine")
+    devices_by_id = {item["id"]: item for item in topology["devices"]}
+    peers_by_id: dict[str, dict[str, Any]] = {}
+    for link in topology["links"]:
+        local_endpoint = next(
+            (item for item in link["endpoints"] if item["device_id"] == device_id), None
         )
-    ]
+        if local_endpoint is None:
+            continue
+        remote_endpoint = next(
+            (item for item in link["endpoints"] if item["device_id"] != device_id), None
+        )
+        if remote_endpoint is None:
+            continue
+        peer = devices_by_id[remote_endpoint["device_id"]]
+        if (
+            (device["role"] == "spine" and peer["role"] in ("leaf", "border_leaf"))
+            or (device["role"] in ("leaf", "border_leaf") and peer["role"] == "spine")
+        ):
+            peers_by_id[peer["id"]] = {**peer, "next_hop": remote_endpoint["ip"]}
+    peers = list(peers_by_id.values())
+    if not peers:
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_IBGP_UNDERLAY_PEER_REQUIRED")
     return {"device": device, "endpoints": endpoints, "peers": peers}
 
 
@@ -183,6 +197,8 @@ def _fabric_frr_config(plan: dict[str, Any]) -> str:
             f" ip address {endpoint['ip']}/31",
             "!",
         ])
+    for peer in selected["peers"]:
+        lines.append(f"ip route {peer['loopback'].split('/')[0]}/32 {peer['next_hop']}")
     lines.extend([
         "interface lo",
         f" ip address {selected['device']['loopback']}/32",
@@ -211,6 +227,10 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
     if switch["vendor"] in ("cisco_ios", "cisco_nxos"):
         commands = ["configure terminal"]
         commands.extend(_fabric_cisco_interface_commands(plan))
+        selected_fabric = _fabric_device(plan)
+        if selected_fabric:
+            for peer in selected_fabric["peers"]:
+                commands.append(f"ip route {peer['loopback'].split('/')[0]} 255.255.255.255 {peer['next_hop']}")
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
         commands.append(
@@ -263,6 +283,10 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
     if switch["vendor"] == "cisco_ios_xr":
         commands = ["configure terminal"]
         commands.extend(_fabric_cisco_interface_commands(plan))
+        selected_fabric = _fabric_device(plan)
+        if selected_fabric:
+            for peer in selected_fabric["peers"]:
+                commands.append(f"ip route {peer['loopback'].split('/')[0]} 255.255.255.255 {peer['next_hop']}")
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
         commands.append(
