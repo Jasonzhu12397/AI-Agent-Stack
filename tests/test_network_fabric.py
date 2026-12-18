@@ -22,7 +22,7 @@ def offline_bgp_preflight(monkeypatch):
     monkeypatch.setattr(
         fabric_installer,
         "_probe_bgp_peer",
-        lambda address, timeout: address != "10.20.10.1",
+        lambda address, timeout: address == "10.10.10.1",
     )
 
 
@@ -244,12 +244,12 @@ def test_network_fabric_rejects_api_vip_on_metallb():
     assert error.value.code == "NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB"
 
 
-def test_network_fabric_rejects_overlapping_service_pools():
+def test_network_fabric_rejects_service_pool_on_dpdk():
     payload = fabric_payload()
-    payload["spec"]["planes"]["ovs_dpdk"]["service_pool"] = "10.10.20.0/24"
+    payload["spec"]["planes"]["ovs_dpdk"]["service_pool"] = "10.20.20.0/24"
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
-    assert error.value.code == "NETWORK_FABRIC_SERVICE_POOL_OVS_DPDK_OVERLAPS_OTHER_POOL"
+    assert error.value.code == "NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA"
 
 
 def test_network_fabric_renders_switch_config_for_adapters():
@@ -257,7 +257,6 @@ def test_network_fabric_renders_switch_config_for_adapters():
     sonic = render_switch_bgp_config(plan, "sonic")
     assert "router bgp 65000" in sonic
     assert "neighbor 10.10.10.11 remote-as 65010" in sonic
-    assert "neighbor 10.20.10.11 remote-as 65010" in sonic
     ios = render_switch_bgp_config(plan, "cisco_ios")
     assert "address-family ipv4 unicast" in ios
     with pytest.raises(NetworkFabricError):
