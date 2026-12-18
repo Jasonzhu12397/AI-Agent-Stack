@@ -123,7 +123,7 @@ not a substitute for the Ironic deployment state machine.
 Two consequences are enforced in code, not in the profile editor:
 
 * A profile may name the provisioning VLAN by its sub-interface
-  (bond_control.70). plan_infra_networks stores the base link and derives the
+  (bond-control.70). plan_infra_networks stores the base link and derives the
   sub-interface itself, so networkData, the PXE port resolver and the host link
   check all name the same interface. Firmware PXE selects a physical member NIC,
   never the OS-created bond or VLAN device.
