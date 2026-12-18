@@ -50,7 +50,9 @@ def _policy(value: Any, field: str) -> str:
     return value
 
 
-def validate_customer_edge(spec: Any, managed_switches: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def validate_customer_edge(
+    spec: Any, managed_switches: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
     """Normalize customer PE sessions and enforce Border Leaf-only ownership.
 
     Expected shape:
@@ -107,7 +109,11 @@ def validate_customer_edge(spec: Any, managed_switches: dict[str, dict[str, Any]
         if ("ipv4" in families) != (ipaddress.ip_address(peer_ip).version == 4):
             raise CustomerPeeringError("CUSTOMER_EDGE_PEER_ADDRESS_FAMILY_INVALID")
         maximum = item.get("max_prefix")
-        if isinstance(maximum, bool) or not isinstance(maximum, int) or not 1 <= maximum <= 10000000:
+        if (
+            isinstance(maximum, bool)
+            or not isinstance(maximum, int)
+            or not 1 <= maximum <= 10000000
+        ):
             raise CustomerPeeringError("CUSTOMER_EDGE_MAX_PREFIX_REQUIRED")
         peers.append({
             "name": name,
