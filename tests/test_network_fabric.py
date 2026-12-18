@@ -350,7 +350,10 @@ def test_network_fabric_renders_switch_config_for_adapters():
 
 
 class FakeRunner:
-    def __init__(self, advertise_vip=True, external_traffic_policy="Cluster", local_endpoints=True, bfd_state="Up"):
+    def __init__(
+        self, advertise_vip=True, external_traffic_policy="Cluster",
+        local_endpoints=True, bfd_state="Up"
+    ):
         self.commands = []
         self.installed = True
         self.advertise_vip = advertise_vip
