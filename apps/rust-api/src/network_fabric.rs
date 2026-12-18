@@ -146,6 +146,8 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
         let underlay = parse_cidr(&json!("10.254.0.0/16"), "NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED")?;
         let loopbacks = parse_cidr(&json!("10.255.0.0/16"), "NETWORK_FABRIC_LOOPBACK_CIDR_RESERVED")?;
         let mut ids = BTreeSet::new();
+        let mut device_roles = BTreeMap::new();
+        let mut adjacency: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut loopback_ips = BTreeSet::new();
         let mut spine_count = 0usize;
         for device in devices {
@@ -156,6 +158,8 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
                 return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_ROLE_INVALID"));
             }
             if role == "spine" { spine_count += 1; }
+            device_roles.insert(id.to_string(), role.to_string());
+            adjacency.insert(id.to_string(), BTreeSet::new());
             if !ids.insert(id.to_string()) {
                 return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_ID_DUPLICATE"));
             }
@@ -218,7 +222,29 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
                     return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_DUPLICATE"));
                 }
             }
+            let endpoints: Vec<String> = endpoint_devices.into_iter().collect();
+            if endpoints.len() != 2 {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINTS_INVALID"));
+            }
+            let left_role = device_roles.get(&endpoints[0]).map(String::as_str).unwrap_or("");
+            let right_role = device_roles.get(&endpoints[1]).map(String::as_str).unwrap_or("");
+            let valid_pair = (left_role == "spine" && matches!(right_role, "leaf" | "border_leaf"))
+                || (right_role == "spine" && matches!(left_role, "leaf" | "border_leaf"));
+            if !valid_pair {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_ROLE_INVALID"));
+            }
+            adjacency.get_mut(&endpoints[0]).unwrap().insert(endpoints[1].clone());
+            adjacency.get_mut(&endpoints[1]).unwrap().insert(endpoints[0].clone());
             networks.push(network);
+        }
+        for (device_id, role) in &device_roles {
+            if matches!(role.as_str(), "leaf" | "border_leaf")
+                && !adjacency.get(device_id).is_some_and(|neighbors| {
+                    neighbors.iter().any(|neighbor| device_roles.get(neighbor).is_some_and(|r| r == "spine"))
+                })
+            {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED"));
+            }
         }
     }
     if let Some(calico) = spec.get("calico_bgp").filter(|v| !v.is_null()) {
