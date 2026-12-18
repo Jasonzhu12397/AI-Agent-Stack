@@ -478,6 +478,8 @@ separate from both switch `fabric_ibgp` and MetalLB/FRR-K8s
   relationship and validate advertised/received Pod prefixes before marking
   cluster networking healthy.
 
+The Target Agent currently applies and reads back the Calico BGPConfiguration, per-node Calico Node BGP addresses/labels, and the Route Reflector BGPPeer selectors. This proves desired configuration presence, not that every BGP session has reached Established; session-state verification remains a separate acceptance gate.
+
 The routing domains are therefore explicitly separated:
 
 | Domain | Members | Protocol | Network/address ownership |
@@ -503,6 +505,8 @@ The switch fabric internal addressing is a fixed product reservation, not a user
 | Switch loopbacks / iBGP endpoints | `10.255.0.0/16` | One unique `/32` per managed switch | `10.255.0.1/32`, `10.255.0.2/32` |
 
 The Fabric Controller allocates link prefixes deterministically from the reserved underlay block and allocates one stable loopback address per switch from the loopback block. A switch loopback is its iBGP update-source and stable router ID identity; iBGP neighbors are always other fabric switch loopbacks. Physical link interface addresses are used only by the underlay transport and must not be substituted as iBGP neighbor endpoints.
+
+The Target Agent switch executor now requires an explicit physical interface on each endpoint of every /31 link. It configures the routed interface and Loopback0, installs a /32 static route to each directly connected fabric peer loopback through that link's next hop, and then configures iBGP to the peer loopback. Spine devices mark directly attached Leaf and Border Leaf peers as Route Reflector clients. The current adapter implements this static-underlay mode; an IGP or eBGP underlay is not implicitly enabled.
 
 These prefixes are reserved exclusively for switch fabric infrastructure. They MUST NOT be used by or overlap with host bonds, management networks, Kubernetes Calico node/Pod/Service ranges, MetalLB VIP pools, API/registry VIPs, customer/DC prefixes, DPDK or RoCE networks. They MUST NOT be exposed as user-configurable pool fields or silently changed when an overlap is found. If either fixed prefix conflicts with an existing connected, static, or advertised route in the deployment routing inventory, validation fails closed with an address-plan conflict. The operator must resolve the conflict in the external network plan before enabling this Fabric design; the product must not silently select a replacement prefix or reuse another network.
 
