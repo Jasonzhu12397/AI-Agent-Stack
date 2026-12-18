@@ -40,6 +40,7 @@ type Plane = {
   mtu: number;
   service_pool: string;
   advertise: boolean;
+  auto_assign: boolean;
 };
 
 const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
@@ -53,6 +54,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
     mtu: 1500,
     service_pool: "10.10.20.0/24",
     advertise: true,
+    auto_assign: true,
   },
   ovs_dpdk: {
     enabled: false,
@@ -64,6 +66,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
     mtu: 9000,
     service_pool: "",
     advertise: false,
+    auto_assign: false,
   },
   roce_v2: {
     enabled: false,
@@ -81,7 +84,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
 const bgp = ref({ local_asn: 65010, router_id: "10.10.10.11" });
 const peers = ref([
   {
-    name: "dc-gateway-external",
+    name: "dc-gateway-business",
     plane: "external_data",
     local_ip: "10.10.10.11",
     peer_ip: "10.10.10.1",
@@ -90,19 +93,9 @@ const peers = ref([
     vrf: "vrf-external",
     bfd: true,
   },
-  {
-    name: "dc-gateway-dpdk",
-    plane: "ovs_dpdk",
-    local_ip: "10.20.10.11",
-    peer_ip: "10.20.10.1",
-    peer_asn: 65000,
-    peer_type: "external",
-    vrf: "vrf-dpdk",
-    bfd: true,
-  },
 ]);
 const activePeers = computed(() =>
-  peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled),
+  peers.value.filter((peer) => peer.plane === "external_data" && planes.value.external_data.enabled),
 );
 
 const switchBgp = ref({ vendor: "sonic", local_asn: 65000, router_id: "10.10.10.1" });
@@ -201,8 +194,9 @@ function buildPayload(): Record<string, unknown> {
       cidr: plane.cidr,
       gateway: plane.gateway,
       mtu: plane.mtu,
-      service_pool: plane.service_pool ? { cidr: plane.service_pool } : null,
-      advertise: plane.advertise,
+      service_pool: name === "external_data" && plane.service_pool ? { cidr: plane.service_pool } : null,
+      advertise: name === "external_data" && plane.advertise,
+      auto_assign: name === "external_data" && plane.auto_assign,
     };
   }
   return {
@@ -486,8 +480,8 @@ const renderedObjects = computed(
       <div>
         <h3>Network Fabric</h3>
         <p class="fleet-hint">
-          MetalLB + FRR as platform infrastructure. Kubernetes and the DC Gateway are configured as
-          two cross-matching BGP peers; execute needs a change approval id.
+          MetalLB LoadBalancer IP pool and BGP advertisement use bond-data. bond-control is management;
+          bond-dpdk and bond-roce stay isolated from LoadBalancer VIP routing.
         </p>
       </div>
       <div class="nf-actions">
@@ -541,14 +535,24 @@ const renderedObjects = computed(
           <el-form-item label="MTU">
             <el-input-number v-model="plane.mtu" :min="1280" :max="9216" controls-position="right" />
           </el-form-item>
-          <el-form-item label="Service VIP pool CIDR (blank = none)">
-            <el-input v-model="plane.service_pool" />
+          <el-form-item v-if="name === 'external_data'" label="MetalLB LoadBalancer IP pool CIDR">
+            <el-input v-model="plane.service_pool" placeholder="10.10.20.0/24" />
           </el-form-item>
-          <el-form-item>
-            <el-checkbox v-model="plane.advertise">Advertise Service VIPs</el-checkbox>
+          <el-form-item v-if="name === 'external_data'">
+            <el-checkbox v-model="plane.auto_assign" :disabled="!plane.service_pool">
+              Automatically assign IPs to LoadBalancer Services
+            </el-checkbox>
           </el-form-item>
-          <p class="nf-peer">
-            BGP peer: {{ peerFor(name)?.peer_ip ?? "—" }} / AS{{ peerFor(name)?.peer_asn ?? "—" }}
+          <el-form-item v-if="name === 'external_data'">
+            <el-checkbox v-model="plane.advertise" :disabled="!plane.service_pool">
+              Advertise LoadBalancer VIPs through BGP on bond-data
+            </el-checkbox>
+          </el-form-item>
+          <p v-if="name === 'external_data'" class="nf-peer">
+            MetalLB / BGP peer: {{ peerFor(name)?.peer_ip ?? "—" }} / AS{{ peerFor(name)?.peer_asn ?? "—" }}
+          </p>
+          <p v-else class="nf-peer">
+            This dedicated interface is not used to advertise MetalLB LoadBalancer VIPs.
           </p>
         </el-form>
       </article>
