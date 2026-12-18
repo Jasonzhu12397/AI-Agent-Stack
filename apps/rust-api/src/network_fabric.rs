@@ -1116,6 +1116,52 @@ mod tests {
     }
 
     #[test]
+    fn customer_peering_requires_a_managed_border_leaf() {
+        let mut value = sample();
+        let neighbors = value["switch_bgp"]["neighbors"].clone();
+        value["switch_bgp"]["devices"] = json!([{
+            "id": "border-leaf-01",
+            "role": "border_leaf",
+            "vendor": "frr",
+            "local_asn": 65100,
+            "router_id": "192.0.2.10",
+            "management": {
+                "transport": "ssh",
+                "host": "192.0.2.20",
+                "username": "automation",
+                "credential_ref": "env:SWITCH_PASSWORD",
+                "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "port": 22
+            },
+            "neighbors": neighbors
+        }]);
+        value["customer_edge"] = json!({
+            "border_leaf_id": "border-leaf-01",
+            "local_asn": 65100,
+            "router_id": "192.0.2.10",
+            "vrf": "customer-a",
+            "peers": [{
+                "name": "customer-a-pe-01",
+                "local_ip": "192.0.2.10",
+                "peer_ip": "192.0.2.11",
+                "peer_asn": 65200,
+                "import_policy": "CUSTOMER_A_IN",
+                "export_policy": "CUSTOMER_A_OUT",
+                "max_prefix": 5000,
+                "address_families": ["ipv4"],
+                "bfd": true
+            }]
+        });
+        assert!(validate(&value).is_ok());
+
+        value["switch_bgp"]["devices"][0]["role"] = json!("spine");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "CUSTOMER_EDGE_TARGET_MUST_BE_BORDER_LEAF"
+        );
+    }
+
+    #[test]
     fn accepts_two_sided_bgp() {
         let normalized = validate(&sample()).expect("valid fabric");
         assert_eq!(normalized["enabled"], json!(true));
