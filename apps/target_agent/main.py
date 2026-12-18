@@ -164,7 +164,6 @@ from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
 from .switch_fabric import (
     SwitchFabricError,
-    SwitchFabricFleetError,
     apply_switch_bgp,
     apply_switch_bgp_fleet,
 )
