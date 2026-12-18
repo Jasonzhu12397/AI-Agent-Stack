@@ -261,6 +261,14 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("network_fabric_advertisements"))
                     .cloned()
                     .unwrap_or_else(|| json!([])),
+                "metallb_bgp_peers": output
+                    .and_then(|output| output.get("network_fabric_bgp_peers"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "metallb_bfd_profiles": output
+                    .and_then(|output| output.get("network_fabric_bfd_profiles"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
                 "plan_sha256": output
                     .and_then(|output| output.get("network_fabric_plan_sha256"))
                     .and_then(Value::as_str)
