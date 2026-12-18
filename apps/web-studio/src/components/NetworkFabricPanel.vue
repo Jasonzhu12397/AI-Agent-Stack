@@ -113,6 +113,17 @@ watch(
     for (const group of peerGroups.value) group.peer_asn = localAsn;
   },
 );
+watch(
+  peerGroups,
+  (groups) => {
+    const names = new Set(groups.map((group) => group.name));
+    const fallback = groups[0]?.name ?? "";
+    for (const peer of peers.value) {
+      if (peer.peer_group && !names.has(peer.peer_group)) peer.peer_group = fallback;
+    }
+  },
+  { deep: true },
+);
 const activePeers = computed(() =>
   peers.value.filter((peer) => peer.plane === "external_data" && planes.value.external_data.enabled),
 );
