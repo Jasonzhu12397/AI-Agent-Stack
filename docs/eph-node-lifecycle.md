@@ -474,7 +474,7 @@ removed, and importers use the canonical package name.
 ## Network specs carry a version
 
 `packages/agent_contracts/infra_networks.py` stamps every derived network spec with
-`network_spec_version` (currently `2`). Specs written before VLAN sub-interfaces
+`network_spec_version` (currently `3`). Specs written before VLAN sub-interfaces
 were modelled have no marker and name the physical interface (`eno1`) where a
 current spec names the sub-interface (`eno1.100`).
 
