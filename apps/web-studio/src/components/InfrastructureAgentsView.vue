@@ -107,6 +107,12 @@ const networkDraft = ref({
   numVfs: 8,
   hostRoles: ["control_plane", "worker"] as InfraNetwork["host_roles"],
 });
+const DEFAULT_BOND_BY_ROLE: Partial<Record<InfraNetwork["role"], string>> = {
+  control: "bond-control",
+  data: "bond-data",
+  sriov: "bond-dpdk",
+  roce: "bond-roce",
+};
 // The ports a NIC can be bound to come from what the machines reported after
 // their PXE boot: the operator picks a name instead of typing a PCI address, and
 // the exact PCI function stays a hardware fact. An empty list means nothing was
@@ -155,6 +161,11 @@ const HOST_ROLES = [
 watch(
   () => networkDraft.value.role,
   (role) => {
+    const suggestedBond = DEFAULT_BOND_BY_ROLE[role];
+    const currentBond = networkDraft.value.bondName;
+    if (!currentBond || Object.values(DEFAULT_BOND_BY_ROLE).includes(currentBond)) {
+      networkDraft.value.bondName = suggestedBond ?? "";
+    }
     if (role === "bmc") {
       networkDraft.value.hostRoles = [];
     } else if (networkDraft.value.hostRoles.length === 0) {
@@ -1538,7 +1549,7 @@ onUnmounted(() => {
               <el-input v-model="networkDraft.interface" placeholder="eno5" />
             </label>
             <label>Bond name
-              <el-input v-model="networkDraft.bondName" placeholder="bond_data" />
+              <el-input v-model="networkDraft.bondName" placeholder="bond-control" />
             </label>
             <label>Bond member NICs (comma separated)
               <el-input v-model="networkDraft.bondInterfaces" placeholder="ens1f0,ens1f1" />
