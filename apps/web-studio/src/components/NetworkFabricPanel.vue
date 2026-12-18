@@ -862,6 +862,7 @@ const pendingLoadBalancerServices = computed(
           <el-table-column prop="name" label="Peer resource" min-width="180" />
           <el-table-column prop="node_name" label="Kubernetes node" min-width="150" />
           <el-table-column prop="peer_address" label="Gateway IP" min-width="140" />
+          <el-table-column prop="router_id" label="Node router ID" min-width="140" />
           <el-table-column prop="peer_asn" label="Gateway ASN" width="120" />
         </el-table>
       </div>
