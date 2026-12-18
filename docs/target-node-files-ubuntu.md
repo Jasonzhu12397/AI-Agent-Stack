@@ -31,7 +31,7 @@ of them.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `TARGET_MANAGEMENT_INTERFACE` | no | interface used for the node IP; defaults to the default-route interface |
+| `TARGET_MANAGEMENT_INTERFACE` | no | `bond-control` |
 | `TARGET_ADVERTISE_ADDRESS_V4` | no | IPv4 advertised by kubelet; defaults to the interface address |
 | `TARGET_ADVERTISE_ADDRESS_V6` | no | optional IPv6 advertised by kubelet |
 | `TARGET_NTP_SERVERS` | no | comma-separated NTP hosts |
