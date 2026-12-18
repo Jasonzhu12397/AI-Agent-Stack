@@ -993,7 +993,14 @@ def apply_switch_bgp_fleet(
             "enabled": True,
             "vendor": device.get("vendor", shared.get("vendor")),
             "local_asn": device.get("local_asn", shared.get("local_asn")),
-            "router_id": device.get("router_id"),
+            "router_id": (
+                next(
+                    (item["loopback"].split("/")[0] for item in spec.get("fabric_topology", {}).get("devices", [])
+                     if item.get("id") == device.get("id")),
+                    device.get("router_id"),
+                )
+            ),
+            "device_id": device.get("id"),
             "peer_groups": device.get("peer_groups", shared.get("peer_groups", [])),
             "neighbors": device["neighbors"],
             "management": device.get("management"),
