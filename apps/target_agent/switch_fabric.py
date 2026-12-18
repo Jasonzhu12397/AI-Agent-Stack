@@ -976,7 +976,8 @@ def apply_switch_bgp_fleet(
     routing = spec.get("routing")
     bgp_routing = routing.get("bgp") if isinstance(routing, dict) else None
     routing_peers = bgp_routing.get("peers") if isinstance(bgp_routing, dict) else None
-    if not isinstance(routing_peers, list) or not routing_peers:
+    topology_enabled = bool(topology.get("enabled"))
+    if not isinstance(routing_peers, list) or (not routing_peers and not topology_enabled):
         raise SwitchFabricFleetError(
             "NETWORK_FABRIC_SWITCH_FLEET_ROUTING_PEERS_REQUIRED", {}, False
         )
@@ -1003,10 +1004,18 @@ def apply_switch_bgp_fleet(
             raise SwitchFabricFleetError(
                 "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ROLE_INVALID", {}, False
             )
-        if not isinstance(device.get("neighbors"), list) or not device["neighbors"]:
+        if not isinstance(device.get("neighbors"), list) or (
+            not device["neighbors"] and not topology_enabled
+        ):
             raise SwitchFabricFleetError(
                 "NETWORK_FABRIC_SWITCH_FLEET_NEIGHBORS_REQUIRED", {}, False
             )
+        if topology_enabled and device.get("role") != "gateway":
+            expected_asn = shared.get("local_asn")
+            if device.get("local_asn", expected_asn) != expected_asn:
+                raise SwitchFabricFleetError(
+                    "NETWORK_FABRIC_SWITCH_FLEET_FABRIC_ASN_MISMATCH", {}, False
+                )
         neighbor_names = {
             str(neighbor.get("name"))
             for neighbor in device["neighbors"]
