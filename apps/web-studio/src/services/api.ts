@@ -1664,6 +1664,8 @@ export type NetworkFabricFabricState = {
   load_balancer_pending_services: string[];
   metallb_pools: Array<Record<string, unknown>>;
   metallb_advertisements: string[];
+  metallb_bgp_peers: Array<Record<string, unknown>>;
+  metallb_bfd_profiles: string[];
   plan_sha256: string;
   change_approval_id: string;
   error_code: string;
