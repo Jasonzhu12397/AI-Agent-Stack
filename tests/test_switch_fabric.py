@@ -466,7 +466,7 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
     evidence = switch_fabric.apply_switch_bgp_fleet(
         _fleet_payload(), mode="apply", deployment_id="nf-fleet", change_approval_id="CHG-1"
     )
-    assert calls == ["192.0.2.1", "192.0.2.2"]
+    assert calls == ["192.0.2.1", "192.0.2.2", "192.0.2.1", "192.0.2.2"]
     assert evidence["switch_fabric_verified"] is True
     assert evidence["switch_fabric_gate_ready"] is True
     assert evidence["switch_fabric_device_count"] == 2
