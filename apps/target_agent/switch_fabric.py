@@ -261,8 +261,6 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
                     f" neighbor {peer['loopback']} remote-as {switch['local_asn']}",
                     f" neighbor {peer['loopback']} update-source Loopback0",
                 ]
-                if selected_fabric["device"]["role"] == "spine":
-                    commands.append(f" neighbor {peer['loopback']} route-reflector-client")
         groups = switch.get("peer_groups", [])
         grouped = {
             neighbor.get("peer_group")
@@ -300,6 +298,8 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         if selected_fabric:
             for peer in selected_fabric["peers"]:
                 commands.append(f"  neighbor {peer['loopback']} activate")
+                if selected_fabric["device"]["role"] == "spine":
+                    commands.append(f"  neighbor {peer['loopback']} route-reflector-client")
         commands += [" exit-address-family", "end", "write memory"]
         return commands
     if switch["vendor"] == "cisco_ios_xr":
