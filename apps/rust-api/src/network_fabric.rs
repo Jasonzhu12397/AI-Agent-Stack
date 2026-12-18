@@ -1693,6 +1693,12 @@ mod tests {
             }]
         });
         assert!(validate(&value).is_ok());
+        value["fabric_topology"]["links"][0]["endpoints"][0].as_object_mut().unwrap().remove("interface");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID"
+        );
+        value["fabric_topology"]["links"][0]["endpoints"][0]["interface"] = json!("Ethernet1/1");
         value["fabric_topology"]["underlay_cidr"] = json!("10.20.0.0/16");
         assert_eq!(
             validate(&value).unwrap_err().0,
