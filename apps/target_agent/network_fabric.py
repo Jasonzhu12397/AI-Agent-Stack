@@ -510,7 +510,7 @@ def execute_network_fabric(
     business = plan["planes"]["external_data"]
     service_pool = business.get("service_pool")
     pool_network = ipaddress.ip_network(service_pool, strict=False) if service_pool else None
-    advertised_ips: set[str] = set()
+    advertised_nodes_by_ip: dict[str, set[str]] = {}
     frr_node_state_evidence: list[dict[str, Any]] = []
     for node_state in frr_node_states:
         metadata = node_state.get("metadata", {})
@@ -522,7 +522,8 @@ def execute_network_fabric(
             str(status.get("lastConversionResult", "")).lower() == "success"
             and str(status.get("lastReloadResult", "")).lower() == "success"
         )
-        if state_ready and isinstance(running_config, str):
+        node_name = metadata.get("name")
+        if state_ready and isinstance(running_config, str) and isinstance(node_name, str):
             for service in load_balancer_services:
                 for address in service["assigned_addresses"]:
                     try:
@@ -535,7 +536,7 @@ def execute_network_fabric(
                         and parsed_address in pool_network
                         and f"network {address}/32" in running_config
                     ):
-                        advertised_ips.add(address)
+                        advertised_nodes_by_ip.setdefault(address, set()).add(node_name)
         frr_node_state_evidence.append({
             "node": metadata.get("name", ""),
             "last_conversion_result": status.get("lastConversionResult"),
@@ -554,15 +555,24 @@ def execute_network_fabric(
                 pool_addresses.append(address)
         service["pool_addresses"] = pool_addresses
         service["advertisement_enabled"] = bool(business.get("advertise"))
+        expected_nodes = {peer["node_name"] for peer in peers}
+        missing_nodes_by_address = {
+            address: sorted(expected_nodes - advertised_nodes_by_ip.get(address, set()))
+            for address in pool_addresses
+        }
         service["advertised_addresses"] = [
-            address for address in pool_addresses if address in advertised_ips
+            address for address, missing in missing_nodes_by_address.items() if not missing
         ]
         service["unadvertised_addresses"] = [
-            address for address in pool_addresses if address not in advertised_ips
+            address for address, missing in missing_nodes_by_address.items() if missing
         ]
+        service["unadvertised_nodes"] = sorted({
+            node for missing in missing_nodes_by_address.values() for node in missing
+        })
         service["advertised"] = (
-            all(address in advertised_ips for address in pool_addresses)
-            if business.get("advertise") and pool_addresses
+            bool(pool_addresses)
+            and all(not missing for missing in missing_nodes_by_address.values())
+            if business.get("advertise")
             else None
         )
         if business.get("advertise") and service["unadvertised_addresses"]:
@@ -570,6 +580,7 @@ def execute_network_fabric(
                 "namespace": service["namespace"],
                 "name": service["name"],
                 "addresses": service["unadvertised_addresses"],
+                "nodes": service["unadvertised_nodes"],
             })
     established = {
         (session["peer"], session["node"])
