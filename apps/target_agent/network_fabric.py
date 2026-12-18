@@ -507,15 +507,62 @@ def execute_network_fabric(
     ]
     business = plan["planes"]["external_data"]
     expected_peer_names = {peer["name"] for peer in peers}
-    observed_peer_names = {
-        item.get("metadata", {}).get("name")
+    observed_peers_by_name = {
+        item.get("metadata", {}).get("name"): item
         for item in bgp_peers
         if isinstance(item.get("metadata"), dict)
     }
-    missing_peer_resources = sorted(expected_peer_names - observed_peer_names)
-    pools_ready = bool(pools) if business.get("service_pool") else True
+    missing_peer_resources: list[str] = []
+    for peer in peers:
+        observed = observed_peers_by_name.get(peer["name"])
+        observed_spec = observed.get("spec", {}) if isinstance(observed, dict) else {}
+        if (
+            not isinstance(observed_spec, dict)
+            or observed_spec.get("peerAddress") != peer["peer_ip"]
+            or observed_spec.get("sourceAddress") != peer["local_ip"]
+            or observed_spec.get("peerASN") != peer["peer_asn"]
+            or observed_spec.get("myASN") != plan["routing"]["local_asn"]
+            or _bgp_peer_node_name(observed) != peer["node_name"]
+        ):
+            missing_peer_resources.append(peer["name"])
+    expected_bfd_profiles = {
+        f"{peer['name']}-bfd" for peer in peers if peer["bfd_enabled"]
+    }
+    observed_bfd_profiles = {
+        item.get("metadata", {}).get("name")
+        for item in bfd_profiles
+        if isinstance(item.get("metadata"), dict)
+    }
+    missing_bfd_profiles = sorted(expected_bfd_profiles - observed_bfd_profiles)
+    expected_pool = "external-data-vip"
+    matching_pool = next(
+        (
+            item
+            for item in pools
+            if isinstance(item.get("metadata"), dict)
+            and item["metadata"].get("name") == expected_pool
+            and isinstance(item.get("spec"), dict)
+            and item["spec"].get("addresses") == [business.get("service_pool")]
+            and item["spec"].get("autoAssign") is business.get("auto_assign")
+        ),
+        None,
+    )
+    pools_ready = matching_pool is not None if business.get("service_pool") else True
+    expected_peer_names_ordered = [peer["name"] for peer in peers]
+    matching_advertisement = next(
+        (
+            item
+            for item in advertisements
+            if isinstance(item.get("metadata"), dict)
+            and item["metadata"].get("name") == "external-data-bgp"
+            and isinstance(item.get("spec"), dict)
+            and item["spec"].get("ipAddressPools") == [expected_pool]
+            and set(item["spec"].get("peers", [])) == set(expected_peer_names_ordered)
+        ),
+        None,
+    )
     advertisements_ready = (
-        bool(advertisements)
+        matching_advertisement is not None
         if business.get("service_pool") and business.get("advertise")
         else True
     )
@@ -523,10 +570,11 @@ def execute_network_fabric(
     addon_ready = (
         pools_ready
         and not missing_peer_resources
+        and not missing_bfd_profiles
         and advertisements_ready
         and frr_configs_ready
     )
-    bgp_verified = (
+        bgp_verified = (
         bool(peers)
         and not missing_peers
         and not missing_peer_resources
@@ -572,6 +620,7 @@ def execute_network_fabric(
         "network_fabric_bfd_profiles": [
             item.get("metadata", {}).get("name") for item in bfd_profiles
         ],
+        "network_fabric_missing_bfd_profiles": missing_bfd_profiles,
         "network_fabric_load_balancer_services": load_balancer_services,
         "network_fabric_load_balancer_pending_services": [
             f"{item['namespace']}/{item['name']}"
