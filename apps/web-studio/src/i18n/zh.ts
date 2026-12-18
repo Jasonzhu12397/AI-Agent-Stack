@@ -20,7 +20,7 @@ export const zhCN: Record<string, string> = {
   "Advertise LoadBalancer VIPs through BGP on bond-data": "通过 bond-data 使用 BGP 通告 LoadBalancer VIP",
   "This dedicated interface is not used to advertise MetalLB LoadBalancer VIPs.": "此专用接口不用于通告 MetalLB LoadBalancer VIP。",
   "MetalLB / FRR-K8s BGP peers": "MetalLB / FRR-K8s BGP 对等体",
-  "Configure one peer per node. Each BGPPeer is restricted by kubernetes.io/hostname so every speaker uses that node's bond-data IP. The node's BGP router ID is derived from its bond-data IP.": "每个节点配置一个对等体。每个 BGPPeer 通过 kubernetes.io/hostname 标签限制范围，使 speaker 使用该节点的 bond-data IP。节点 BGP Router ID 从 bond-data IP 派生。",
+  "Configure one peer per node-to-gateway session; a node may have multiple gateway peers. Each BGPPeer is restricted by kubernetes.io/hostname so every speaker uses that node's bond-data IP. The node's BGP router ID is derived from its bond-data IP.": "每个节点到网关的会话配置一个对等体；同一节点可以配置多个网关对等体。每个 BGPPeer 通过 kubernetes.io/hostname 标签限制范围，使 speaker 使用该节点的 bond-data IP。节点 BGP Router ID 从 bond-data IP 派生。",
   "Add node peer": "添加节点对等体",
   "MetalLB BGPPeer resources": "MetalLB BGPPeer 资源",
   "MetalLB IPAddressPool": "MetalLB IPAddressPool",
