@@ -308,6 +308,7 @@ def _observe_bgp_sessions(
         return [], "NETWORK_FABRIC_BGP_SESSION_STATE_EMPTY"
     return sessions, ""
 
+
 def _probe_bgp_peer(peer_ip: str, timeout: float) -> bool:
     try:
         with socket.create_connection((peer_ip, 179), timeout=timeout):
@@ -488,16 +489,34 @@ def execute_network_fabric(
         if session["state"].lower() in ("established", "estab")
     }
     missing_peers = [peer["peer_ip"] for peer in peers if peer["peer_ip"] not in established]
+    business = plan["planes"]["external_data"]
+    expected_peer_names = {peer["name"] for peer in peers}
+    observed_peer_names = {
+        item.get("metadata", {}).get("name")
+        for item in bgp_peers
+        if isinstance(item.get("metadata"), dict)
+    }
+    missing_peer_resources = sorted(expected_peer_names - observed_peer_names)
+    pools_ready = bool(pools) if business.get("service_pool") else True
     advertisements_ready = (
-        bool(advertisements) if plan["planes"]["external_data"].get("advertise") else True
+        bool(advertisements)
+        if business.get("service_pool") and business.get("advertise")
+        else True
     )
+    frr_configs_ready = bool(frr_configs) if frr.get("enabled") and peers else True
     addon_ready = (
-        bool(pools)
-        and bool(bgp_peers)
+        pools_ready
+        and not missing_peer_resources
         and advertisements_ready
-        and (bool(frr_configs) if frr.get("enabled") else True)
+        and frr_configs_ready
     )
-    bgp_verified = bool(peers) and not missing_peers and not bgp_error
+    bgp_verified = (
+        bool(peers)
+        and not missing_peers
+        and not missing_peer_resources
+        and frr_configs_ready
+        and not bgp_error
+    )
     return {
         "network_fabric_enabled": True,
         "network_fabric_mode": mode,
@@ -532,6 +551,7 @@ def execute_network_fabric(
             }
             for item in bgp_peers
         ],
+        "network_fabric_missing_bgp_peer_resources": missing_peer_resources,
         "network_fabric_bfd_profiles": [
             item.get("metadata", {}).get("name") for item in bfd_profiles
         ],
