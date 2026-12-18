@@ -457,6 +457,14 @@ pub fn validate(value: &Value) -> Result<Value> {
         ));
     }
     let vendor = switch.get("vendor").and_then(Value::as_str).unwrap_or("sonic");
+    if switch
+        .get("peer_groups")
+        .is_some_and(|value| !value.is_array())
+    {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_SWITCH_PEER_GROUPS_INVALID",
+        ));
+    }
     let groups = switch
         .get("peer_groups")
         .and_then(Value::as_array)
@@ -576,7 +584,27 @@ pub fn validate(value: &Value) -> Result<Value> {
                 "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_ASN_MISMATCH"
             )));
         }
+        if neighbor
+            .get("peer_group")
+            .is_some_and(|value| !value.is_string())
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_INVALID",
+            ));
+        }
         if let Some(group_name) = neighbor.get("peer_group").and_then(Value::as_str) {
+            if group_name.is_empty()
+                || group_name.len() > 63
+                || !group_name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                || !group_name.as_bytes()[0].is_ascii_alphanumeric()
+                || !group_name.as_bytes()[group_name.len() - 1].is_ascii_alphanumeric()
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_INVALID",
+                ));
+            }
             let group = groups
                 .iter()
                 .find(|group| group.get("name").and_then(Value::as_str) == Some(group_name))
