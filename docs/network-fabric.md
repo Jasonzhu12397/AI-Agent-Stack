@@ -407,3 +407,87 @@ This means the password can be entered once in the UI and reused for SSH,
 NETCONF and NX-API REST. It does not remove the need for a lab switch: the
 operator still supplies the management address, host key (SSH/NETCONF) and,
 for REST, the TLS CA policy.
+
+
+## Dedicated switch-fabric internal network (non-reusable)
+
+The switch-to-switch fabric transport is a first-class, mandatory network domain
+for a routed Spine/Leaf fabric. It is named `fabric_underlay` and is reserved
+exclusively for managed fabric infrastructure links and switch loopbacks. It
+is not an alias, VLAN, subnet, address pool or VRF carved out of any existing
+host/Kubernetes network.
+
+The product must enforce these isolation rules:
+
+- `fabric_underlay` has its own dedicated address pools, link prefixes,
+  loopback pool, VRF/routing-domain identity and allocation lifecycle.
+- Never allocate or reuse addresses from `bond-control`, `bond-data`,
+  `bond-dpdk`, `bond-roce`, Kubernetes Pod CIDRs, Kubernetes Service CIDRs,
+  MetalLB VIP pools, API/registry VIPs, customer networks or management VLANs.
+- Never attach a fabric-underlay interface to a host bond. It is a switch
+  infrastructure link domain managed from switch port/link inventory.
+- Prefer routed point-to-point Spine–Leaf and Leaf–Border-Leaf links with
+  unique small prefixes, plus stable switch loopbacks from a separate
+  fabric-loopback pool. The selected underlay protocol (static routes, IGP,
+  or explicitly selected eBGP underlay) provides loopback reachability.
+- The fabric underlay and the fabric iBGP overlay are separate concepts:
+  underlay links provide transport reachability; iBGP sessions use loopbacks
+  and the fabric ASN. Neither uses the Kubernetes Calico ASN or workload BGP
+  peer objects.
+- The allocator must reject any overlap against all registered existing
+  network domains and reject attempts to bind an existing network object to
+  `fabric_underlay`. No "reuse existing subnet" or "use existing network"
+  option is exposed in the product UI.
+
+Required first-class resources are `FabricUnderlayPool`,
+`FabricLoopbackPool`, `FabricLink` and `FabricAddressAllocation`.
+Each link records both switch IDs, local/remote ports, link role, LAG,
+MTU, point-to-point prefix, local/remote addresses and operational state.
+Allocation and deployment are blocked until both endpoints and the dedicated
+address assignment are validated. A future migration or renumbering must be
+an explicit fabric-underlay change with its own revision and rollback plan.
+
+## Kubernetes Calico node-to-node iBGP domain
+
+The product's Kubernetes networking profile is Calico. All Kubernetes nodes
+(control-plane and workers) are members of the Calico BGP routing domain and
+must be represented as iBGP speakers in the cluster network model. This is
+separate from both switch `fabric_ibgp` and MetalLB/FRR-K8s
+`workload_ebgp`.
+
+- The Calico BGP domain has its own cluster ASN, node router IDs/addresses,
+  peer topology, route reflectors (if configured), and route policy.
+- Default design is Calico node-to-node iBGP. For small clusters, Calico's
+  node-to-node mesh may be selected; for larger clusters, use dedicated Calico
+  route-reflector nodes and explicitly model all Kubernetes nodes as RR
+  clients. Do not confuse Calico RR membership with switch Spine RR membership.
+- Every Kubernetes node, including control-plane nodes, must have a Calico
+  node BGP identity and an expected iBGP peer/mesh or RR relationship.
+  A node missing from the Calico BGP inventory is a validation error unless
+  it is explicitly marked as a non-routing/exception node by an approved
+  cluster profile.
+- Calico BGP must not be silently replaced by FRR-K8s or MetalLB. Calico
+  distributes cluster node/Pod routes according to the Calico IPPool and
+  BGPConfiguration policy; MetalLB/FRR-K8s advertises selected Service VIPs
+  to Border Leafs. They have separate ASN/peer/policy ownership.
+- Calico's node transport interface/address must be explicitly selected by
+  the cluster network profile and must not be inferred from the MetalLB
+  service peer. Keep management, DPDK and RoCE routes out of Calico exports
+  unless a separately approved routing policy requires them.
+- The controller must verify Calico BGP peer state for every expected node
+  relationship and validate advertised/received Pod prefixes before marking
+  cluster networking healthy.
+
+The routing domains are therefore explicitly separated:
+
+| Domain | Members | Protocol | Network/address ownership |
+| --- | --- | --- | --- |
+| Switch underlay | Spine, Leaf, Border Leaf links and loopbacks | Selected underlay transport | Dedicated non-reusable fabric pools |
+| Switch fabric control | Spine RR, Leaf and Border Leaf clients | iBGP | Fabric loopbacks and fabric ASN |
+| Kubernetes cluster routing | Every Kubernetes control-plane and Worker node | Calico iBGP | Calico node addresses and Calico ASN |
+| Kubernetes service edge | Eligible Worker FRR-K8s instances to Border Leafs | eBGP | `bond-data` / `external_data` only |
+| Customer/DC edge | Border Leaf to Customer PE/DC Gateway | eBGP | Customer/DC link and VRF allocations |
+
+Do not merge these domains into one generic "BGP peers" list or one shared
+address allocator. Each domain has its own schema, pools, ASN, policies,
+telemetry and deployment revision.
