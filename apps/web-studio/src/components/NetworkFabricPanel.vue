@@ -114,6 +114,19 @@ watch(
   },
 );
 watch(
+  () => switchBgp.value.local_asn,
+  (localAsn) => {
+    if (fabricTopologyEnabled.value) {
+      for (const device of additionalSwitches.value) device.local_asn = localAsn;
+    }
+  },
+);
+watch(fabricTopologyEnabled, (enabled) => {
+  if (enabled) {
+    for (const device of additionalSwitches.value) device.local_asn = switchBgp.value.local_asn;
+  }
+});
+watch(
   peerGroups,
   (groups) => {
     const names = new Set(groups.map((group) => group.name));
@@ -529,8 +542,8 @@ function removeFabricLink(id: string): void {
   fabricLinks.value = fabricLinks.value.filter((link) => link.id !== id);
 }
 
-function removeCalicoNode(name: string): void {
-  calicoNodes.value = calicoNodes.value.filter((node) => node.name !== name);
+function removeCalicoNode(selected: (typeof calicoNodes.value)[number]): void {
+  calicoNodes.value = calicoNodes.value.filter((node) => node !== selected);
 }
 
 function switchDeviceNeighbors(peerNames: string[]): Record<string, unknown>[] {
@@ -1202,7 +1215,7 @@ const pendingLoadBalancerServices = computed(
             <el-table-column label="Local ASN" min-width="120">
               <template #default="{ row }">
                 <span v-if="row.id === 'gateway-01'">{{ row.local_asn }}</span>
-                <el-input-number v-else v-model="row.local_asn" :min="1" size="small" />
+                <el-input-number v-else v-model="row.local_asn" :min="1" size="small" :disabled="fabricTopologyEnabled" />
               </template>
             </el-table-column>
             <el-table-column label="Router ID" min-width="140">
@@ -1335,7 +1348,7 @@ const pendingLoadBalancerServices = computed(
               </el-table-column>
               <el-table-column label="Action" width="85" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="danger" @click="removeCalicoNode(row.name)">Remove</el-button>
+                  <el-button link type="danger" @click="removeCalicoNode(row)">Remove</el-button>
                 </template>
               </el-table-column>
             </el-table>
