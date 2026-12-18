@@ -52,6 +52,24 @@ fn derive_network_spec(plan: &Value) -> Result<Value, String> {
         "data_plane_mtu": data.get("mtu").cloned().unwrap_or(json!(1500)),
         "network_spec_version": NETWORK_SPEC_VERSION,
     });
+    if let Some(dpdk) = network_by_role(plan, "sriov").filter(|network| {
+        network.get("data_plane").and_then(Value::as_str) == Some("vfio-pci")
+    }) {
+        let interface = link_id(plan, dpdk)?;
+        if interface == control_link || interface == data_link {
+            return Err("INFRA_NETWORK_DPDK_INTERFACE_COLLISION".into());
+        }
+        spec["dpdk_interface"] = json!(interface);
+    }
+    if let Some(roce) = network_by_role(plan, "roce") {
+        let interface = link_id(plan, roce)?;
+        if interface == control_link || interface == data_link
+            || spec.get("dpdk_interface").and_then(Value::as_str) == Some(interface.as_str())
+        {
+            return Err("INFRA_NETWORK_ROCE_INTERFACE_COLLISION".into());
+        }
+        spec["roce_interface"] = json!(interface);
+    }
     if !dns.as_array().map(Vec::is_empty).unwrap_or(true) {
         spec["dns_servers"] = dns;
     }
@@ -79,6 +97,10 @@ fn sriov_policies(plan: &Value) -> Result<Vec<Value>, String> {
         }
         let name =
             crate::infra_api::dns_name(network.get("name").and_then(Value::as_str).unwrap_or(""))?;
+        let device_type = network.get("data_plane").and_then(Value::as_str).unwrap_or("netdevice");
+        if !matches!(device_type, "netdevice" | "vfio-pci") {
+            return Err("INFRA_NETWORK_DATA_PLANE_INVALID".into());
+        }
         documents.push(json!({
             "apiVersion": "sriovnetwork.openshift.io/v1",
             "kind": "SriovNetworkNodePolicy",
@@ -87,7 +109,7 @@ fn sriov_policies(plan: &Value) -> Result<Vec<Value>, String> {
                 "nodeSelector": {"feature.node.kubernetes.io/network-sriov.capable": "true"},
                 "numVfs": network.get("num_vfs").cloned().unwrap_or(json!(0)),
                 "nicSelector": {"rootDevices": addresses},
-                "deviceType": "netdevice",
+                "deviceType": device_type,
                 "isRdma": false,
                 "resourceName": name,
             },
