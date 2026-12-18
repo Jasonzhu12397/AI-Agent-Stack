@@ -508,8 +508,14 @@ const renderedObjects = computed(
           <el-form-item :label="name === 'external_data' ? 'Business data NIC (Linux / OVS)' : name === 'ovs_dpdk' ? 'Dedicated DPDK NIC (VFIO)' : 'Dedicated RoCEv2 / RDMA NIC'">
             <el-input v-model="plane.interface" />
           </el-form-item>
-          <el-form-item v-if="name === 'ovs_dpdk'" label="Linux service interface">
-            <el-input v-model="plane.service_interface" placeholder="must differ from the VFIO NIC" />
+          <el-form-item v-if="name === 'ovs_dpdk' && plane.enabled" label="Linux service interface">
+            <el-input
+              v-model="plane.service_interface"
+              placeholder="bond-data (may equal external_data.interface)"
+            />
+            <p class="nf-peer">
+              May share the ordinary business interface; must not use the DPDK VFIO or RoCE NIC.
+            </p>
           </el-form-item>
           <el-form-item label="VRF">
             <el-input v-model="plane.vrf" />
