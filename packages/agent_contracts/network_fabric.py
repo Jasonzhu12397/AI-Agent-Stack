@@ -507,7 +507,9 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
     if device_id is not None:
         device_id = _name(device_id, "NETWORK_FABRIC_SWITCH_DEVICE_ID_INVALID")
     device_role = value.get("device_role")
-    if device_role is not None and device_role not in ("spine", "leaf", "border_leaf", "gateway"):
+    if device_role is not None and device_role not in (
+        "spine", "leaf", "border_leaf", "gateway"
+    ):
         raise NetworkFabricError("NETWORK_FABRIC_SWITCH_DEVICE_ROLE_INVALID")
     return {
         "enabled": True,
