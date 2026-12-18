@@ -441,8 +441,9 @@ def execute_network_fabric(
     side_effects = False
     try:
         if mode == "execute":
-            if frr.get("enabled") and not _crd_installed(
-                "frrconfigurations.frrk8s.metallb.io", runner
+            if frr.get("enabled") and (
+                not _crd_installed("frrconfigurations.frrk8s.metallb.io", runner)
+                or not _resource_exists("daemonset/frr-k8s-daemon", frr["namespace"], runner)
             ):
                 text = _read_manifest(files["frr_k8s"])
                 _verify_manifest_hash(files["frr_k8s"], "frr_k8s", frr["version"])
@@ -452,7 +453,11 @@ def execute_network_fabric(
             if frr.get("enabled"):
                 _wait_rollout("daemonset/frr-k8s-daemon", frr["namespace"], runner, 300)
 
-            if not _crd_installed("ipaddresspools.metallb.io", runner):
+            if (
+                not _crd_installed("ipaddresspools.metallb.io", runner)
+                or not _resource_exists("deployment/metallb-controller", metallb["namespace"], runner)
+                or not _resource_exists("daemonset/speaker", metallb["namespace"], runner)
+            ):
                 text = _read_manifest(files["metallb"])
                 _verify_manifest_hash(files["metallb"], "metallb", metallb["version"])
                 _check_manifest_version(text, "metallb", metallb["version"])
