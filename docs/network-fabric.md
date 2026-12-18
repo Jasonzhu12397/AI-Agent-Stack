@@ -149,7 +149,7 @@ every Target Agent.
 
 `deploy/offline/addons/network-fabric/` contains:
 
-- `metallb-native.yaml` (v0.14.9 CRDs/controller/speaker with the speaker explicitly
+- `metallb-frr-k8s.yaml` (v0.14.9 CRDs/controller/speaker with the speaker explicitly
   configured to use the FRR-K8s backend and the external `frr-k8s-system` namespace)
 - `frr-k8s.yaml` (v0.0.21, FRR 10.4.1)
 - `ingress-nginx.yaml` (v1.12.1, bare-metal provider)
