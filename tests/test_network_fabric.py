@@ -348,10 +348,12 @@ def test_network_fabric_renders_switch_config_for_adapters():
 
 
 class FakeRunner:
-    def __init__(self, advertise_vip=True):
+    def __init__(self, advertise_vip=True, external_traffic_policy="Cluster", local_endpoints=True):
         self.commands = []
         self.installed = True
         self.advertise_vip = advertise_vip
+        self.external_traffic_policy = external_traffic_policy
+        self.local_endpoints = local_endpoints
 
     def __call__(self, argv, timeout=30, max_output_bytes=262144):
         self.commands.append(argv)
@@ -425,6 +427,20 @@ class FakeRunner:
                                "bfdStatus": "Up", "node": "worker-1"},
                 }]}),
             }
+        if argv[:2] == ["get", "endpointslices.discovery.k8s.io"]:
+            items = []
+            if self.local_endpoints:
+                items.append({
+                    "metadata": {
+                        "namespace": "apps",
+                        "labels": {"kubernetes.io/service-name": "demo"},
+                    },
+                    "endpoints": [{
+                        "nodeName": "worker-1",
+                        "conditions": {"ready": True},
+                    }],
+                })
+            return {"available": True, "returncode": 0, "stdout": json.dumps({"items": items})}
         if argv[:2] == ["get", "frrnodestates.frrk8s.metallb.io"]:
             running_config = "router bgp 65010\\n"
             if self.advertise_vip:
@@ -519,6 +535,20 @@ def test_executor_keeps_gate_closed_until_load_balancer_vip_is_in_frr_config():
     assert evidence["network_fabric_unadvertised_load_balancer_services"] == [
         {"namespace": "apps", "name": "demo", "addresses": ["10.10.20.10"], "nodes": ["worker-1"]}
     ]
+
+
+def test_executor_does_not_require_bgp_vip_route_for_local_service_without_endpoints():
+    runner = FakeRunner(external_traffic_policy="Local", local_endpoints=False)
+    evidence = execute_network_fabric(
+        fabric_payload(),
+        mode="execute",
+        deployment_id="deployment-1",
+        approval="approved",
+        runner=runner,
+    )
+    assert evidence["network_fabric_deployment_gate_ready"] is True
+    service = evidence["network_fabric_load_balancer_services"][0]
+    assert service["advertisement_state"] == "no-local-endpoints"
 
 
 def test_executor_marks_gate_closed_when_bgp_not_established():
