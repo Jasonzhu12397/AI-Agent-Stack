@@ -169,6 +169,30 @@ pub fn validate(value: &Value) -> Result<Value> {
             continue;
         }
         enabled_planes.insert(name.to_string());
+        let advertise = bool_field(plane, "advertise");
+        let has_service_pool = plane
+            .get("service_pool")
+            .map(|pool| !pool.is_null())
+            .unwrap_or(false);
+        let auto_assign = plane
+            .get("auto_assign")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if name != "external_data" && advertise {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_METALLB_ADVERTISEMENT_REQUIRES_BOND_DATA",
+            ));
+        }
+        if name != "external_data" && has_service_pool {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_METALLB_POOL_REQUIRES_BOND_DATA",
+            ));
+        }
+        if auto_assign && !has_service_pool {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_PLANE_AUTO_ASSIGN_REQUIRES_POOL",
+            ));
+        }
         let interface = valid_interface(
             plane.get("interface").unwrap_or(&Value::Null),
             "NETWORK_FABRIC_PLANE_INTERFACE_INVALID",
@@ -269,6 +293,11 @@ pub fn validate(value: &Value) -> Result<Value> {
             .and_then(Value::as_str)
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID"))?
             .to_string();
+        if plane != "external_data" {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA",
+            ));
+        }
         if !enabled_planes.contains(&plane) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE",
