@@ -162,6 +162,49 @@ peer must be covered by at least one switch. The primary single-switch fields
 remain for backwards compatibility and are not a substitute for per-device
 records when a fleet batch is requested.
 
+### Default three-domain BGP workflow
+
+The default fabric routing domain is iBGP. Newly onboarded Spine, Leaf and
+Border Leaf switches join the same configured fabric ASN and use unique
+loopback router IDs. Spines act as redundant iBGP Route Reflectors; Leaf and
+Border Leaf switches are RR clients. The default is not an all-switch
+full-mesh. The underlay (static routing, IGP or another explicitly selected
+mechanism) must first provide loopback reachability; iBGP does not create its
+own transport reachability.
+
+The platform has three separate BGP session classes:
+
+1. `fabric_ibgp`: Spine RR to Leaf/Border Leaf clients, configured by the
+   Fabric Controller on switches.
+2. `workload_ebgp`: one FRR-K8s instance per eligible Worker, peering from
+   `bond-data` to one or more Border Leafs. MetalLB Speakers run on eligible
+   nodes and MetalLB generates node-scoped FRRConfiguration resources. The
+   FRR-K8s DaemonSet embeds an FRR instance on each participating node.
+3. `customer_edge_ebgp`: Border Leaf to Customer PE Router or DC Gateway.
+   This session and its customer route policies exist only on Border Leafs.
+
+The Fabric Controller, MetalLB controller and FRR-K8s control components are
+Kubernetes control-plane workloads and must not be modeled as one FRR process
+running only on a Kubernetes Master. FRR-K8s is a per-node DaemonSet. The
+platform controller writes desired Kubernetes resources and switch plans; it
+must not compete with MetalLB by writing duplicate node BGP configuration.
+
+Route publication is staged: (a) validate underlay and establish fabric iBGP/RR
+sessions; (b) establish Worker-to-Border-Leaf eBGP sessions; (c) validate
+Service VIP routes learned by Border Leafs; (d) establish Border-Leaf-to-PE/DC
+Gateway eBGP; (e) export only policy-approved prefixes; (f) verify received and
+advertised routes end-to-end before promotion. Customer routes are propagated
+inside the fabric through iBGP/RRs. Worker service routes reach external peers
+only through explicit Border Leaf export policy. Customer routes are not
+automatically injected into Workers; that requires a separate explicit
+workload import policy.
+
+Use default-deny route policies, origin communities, prefix filters and
+max-prefix limits at each eBGP boundary. Do not leak management, DPDK or RoCE
+routes into the business/customer route domain. See
+`network-fabric-border-leaf-peering.md` for the detailed topology, ownership,
+deployment graph and implementation gaps.
+
 ### Fabric Controller target architecture
 
 The intended controller is a separate resource/lifecycle layer above this
