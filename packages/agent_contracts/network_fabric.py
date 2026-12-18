@@ -600,9 +600,17 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     peer_endpoints = [(peer["node_name"], peer["peer_ip"]) for peer in routing["peers"]]
     if len(peer_endpoints) != len(set(peer_endpoints)):
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE")
-    peer_router_ids = [peer["router_id"] for peer in routing["peers"]]
-    if len(peer_router_ids) != len(set(peer_router_ids)):
-        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE")
+    node_router_ids: dict[str, str] = {}
+    router_id_owners: dict[str, str] = {}
+    for peer in routing["peers"]:
+        node_name = peer["node_name"]
+        router_id = peer["router_id"]
+        if node_name in node_router_ids and node_router_ids[node_name] != router_id:
+            raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ROUTER_ID_CONFLICT")
+        if router_id in router_id_owners and router_id_owners[router_id] != node_name:
+            raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE")
+        node_router_ids[node_name] = router_id
+        router_id_owners[router_id] = node_name
     if any(peer["plane"] != "external_data" for peer in routing["peers"]):
         raise NetworkFabricError("NETWORK_FABRIC_METALLB_BGP_REQUIRES_BOND_DATA")
 
