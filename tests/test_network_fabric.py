@@ -734,10 +734,31 @@ def test_switch_bgp_peer_group_rejects_unsupported_ios_xr_adapter():
 
 def customer_edge_payload():
     payload = fabric_payload()
-    payload["spec"]["switch_inventory"] = [
-        {"id": "bl-01", "role": "border_leaf"},
-        {"id": "leaf-01", "role": "leaf"},
-        {"id": "spine-01", "role": "spine"},
+    payload["spec"]["switch_bgp"]["devices"] = [
+        {
+            "id": "bl-01",
+            "role": "border_leaf",
+            "vendor": "sonic",
+            "local_asn": 65100,
+            "router_id": "192.0.2.10",
+            "neighbors": [],
+        },
+        {
+            "id": "leaf-01",
+            "role": "leaf",
+            "vendor": "sonic",
+            "local_asn": 65000,
+            "router_id": "192.0.2.20",
+            "neighbors": [],
+        },
+        {
+            "id": "spine-01",
+            "role": "spine",
+            "vendor": "sonic",
+            "local_asn": 65000,
+            "router_id": "192.0.2.30",
+            "neighbors": [],
+        },
     ]
     payload["spec"]["customer_edge"] = {
         "border_leaf_id": "bl-01",
@@ -785,7 +806,7 @@ def test_customer_peering_is_separate_from_metallb_and_targets_border_leaf():
 @pytest.mark.parametrize("role", ["leaf", "spine", "gateway"])
 def test_customer_peering_rejects_non_border_leaf_targets(role):
     payload = customer_edge_payload()
-    payload["spec"]["switch_inventory"][0]["role"] = role
+    payload["spec"]["switch_bgp"]["devices"][0]["role"] = role
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "CUSTOMER_EDGE_TARGET_MUST_BE_BORDER_LEAF"
