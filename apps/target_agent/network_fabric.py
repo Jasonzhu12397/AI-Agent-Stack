@@ -12,6 +12,7 @@ simulated success.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import socket
@@ -486,12 +487,76 @@ def execute_network_fabric(
         sessions, bgp_error = (
             _observe_bgp_sessions(frr["namespace"], runner) if frr.get("enabled") else ([], "")
         )
+        frr_node_states = (
+            _observe_documents("frrnodestates.frrk8s.metallb.io", frr["namespace"], runner)
+            if frr.get("enabled")
+            else []
+        )
     except NetworkFabricInstallError as exc:
         exc.side_effects = exc.side_effects or side_effects
         raise
 
     peers = plan["routing"]["peers"]
     preflight = probe_bgp_peers(peers)
+    business = plan["planes"]["external_data"]
+    service_pool = business.get("service_pool")
+    pool_network = ipaddress.ip_network(service_pool) if service_pool else None
+    advertised_ips: set[str] = set()
+    frr_node_state_evidence: list[dict[str, Any]] = []
+    for node_state in frr_node_states:
+        metadata = node_state.get("metadata", {})
+        status = node_state.get("status", {})
+        if not isinstance(metadata, dict) or not isinstance(status, dict):
+            continue
+        running_config = status.get("runningConfig")
+        if isinstance(running_config, str):
+            for service in load_balancer_services:
+                for address in service["assigned_addresses"]:
+                    try:
+                        parsed_address = ipaddress.ip_address(address)
+                    except ValueError:
+                        continue
+                    if (
+                        isinstance(parsed_address, ipaddress.IPv4Address)
+                        and pool_network is not None
+                        and parsed_address in pool_network
+                        and f"network {address}/32" in running_config
+                    ):
+                        advertised_ips.add(address)
+        frr_node_state_evidence.append({
+            "node": metadata.get("name", ""),
+            "last_conversion_result": status.get("lastConversionResult"),
+            "last_reload_result": status.get("lastReloadResult"),
+            "running_config_present": isinstance(running_config, str) and bool(running_config),
+        })
+    unadvertised_services: list[dict[str, Any]] = []
+    for service in load_balancer_services:
+        pool_addresses = []
+        for address in service["assigned_addresses"]:
+            try:
+                parsed_address = ipaddress.ip_address(address)
+            except ValueError:
+                continue
+            if pool_network is not None and parsed_address in pool_network:
+                pool_addresses.append(address)
+        service["pool_addresses"] = pool_addresses
+        service["advertised_addresses"] = [
+            address for address in pool_addresses if address in advertised_ips
+        ]
+        service["unadvertised_addresses"] = [
+            address for address in pool_addresses if address not in advertised_ips
+        ]
+        service["advertised"] = (
+            all(address in advertised_ips for address in pool_addresses)
+            if business.get("advertise") and pool_addresses
+            else None
+        )
+        if business.get("advertise") and service["unadvertised_addresses"]:
+            unadvertised_services.append({
+                "namespace": service["namespace"],
+                "name": service["name"],
+                "addresses": service["unadvertised_addresses"],
+            })
     established = {
         (session["peer"], session["node"])
         for session in sessions
@@ -502,7 +567,6 @@ def execute_network_fabric(
         for peer in peers
         if (peer["peer_ip"], peer["node_name"]) not in established
     ]
-    business = plan["planes"]["external_data"]
     observed_peers_by_name = {
         item.get("metadata", {}).get("name"): item
         for item in bgp_peers
@@ -565,12 +629,14 @@ def execute_network_fabric(
         else True
     )
     frr_configs_ready = bool(frr_configs) if frr.get("enabled") and peers else True
+    vip_advertisements_ready = not unadvertised_services
     addon_ready = (
         pools_ready
         and not missing_peer_resources
         and not missing_bfd_profiles
         and advertisements_ready
         and frr_configs_ready
+        and vip_advertisements_ready
     )
     bgp_verified = (
         bool(peers)
@@ -621,6 +687,8 @@ def execute_network_fabric(
             item.get("metadata", {}).get("name") for item in bfd_profiles
         ],
         "network_fabric_missing_bfd_profiles": missing_bfd_profiles,
+        "network_fabric_frr_node_states": frr_node_state_evidence,
+        "network_fabric_unadvertised_load_balancer_services": unadvertised_services,
         "network_fabric_load_balancer_services": load_balancer_services,
         "network_fabric_load_balancer_pending_services": [
             f"{item['namespace']}/{item['name']}"
