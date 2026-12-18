@@ -345,7 +345,7 @@ pub fn validate(value: &Value) -> Result<Value> {
         let router_id: Ipv4Addr = peer
             .get("router_id")
             .and_then(Value::as_str)
-            .map(str::parse)
+            .map(|value| value.parse::<Ipv4Addr>())
             .transpose()
             .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"))?
             .unwrap_or(local_ip);
