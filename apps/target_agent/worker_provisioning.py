@@ -224,6 +224,17 @@ def _network_contract(
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_CONTRACT_REQUIRED")
     control_interface = contract.get("control_plane_interface")
     data_interface = contract.get("data_plane_interface")
+    optional_interfaces: dict[str, str] = {}
+    for field in ("dpdk_interface", "roce_interface"):
+        interface = contract.get(field)
+        if interface is None:
+            continue
+        if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,64}", interface):
+            raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
+        optional_interfaces[field] = interface
+    all_interfaces = [control_interface, data_interface, *optional_interfaces.values()]
+    if len(all_interfaces) != len(set(all_interfaces)):
+        raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACES_INVALID")
     if (
         not isinstance(control_interface, str)
         or not control_interface
@@ -313,7 +324,7 @@ def _network_contract(
         }
     else:
         interface_ids = set()
-    if not {control_interface, data_interface}.issubset(interface_ids):
+    if not set(all_interfaces).issubset(interface_ids):
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_INTERFACE_NOT_IN_DATA_TEMPLATE")
     networks = network_data.get("networks")
     if not isinstance(networks, dict) or not networks:
@@ -335,10 +346,18 @@ def _network_contract(
             interface_bindings[link] = (network_name, entry)
     control_binding = interface_bindings.get(control_interface)
     data_binding = interface_bindings.get(data_interface)
+    optional_bindings = {field: interface_bindings.get(interface) for field, interface in optional_interfaces.items()}
     if control_binding is None or data_binding is None:
         raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_LINK_MAPPING_INCOMPLETE")
     if control_binding[0] == data_binding[0]:
         raise WorkerProvisioningError("WORKER_PROVISIONING_CONTROL_DATA_NETWORK_NOT_SEPARATED")
+    occupied_networks = {control_binding[0], data_binding[0]}
+    for field, binding in optional_bindings.items():
+        if binding is None:
+            raise WorkerProvisioningError("WORKER_PROVISIONING_NETWORK_LINK_MAPPING_INCOMPLETE")
+        if binding[0] in occupied_networks:
+            raise WorkerProvisioningError("WORKER_PROVISIONING_DATA_PLANE_NETWORK_NOT_SEPARATED")
+        occupied_networks.add(binding[0])
     if not isinstance(data_binding[1].get("ipAddressFromIPPool"), str):
         raise WorkerProvisioningError("WORKER_PROVISIONING_DATA_INTERFACE_IP_POOL_REQUIRED")
     return required_sriov_resources
