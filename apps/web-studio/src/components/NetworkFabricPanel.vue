@@ -87,6 +87,7 @@ const peers = ref([
   {
     name: "dc-gateway-business",
     plane: "external_data",
+    node_name: "",
     local_ip: "10.10.10.11",
     peer_ip: "10.10.10.1",
     peer_asn: 65000,
@@ -248,6 +249,27 @@ function buildPayload(): Record<string, unknown> {
       },
     },
   };
+}
+
+function addPeer(): void {
+  const index = peers.value.length + 1;
+  const template = peers.value[0];
+  peers.value.push({
+    name: `dc-gateway-node-${index}`,
+    plane: "external_data",
+    node_name: "",
+    local_ip: "",
+    peer_ip: template?.peer_ip ?? "",
+    peer_asn: template?.peer_asn ?? switchBgp.value.local_asn,
+    peer_type: "external",
+    vrf: "vrf-external",
+    bfd: true,
+  });
+}
+
+function removePeer(name: string): void {
+  if (peers.value.length <= 1) return;
+  peers.value = peers.value.filter((peer) => peer.name !== name);
 }
 
 function assignedAddresses(row: Record<string, unknown>): string {
@@ -594,15 +616,41 @@ const pendingLoadBalancerServices = computed(
 
     <div class="nf-grid nf-bgp-grid">
       <article class="addon-card nf-card">
-        <div class="addon-card-head"><strong>Kubernetes BGP (FRR)</strong></div>
+        <div class="addon-card-head"><strong>MetalLB / FRR-K8s BGP peers</strong></div>
         <el-form label-position="top" size="small">
           <el-form-item label="Local ASN"><el-input-number v-model="bgp.local_asn" :min="1" controls-position="right" /></el-form-item>
           <el-form-item label="Router ID"><el-input v-model="bgp.router_id" /></el-form-item>
+          <p class="fleet-hint">
+            Configure one peer per node. Each BGPPeer is restricted by
+            kubernetes.io/hostname so every speaker uses that node's bond-data IP.
+          </p>
+          <div class="nf-peer-actions">
+            <el-button size="small" @click="addPeer">Add node peer</el-button>
+          </div>
           <el-table :data="activePeers" size="small">
-            <el-table-column prop="plane" label="Plane" width="120" />
-            <el-table-column prop="local_ip" label="Local IP" width="130" />
-            <el-table-column prop="peer_ip" label="Peer IP" width="130" />
-            <el-table-column prop="peer_asn" label="Peer ASN" width="100" />
+            <el-table-column label="Peer name" min-width="150">
+              <template #default="{ row }"><el-input v-model="row.name" /></template>
+            </el-table-column>
+            <el-table-column label="Kubernetes node" min-width="150">
+              <template #default="{ row }"><el-input v-model="row.node_name" placeholder="worker-01" /></template>
+            </el-table-column>
+            <el-table-column label="Node bond-data IP" min-width="150">
+              <template #default="{ row }"><el-input v-model="row.local_ip" placeholder="10.10.10.11" /></template>
+            </el-table-column>
+            <el-table-column label="Gateway peer IP" min-width="140">
+              <template #default="{ row }"><el-input v-model="row.peer_ip" placeholder="10.10.10.1" /></template>
+            </el-table-column>
+            <el-table-column label="Peer ASN" width="120">
+              <template #default="{ row }"><el-input-number v-model="row.peer_asn" :min="1" /></template>
+            </el-table-column>
+            <el-table-column label="BFD" width="75">
+              <template #default="{ row }"><el-checkbox v-model="row.bfd" /></template>
+            </el-table-column>
+            <el-table-column label="Action" width="90">
+              <template #default="{ row }">
+                <el-button link type="danger" :disabled="peers.length <= 1" @click="removePeer(row.name)">Remove</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-form>
       </article>
@@ -807,6 +855,11 @@ const pendingLoadBalancerServices = computed(
 </template>
 
 <style scoped>
+.nf-peer-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
 .nf-inline {
   display: flex;
   gap: 8px;
