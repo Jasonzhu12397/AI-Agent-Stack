@@ -45,7 +45,7 @@ type Plane = {
 const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
   external_data: {
     enabled: true,
-    interface: "bond-external",
+    interface: "bond-data",
     service_interface: "",
     vrf: "vrf-external",
     cidr: "10.10.10.0/24",
@@ -55,9 +55,9 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
     advertise: true,
   },
   ovs_dpdk: {
-    enabled: true,
+    enabled: false,
     interface: "bond-dpdk",
-    service_interface: "bond-dpdk-svc",
+    service_interface: "bond-data",
     vrf: "vrf-dpdk",
     cidr: "10.20.10.0/24",
     gateway: "10.20.10.1",
@@ -66,7 +66,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
     advertise: false,
   },
   roce_v2: {
-    enabled: true,
+    enabled: false,
     interface: "bond-roce",
     service_interface: "",
     vrf: "vrf-roce",
@@ -88,16 +88,6 @@ const peers = ref([
     peer_asn: 65000,
     peer_type: "external",
     vrf: "vrf-external",
-    bfd: true,
-  },
-  {
-    name: "dc-gateway-dpdk",
-    plane: "ovs_dpdk",
-    local_ip: "10.20.10.11",
-    peer_ip: "10.20.10.1",
-    peer_asn: 65000,
-    peer_type: "external",
-    vrf: "vrf-dpdk",
     bfd: true,
   },
 ]);
@@ -193,7 +183,7 @@ function buildPayload(): Record<string, unknown> {
     planePayload[name] = {
       enabled: plane.enabled,
       interface: plane.interface,
-      service_interface: plane.service_interface || undefined,
+      service_interface: name === "ovs_dpdk" && plane.enabled ? (plane.service_interface || undefined) : undefined,
       vrf: plane.vrf,
       cidr: plane.cidr,
       gateway: plane.gateway,
@@ -218,7 +208,7 @@ function buildPayload(): Record<string, unknown> {
           bgp: {
             local_asn: bgp.value.local_asn,
             router_id: bgp.value.router_id,
-            peers: peers.value.map((peer) => ({
+            peers: peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled).map((peer) => ({
               ...peer,
               local_ip: peer.local_ip,
               peer_ip: peer.peer_ip,
@@ -234,7 +224,7 @@ function buildPayload(): Record<string, unknown> {
           vendor: switchBgp.value.vendor,
           local_asn: switchBgp.value.local_asn,
           router_id: switchBgp.value.router_id,
-          neighbors: peers.value.map((peer) => ({
+          neighbors: peers.value.filter((peer) => planes.value[peer.plane as keyof typeof planes.value]?.enabled).map((peer) => ({
             name: peer.name,
             plane: peer.plane,
             local_ip: peer.peer_ip,
@@ -515,7 +505,7 @@ const renderedObjects = computed(
           <el-switch v-model="plane.enabled" size="small" />
         </div>
         <el-form label-position="top" size="small">
-          <el-form-item label="Data NIC (VFIO for DPDK)">
+          <el-form-item :label="name === 'external_data' ? 'Business data NIC (Linux / OVS)' : name === 'ovs_dpdk' ? 'Dedicated DPDK NIC (VFIO)' : 'Dedicated RoCEv2 / RDMA NIC'">
             <el-input v-model="plane.interface" />
           </el-form-item>
           <el-form-item v-if="name === 'ovs_dpdk'" label="Linux service interface">
