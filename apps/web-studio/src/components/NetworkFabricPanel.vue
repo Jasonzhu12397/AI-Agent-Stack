@@ -180,6 +180,12 @@ const fabricLinks = ref<Array<{
 const fabricTopologyDevices = computed(() =>
   additionalSwitches.value.filter((device) => ["spine", "leaf", "border_leaf"].includes(device.role)),
 );
+const fabricSpines = computed(() =>
+  fabricTopologyDevices.value.filter((device) => device.role === "spine"),
+);
+const fabricClients = computed(() =>
+  fabricTopologyDevices.value.filter((device) => ["leaf", "border_leaf"].includes(device.role)),
+);
 
 watch(
   () => fabricTopologyDevices.value.map((device) => device.id),
@@ -498,9 +504,10 @@ function removeFabricSwitch(id: string): void {
 }
 
 function addFabricLink(): void {
-  const devices = fabricTopologyDevices.value;
-  if (devices.length < 2) {
-    ElMessage.warning("Add at least two Spine / Leaf / Border Leaf devices first.");
+  const spines = fabricSpines.value;
+  const clients = fabricClients.value;
+  if (!spines.length || !clients.length) {
+    ElMessage.warning("Add at least one Spine and one Leaf / Border Leaf before creating links.");
     return;
   }
   let index = 0;
@@ -519,10 +526,10 @@ function addFabricLink(): void {
   fabricLinks.value.push({
     id: `fabric-link-${linkNumber}`,
     cidr: `${network}/31`,
-    device_a: devices[0].id,
+    device_a: spines[0].id,
     interface_a: "Ethernet1/1",
     ip_a: network,
-    device_b: devices[1].id,
+    device_b: clients[0].id,
     interface_b: "Ethernet1/1",
     ip_b: `10.254.${third}.${fourth + 1}`,
   });
@@ -1274,7 +1281,7 @@ const pendingLoadBalancerServices = computed(
               <el-table-column label="Endpoint A device" min-width="150">
                 <template #default="{ row }">
                   <el-select v-model="row.device_a" size="small">
-                    <el-option v-for="device in fabricTopologyDevices" :key="device.id" :label="device.id" :value="device.id" />
+                    <el-option v-for="device in fabricSpines" :key="device.id" :label="device.id" :value="device.id" />
                   </el-select>
                 </template>
               </el-table-column>
@@ -1287,7 +1294,7 @@ const pendingLoadBalancerServices = computed(
               <el-table-column label="Endpoint B device" min-width="150">
                 <template #default="{ row }">
                   <el-select v-model="row.device_b" size="small">
-                    <el-option v-for="device in fabricTopologyDevices" :key="device.id" :label="device.id" :value="device.id" />
+                    <el-option v-for="device in fabricClients" :key="device.id" :label="device.id" :value="device.id" />
                   </el-select>
                 </template>
               </el-table-column>
