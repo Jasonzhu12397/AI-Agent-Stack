@@ -191,7 +191,7 @@ declare it (`INFRA_NETWORK_DEFAULT_ROUTE_DUPLICATE`), it must have a gateway
 network. The rendered document then routes `0.0.0.0/0` through that network's
 interface instead of the control link, which is what the lab reference does
 (`management` VLAN 3200 carries the default route, `provisioning` VLAN 70
-carries a segment route and `bond_control` stays untagged). Without that flag the default
+carries a segment route and `bond-control` stays untagged). Without that flag the default
 route falls back to the control/provisioning gateway. A VLAN network may omit
 both `bond` and `interface`: it then inherits its base link from its own data
 bond or from the primary link, so a storage VLAN no longer has to repeat the
@@ -203,13 +203,13 @@ same two rules: only the declared default-route network carries `0.0.0.0/0`
 segments carry a route to their own CIDR, and VLAN networks are rendered as
 `vlans` links with `vlanId` and an explicit parent. The OS contract
 (`derive_network_spec`) names the link that actually holds the address, so a
-VLAN profile reports `bond_data.3300` rather than the bare bond; cloud-init and
+VLAN profile reports `bond-data.3300` rather than the bare bond; cloud-init and
 postflight compare the same name on both sides.
 
 `tests/test_eph_network_reference_parity.py` pins the rendered document to the
-uploaded lab reference: untagged control address, VLAN 70 on `bond_control`,
-802.3ad `bond_data` with both ports and MTU 9000, VLANs 3220/3200 on
-`bond_data`, the default route on VLAN 3200 and the segment route on VLAN 70.
+uploaded lab reference: untagged control address, VLAN 70 on `bond-control`,
+802.3ad `bond-data` with both ports and MTU 9000, VLANs 3220/3200 on
+`bond-data`, the default route on VLAN 3200 and the segment route on VLAN 70.
 
 The readiness report also exposes `secret_presence` (`configured` / `empty` per
 kubeconfig secret). It reports configuration state only and never echoes the
@@ -368,8 +368,8 @@ Two classes of duplication used to let the same decision live in two places:
 - Link naming, VLAN parents and default-route ownership were implemented once
   in `infra_networks.py` and again in `eph_network.py`. They now live in
   `network_link_id` / `vlan_base_link` only; the nmstate renderer imports them,
-  so a VLAN profile cannot address `bond_data` in one document and
-  `bond_data.3300` in the other. `tests/test_eph_network_reference_parity.py`
+  so a VLAN profile cannot address `bond-data` in one document and
+  `bond-data.3300` in the other. `tests/test_eph_network_reference_parity.py`
   asserts both documents name the same links for a VLAN profile.
 - The Agent command surface was restated in the platform next to the
   orchestration sets, which already caused `metal3.host.inspect` to exist in
