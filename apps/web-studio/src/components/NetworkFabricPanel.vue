@@ -161,8 +161,35 @@ const additionalSwitches = ref<Array<{
   verify_tls: boolean;
   ca_ref: string;
   peer_names: string[];
+  loopback: string;
   password: string;
   saving_password: boolean;
+}>>([]);
+
+const fabricTopologyEnabled = ref(false);
+const fabricLinks = ref<Array<{
+  id: string;
+  cidr: string;
+  device_a: string;
+  interface_a: string;
+  ip_a: string;
+  device_b: string;
+  interface_b: string;
+  ip_b: string;
+}>>([]);
+const fabricTopologyDevices = computed(() =>
+  additionalSwitches.value.filter((device) => ["spine", "leaf", "border_leaf"].includes(device.role)),
+);
+
+const calicoBGPEnabled = ref(false);
+const calicoASN = ref(64512);
+const calicoMode = ref<"node_mesh" | "route_reflector">("node_mesh");
+const calicoNodes = ref<Array<{
+  name: string;
+  role: "control_plane" | "worker";
+  router_id: string;
+  transport_ip: string;
+  route_reflector: boolean;
 }>>([]);
 watch(
   peers,
@@ -290,6 +317,41 @@ function buildPayload(): Record<string, unknown> {
           },
         },
         planes: planePayload,
+        ...(fabricTopologyEnabled.value ? {
+          fabric_topology: {
+            enabled: true,
+            underlay_cidr: "10.254.0.0/16",
+            loopback_cidr: "10.255.0.0/16",
+            ibgp_mode: "spine_route_reflector",
+            devices: fabricTopologyDevices.value.map((device) => ({
+              id: device.id,
+              role: device.role,
+              loopback: device.loopback,
+            })),
+            links: fabricLinks.value.map((link) => ({
+              id: link.id,
+              cidr: link.cidr,
+              endpoints: [
+                { device_id: link.device_a, interface: link.interface_a, ip: link.ip_a },
+                { device_id: link.device_b, interface: link.interface_b, ip: link.ip_b },
+              ],
+            })),
+          },
+        } : {}),
+        ...(calicoBGPEnabled.value ? {
+          calico_bgp: {
+            local_asn: calicoASN.value,
+            mode: calicoMode.value,
+            expected_node_names: calicoNodes.value.map((node) => node.name.trim()),
+            nodes: calicoNodes.value.map(({ route_reflector, ...node }) => ({
+              ...node,
+              name: node.name.trim(),
+            })),
+            route_reflectors: calicoMode.value === "route_reflector"
+              ? calicoNodes.value.filter((node) => node.route_reflector).map((node) => node.name.trim())
+              : [],
+          },
+        } : {}),
         switch_bgp: {
           enabled: true,
           vendor: switchBgp.value.vendor,
@@ -361,6 +423,7 @@ function addFabricSwitch(): void {
   additionalSwitches.value.push({
     id: `fabric-switch-${index}`,
     role: "leaf",
+    loopback: `10.255.0.${10 + index}/32`,
     vendor: switchBgp.value.vendor,
     local_asn: switchBgp.value.local_asn,
     router_id: "",
@@ -409,6 +472,38 @@ async function saveFabricSwitchCredential(device: (typeof additionalSwitches.val
 
 function removeFabricSwitch(id: string): void {
   additionalSwitches.value = additionalSwitches.value.filter((device) => device.id !== id);
+}
+
+function addFabricLink(): void {
+  const devices = fabricTopologyDevices.value;
+  if (devices.length < 2) {
+    ElMessage.warning("Add at least two Spine / Leaf / Border Leaf devices first.");
+    return;
+  }
+  const index = fabricLinks.value.length;
+  const third = Math.floor(index / 128);
+  const fourth = (index % 128) * 2;
+  const network = `10.254.${third}.${fourth}`;
+  fabricLinks.value.push({
+    id: `fabric-link-${index + 1}`,
+    cidr: `${network}/31`,
+    device_a: devices[0].id,
+    interface_a: "Ethernet1/1",
+    ip_a: network,
+    device_b: devices[1].id,
+    interface_b: "Ethernet1/1",
+    ip_b: `10.254.${third}.${fourth + 1}`,
+  });
+}
+
+function addCalicoNode(): void {
+  calicoNodes.value.push({
+    name: "",
+    role: "worker",
+    router_id: "",
+    transport_ip: "",
+    route_reflector: false,
+  });
 }
 
 function switchDeviceNeighbors(peerNames: string[]): Record<string, unknown>[] {
