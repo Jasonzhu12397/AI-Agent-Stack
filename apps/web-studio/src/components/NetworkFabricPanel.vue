@@ -679,13 +679,19 @@ const pendingLoadBalancerServices = computed(
               <template #default="{ row }"><el-input v-model="row.name" /></template>
             </el-table-column>
             <el-table-column label="Kubernetes node" min-width="150">
-              <template #default="{ row }"><el-input v-model="row.node_name" placeholder="worker-01" /></template>
+              <template #default="{ row }">
+                <el-input v-model="row.node_name" placeholder="worker-01" />
+              </template>
             </el-table-column>
             <el-table-column label="Node bond-data IP" min-width="150">
-              <template #default="{ row }"><el-input v-model="row.local_ip" placeholder="10.10.10.11" /></template>
+              <template #default="{ row }">
+                <el-input v-model="row.local_ip" placeholder="10.10.10.11" />
+              </template>
             </el-table-column>
             <el-table-column label="Gateway peer IP" min-width="140">
-              <template #default="{ row }"><el-input v-model="row.peer_ip" placeholder="10.10.10.1" /></template>
+              <template #default="{ row }">
+                <el-input v-model="row.peer_ip" placeholder="10.10.10.1" />
+              </template>
             </el-table-column>
             <el-table-column label="Peer ASN" width="120">
               <template #default="{ row }"><el-input-number v-model="row.peer_asn" :min="1" /></template>
@@ -695,7 +701,12 @@ const pendingLoadBalancerServices = computed(
             </el-table-column>
             <el-table-column label="Action" width="90">
               <template #default="{ row }">
-                <el-button link type="danger" :disabled="peers.length <= 1" @click="removePeer(row.name)">Remove</el-button>
+                <el-button
+                  link
+                  type="danger"
+                  :disabled="peers.length <= 1"
+                  @click="removePeer(row.name)"
+                >Remove</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -871,7 +882,9 @@ const pendingLoadBalancerServices = computed(
         <el-table :data="metallbPools" size="small">
           <el-table-column prop="name" label="Pool" min-width="180" />
           <el-table-column label="Addresses" min-width="200">
-            <template #default="{ row }">{{ Array.isArray(row.addresses) ? row.addresses.join(", ") : "" }}</template>
+            <template #default="{ row }">
+              {{ Array.isArray(row.addresses) ? row.addresses.join(", ") : "" }}
+            </template>
           </el-table-column>
           <el-table-column label="Auto assign" width="120">
             <template #default="{ row }">{{ row.auto_assign ? "Enabled" : "Disabled" }}</template>
