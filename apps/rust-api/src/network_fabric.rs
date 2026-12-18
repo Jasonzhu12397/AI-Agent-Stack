@@ -1660,4 +1660,53 @@ mod tests {
             "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID"
         );
     }
+
+    #[test]
+    fn enforces_reserved_switch_fabric_subnets_and_point_to_point_links() {
+        let mut value = sample();
+        value["fabric_topology"] = json!({
+            "enabled": true,
+            "underlay_cidr": "10.254.0.0/16",
+            "loopback_cidr": "10.255.0.0/16",
+            "ibgp_mode": "spine_route_reflector",
+            "devices": [
+                {"id": "spine-01", "role": "spine", "loopback": "10.255.0.1/32"},
+                {"id": "leaf-01", "role": "leaf", "loopback": "10.255.0.11/32"}
+            ],
+            "links": [{
+                "id": "spine-leaf-01",
+                "cidr": "10.254.0.0/31",
+                "endpoints": [
+                    {"device_id": "spine-01", "ip": "10.254.0.0"},
+                    {"device_id": "leaf-01", "ip": "10.254.0.1"}
+                ]
+            }]
+        });
+        assert!(validate(&value).is_ok());
+        value["fabric_topology"]["underlay_cidr"] = json!("10.20.0.0/16");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED"
+        );
+    }
+
+    #[test]
+    fn requires_calico_bgp_to_cover_every_control_plane_and_worker() {
+        let mut value = sample();
+        value["calico_bgp"] = json!({
+            "local_asn": 64512,
+            "mode": "node_mesh",
+            "expected_node_names": ["control-1", "worker-1"],
+            "nodes": [
+                {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
+                {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"}
+            ]
+        });
+        assert!(validate(&value).is_ok());
+        value["calico_bgp"]["nodes"].as_array_mut().unwrap().pop();
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH"
+        );
+    }
 }
