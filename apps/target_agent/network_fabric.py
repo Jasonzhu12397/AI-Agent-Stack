@@ -389,7 +389,7 @@ def execute_network_fabric(
     ingress = plan["addons"]["ingress"]
     manifest_dir = _manifest_dir(environ)
     files = {
-        "metallb": manifest_dir / "metallb-native.yaml",
+        "metallb": manifest_dir / "metallb-frr-k8s.yaml",
         "frr_k8s": manifest_dir / "frr-k8s.yaml",
         "ingress": manifest_dir / "ingress-nginx.yaml",
     }
