@@ -225,6 +225,55 @@ def _observe_documents(
     return [item for item in items if isinstance(item, dict)]
 
 
+def _observe_load_balancer_services(
+    runner: Callable[..., dict[str, Any]],
+) -> list[dict[str, Any]]:
+    result = runner(
+        ["get", "services", "--all-namespaces", "-o", "json"],
+        timeout=60,
+        max_output_bytes=4 * 1024 * 1024,
+    )
+    if not isinstance(result, dict) or result.get("available") is not True:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_SERVICE_OBSERVATION_UNAVAILABLE")
+    if result.get("returncode") != 0:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_SERVICE_OBSERVATION_FAILED")
+    try:
+        document = json.loads(result.get("stdout", ""))
+    except (TypeError, ValueError) as exc:
+        raise NetworkFabricInstallError("NETWORK_FABRIC_SERVICE_OBSERVATION_INVALID") from exc
+    items = document.get("items") if isinstance(document, dict) else None
+    if not isinstance(items, list):
+        raise NetworkFabricInstallError("NETWORK_FABRIC_SERVICE_OBSERVATION_INVALID")
+    observed: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        metadata = item.get("metadata", {})
+        spec = item.get("spec", {})
+        status = item.get("status", {})
+        if not isinstance(metadata, dict) or not isinstance(spec, dict) or not isinstance(status, dict):
+            continue
+        if spec.get("type") != "LoadBalancer":
+            continue
+        ingress = status.get("loadBalancer", {}).get("ingress", [])
+        addresses = []
+        if isinstance(ingress, list):
+            for entry in ingress:
+                if isinstance(entry, dict):
+                    address = entry.get("ip") or entry.get("hostname")
+                    if isinstance(address, str) and address:
+                        addresses.append(address)
+        observed.append({
+            "namespace": metadata.get("namespace", "default"),
+            "name": metadata.get("name", ""),
+            "requested_ip": spec.get("loadBalancerIP"),
+            "external_traffic_policy": spec.get("externalTrafficPolicy", "Cluster"),
+            "assigned_addresses": addresses,
+            "pending": not bool(addresses),
+        })
+    return observed
+
+
 def _frr_pod(namespace: str, runner: Callable[..., dict[str, Any]]) -> str | None:
     for selector in ("app=frr-k8s", "app=frr-k8s-frr", "k8s-app=frr-k8s"):
         result = runner(
@@ -445,6 +494,7 @@ def execute_network_fabric(
             _apply_documents(render_network_fabric_manifests(plan), runner, lease_lost_event)
             side_effects = True
 
+        load_balancer_services = _observe_load_balancer_services(runner)
         pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
         advertisements = _observe_documents(
             "bgpadvertisements.metallb.io", metallb["namespace"], runner
@@ -497,6 +547,12 @@ def execute_network_fabric(
                 "addresses": item.get("spec", {}).get("addresses"),
             }
             for item in pools
+        ],
+        "network_fabric_load_balancer_services": load_balancer_services,
+        "network_fabric_load_balancer_pending_services": [
+            f"{item['namespace']}/{item['name']}"
+            for item in load_balancer_services
+            if item["pending"]
         ],
         "network_fabric_advertisements": [
             item.get("metadata", {}).get("name") for item in advertisements
