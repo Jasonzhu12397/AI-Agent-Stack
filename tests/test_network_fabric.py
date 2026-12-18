@@ -143,6 +143,59 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
 
 
 
+def test_network_fabric_allows_multiple_node_scoped_business_peers():
+    payload = fabric_payload()
+    payload["spec"]["routing"]["bgp"]["peers"].append({
+        "name": "dc-gateway-worker-2",
+        "node_name": "worker-2",
+        "local_ip": "10.10.10.12",
+        "peer_ip": "10.10.10.1",
+        "peer_asn": 65000,
+        "plane": "external_data",
+        "bfd": {"enabled": True},
+    })
+    payload["spec"]["switch_bgp"]["neighbors"].append({
+        "name": "dc-gateway-worker-2",
+        "local_ip": "10.10.10.1",
+        "peer_ip": "10.10.10.12",
+        "peer_asn": 65010,
+        "plane": "external_data",
+    })
+    plan = plan_network_fabric(payload)
+    peers = [item for item in render_network_fabric_manifests(plan) if item["kind"] == "BGPPeer"]
+    assert len(peers) == 2
+    selectors = {
+        item["metadata"]["name"]: item["spec"]["nodeSelectors"][0]["matchLabels"]["kubernetes.io/hostname"]
+        for item in peers
+    }
+    assert selectors == {
+        "dc-gateway-external": "worker-1",
+        "dc-gateway-worker-2": "worker-2",
+    }
+
+
+def test_network_fabric_rejects_duplicate_node_peer_endpoint():
+    payload = fabric_payload()
+    payload["spec"]["routing"]["bgp"]["peers"].append({
+        "name": "dc-gateway-worker-1-duplicate",
+        "node_name": "worker-1",
+        "local_ip": "10.10.10.11",
+        "peer_ip": "10.10.10.1",
+        "peer_asn": 65000,
+        "plane": "external_data",
+    })
+    payload["spec"]["switch_bgp"]["neighbors"].append({
+        "name": "dc-gateway-worker-1-duplicate",
+        "local_ip": "10.10.10.1",
+        "peer_ip": "10.10.10.11",
+        "peer_asn": 65010,
+        "plane": "external_data",
+    })
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE"
+
+
 def test_network_fabric_allows_dpdk_service_interface_to_share_business_data_nic():
     payload = fabric_payload()
     plan = plan_network_fabric(payload)
@@ -402,7 +455,7 @@ def test_executor_marks_gate_closed_when_bgp_not_established():
     evidence = execute_network_fabric(fabric_payload(), runner=no_bgp, change_approval_id="CHG-001")
     assert evidence["bgp_verified"] is False
     assert evidence["network_fabric_deployment_gate_ready"] is False
-    assert "10.10.10.1" in evidence["bgp_missing_peers"]
+    assert "worker-1/10.10.10.1" in evidence["bgp_missing_peers"]
 
 
 def test_executor_plan_is_read_only_and_renders_objects():
