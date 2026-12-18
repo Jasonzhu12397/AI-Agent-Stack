@@ -313,7 +313,7 @@ pub fn validate(value: &Value) -> Result<Value> {
                     && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
                     && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
                     && bytes.iter().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.')
                     })
             })
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID"))?
