@@ -129,8 +129,12 @@ def _fabric_device(plan: dict[str, Any]) -> dict[str, Any] | None:
     topology = plan.get("fabric_topology")
     switch = plan.get("switch_bgp") or {}
     device_id = switch.get("device_id")
-    if not topology or not device_id:
+    if not topology:
         return None
+    if switch.get("device_role") == "gateway":
+        return None
+    if not device_id:
+        raise SwitchFabricError("NETWORK_FABRIC_SWITCH_TOPOLOGY_DEVICE_REQUIRED")
     device = next((item for item in topology["devices"] if item["id"] == device_id), None)
     if device is None:
         raise SwitchFabricError("NETWORK_FABRIC_SWITCH_TOPOLOGY_DEVICE_MISSING")
@@ -957,6 +961,10 @@ def apply_switch_bgp_fleet(
     if len(devices) > 128:
         raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_LIMIT_EXCEEDED", {}, False)
 
+    for item in devices:
+        if not isinstance(item, dict):
+            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_INVALID", {}, False)
+
     topology = spec.get("fabric_topology") or {}
     topology_devices = topology.get("devices", []) if topology.get("enabled") else []
     topology_by_id = {
@@ -1088,6 +1096,7 @@ def apply_switch_bgp_fleet(
                 if device.get("id") in topology_by_id else device.get("router_id")
             ),
             "device_id": device.get("id") if device.get("id") in topology_by_id else None,
+            "device_role": device.get("role"),
             "peer_groups": device.get("peer_groups", shared.get("peer_groups", [])),
             "neighbors": device["neighbors"],
             "management": device.get("management"),
