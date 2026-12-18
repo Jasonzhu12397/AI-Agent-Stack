@@ -178,6 +178,11 @@ pub fn validate(value: &Value) -> Result<Value> {
             .get("auto_assign")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        if name == "roce_v2" && advertise {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
+            ));
+        }
         if name != "external_data" && advertise {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_METALLB_ADVERTISEMENT_REQUIRES_BOND_DATA",
