@@ -255,7 +255,12 @@ def _observe_load_balancer_services(
             continue
         if spec.get("type") != "LoadBalancer":
             continue
-        ingress = status.get("loadBalancer", {}).get("ingress", [])
+        load_balancer_status = status.get("loadBalancer", {})
+        ingress = (
+            load_balancer_status.get("ingress", [])
+            if isinstance(load_balancer_status, dict)
+            else []
+        )
         addresses = []
         if isinstance(ingress, list):
             for entry in ingress:
