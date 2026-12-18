@@ -1077,7 +1077,7 @@ def apply_switch_bgp_fleet(
                 topology_by_id[device["id"]]["loopback"].split("/")[0]
                 if device.get("id") in topology_by_id else device.get("router_id")
             ),
-            "device_id": device.get("id"),
+            "device_id": device.get("id") if device.get("id") in topology_by_id else None,
             "peer_groups": device.get("peer_groups", shared.get("peer_groups", [])),
             "neighbors": device["neighbors"],
             "management": device.get("management"),
