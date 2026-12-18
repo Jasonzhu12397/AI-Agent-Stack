@@ -354,6 +354,9 @@ async function refreshStatus(): Promise<void> {
       if (fabric && !detail && fabric.missing_bgp_peer_resources.length) {
         detail = "missing MetalLB BGPPeer resources: " + fabric.missing_bgp_peer_resources.join(", ");
       }
+      if (fabric && !detail && fabric.missing_bfd_profiles.length) {
+        detail = "missing BFD profiles: " + fabric.missing_bfd_profiles.join(", ");
+      }
       if (fabric && !detail && fabric.bgp_missing_peers.length) {
         detail = "BGP sessions not established: " + fabric.bgp_missing_peers.join(", ");
       }
