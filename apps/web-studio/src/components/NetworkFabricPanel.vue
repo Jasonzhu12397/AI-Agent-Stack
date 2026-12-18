@@ -377,6 +377,7 @@ async function refreshStatus(): Promise<void> {
       network_fabric_load_balancer_services: fabrics.flatMap(
         (fabric) => fabric.load_balancer_services ?? [],
       ),
+      network_fabric_pools: fabrics.flatMap((fabric) => fabric.metallb_pools ?? []),
     };
     if (!snapshot.node_count) {
       error.value = "No fabric command has been recorded for this deployment id.";
@@ -495,6 +496,9 @@ const renderedObjects = computed(
 const loadBalancerServices = computed(
   () =>
     (result.value?.network_fabric_load_balancer_services as Array<Record<string, unknown>>) ?? [],
+);
+const metallbPools = computed(
+  () => (result.value?.network_fabric_pools as Array<Record<string, unknown>>) ?? [],
 );
 const pendingLoadBalancerServices = computed(
   () => loadBalancerServices.value.filter((service) => service.pending),
@@ -753,6 +757,18 @@ const pendingLoadBalancerServices = computed(
         <el-table-column prop="asn" label="Remote ASN" width="110" />
         <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
       </el-table>
+      <div v-if="metallbPools.length" class="nf-lb-status">
+        <strong>MetalLB IPAddressPool</strong>
+        <el-table :data="metallbPools" size="small">
+          <el-table-column prop="name" label="Pool" min-width="180" />
+          <el-table-column label="Addresses" min-width="200">
+            <template #default="{ row }">{{ Array.isArray(row.addresses) ? row.addresses.join(", ") : "" }}</template>
+          </el-table-column>
+          <el-table-column label="Auto assign" width="120">
+            <template #default="{ row }">{{ row.auto_assign ? "Enabled" : "Disabled" }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
       <div v-if="loadBalancerServices.length" class="nf-lb-status">
         <strong>MetalLB LoadBalancer Service assignments</strong>
         <el-alert
