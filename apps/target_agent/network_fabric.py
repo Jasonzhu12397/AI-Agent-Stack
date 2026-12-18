@@ -556,6 +556,7 @@ def execute_network_fabric(
             and item["metadata"].get("name") == "external-data-bgp"
             and isinstance(item.get("spec"), dict)
             and item["spec"].get("ipAddressPools") == [expected_pool]
+            and isinstance(item["spec"].get("peers"), list)
             and set(item["spec"].get("peers", [])) == set(expected_peer_names_ordered)
         ),
         None,
