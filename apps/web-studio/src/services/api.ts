@@ -2151,6 +2151,7 @@ export type InfraNetwork = {
     | "storage-internal"
     | "storage-external"
     | "sriov"
+    | "roce"
     | "provisioning"
     | "bmc";
   enabled?: boolean;
