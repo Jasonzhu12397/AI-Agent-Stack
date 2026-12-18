@@ -893,9 +893,18 @@ def calico_bgp_payload():
         "local_asn": 64512, "mode": "node_mesh",
         "expected_node_names": ["control-1", "worker-1", "worker-2"],
         "nodes": [
-            {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
-            {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"},
-            {"name": "worker-2", "role": "worker", "router_id": "192.0.2.103", "transport_ip": "172.20.0.3"},
+            {
+                "name": "control-1", "role": "control_plane",
+                "router_id": "192.0.2.101", "transport_ip": "172.20.0.1",
+            },
+            {
+                "name": "worker-1", "role": "worker",
+                "router_id": "192.0.2.102", "transport_ip": "172.20.0.2",
+            },
+            {
+                "name": "worker-2", "role": "worker",
+                "router_id": "192.0.2.103", "transport_ip": "172.20.0.3",
+            },
         ],
     }
     return payload
@@ -942,8 +951,14 @@ def test_network_fabric_plan_includes_calico_bgp_resources():
         "mode": "node_mesh",
         "expected_node_names": ["control-1", "worker-1"],
         "nodes": [
-            {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
-            {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"},
+            {
+                "name": "control-1", "role": "control_plane",
+                "router_id": "192.0.2.101", "transport_ip": "172.20.0.1",
+            },
+            {
+                "name": "worker-1", "role": "worker",
+                "router_id": "192.0.2.102", "transport_ip": "172.20.0.2",
+            },
         ],
     }
     result = execute_network_fabric(
