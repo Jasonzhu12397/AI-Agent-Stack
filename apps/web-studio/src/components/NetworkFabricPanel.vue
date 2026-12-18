@@ -429,6 +429,10 @@ async function refreshStatus(): Promise<void> {
       network_fabric_load_balancer_services: Array.from(serviceAssignments.values()),
       network_fabric_pools: Array.from(observedPools.values()),
       network_fabric_bgp_peers: Array.from(observedPeers.values()),
+      network_fabric_frr_node_states: fabrics.flatMap((fabric) => fabric.frr_node_states ?? []),
+      network_fabric_unadvertised_load_balancer_services: fabrics.flatMap(
+        (fabric) => fabric.unadvertised_load_balancer_services ?? [],
+      ),
     };
     if (!snapshot.node_count) {
       error.value = "No fabric command has been recorded for this deployment id.";
