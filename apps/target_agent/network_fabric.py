@@ -506,7 +506,6 @@ def execute_network_fabric(
         if (peer["peer_ip"], peer["node_name"]) not in established
     ]
     business = plan["planes"]["external_data"]
-    expected_peer_names = {peer["name"] for peer in peers}
     observed_peers_by_name = {
         item.get("metadata", {}).get("name"): item
         for item in bgp_peers
@@ -578,6 +577,7 @@ def execute_network_fabric(
         bool(peers)
         and not missing_peers
         and not missing_peer_resources
+        and not missing_bfd_profiles
         and frr_configs_ready
         and not bgp_error
     )
