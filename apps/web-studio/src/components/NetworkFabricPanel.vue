@@ -78,6 +78,7 @@ const planes = ref<Record<"external_data" | "ovs_dpdk" | "roce_v2", Plane>>({
     mtu: 9000,
     service_pool: "",
     advertise: false,
+    auto_assign: false,
   },
 });
 
@@ -195,8 +196,8 @@ function buildPayload(): Record<string, unknown> {
       gateway: plane.gateway,
       mtu: plane.mtu,
       service_pool: name === "external_data" && plane.service_pool ? { cidr: plane.service_pool } : null,
-      advertise: name === "external_data" && plane.advertise,
-      auto_assign: name === "external_data" && plane.auto_assign,
+      advertise: name === "external_data" && Boolean(plane.service_pool) && plane.advertise,
+      auto_assign: name === "external_data" && Boolean(plane.service_pool) && plane.auto_assign,
     };
   }
   return {
@@ -511,7 +512,7 @@ const renderedObjects = computed(
       <article v-for="(plane, name) in planes" :key="name" class="addon-card nf-card">
         <div class="addon-card-head">
           <strong>{{ name }}</strong>
-          <el-switch v-model="plane.enabled" size="small" />
+          <el-switch v-model="plane.enabled" size="small" :disabled="name === 'external_data'" />
         </div>
         <el-form label-position="top" size="small">
           <el-form-item :label="name === 'external_data' ? 'Business data NIC (Linux / OVS)' : name === 'ovs_dpdk' ? 'Dedicated DPDK NIC (VFIO)' : 'Dedicated RoCEv2 / RDMA NIC'">
