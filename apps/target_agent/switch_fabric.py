@@ -939,8 +939,9 @@ def apply_switch_bgp_fleet(
 ) -> dict[str, Any]:
     """Apply or observe a bounded, ordered multi-switch BGP deployment.
 
-    Devices are applied sequentially. A failed apply halts the remaining batch,
-    preserving completed-device evidence so operators can reconcile safely.
+    Devices are applied in dependency order first. Only after every device has
+    accepted its configuration does the executor perform a second read-back
+    pass, so RR sessions are not incorrectly gated before clients are configured.
     """
     if mode not in ("apply", "status"):
         raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_MODE_INVALID", {}, False)
