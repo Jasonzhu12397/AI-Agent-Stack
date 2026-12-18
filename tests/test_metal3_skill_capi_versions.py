@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from apps.eph_agent import metal3_skill
 from apps.eph_agent.metal3_skill import (
     Metal3SkillError,
     apply_baremetalhosts,
@@ -169,3 +170,50 @@ def test_missing_capi_crd_fails_closed():
             {"namespace": "metal3", "manifests": _bundle("v1beta1")},
             _runner(crds),
         )
+
+
+def test_ironic_preflight_rejects_an_unauthenticated_api(monkeypatch):
+    monkeypatch.setenv("IRONIC_API_URL", "https://ironic.example")
+    monkeypatch.setenv("IRONIC_API_USERNAME", "ironic")
+    monkeypatch.setenv("IRONIC_API_PASSWORD", "secret")
+    with pytest.raises(Metal3SkillError, match="METAL3_IRONIC_API_UNAUTHENTICATED"):
+        metal3_skill._probe_ironic_api(lambda _url: 200)
+
+
+def test_ironic_preflight_accepts_a_protected_api(monkeypatch):
+    monkeypatch.setenv("IRONIC_API_URL", "https://ironic.example")
+    monkeypatch.setenv("IRONIC_API_USERNAME", "ironic")
+    monkeypatch.setenv("IRONIC_API_PASSWORD", "secret")
+    evidence = metal3_skill._probe_ironic_api(lambda _url: 401)
+    assert evidence == {
+        "configured": True,
+        "checked": True,
+        "endpoint": "https://ironic.example/v1",
+        "http_status": 401,
+        "authenticated": True,
+    }
+
+
+def test_bmc_preflight_strict_mode_fails_before_apply():
+    manifests = [
+        {
+            "apiVersion": "metal3.io/v1alpha1",
+            "kind": "BareMetalHost",
+            "metadata": {"name": "node-1", "namespace": "metal3"},
+            "spec": {
+                "online": True,
+                "bootMACAddress": "aa:bb:cc:dd:ee:ff",
+                "bmc": {
+                    "address": "redfish://10.0.0.8",
+                    "credentialsName": "bmc-secret",
+                },
+            },
+        }
+    ]
+    with pytest.raises(Metal3SkillError, match="METAL3_BMC_UNREACHABLE:node-1"):
+        metal3_skill._probe_bmc_reachability(
+            manifests,
+            lambda _host, _port: False,
+            strict=True,
+        )
+

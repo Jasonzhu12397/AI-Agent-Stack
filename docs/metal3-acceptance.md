@@ -87,6 +87,21 @@ Add `--require metal3-acceptance` to also require the aggregate verification
 report. The command exits `1` whenever the manifest is not `pass`; attach the
 manifest, not just the raw evidence, to the release record.
 
+## Apply-time preflight
+
+`eph.metal3.bmh.apply` now refuses to mutate before the BareMetalHost CRD and
+the `baremetal-operator-controller-manager` Deployment are ready. If
+`IRONIC_API_URL` is configured, it also requires the Ironic API to answer `401`
+without credentials; `200` is rejected as an unauthenticated endpoint and no
+response is rejected as unavailable. The Ironic result is recorded under
+`ironic_api` in the apply evidence.
+
+Set `METAL3_BMC_PREFLIGHT=report` to record BMC TCP reachability per host
+without blocking, or `METAL3_BMC_PREFLIGHT=strict` to fail before apply when a
+BMC does not accept a connection. The default is `off`: a BMC may be reachable
+from the Ironic provisioning network but not from the EPH, so the EPH probe is
+not treated as authoritative unless the operator asks for it.
+
 ## What still requires real hardware
 
 The repository unit tests mock Redfish and kubectl responses. They do not prove:

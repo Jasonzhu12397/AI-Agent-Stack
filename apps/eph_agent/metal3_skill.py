@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -187,7 +191,19 @@ def apply_baremetalhosts(
         BMH_CONTROLLER[1],
         "METAL3_BMO_NOT_READY",
     )
-    return _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
+    ironic = _probe_ironic_api()
+    bmc_mode = os.environ.get("METAL3_BMC_PREFLIGHT", "").strip().lower()
+    bmc = None
+    if bmc_mode in {"1", "true", "report", "strict"}:
+        bmc = _probe_bmc_reachability(manifests, strict=bmc_mode == "strict")
+    evidence = _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
+    evidence["ironic_api"] = ironic
+    evidence["bmc_reachability"] = {
+        "checked": bmc is not None,
+        "strict": bmc_mode == "strict",
+        "hosts": bmc or [],
+    }
+    return evidence
 
 
 def _require_crd_installed(
@@ -246,6 +262,113 @@ def _require_ready_controllers(
 ) -> None:
     for namespace, name in sorted(controllers):
         _require_ready_deployment(runner, namespace, name, code)
+
+
+def _probe_http_status(url: str, timeout: float = 5.0) -> int | None:
+    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def _probe_ironic_api(
+    http_probe: Callable[[str], int | None] | None = None,
+) -> dict[str, Any]:
+    """Check the configured Ironic API without inventing credentials.
+
+    An unauthenticated request is enough: 401 proves the service is up and
+    protected, 200 proves it is exposed, and no response proves it is down.
+    """
+
+    from packages.agent_contracts.ironic_api import (
+        IronicObservationError,
+        ironic_api_configured,
+    )
+
+    try:
+        configured = ironic_api_configured()
+    except IronicObservationError as exc:
+        raise Metal3SkillError(
+            "METAL3_IRONIC_API_CONFIGURATION_INVALID:" + str(exc)
+        ) from exc
+    if not configured:
+        return {"configured": False, "checked": False}
+    base = os.environ.get("IRONIC_API_URL", "").strip().rstrip("/")
+    if not base:
+        raise Metal3SkillError("METAL3_IRONIC_API_CONFIGURATION_INVALID")
+    endpoint = base if base.endswith("/v1") else base + "/v1"
+    probe = http_probe or _probe_http_status
+    status = probe(endpoint)
+    if status is None:
+        raise Metal3SkillError("METAL3_IRONIC_API_UNREACHABLE:" + endpoint)
+    if status == 200:
+        raise Metal3SkillError("METAL3_IRONIC_API_UNAUTHENTICATED:" + endpoint)
+    if status != 401:
+        raise Metal3SkillError(
+            f"METAL3_IRONIC_API_UNEXPECTED_STATUS:{endpoint}:{status}"
+        )
+    return {
+        "configured": True,
+        "checked": True,
+        "endpoint": endpoint,
+        "http_status": status,
+        "authenticated": True,
+    }
+
+
+def _bmc_port(scheme: str) -> int:
+    return {
+        "redfish": 443,
+        "redfish+https": 443,
+        "https": 443,
+        "http": 80,
+        "ipmi": 623,
+        "ssh": 22,
+    }.get(scheme.lower(), 443)
+
+
+def _probe_bmc_reachability(
+    manifests: list[dict[str, Any]],
+    probe: Callable[[str, int], bool | None] | None = None,
+    *,
+    strict: bool = False,
+) -> list[dict[str, Any]]:
+    results = []
+    for manifest in manifests:
+        name = manifest["metadata"]["name"]
+        address = manifest["spec"]["bmc"]["address"]
+        parsed = urlsplit(address)
+        host = parsed.hostname or ""
+        try:
+            port = parsed.port or _bmc_port(parsed.scheme)
+        except ValueError:
+            port = 0
+        if not host or not port:
+            reachable = False
+        elif probe is not None:
+            reachable = probe(host, port)
+        else:
+            try:
+                with socket.create_connection((host, port), timeout=3.0):
+                    reachable = True
+            except OSError:
+                reachable = False
+        results.append(
+            {
+                "host": name,
+                "address_scheme": parsed.scheme,
+                "hostname": host,
+                "port": port,
+                "reachable": reachable,
+            }
+        )
+        if strict and reachable is not True:
+            raise Metal3SkillError("METAL3_BMC_UNREACHABLE:" + name)
+    return results
 
 
 def _discover_capi_api_versions(
