@@ -1748,7 +1748,7 @@ fn default_network_profile() -> Value {
                 "vlan": null, "mtu": 1500, "dhcp": false, "default_route": true,
                 "cidr": "172.18.0.0/24", "gateway_ipv4": "172.18.0.1",
                 "ip_pools": [{"start": "172.18.0.10", "end": "172.18.0.250", "prefix": 24}],
-                "bond": {"name": "bond_control", "interfaces": ["eno1", "eno2"], "mode": "active-backup"},
+                "bond": {"name": "bond-control", "interfaces": ["eno1", "eno2"], "mode": "active-backup"},
                 "interface": null, "pci_addresses": [], "num_vfs": 8,
                 "host_roles": ["control_plane"]
             },
@@ -1765,7 +1765,7 @@ fn default_network_profile() -> Value {
                 "vlan": null, "mtu": 1500, "dhcp": false, "default_route": false,
                 "cidr": "10.0.10.0/24", "gateway_ipv4": null,
                 "ip_pools": [{"start": "10.0.10.10", "end": "10.0.10.250", "prefix": 24}],
-                "bond": {"name": "bond_data", "interfaces": ["ens1f0", "ens1f1"], "mode": "802.3ad"},
+                "bond": {"name": "bond-data", "interfaces": ["ens1f0", "ens1f1"], "mode": "802.3ad"},
                 "interface": null, "pci_addresses": [], "num_vfs": 8,
                 "host_roles": ["worker"]
             },
@@ -1971,13 +1971,13 @@ networks:
     role: control
     cidr: 192.168.20.0/24
     gateway: 192.168.20.1
-    bond: bond_control
+    bond: bond-control
     members: [eno1, eno2]
     host_roles: [control_plane]
   - name: data
     role: data
     cidr: 10.40.0.0/24
-    bond: bond_data
+    bond: bond-data
     members: [ens1f0, ens1f1]
     host_roles: [worker]
 "#;
