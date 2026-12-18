@@ -1426,7 +1426,7 @@ mod tests {
                     "routing": {"bgp": {
                         "local_asn": 65010,
                         "router_id": "10.10.10.11",
-                        "peers": [{"name": "dc-gateway-external", "local_ip": "10.10.10.11",
+                        "peers": [{"name": "dc-gateway-external", "node_name": "worker-1", "local_ip": "10.10.10.11",
                             "peer_ip": "10.10.10.1", "peer_asn": 65000, "peer_type": "external",
                             "plane": "external_data", "vrf": "vrf-external"}]
                     }},
