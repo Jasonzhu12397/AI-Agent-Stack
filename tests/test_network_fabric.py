@@ -137,6 +137,7 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     assert peer["spec"]["peerAddress"] == "10.10.10.1"
     assert peer["spec"]["sourceAddress"] == "10.10.10.11"
     assert peer["spec"]["bfdProfile"] == "dc-gateway-business-bfd"
+    assert peer["spec"]["nodeSelectors"][0]["matchLabels"]["kubernetes.io/hostname"] == "worker-1"
     advertisement = next(item for item in documents if item["kind"] == "BGPAdvertisement")
     assert advertisement["spec"]["ipAddressPools"] == ["external-data-vip"]
     assert advertisement["spec"]["peers"] == ["dc-gateway-business"]
@@ -367,7 +368,13 @@ class FakeRunner:
                 "returncode": 0,
                 "stdout": json.dumps({"items": [{
                     "metadata": {"name": "dc-gateway-business"},
-                    "spec": {"peerAddress": "10.10.10.1", "peerASN": 65000},
+                    "spec": {
+                        "peerAddress": "10.10.10.1",
+                        "peerASN": 65000,
+                        "nodeSelectors": [{
+                            "matchLabels": {"kubernetes.io/hostname": "worker-1"}
+                        }],
+                    },
                 }]}),
             }
         if argv[:2] == ["get", "bfdprofiles.metallb.io"]:
@@ -401,7 +408,7 @@ class FakeRunner:
             return {
                 "available": True,
                 "returncode": 0,
-                "stdout": json.dumps({"items": [{"metadata": {"name": "network-fabric"}}]}),
+                "stdout": json.dumps({"items": [{"metadata": {"name": "metallb-worker-1"}}]}),
             }
         return {"available": True, "returncode": 0, "stdout": ""}
 
