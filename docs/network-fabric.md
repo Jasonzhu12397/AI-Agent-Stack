@@ -13,6 +13,10 @@ is not part of the Metal3 bootstrap path and is not a static console page.
   RoCE are optional. Ordinary OVS uses `external_data` without requiring DPDK.
   `ovs_dpdk.service_interface` may intentionally share `external_data.interface`
   (normally `bond-data`); it is a Linux-reachable service path, not a fifth NIC.
+- The normal business path is `bond-data` with Linux OVS. It does not require
+  SR-IOV CNI, VFIO, HugePages or DPDK. SR-IOV is enabled only when a worker
+  declares SR-IOV attachments; DPDK postflight/resource checks run only when
+  `dpdk_interface` is configured. RoCEv2 remains an independent optional NIC.
 - MetalLB publishes Service VIPs only. It does not replace Multus Pod prefix
   routing, cluster egress NAT, the Kubernetes API VIP or Registry bootstrap.
 
