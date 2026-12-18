@@ -286,7 +286,10 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
         }
         let reflectors: Vec<String> = calico.get("route_reflectors").and_then(Value::as_array)
             .map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-        if reflectors.iter().any(|name| !actual_names.contains(name)) {
+        let reflector_set: BTreeSet<String> = reflectors.iter().cloned().collect();
+        if reflector_set.len() != reflectors.len()
+            || reflectors.iter().any(|name| !actual_names.contains(name))
+        {
             return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_INVALID"));
         }
         if mode == "route_reflector" && (reflectors.is_empty() || !reflectors.iter().any(|name| control_plane_names.contains(name))) {
