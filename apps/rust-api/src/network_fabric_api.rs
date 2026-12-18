@@ -157,40 +157,92 @@ pub async fn deployment_status(
         let finished_at = row.try_get::<String, _>("finished_at").unwrap_or_default();
         let error_code = error.get("code").and_then(Value::as_str).unwrap_or("");
         if is_switch {
+            let fleet_devices = output
+                .and_then(|output| output.get("switch_fabric_devices"))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let fleet_device_list = fleet_devices.as_array().cloned().unwrap_or_default();
+            let fleet_missing: Vec<Value> = fleet_device_list
+                .iter()
+                .flat_map(|device| {
+                    device
+                        .get("switch_bgp_missing_peers")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            let fleet_sessions: Vec<Value> = fleet_device_list
+                .iter()
+                .flat_map(|device| {
+                    device
+                        .get("switch_bgp_sessions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            let fleet_verified = output
+                .and_then(|output| output.get("switch_fabric_verified"))
+                .and_then(Value::as_bool);
+            let legacy_verified = output
+                .and_then(|output| output.get("switch_bgp_verified"))
+                .and_then(Value::as_bool);
+            let verified = fleet_verified.or(legacy_verified).unwrap_or(false);
+            let fleet_mode = output
+                .and_then(|output| output.get("switch_fabric_mode"))
+                .and_then(Value::as_str);
+            let legacy_mode = output
+                .and_then(|output| output.get("switch_bgp_mode"))
+                .and_then(Value::as_str);
+            let fleet_failure = output
+                .and_then(|output| output.get("switch_fabric_failure_code"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let legacy_observation = output
+                .and_then(|output| output.get("switch_bgp_observation_error"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
             latest_switch.insert(
                 node_id,
                 json!({
                     "command_id": command_id,
                     "command_type": command_type,
                     "command_status": status,
-                    "mode": output
-                        .and_then(|output| output.get("switch_bgp_mode"))
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
+                    "mode": fleet_mode.or(legacy_mode).unwrap_or(""),
                     "vendor": output
                         .and_then(|output| output.get("switch_bgp_vendor"))
                         .and_then(Value::as_str)
                         .unwrap_or(""),
-                    "verified": output
-                        .and_then(|output| output.get("switch_bgp_verified"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    "gate_ready": output
-                        .and_then(|output| output.get("switch_bgp_gate_ready"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    "missing_peers": output
-                        .and_then(|output| output.get("switch_bgp_missing_peers"))
+                    "verified": verified,
+                    "gate_ready": verified,
+                    "missing_peers": if fleet_device_list.is_empty() {
+                        output
+                            .and_then(|output| output.get("switch_bgp_missing_peers"))
+                            .cloned()
+                            .unwrap_or_else(|| json!([]))
+                    } else {
+                        json!(fleet_missing)
+                    },
+                    "sessions": if fleet_device_list.is_empty() {
+                        output
+                            .and_then(|output| output.get("switch_bgp_sessions"))
+                            .cloned()
+                            .unwrap_or_else(|| json!([]))
+                    } else {
+                        json!(fleet_sessions)
+                    },
+                    "devices": fleet_devices,
+                    "device_count": fleet_device_list.len(),
+                    "failed_device": output
+                        .and_then(|output| output.get("switch_fabric_failed_device"))
                         .cloned()
-                        .unwrap_or_else(|| json!([])),
-                    "sessions": output
-                        .and_then(|output| output.get("switch_bgp_sessions"))
-                        .cloned()
-                        .unwrap_or_else(|| json!([])),
-                    "observation_error": output
-                        .and_then(|output| output.get("switch_bgp_observation_error"))
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
+                        .unwrap_or(Value::Null),
+                    "observation_error": if fleet_failure.is_empty() {
+                        legacy_observation
+                    } else {
+                        fleet_failure
+                    },
                     "config_sha256": output
                         .and_then(|output| output.get("switch_bgp_config_sha256"))
                         .and_then(Value::as_str)
