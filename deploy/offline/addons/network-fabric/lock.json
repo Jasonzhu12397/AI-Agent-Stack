@@ -5,7 +5,7 @@
     "metallb": {
       "version": "v0.14.9",
       "file": "metallb-native.yaml",
-      "sha256": "951065e85692aa106f1bb5d5a487d9306154923a794ab1d82122881cbaf588e4",
+      "sha256": "6193d696d5bf0d55c79982d16cb532887e4c6bc12c4267e21c6969bfc446e9c5",
       "images": [
         "quay.io/metallb/controller:v0.14.9",
         "quay.io/metallb/speaker:v0.14.9"
@@ -14,7 +14,7 @@
     "frr_k8s": {
       "version": "v0.0.21",
       "file": "frr-k8s.yaml",
-      "sha256": "fb9320f386fc4ed7ddad22dd5b51315d9d7b545868a7e82d6d8997ed0c7307db",
+      "sha256": "ad6e9101e6a7968476946476a04ab309dc83e8a210774c3c0d5e18a9949668ef",
       "images": [
         "quay.io/metallb/frr-k8s:v0.0.21",
         "quay.io/frrouting/frr:10.4.1",
