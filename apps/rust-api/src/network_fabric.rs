@@ -1150,6 +1150,11 @@ mod tests {
             error.0,
             "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID"
         );
+        value["switch_bgp"]["management"]["credential_ref"] = json!("plugin://not-a-credential-id");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID"
+        );
     }
 
     #[test]
