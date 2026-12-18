@@ -162,7 +162,12 @@ from .post_pivot_lifecycle import (
 from .postflight import verify_target_postflight
 from .sriov_operator import SriovOperatorError, execute_sriov_operator
 from .storage_addon import StorageAddonInstallError, execute_storage_addon
-from .switch_fabric import (\n    SwitchFabricError,\n    SwitchFabricFleetError,\n    apply_switch_bgp,\n    apply_switch_bgp_fleet,\n)
+from .switch_fabric import (
+    SwitchFabricError,
+    SwitchFabricFleetError,
+    apply_switch_bgp,
+    apply_switch_bgp_fleet,
+)
 from .user_data_binding import (
     UserDataBindingError,
     bind_user_data,
@@ -1623,7 +1628,11 @@ def execute(
             fabric_value = payload.get("network_fabric")
             fabric_spec = fabric_value.get("spec", {}) if isinstance(fabric_value, dict) else {}
             switch_spec = fabric_spec.get("switch_bgp", {}) if isinstance(fabric_spec, dict) else {}
-            executor = (\n                apply_switch_bgp_fleet\n                if isinstance(switch_spec, dict) and switch_spec.get("devices")\n                else apply_switch_bgp\n            )
+            executor = (
+                apply_switch_bgp_fleet
+                if isinstance(switch_spec, dict) and switch_spec.get("devices")
+                else apply_switch_bgp
+            )
             evidence = executor(
                 fabric_value,
                 mode="apply" if apply_mode else "status",
