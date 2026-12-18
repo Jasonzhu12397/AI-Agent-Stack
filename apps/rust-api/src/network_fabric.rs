@@ -122,6 +122,148 @@ fn bool_field(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+
+fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
+    if let Some(topology) = spec.get("fabric_topology").filter(|v| !v.is_null()) {
+        if !bool_field(topology, "enabled") {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_INVALID"));
+        }
+        if topology.get("underlay_cidr").and_then(Value::as_str) != Some("10.254.0.0/16") {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED"));
+        }
+        if topology.get("loopback_cidr").and_then(Value::as_str) != Some("10.255.0.0/16") {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_LOOPBACK_CIDR_RESERVED"));
+        }
+        if topology.get("ibgp_mode").and_then(Value::as_str).unwrap_or("spine_route_reflector") != "spine_route_reflector" {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_IBGP_MODE_UNSUPPORTED"));
+        }
+        let devices = topology.get("devices").and_then(Value::as_array)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICES_REQUIRED"))?;
+        let links = topology.get("links").and_then(Value::as_array)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_LINKS_REQUIRED"))?;
+        let underlay = parse_cidr(&json!("10.254.0.0/16"), "NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED")?;
+        let loopbacks = parse_cidr(&json!("10.255.0.0/16"), "NETWORK_FABRIC_LOOPBACK_CIDR_RESERVED")?;
+        let mut ids = BTreeSet::new();
+        let mut loopback_ips = BTreeSet::new();
+        let mut spine_count = 0usize;
+        for device in devices {
+            let id = device.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
+                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_INVALID"))?;
+            let role = device.get("role").and_then(Value::as_str).unwrap_or("");
+            if !matches!(role, "spine" | "leaf" | "border_leaf") {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_ROLE_INVALID"));
+            }
+            if role == "spine" { spine_count += 1; }
+            if !ids.insert(id.to_string()) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_ID_DUPLICATE"));
+            }
+            let raw = device.get("loopback").and_then(Value::as_str).unwrap_or("");
+            let (ip_text, prefix_text) = raw.split_once('/')
+                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_LOOPBACK_INVALID"))?;
+            let ip: Ipv4Addr = ip_text.parse()
+                .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_LOOPBACK_INVALID"))?;
+            if prefix_text != "32" || !contains(loopbacks, ip) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_LOOPBACK_OUTSIDE_RESERVED_RANGE"));
+            }
+            if !loopback_ips.insert(ip) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_LOOPBACK_DUPLICATE"));
+            }
+        }
+        if spine_count == 0 {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_SPINE_ROUTE_REFLECTOR_REQUIRED"));
+        }
+        let mut link_ids = BTreeSet::new();
+        let mut networks: Vec<Cidr> = Vec::new();
+        let mut endpoint_ips = BTreeSet::new();
+        for link in links {
+            let id = link.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
+                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_ID_INVALID"))?;
+            if !link_ids.insert(id.to_string()) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_ID_DUPLICATE"));
+            }
+            let network = parse_cidr(link.get("cidr").unwrap_or(&Value::Null), "NETWORK_FABRIC_UNDERLAY_LINK_CIDR_INVALID")?;
+            if network.prefix != 31 || !contains(underlay, Ipv4Addr::from(network.bits)) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_OUTSIDE_RESERVED_RANGE"));
+            }
+            if networks.iter().any(|other| overlaps(*other, network)) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_OVERLAP"));
+            }
+            let endpoints = link.get("endpoints").and_then(Value::as_array)
+                .filter(|v| v.len() == 2)
+                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINTS_INVALID"))?;
+            let mut endpoint_devices = BTreeSet::new();
+            for endpoint in endpoints {
+                let device_id = endpoint.get("device_id").and_then(Value::as_str).unwrap_or("");
+                if !ids.contains(device_id) || !endpoint_devices.insert(device_id.to_string()) {
+                    return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_DEVICE_UNKNOWN"));
+                }
+                let ip: Ipv4Addr = endpoint.get("ip").and_then(Value::as_str).unwrap_or("")
+                    .parse().map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_IP_INVALID"))?;
+                if !contains(network, ip) {
+                    return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_OUTSIDE_LINK"));
+                }
+                if !endpoint_ips.insert(ip) {
+                    return Err(NetworkFabricError::new("NETWORK_FABRIC_UNDERLAY_ENDPOINT_DUPLICATE"));
+                }
+            }
+            networks.push(network);
+        }
+    }
+    if let Some(calico) = spec.get("calico_bgp").filter(|v| !v.is_null()) {
+        let local_asn = asn(calico.get("local_asn").unwrap_or(&Value::Null), "NETWORK_FABRIC_CALICO_ASN_INVALID")?;
+        let mode = calico.get("mode").and_then(Value::as_str).unwrap_or("");
+        if !matches!(mode, "node_mesh" | "route_reflector") {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_MODE_INVALID"));
+        }
+        let expected = calico.get("expected_node_names").and_then(Value::as_array)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_INVENTORY_REQUIRED"))?;
+        let nodes = calico.get("nodes").and_then(Value::as_array)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_INVENTORY_REQUIRED"))?;
+        let expected_names: BTreeSet<String> = expected.iter().filter_map(Value::as_str).map(str::to_string).collect();
+        if expected_names.len() != expected.len() {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_INVENTORY_REQUIRED"));
+        }
+        let mut actual_names = BTreeSet::new();
+        let mut router_ids = BTreeSet::new();
+        let mut transport_ips = BTreeSet::new();
+        let mut control_plane_names = BTreeSet::new();
+        for node in nodes {
+            let name = node.get("name").and_then(Value::as_str).unwrap_or("");
+            let role = node.get("role").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty() || !matches!(role, "control_plane" | "worker") || !actual_names.insert(name.to_string()) {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_INVALID"));
+            }
+            if role == "control_plane" { control_plane_names.insert(name.to_string()); }
+            let router: Ipv4Addr = node.get("router_id").and_then(Value::as_str).unwrap_or("")
+                .parse().map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_ADDRESS_INVALID"))?;
+            let transport: Ipv4Addr = node.get("transport_ip").and_then(Value::as_str).unwrap_or("")
+                .parse().map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_ADDRESS_INVALID"))?;
+            if !router_ids.insert(router) || !transport_ips.insert(transport) || router.is_unspecified() || transport.is_unspecified() {
+                return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_IDENTITY_DUPLICATE"));
+            }
+        }
+        if actual_names != expected_names {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH"));
+        }
+        let reflectors: Vec<String> = calico.get("route_reflectors").and_then(Value::as_array)
+            .map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        if reflectors.iter().any(|name| !actual_names.contains(name)) {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_INVALID"));
+        }
+        if mode == "route_reflector" && (reflectors.is_empty() || !reflectors.iter().any(|name| control_plane_names.contains(name))) {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_REQUIRED"));
+        }
+        if mode == "node_mesh" && !reflectors.is_empty() {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_UNEXPECTED"));
+        }
+        let _ = local_asn;
+    }
+    Ok(())
+}
+
 /// Validate a `NetworkFabric` document (`apiVersion/kind/spec` or a bare spec).
 pub fn validate(value: &Value) -> Result<Value> {
     let spec = match value.get("spec") {
@@ -1073,6 +1215,7 @@ pub fn validate(value: &Value) -> Result<Value> {
         let _ = customer_router_id;
     }
 
+    validate_reserved_fabric_domains(spec)?;
     let mut normalized = spec.clone();
     normalized["enabled"] = json!(true);
     normalized["addons"]["metallb"]["mode"] = json!(metallb_mode);
