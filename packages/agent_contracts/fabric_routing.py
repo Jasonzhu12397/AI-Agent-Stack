@@ -120,6 +120,10 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             devices[peer_id]["role"] == "spine" for peer_id in adjacency[device_id]
         ):
             _fail("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED")
+        if device["role"] == "spine" and not any(
+            devices[peer_id]["role"] in {"leaf", "border_leaf"} for peer_id in adjacency[device_id]
+        ):
+            _fail("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED")
 
     return {
         "enabled": True, "underlay_cidr": str(UNDERLAY), "loopback_cidr": str(LOOPBACKS),
