@@ -43,6 +43,7 @@ def fabric_payload():
                     "peers": [
                         {
                             "name": "dc-gateway-external",
+                            "node_name": "worker-1",
                             "local_ip": "10.10.10.11",
                             "peer_ip": "10.10.10.1",
                             "peer_asn": 65000,
