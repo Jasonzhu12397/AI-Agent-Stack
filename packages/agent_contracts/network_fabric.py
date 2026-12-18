@@ -270,6 +270,9 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
         bfd = {}
     if not isinstance(bfd, dict):
         raise NetworkFabricError("NETWORK_FABRIC_BGP_BFD_INVALID")
+    bfd_enabled = _bool(bfd.get("enabled"), "NETWORK_FABRIC_BGP_BFD_ENABLED_INVALID")
+    if bfd_enabled and len(name) > 59:
+        raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_BFD_NAME_TOO_LONG")
     families = value.get("address_families", ["ipv4"])
     if (
         not isinstance(families, list)
@@ -287,7 +290,7 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
         "peer_asn": peer_asn,
         "peer_type": peer_type,
         "vrf": _vrf(value.get("vrf", f"vrf-{plane.replace('_', '-')}")),
-        "bfd_enabled": _bool(bfd.get("enabled"), "NETWORK_FABRIC_BGP_BFD_ENABLED_INVALID"),
+        "bfd_enabled": bfd_enabled,
         "address_families": list(dict.fromkeys(families)),
         "export_policy": _policy(
             value.get("export_policy"),
