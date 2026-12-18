@@ -5,7 +5,7 @@ import pytest
 from apps.target_agent import switch_fabric
 from apps.target_agent.switch_fabric import SwitchFabricError, apply_switch_bgp
 from packages.agent_contracts.network_fabric import plan_network_fabric
-from tests.test_network_fabric import fabric_payload
+from tests.test_network_fabric import fabric_payload, fabric_topology_payload
 
 
 def management_payload():
@@ -638,3 +638,10 @@ def test_switch_fleet_accepts_fabric_only_spine_and_leaf_devices(monkeypatch):
         ("leaf-01", "10.255.0.11", []),
     ]
     assert result["switch_fabric_verified"] is True
+
+
+def test_direct_switch_apply_fails_closed_without_fabric_device_identity():
+    plan = plan_network_fabric(fabric_topology_payload())
+    with pytest.raises(SwitchFabricError) as error:
+        switch_fabric._fabric_device(plan)
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_TOPOLOGY_DEVICE_REQUIRED"
