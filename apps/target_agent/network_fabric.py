@@ -279,6 +279,17 @@ def _observe_load_balancer_services(
     return observed
 
 
+def _bgp_peer_node_name(item: dict[str, Any]) -> str | None:
+    spec = item.get("spec", {})
+    selectors = spec.get("nodeSelectors") if isinstance(spec, dict) else None
+    if not isinstance(selectors, list) or not selectors or not isinstance(selectors[0], dict):
+        return None
+    labels = selectors[0].get("matchLabels", {})
+    if not isinstance(labels, dict):
+        return None
+    node_name = labels.get("kubernetes.io/hostname")
+    return node_name if isinstance(node_name, str) else None
+
 def _observe_bgp_sessions(
     namespace: str,
     runner: Callable[..., dict[str, Any]],
@@ -550,14 +561,7 @@ def execute_network_fabric(
         "network_fabric_bgp_peers": [
             {
                 "name": item.get("metadata", {}).get("name"),
-                "node_name": (
-                    item.get("spec", {}).get("nodeSelectors", [{}])[0]
-                    .get("matchLabels", {}).get("kubernetes.io/hostname")
-                    if isinstance(item.get("spec", {}).get("nodeSelectors"), list)
-                    and item.get("spec", {}).get("nodeSelectors")
-                    and isinstance(item.get("spec", {}).get("nodeSelectors")[0], dict)
-                    else None
-                ),
+                "node_name": _bgp_peer_node_name(item),
                 "peer_address": item.get("spec", {}).get("peerAddress"),
                 "peer_asn": item.get("spec", {}).get("peerASN"),
             }
