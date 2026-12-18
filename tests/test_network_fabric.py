@@ -353,6 +353,10 @@ class FakeRunner:
                     "spec": {"type": "LoadBalancer", "loadBalancerIP": None,
                              "externalTrafficPolicy": "Local"},
                     "status": {"loadBalancer": {"ingress": [{"ip": "10.10.20.10"}]}},
+                }, {
+                    "metadata": {"namespace": "apps", "name": "pending"},
+                    "spec": {"type": "LoadBalancer", "loadBalancerIP": None},
+                    "status": {"loadBalancer": {"ingress": []}},
                 }]}),
             }
         if argv[:2] == ["get", "bgppeers.metallb.io"]:
@@ -419,7 +423,7 @@ def test_executor_reads_back_live_bgp_sessions():
     ]
     assert evidence["network_fabric_bgp_peers"][0]["name"] == "dc-gateway-business"
     assert evidence["network_fabric_bfd_profiles"] == ["dc-gateway-business-bfd"]
-    assert evidence["network_fabric_load_balancer_pending_services"] == []
+    assert evidence["network_fabric_load_balancer_pending_services"] == ["apps/pending"]
     assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
 
 
