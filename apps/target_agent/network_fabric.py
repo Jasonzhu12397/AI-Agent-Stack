@@ -573,7 +573,9 @@ def execute_network_fabric(
             if not isinstance(endpoint, dict):
                 continue
             conditions = endpoint.get("conditions", {})
-            if isinstance(conditions, dict) and conditions.get("ready") is False:
+            if isinstance(conditions, dict) and (
+                conditions.get("ready") is False or conditions.get("terminating") is True
+            ):
                 continue
             node_name = endpoint.get("nodeName")
             if isinstance(node_name, str) and node_name:
