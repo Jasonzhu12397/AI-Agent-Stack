@@ -521,6 +521,7 @@ def execute_network_fabric(
             or observed_spec.get("sourceAddress") != peer["local_ip"]
             or observed_spec.get("peerASN") != peer["peer_asn"]
             or observed_spec.get("myASN") != plan["routing"]["local_asn"]
+            or observed_spec.get("routerID") != peer["router_id"]
             or _bgp_peer_node_name(observed) != peer["node_name"]
         ):
             missing_peer_resources.append(peer["name"])
@@ -614,6 +615,7 @@ def execute_network_fabric(
                 "node_name": _bgp_peer_node_name(item),
                 "peer_address": item.get("spec", {}).get("peerAddress"),
                 "peer_asn": item.get("spec", {}).get("peerASN"),
+                "router_id": item.get("spec", {}).get("routerID"),
             }
             for item in bgp_peers
         ],
