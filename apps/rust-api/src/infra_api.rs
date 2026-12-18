@@ -398,7 +398,11 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
     if role == "bmc" && vlan.is_some() && bond.is_none() && direct_interface.is_none() {
         return Err("INFRA_NETWORK_BMC_INTERFACE_REQUIRED".into());
     }
-    let data_plane = match object.get("data_plane").and_then(Value::as_str).unwrap_or("netdevice") {
+    let data_plane = match object
+        .get("data_plane")
+        .and_then(Value::as_str)
+        .unwrap_or("netdevice")
+    {
         "netdevice" => "netdevice".to_string(),
         "dpdk" | "vfio-pci" if role == "sriov" => "vfio-pci".to_string(),
         _ => return Err("INFRA_NETWORK_DATA_PLANE_INVALID".into()),
@@ -614,9 +618,16 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
         if expected_name.is_some_and(|expected| expected != bond_name) {
             return Err("INFRA_NETWORK_STANDARD_BOND_NAME_MISMATCH".into());
         }
-        let members = bond.get("interfaces").and_then(Value::as_array).cloned().unwrap_or_default();
+        let members = bond
+            .get("interfaces")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         for member in members.iter().filter_map(Value::as_str) {
-            if bond_members.get(member).is_some_and(|owner| owner.as_str() != bond_name) {
+            if bond_members
+                .get(member)
+                .is_some_and(|owner| owner.as_str() != bond_name)
+            {
                 return Err("INFRA_NETWORK_BOND_MEMBER_REUSED".into());
             }
             bond_members.insert(member.to_string(), bond_name.to_string());

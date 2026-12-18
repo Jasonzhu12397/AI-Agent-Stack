@@ -174,7 +174,10 @@ pub fn validate(value: &Value) -> Result<Value> {
             .get("service_pool")
             .map(|pool| !pool.is_null())
             .unwrap_or(false);
-        if plane.get("auto_assign").is_some_and(|value| !value.is_boolean()) {
+        if plane
+            .get("auto_assign")
+            .is_some_and(|value| !value.is_boolean())
+        {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_PLANE_AUTO_ASSIGN_INVALID",
             ));
@@ -298,7 +301,9 @@ pub fn validate(value: &Value) -> Result<Value> {
             .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_INVALID"))?
             .to_string();
         if !peer_names.insert(name.clone()) {
-            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_DUPLICATE"));
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_NAME_DUPLICATE",
+            ));
         }
         let node_name = peer
             .get("node_name")
@@ -307,8 +312,12 @@ pub fn validate(value: &Value) -> Result<Value> {
                 let bytes = node.as_bytes();
                 !bytes.is_empty()
                     && bytes.len() <= 63
-                    && bytes.first().is_some_and(|byte| byte.is_ascii_alphanumeric())
-                    && bytes.last().is_some_and(|byte| byte.is_ascii_alphanumeric())
+                    && bytes
+                        .first()
+                        .is_some_and(|byte| byte.is_ascii_alphanumeric())
+                    && bytes
+                        .last()
+                        .is_some_and(|byte| byte.is_ascii_alphanumeric())
                     && bytes.iter().all(|byte| {
                         byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.')
                     })
@@ -350,12 +359,14 @@ pub fn validate(value: &Value) -> Result<Value> {
             .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"))?
             .unwrap_or(local_ip);
         if router_id.is_unspecified() || router_id.is_multicast() || router_id.is_loopback() {
-            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"));
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID",
+            ));
         }
         if local_ip == peer_ip {
             return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
         }
-        if !peer_endpoints.insert((node_name, peer_ip)) {
+        if !peer_endpoints.insert((node_name.clone(), peer_ip)) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE",
             ));
@@ -456,7 +467,10 @@ pub fn validate(value: &Value) -> Result<Value> {
             "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
         ));
     }
-    let vendor = switch.get("vendor").and_then(Value::as_str).unwrap_or("sonic");
+    let vendor = switch
+        .get("vendor")
+        .and_then(Value::as_str)
+        .unwrap_or("sonic");
     if switch
         .get("peer_groups")
         .is_some_and(|value| !value.is_array())
@@ -494,21 +508,34 @@ pub fn validate(value: &Value) -> Result<Value> {
             group.get("peer_asn").unwrap_or(&Value::Null),
             "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_INVALID",
         )?;
-        if group.get("keepalive_seconds").is_some_and(|value| !value.is_u64())
-            || group.get("hold_seconds").is_some_and(|value| !value.is_u64())
+        if group
+            .get("keepalive_seconds")
+            .is_some_and(|value| !value.is_u64())
+            || group
+                .get("hold_seconds")
+                .is_some_and(|value| !value.is_u64())
         {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID",
             ));
         }
-        let keepalive = group.get("keepalive_seconds").and_then(Value::as_u64).unwrap_or(3);
-        let hold = group.get("hold_seconds").and_then(Value::as_u64).unwrap_or(9);
+        let keepalive = group
+            .get("keepalive_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(3);
+        let hold = group
+            .get("hold_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(9);
         if keepalive == 0 || keepalive > 65535 || hold < keepalive * 3 || hold > 65535 {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID",
             ));
         }
-        if group.get("bfd_enabled").is_some_and(|value| !value.is_boolean()) {
+        if group
+            .get("bfd_enabled")
+            .is_some_and(|value| !value.is_boolean())
+        {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_BFD_INVALID",
             ));
@@ -522,9 +549,7 @@ pub fn validate(value: &Value) -> Result<Value> {
             ));
         }
         let families = group.get("address_families").and_then(Value::as_array);
-        if families.is_some_and(|items| {
-            items.len() != 1 || items[0].as_str() != Some("ipv4")
-        }) {
+        if families.is_some_and(|items| items.len() != 1 || items[0].as_str() != Some("ipv4")) {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_PEER_GROUP_ADDRESS_FAMILY_UNSUPPORTED",
             ));
@@ -538,9 +563,10 @@ pub fn validate(value: &Value) -> Result<Value> {
     }
     for (name, local_ip, peer_ip, peer_asn, plane, _router_id) in &peer_map {
         let upper = name.to_uppercase();
-        let Some(neighbor) = neighbors.iter().find(|n| {
-            n.get("name").and_then(Value::as_str) == Some(name.as_str())
-        }) else {
+        let Some(neighbor) = neighbors
+            .iter()
+            .find(|n| n.get("name").and_then(Value::as_str) == Some(name.as_str()))
+        else {
             return Err(NetworkFabricError::new(
                 "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
             ));
@@ -614,9 +640,7 @@ pub fn validate(value: &Value) -> Result<Value> {
                 .iter()
                 .find(|group| group.get("name").and_then(Value::as_str) == Some(group_name))
                 .ok_or_else(|| {
-                    NetworkFabricError::new(
-                        "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING",
-                    )
+                    NetworkFabricError::new("NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING")
                 })?;
             let group_asn = asn(
                 group.get("peer_asn").unwrap_or(&Value::Null),
@@ -1005,66 +1029,84 @@ mod tests {
     #[test]
     fn accepts_multiple_node_scoped_business_peers() {
         let mut value = sample();
-        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-worker-2",
-            "node_name": "worker-2",
-            "plane": "external_data",
-            "local_ip": "10.10.10.12",
-            "peer_ip": "10.10.10.1",
-            "peer_asn": 65000,
-            "peer_type": "external"
-        }));
-        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-worker-2",
-            "plane": "external_data",
-            "local_ip": "10.10.10.1",
-            "peer_ip": "10.10.10.12",
-            "peer_asn": 65010
-        }));
+        value["routing"]["bgp"]["peers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-worker-2",
+                "node_name": "worker-2",
+                "plane": "external_data",
+                "local_ip": "10.10.10.12",
+                "peer_ip": "10.10.10.1",
+                "peer_asn": 65000,
+                "peer_type": "external"
+            }));
+        value["switch_bgp"]["neighbors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-worker-2",
+                "plane": "external_data",
+                "local_ip": "10.10.10.1",
+                "peer_ip": "10.10.10.12",
+                "peer_asn": 65010
+            }));
         assert!(validate(&value).is_ok());
     }
 
     #[test]
     fn accepts_redundant_gateways_for_one_node() {
         let mut value = sample();
-        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-secondary",
-            "node_name": "worker-1",
-            "plane": "external_data",
-            "local_ip": "10.10.10.11",
-            "peer_ip": "10.10.10.2",
-            "peer_asn": 65000,
-            "peer_type": "external"
-        }));
-        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-secondary",
-            "plane": "external_data",
-            "local_ip": "10.10.10.2",
-            "peer_ip": "10.10.10.11",
-            "peer_asn": 65010
-        }));
+        value["routing"]["bgp"]["peers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-secondary",
+                "node_name": "worker-1",
+                "plane": "external_data",
+                "local_ip": "10.10.10.11",
+                "peer_ip": "10.10.10.2",
+                "peer_asn": 65000,
+                "peer_type": "external"
+            }));
+        value["switch_bgp"]["neighbors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-secondary",
+                "plane": "external_data",
+                "local_ip": "10.10.10.2",
+                "peer_ip": "10.10.10.11",
+                "peer_asn": 65010
+            }));
         assert!(validate(&value).is_ok());
     }
 
     #[test]
     fn rejects_duplicate_node_peer_endpoint() {
         let mut value = sample();
-        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-worker-1-duplicate",
-            "node_name": "worker-1",
-            "plane": "external_data",
-            "local_ip": "10.10.10.11",
-            "peer_ip": "10.10.10.1",
-            "peer_asn": 65000,
-            "peer_type": "external"
-        }));
-        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
-            "name": "dc-gateway-worker-1-duplicate",
-            "plane": "external_data",
-            "local_ip": "10.10.10.1",
-            "peer_ip": "10.10.10.11",
-            "peer_asn": 65010
-        }));
+        value["routing"]["bgp"]["peers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-worker-1-duplicate",
+                "node_name": "worker-1",
+                "plane": "external_data",
+                "local_ip": "10.10.10.11",
+                "peer_ip": "10.10.10.1",
+                "peer_asn": 65000,
+                "peer_type": "external"
+            }));
+        value["switch_bgp"]["neighbors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "dc-gateway-worker-1-duplicate",
+                "plane": "external_data",
+                "local_ip": "10.10.10.1",
+                "peer_ip": "10.10.10.11",
+                "peer_asn": 65010
+            }));
         assert_eq!(
             validate(&value).unwrap_err(),
             NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE".into())
@@ -1302,5 +1344,4 @@ mod tests {
             "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID"
         );
     }
-
 }
