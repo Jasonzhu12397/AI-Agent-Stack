@@ -525,6 +525,14 @@ function addCalicoNode(): void {
   });
 }
 
+function removeFabricLink(id: string): void {
+  fabricLinks.value = fabricLinks.value.filter((link) => link.id !== id);
+}
+
+function removeCalicoNode(name: string): void {
+  calicoNodes.value = calicoNodes.value.filter((node) => node.name !== name);
+}
+
 function switchDeviceNeighbors(peerNames: string[]): Record<string, unknown>[] {
   return activePeers.value
     .filter((peer) => peerNames.includes(peer.name))
@@ -1278,7 +1286,7 @@ const pendingLoadBalancerServices = computed(
               </el-table-column>
               <el-table-column label="Action" width="85" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="danger" @click="fabricLinks = fabricLinks.filter((link) => link.id !== row.id)">Remove</el-button>
+                  <el-button link type="danger" @click="removeFabricLink(row.id)">Remove</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -1327,7 +1335,7 @@ const pendingLoadBalancerServices = computed(
               </el-table-column>
               <el-table-column label="Action" width="85" fixed="right">
                 <template #default="{ row }">
-                  <el-button link type="danger" @click="calicoNodes = calicoNodes.filter((node) => node !== row)">Remove</el-button>
+                  <el-button link type="danger" @click="removeCalicoNode(row.name)">Remove</el-button>
                 </template>
               </el-table-column>
             </el-table>
