@@ -228,6 +228,11 @@ spec:
     spec:
       serviceAccountName: eph-agent
       automountServiceAccountToken: true
+      # The EPH must observe its own NICs, bonds and VLANs before registering
+      # BareMetalHosts; without the host network namespace `ip -j link show`
+      # only sees pod interfaces and the Metal3 link gate fails closed.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -282,6 +287,8 @@ spec:
               value: "true"
             - name: AGENT_RUNTIME
               value: pod
+            - name: EPH_HOST_LINK_NETNS
+              value: host
             - name: AGENT_POD_NAME
               valueFrom:
                 fieldRef:

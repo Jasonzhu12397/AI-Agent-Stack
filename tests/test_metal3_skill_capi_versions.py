@@ -263,6 +263,55 @@ def test_eph_host_link_evidence_records_operstate():
     assert evidence["down"] == []
 
 
+def test_pod_runtime_without_host_netns_refuses_to_guess_links(monkeypatch):
+    monkeypatch.setenv("AGENT_RUNTIME", "pod")
+    monkeypatch.delenv("EPH_HOST_LINK_NETNS", raising=False)
+    monkeypatch.delenv("EPH_HOST_LINK_INVENTORY", raising=False)
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_INVENTORY_ISOLATED_NETNS"):
+        metal3_skill._observe_host_link_states()
+
+
+def test_host_inventory_file_is_used_when_the_pod_shares_the_host_netns(monkeypatch, tmp_path):
+    inventory = tmp_path / "links.json"
+    inventory.write_text(
+        json.dumps(
+            {
+                "links": [
+                    {
+                        "name": "bond_control",
+                        "flags": ["BROADCAST", "UP"],
+                        "operstate": "up",
+                        "mtu": 1500,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENT_RUNTIME", "pod")
+    monkeypatch.setenv("EPH_HOST_LINK_INVENTORY", str(inventory))
+    states = metal3_skill._observe_host_link_states()
+    assert states == [
+        {"name": "bond_control", "flags": ["BROADCAST", "UP"], "operstate": "up", "mtu": 1500}
+    ]
+
+
+def test_stale_host_inventory_is_rejected(monkeypatch, tmp_path):
+    inventory = tmp_path / "links.json"
+    inventory.write_text(
+        json.dumps([{"name": "bond_control", "operstate": "up"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EPH_HOST_LINK_INVENTORY", str(inventory))
+    import os
+    import time
+
+    os.utime(inventory, (time.time() - 600, time.time() - 600))
+    monkeypatch.setenv("EPH_HOST_LINK_INVENTORY_MAX_AGE", "60")
+    with pytest.raises(Metal3SkillError, match="METAL3_HOST_LINK_INVENTORY_STALE"):
+        metal3_skill._observe_host_link_states()
+
+
 def test_eph_link_mtus_follow_the_planned_segments():
     from packages.agent_contracts.infra_networks import eph_host_link_mtus
 

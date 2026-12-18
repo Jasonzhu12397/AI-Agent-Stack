@@ -114,6 +114,16 @@ report the MTU the check fails with
 `METAL3_HOST_LINK_MTU_UNVERIFIED:<link>`. Target-host bonds and VLANs are
 deliberately not checked here: cloud-init creates them after provisioning.
 
+The EPH agent must observe the *host* network namespace. The bundled
+`deploy/agents/eph-agent.yaml` therefore runs with `hostNetwork: true` and sets
+`EPH_HOST_LINK_NETNS=host`. If an installation cannot use the host network, it
+must write `ip -j link show` output (or the equivalent list of
+`{name, operstate, flags, mtu}`) to a file and point
+`EPH_HOST_LINK_INVENTORY` at it; `EPH_HOST_LINK_INVENTORY_MAX_AGE` (seconds,
+default 300) rejects stale files. A pod without either source fails with
+`METAL3_HOST_LINK_INVENTORY_ISOLATED_NETNS` instead of reading pod interfaces
+and reporting a misleading missing link.
+
 ## What still requires real hardware
 
 The repository unit tests mock Redfish and kubectl responses. They do not prove:

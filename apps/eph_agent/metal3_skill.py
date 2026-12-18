@@ -378,7 +378,50 @@ def _probe_bmc_reachability(
     return results
 
 
+def _read_host_link_inventory() -> list[dict[str, Any]] | None:
+    """Read a host-side inventory when the agent cannot see the host netns."""
+
+    path = os.environ.get("EPH_HOST_LINK_INVENTORY", "").strip()
+    if not path:
+        return None
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE") from exc
+    try:
+        document = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID") from exc
+    if isinstance(document, dict):
+        document = document.get("links")
+    if not isinstance(document, list):
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID")
+    max_age = os.environ.get("EPH_HOST_LINK_INVENTORY_MAX_AGE", "300").strip()
+    try:
+        max_age_seconds = int(max_age)
+    except ValueError as exc:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID") from exc
+    if max_age_seconds < 0:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID")
+    if max_age_seconds:
+        try:
+            age = time.time() - Path(path).stat().st_mtime
+        except OSError as exc:
+            raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE") from exc
+        if age > max_age_seconds:
+            raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_STALE")
+    return document
+
+
 def _observe_host_link_states() -> list[dict[str, Any]]:
+    inventory = _read_host_link_inventory()
+    if inventory is not None:
+        return _normalize_link_states(inventory)
+    if (
+        os.environ.get("AGENT_RUNTIME", "").strip().lower() == "pod"
+        and os.environ.get("EPH_HOST_LINK_NETNS", "").strip().lower() != "host"
+    ):
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_ISOLATED_NETNS")
     completed = subprocess.run(
         ["ip", "-j", "link", "show"],
         stdin=subprocess.DEVNULL,
@@ -395,10 +438,17 @@ def _observe_host_link_states() -> list[dict[str, Any]]:
         raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE") from exc
     if not isinstance(items, list):
         raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
+    return _normalize_link_states(items)
+
+
+def _normalize_link_states(items: list[Any]) -> list[dict[str, Any]]:
     links = []
     for item in items:
-        if not isinstance(item, dict) or not isinstance(item.get("ifname"), str):
-            continue
+        if not isinstance(item, dict):
+            raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID")
+        name = item.get("name", item.get("ifname"))
+        if not isinstance(name, str) or not name:
+            raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_INVALID")
         flags = item.get("flags")
         normalized_flags = (
             [str(flag) for flag in flags if isinstance(flag, str)]
@@ -407,7 +457,7 @@ def _observe_host_link_states() -> list[dict[str, Any]]:
         )
         links.append(
             {
-                "name": item["ifname"],
+                "name": name,
                 "flags": normalized_flags,
                 "operstate": str(item.get("operstate") or "").lower(),
                 "mtu": item.get("mtu") if isinstance(item.get("mtu"), int) else None,
