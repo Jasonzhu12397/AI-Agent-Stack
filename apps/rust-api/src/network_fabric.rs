@@ -357,6 +357,16 @@ pub fn validate(value: &Value) -> Result<Value> {
             peer.get("peer_asn").unwrap_or(&Value::Null),
             "NETWORK_FABRIC_BGP_PEER_ASN_INVALID",
         )?;
+        let bfd_enabled = peer
+            .get("bfd")
+            .and_then(|bfd| bfd.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if bfd_enabled && name.len() > 59 {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_BFD_NAME_TOO_LONG",
+            ));
+        }
         let peer_type = peer
             .get("peer_type")
             .and_then(Value::as_str)
