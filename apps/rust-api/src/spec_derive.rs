@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 
-const NETWORK_SPEC_VERSION: i64 = 2;
+const NETWORK_SPEC_VERSION: i64 = 3;
 
 fn network_by_role<'a>(plan: &'a Value, role: &str) -> Option<&'a Value> {
     plan.get("networks")?
