@@ -434,7 +434,9 @@ def execute_network_fabric(
             "network_fabric_plan": plan,
             "network_fabric_rendered_objects": [
                 {"kind": doc.get("kind"), "name": doc.get("metadata", {}).get("name")}
-                for doc in (render_calico_bgp_manifests(plan) + render_network_fabric_manifests(plan))
+                for doc in (
+                    render_calico_bgp_manifests(plan) + render_network_fabric_manifests(plan)
+                )
             ],
             "network_fabric_calico_bgp_rendered_objects": [
                 {"kind": doc.get("kind"), "name": doc.get("metadata", {}).get("name")}
@@ -778,7 +780,11 @@ def execute_network_fabric(
             (item for item in calico_bgp_configurations
              if item.get("metadata", {}).get("name") == "default"), None
         )
-        observed_spec = observed_default.get("spec", {}) if isinstance(observed_default, dict) else {}
+        observed_spec = (
+            observed_default.get("spec", {})
+            if isinstance(observed_default, dict)
+            else {}
+        )
         calico_config_ready = (
             observed_spec.get("asNumber") == calico["local_asn"]
             and observed_spec.get("nodeToNodeMeshEnabled") == (calico["mode"] == "node_mesh")
@@ -793,9 +799,17 @@ def execute_network_fabric(
         )
         for node in calico["nodes"]:
             observed = nodes_by_name.get(node["name"])
-            observed_bgp = observed.get("spec", {}).get("bgp", {}) if isinstance(observed, dict) else {}
+            observed_bgp = (
+                observed.get("spec", {}).get("bgp", {})
+                if isinstance(observed, dict)
+                else {}
+            )
             observed_metadata = observed.get("metadata", {}) if isinstance(observed, dict) else {}
-            observed_labels = observed_metadata.get("labels", {}) if isinstance(observed_metadata, dict) else {}
+            observed_labels = (
+                observed_metadata.get("labels", {})
+                if isinstance(observed_metadata, dict)
+                else {}
+            )
             is_reflector = node["name"] in calico["route_reflectors"]
             expected_role_label = "route-reflector" if is_reflector else node["role"]
             if (
@@ -829,8 +843,13 @@ def execute_network_fabric(
         }
         for name, expected_peer_spec in expected_calico_peers.items():
             observed_peer = observed_calico_peers.get(name)
-            observed_peer_spec = observed_peer.get("spec", {}) if isinstance(observed_peer, dict) else {}
-            if any(observed_peer_spec.get(key) != value for key, value in expected_peer_spec.items()):
+            observed_peer_spec = (
+                observed_peer.get("spec", {}) if isinstance(observed_peer, dict) else {}
+            )
+            if any(
+                observed_peer_spec.get(key) != value
+                for key, value in expected_peer_spec.items()
+            ):
                 calico_config_ready = False
                 break
             if observed_peer_spec.get("asNumber") != calico["local_asn"]:
@@ -913,7 +932,10 @@ def execute_network_fabric(
         "network_fabric_calico_bgp": {
             "enabled": bool(plan.get("calico_bgp")),
             "mode": plan.get("calico_bgp", {}).get("mode") if plan.get("calico_bgp") else None,
-            "local_asn": plan.get("calico_bgp", {}).get("local_asn") if plan.get("calico_bgp") else None,
+            "local_asn": (
+                plan.get("calico_bgp", {}).get("local_asn")
+                if plan.get("calico_bgp") else None
+            ),
             "ready": calico_config_ready,
             "nodes": sorted(
                 item.get("metadata", {}).get("name") for item in calico_nodes
@@ -922,7 +944,9 @@ def execute_network_fabric(
             "peers": sorted(
                 item.get("metadata", {}).get("name") for item in calico_bgp_peers
                 if isinstance(item.get("metadata"), dict)
-                and item.get("metadata", {}).get("labels", {}).get("ai-agent-stack.io/managed-by") == "ai-agent-stack"
+                and item.get("metadata", {}).get("labels", {}).get(
+                    "ai-agent-stack.io/managed-by"
+                ) == "ai-agent-stack"
             ),
         },
         "bgp_sessions": sessions,
