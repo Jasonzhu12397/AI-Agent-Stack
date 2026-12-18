@@ -593,6 +593,11 @@ pub fn validate(value: &Value) -> Result<Value> {
             ));
         }
         if let Some(group_name) = neighbor.get("peer_group").and_then(Value::as_str) {
+            if vendor == "cisco_ios_xr" {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_PEER_GROUP_VENDOR_UNSUPPORTED",
+                ));
+            }
             if group_name.is_empty()
                 || group_name.len() > 63
                 || !group_name
