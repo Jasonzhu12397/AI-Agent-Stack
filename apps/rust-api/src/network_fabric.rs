@@ -456,6 +456,59 @@ pub fn validate(value: &Value) -> Result<Value> {
             "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
         ));
     }
+    let vendor = switch.get("vendor").and_then(Value::as_str).unwrap_or("sonic");
+    let groups = switch
+        .get("peer_groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut group_names = BTreeSet::new();
+    for group in &groups {
+        let name = group.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty()
+            || name.len() > 63
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_NAME_INVALID",
+            ));
+        }
+        if !group_names.insert(name.to_string()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_NAME_DUPLICATE",
+            ));
+        }
+        let group_asn = asn(
+            group.get("peer_asn").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_INVALID",
+        )?;
+        let keepalive = group.get("keepalive_seconds").and_then(Value::as_u64).unwrap_or(3);
+        let hold = group.get("hold_seconds").and_then(Value::as_u64).unwrap_or(9);
+        if keepalive == 0 || keepalive > 65535 || hold < keepalive * 3 || hold > 65535 {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID",
+            ));
+        }
+        if group.get("bfd_enabled").is_some_and(|value| !value.is_boolean()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_BFD_INVALID",
+            ));
+        }
+        let families = group.get("address_families").and_then(Value::as_array);
+        if families.is_some_and(|items| {
+            items.len() != 1 || items[0].as_str() != Some("ipv4")
+        }) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_ADDRESS_FAMILY_UNSUPPORTED",
+            ));
+        }
+        if vendor == "cisco_ios_xr" {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_VENDOR_UNSUPPORTED",
+            ));
+        }
+        let _ = group_asn;
+    }
     for (name, local_ip, peer_ip, peer_asn, plane, _router_id) in &peer_map {
         let upper = name.to_uppercase();
         let Some(neighbor) = neighbors.iter().find(|n| {
@@ -503,6 +556,25 @@ pub fn validate(value: &Value) -> Result<Value> {
             return Err(NetworkFabricError::new(&format!(
                 "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_ASN_MISMATCH"
             )));
+        }
+        if let Some(group_name) = neighbor.get("peer_group").and_then(Value::as_str) {
+            let group = groups
+                .iter()
+                .find(|group| group.get("name").and_then(Value::as_str) == Some(group_name))
+                .ok_or_else(|| {
+                    NetworkFabricError::new(
+                        "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING",
+                    )
+                })?;
+            let group_asn = asn(
+                group.get("peer_asn").unwrap_or(&Value::Null),
+                "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_INVALID",
+            )?;
+            if group_asn != neighbor_asn {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_PEER_GROUP_ASN_MISMATCH",
+                ));
+            }
         }
     }
 
