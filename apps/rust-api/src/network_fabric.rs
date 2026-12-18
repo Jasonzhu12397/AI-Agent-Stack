@@ -807,6 +807,10 @@ pub fn validate(value: &Value) -> Result<Value> {
                 || device_id.len() > 63
                 || !device_id
                     .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+                || !device_id
+                    .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
                 || !device_ids.insert(device_id.to_string())
             {
