@@ -861,6 +861,10 @@ def apply_switch_bgp(
         if session["state"].lower() in ("established", "estab")
     }
     expected = [neighbor["peer_ip"] for neighbor in switch["neighbors"]]
+    selected_fabric = _fabric_device(plan)
+    if selected_fabric:
+        expected.extend(peer["loopback"].split("/")[0] for peer in selected_fabric["peers"])
+    expected = list(dict.fromkeys(expected))
     missing = [address for address in expected if address not in established]
     verified = bool(expected) and not missing and not observation_error
     if transport == "netconf":
