@@ -174,3 +174,42 @@ Existing switch_bgp.devices[].neighbors and Kubernetes routing.bgp.peers are the
 ## Implementation status
 
 Implementation progress (2026-12-18): the shared Python NetworkFabric plan now accepts a separate `customer_edge` object, resolves its target against `switch_bgp.devices`, rejects non-Border-Leaf targets and workload-peer address collisions, and keeps customer peers out of MetalLB manifest rendering. A fail-closed FRR-style renderer requires explicit import/export policy and maximum-prefix. The Rust NetworkFabric validator independently checks the managed Border Leaf target, ASN/address/policy/maximum-prefix fields and workload-peer separation. Python and Rust unit tests have been added for the new contract. These tests have not yet been executed in this development session. This is contract/validation progress, not a completed deployment loop: Target Agent device-specific apply/read-back/rollback, Rust API CRUD and revision lifecycle, dedicated Studio Customer Connectivity UI, topology/link modeling, vendor-specific adapters and hardware acceptance remain outstanding. Do not mark Customer PE deployment as production-ready until those layers and CI are verified.
+
+
+## Dedicated switch internal network and Calico iBGP declaration
+
+The product must provision a dedicated `fabric_underlay` network for
+switch-to-switch connectivity. This network is mandatory for a routed
+Spine/Leaf fabric and is not allowed to reuse or borrow any existing network,
+subnet, VLAN, VRF or address pool. In particular, it must never reuse
+`bond-control`, `bond-data`, `bond-dpdk`, `bond-roce`, Calico Pod/Service
+CIDRs, MetalLB VIP pools, API/registry VIPs, customer prefixes or management
+networks.
+
+Use dedicated routed point-to-point prefixes for Spine–Leaf and
+Leaf–Border-Leaf links, and a separate dedicated loopback pool for switch
+router IDs. The Fabric Controller must own allocation and overlap checks.
+The underlay supplies loopback reachability; switch fabric iBGP then runs
+over those loopbacks with Spine Route Reflectors. Fabric links are switch
+ports and must not be modeled as host bond interfaces.
+
+Calico is the Kubernetes cluster network in this product. **Every Kubernetes
+node, including control-plane and Worker nodes, participates in Calico
+node-to-node iBGP.** This is a separate BGP domain from switch fabric iBGP.
+For small clusters, Calico node-to-node mesh may be used; for larger clusters,
+dedicated Calico route reflectors may be configured, with all other Kubernetes
+nodes explicitly modeled as RR clients. Calico's ASN, node identities,
+transport addresses, peer topology and route policies are independent of the
+switch fabric ASN and switch Spine RR set.
+
+MetalLB/FRR-K8s remains a third, separate service-edge routing function:
+per-node FRR-K8s instances advertise selected Service VIPs from
+`bond-data` to Border Leaf eBGP peers. It must not replace Calico BGP or be
+used to represent Calico node-to-node iBGP. The GUI and APIs must expose
+separate pages/resources for Switch Underlay, Switch Fabric iBGP, Calico
+Cluster iBGP, Worker Service eBGP and Customer/DC Edge eBGP.
+
+The validation gate must reject overlapping address pools across these
+domains, require an explicit Calico BGP identity for every Kubernetes node,
+and block a fabric deployment if any switch link is assigned from an existing
+network pool. These are product invariants, not optional operator hints.
