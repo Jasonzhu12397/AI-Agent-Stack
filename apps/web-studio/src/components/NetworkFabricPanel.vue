@@ -359,9 +359,12 @@ async function refreshStatus(): Promise<void> {
         detail = "missing BFD profiles: " + fabric.missing_bfd_profiles.join(", ");
       }
       if (fabric && !detail && fabric.unadvertised_load_balancer_services.length) {
-        detail = "LoadBalancer VIPs not present in FRR running config: " +
+        detail = "LoadBalancer VIP routes missing on configured nodes: " +
           fabric.unadvertised_load_balancer_services
-            .map((service) => String(service.namespace) + "/" + String(service.name))
+            .map((service) => {
+              const nodes = Array.isArray(service.nodes) ? service.nodes.join(", ") : "unknown";
+              return String(service.namespace) + "/" + String(service.name) + " (" + nodes + ")";
+            })
             .join(", ");
       }
       if (fabric && !detail && fabric.bgp_missing_peers.length) {
