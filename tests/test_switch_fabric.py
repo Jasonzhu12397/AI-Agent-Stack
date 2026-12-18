@@ -519,3 +519,14 @@ def test_switch_fleet_gate_requires_every_device_gate_to_be_ready(monkeypatch):
     )
     assert evidence["switch_fabric_verified"] is True
     assert evidence["switch_fabric_gate_ready"] is False
+
+
+def test_switch_fleet_rejects_empty_device_inventory_before_side_effects():
+    payload = _fleet_payload()
+    payload["spec"]["switch_bgp"]["devices"] = []
+    with pytest.raises(switch_fabric.SwitchFabricFleetError) as error:
+        switch_fabric.apply_switch_bgp_fleet(
+            payload, mode="apply", deployment_id="nf-fleet", change_approval_id="CHG-1"
+        )
+    assert error.value.code == "NETWORK_FABRIC_SWITCH_FLEET_DEVICES_REQUIRED"
+    assert error.value.side_effects is False
