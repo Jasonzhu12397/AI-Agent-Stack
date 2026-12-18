@@ -240,7 +240,7 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
         for (device_id, role) in &device_roles {
             if matches!(role.as_str(), "leaf" | "border_leaf")
                 && !adjacency.get(device_id).is_some_and(|neighbors| {
-                    neighbors.iter().any(|neighbor| device_roles.get(neighbor).is_some_and(|r| r == "spine"))
+                    neighbors.iter().any(|neighbor| device_roles.get(neighbor).is_some_and(|r| r.as_str() == "spine"))
                 })
             {
                 return Err(NetworkFabricError::new("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED"));
