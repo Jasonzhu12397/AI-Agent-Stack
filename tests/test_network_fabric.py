@@ -933,3 +933,25 @@ def test_fabric_topology_requires_explicit_switch_physical_interface():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID"
+
+
+def test_network_fabric_plan_includes_calico_bgp_resources():
+    payload = fabric_payload()
+    payload["spec"]["calico_bgp"] = {
+        "local_asn": 64512,
+        "mode": "node_mesh",
+        "expected_node_names": ["control-1", "worker-1"],
+        "nodes": [
+            {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
+            {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"},
+        ],
+    }
+    result = execute_network_fabric(
+        payload,
+        runner=lambda *args, **kwargs: {"available": True, "returncode": 0, "stdout": ""},
+        mode="plan",
+        deployment_id="nf-calico-plan",
+    )
+    assert {item["kind"] for item in result["network_fabric_calico_bgp_rendered_objects"]} == {
+        "BGPConfiguration", "Node"
+    }
