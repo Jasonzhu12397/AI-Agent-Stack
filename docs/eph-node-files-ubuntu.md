@@ -28,7 +28,7 @@ The bundle is data-driven through environment variables supplied by the
 | Variable | Required | Default |
 | --- | --- | --- |
 | `EPH_ADVERTISE_ADDRESS` | no | first global IPv4 on the management interface |
-| `EPH_MANAGEMENT_INTERFACE` | no | interface of the IPv4 default route, otherwise the first global IPv4 interface |
+| `EPH_MANAGEMENT_INTERFACE` | no | `bond-control` |
 | `EPH_NODE_NAME` | no | short hostname |
 | `EPH_KUBERNETES_VERSION` | no | `kubeadm version -o short` |
 | `EPH_POD_SUBNET` | no | `10.244.0.0/16` |
