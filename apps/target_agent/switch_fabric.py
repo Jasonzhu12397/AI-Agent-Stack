@@ -831,7 +831,11 @@ def apply_switch_bgp_fleet(
         if not isinstance(management, dict):
             raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_MANAGEMENT_REQUIRED", {}, False)
         credential_ref = str(management.get("credential_ref") or "")
-        if not (credential_ref.startswith("env:") or credential_ref.startswith("file:")):
+        if not (
+            credential_ref.startswith("env:")
+            or credential_ref.startswith("file:")
+            or (credential_ref.startswith("plugin://") and management.get("password"))
+        ):
             raise SwitchFabricFleetError(
                 "NETWORK_FABRIC_SWITCH_FLEET_CREDENTIAL_REFERENCE_UNSUPPORTED", {}, False
             )
