@@ -1,7 +1,5 @@
 """Calico BGP domain manifest rendering for the Target Agent."""
 
-from __future__ import annotations
-
 from typing import Any
 
 
