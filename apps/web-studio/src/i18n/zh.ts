@@ -2677,4 +2677,5 @@ export const zhCN: Record<string, string> = {
   "Switch": "交换机",
   "BGP verification": "BGP 验证状态",
   "Missing peers": "缺失邻居",
+  "Fabric batch stopped; see failed device below.": "Fabric 批次已停止；请查看失败设备。",
 };
