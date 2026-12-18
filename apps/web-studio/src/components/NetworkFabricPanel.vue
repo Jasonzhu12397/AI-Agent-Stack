@@ -392,6 +392,18 @@ async function refreshStatus(): Promise<void> {
     const fabrics = snapshot.nodes
       .map((node) => node.fabric)
       .filter((fabric): fabric is NonNullable<typeof fabric> => Boolean(fabric));
+    const serviceAssignments = new Map<string, Record<string, unknown>>();
+    const observedPools = new Map<string, Record<string, unknown>>();
+    for (const fabric of fabrics) {
+      for (const service of fabric.load_balancer_services ?? []) {
+        const key = `${String(service.namespace ?? "default")}/${String(service.name ?? "")}`;
+        serviceAssignments.set(key, service);
+      }
+      for (const pool of fabric.metallb_pools ?? []) {
+        const key = String(pool.name ?? "");
+        if (key) observedPools.set(key, pool);
+      }
+    }
     result.value = {
       network_fabric_mode: "status",
       network_fabric_deployment_gate_ready:
@@ -399,10 +411,8 @@ async function refreshStatus(): Promise<void> {
       network_fabric_plan_sha256: fabrics[0]?.plan_sha256 ?? "",
       bgp_missing_peers: [...new Set(fabrics.flatMap((fabric) => fabric.bgp_missing_peers ?? []))],
       bgp_sessions: fabrics.flatMap((fabric) => fabric.bgp_sessions ?? []),
-      network_fabric_load_balancer_services: fabrics.flatMap(
-        (fabric) => fabric.load_balancer_services ?? [],
-      ),
-      network_fabric_pools: fabrics.flatMap((fabric) => fabric.metallb_pools ?? []),
+      network_fabric_load_balancer_services: Array.from(serviceAssignments.values()),
+      network_fabric_pools: Array.from(observedPools.values()),
     };
     if (!snapshot.node_count) {
       error.value = "No fabric command has been recorded for this deployment id.";
