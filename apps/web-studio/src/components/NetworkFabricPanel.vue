@@ -142,6 +142,37 @@ const switchManagement = ref({
   verify_tls: true,
   ca_ref: "",
 });
+const primaryPeerNames = ref<string[]>([]);
+const additionalSwitches = ref<Array<{
+  id: string;
+  role: string;
+  vendor: string;
+  local_asn: number;
+  router_id: string;
+  transport: string;
+  host: string;
+  port: number;
+  username: string;
+  credential_ref: string;
+  private_key_ref: string;
+  host_key_sha256: string;
+  privilege: string;
+  rest_path: string;
+  verify_tls: boolean;
+  ca_ref: string;
+  peer_names: string[];
+}>>([]);
+watch(
+  peers,
+  (items) => {
+    const names = new Set(items.map((peer) => peer.name));
+    primaryPeerNames.value = [
+      ...primaryPeerNames.value.filter((name) => names.has(name)),
+      ...items.map((peer) => peer.name).filter((name) => !primaryPeerNames.value.includes(name)),
+    ];
+  },
+  { deep: true, immediate: true },
+);
 const switchResult = ref<Record<string, unknown> | null>(null);
 const switchPassword = ref("");
 const savingCredential = ref(false);
@@ -279,6 +310,22 @@ function buildPayload(): Record<string, unknown> {
             peer_group: peer.peer_group || undefined,
           })),
           management: switchManagementPayload() ?? undefined,
+          ...(additionalSwitches.value.length
+            ? {
+                devices: [
+                  {
+                    id: "gateway-01",
+                    role: "gateway",
+                    vendor: switchBgp.value.vendor,
+                    local_asn: switchBgp.value.local_asn,
+                    router_id: switchBgp.value.router_id,
+                    management: switchManagementPayload(),
+                    neighbors: switchDeviceNeighbors(primaryPeerNames.value),
+                  },
+                  ...additionalSwitches.value.map(additionalSwitchPayload),
+                ],
+              }
+            : {}),
         },
         services: {
           kubernetes_api: { managed_by: apiManager.value },
@@ -304,6 +351,70 @@ function addPeer(): void {
     bfd: true,
     peer_group: peerGroups.value[0]?.name ?? "",
   });
+}
+
+function addFabricSwitch(): void {
+  const index = additionalSwitches.value.length + 2;
+  additionalSwitches.value.push({
+    id: `fabric-switch-${index}`,
+    role: "leaf",
+    vendor: switchBgp.value.vendor,
+    local_asn: switchBgp.value.local_asn,
+    router_id: "",
+    transport: switchManagement.value.transport,
+    host: "",
+    port: switchManagement.value.port,
+    username: switchManagement.value.username,
+    credential_ref: switchManagement.value.credential_ref,
+    private_key_ref: switchManagement.value.private_key_ref,
+    host_key_sha256: switchManagement.value.host_key_sha256,
+    privilege: switchManagement.value.privilege,
+    rest_path: switchManagement.value.rest_path,
+    verify_tls: switchManagement.value.verify_tls,
+    ca_ref: switchManagement.value.ca_ref,
+    peer_names: [],
+  });
+}
+
+function removeFabricSwitch(id: string): void {
+  additionalSwitches.value = additionalSwitches.value.filter((device) => device.id !== id);
+}
+
+function switchDeviceNeighbors(peerNames: string[]): Record<string, unknown>[] {
+  return activePeers.value
+    .filter((peer) => peerNames.includes(peer.name))
+    .map((peer) => ({
+      name: peer.name,
+      plane: peer.plane,
+      local_ip: peer.peer_ip,
+      peer_ip: peer.local_ip,
+      peer_asn: bgp.value.local_asn,
+      peer_group: peer.peer_group || undefined,
+    }));
+}
+
+function additionalSwitchPayload(device: (typeof additionalSwitches.value)[number]): Record<string, unknown> {
+  return {
+    id: device.id.trim(),
+    role: device.role,
+    vendor: device.vendor,
+    local_asn: device.local_asn,
+    router_id: device.router_id.trim(),
+    management: {
+      transport: device.transport,
+      host: device.host.trim(),
+      port: device.port,
+      username: device.username.trim(),
+      credential_ref: device.credential_ref.trim(),
+      private_key_ref: device.private_key_ref.trim() || undefined,
+      host_key_sha256: device.host_key_sha256.trim() || undefined,
+      privilege: device.privilege,
+      rest_path: device.rest_path,
+      verify_tls: device.verify_tls,
+      ca_ref: device.ca_ref.trim() || undefined,
+    },
+    neighbors: switchDeviceNeighbors(device.peer_names),
+  };
 }
 
 function addPeerGroup(): void {
@@ -575,6 +686,37 @@ async function runSwitch(action: "apply" | "status"): Promise<void> {
   if (!agentId.value) {
     error.value = "Select an online Target Agent first.";
     return;
+  }
+  if (
+    additionalSwitches.value.length &&
+    (
+      !switchManagement.value.host.trim() ||
+      !switchManagement.value.username.trim() ||
+      !switchManagement.value.credential_ref.trim() ||
+      (switchManagement.value.transport !== "rest" && !switchManagement.value.host_key_sha256.trim())
+    )
+  ) {
+    error.value = "The primary switch needs a management endpoint, credential reference and pinned host key.";
+    return;
+  }
+  if (additionalSwitches.value.some((device) =>
+    !device.id.trim() || !device.router_id.trim() || !device.host.trim() ||
+    !device.username.trim() || !device.credential_ref.trim() ||
+    (device.transport !== "rest" && !device.host_key_sha256.trim()) ||
+    !device.peer_names.length
+  )) {
+    error.value = "Complete each switch inventory row, management security settings and at least one BGP peer assignment.";
+    return;
+  }
+  if (additionalSwitches.value.length) {
+    const covered = new Set([
+      ...primaryPeerNames.value,
+      ...additionalSwitches.value.flatMap((device) => device.peer_names),
+    ]);
+    if (activePeers.value.some((peer) => !covered.has(peer.name))) {
+      error.value = "Every configured BGP peer must be assigned to at least one fabric switch.";
+      return;
+    }
   }
   if (
     !switchManagement.value.host.trim() ||
@@ -851,7 +993,106 @@ const pendingLoadBalancerServices = computed(
               <template #default>{{ bgp.local_asn }}</template>
             </el-table-column>
           </el-table>
-          <el-divider content-position="left">Switch management transport</el-divider>
+          <el-divider content-position="left">Fabric switch inventory</el-divider>
+          <p class="nf-hint">
+            Add switches to the same fabric. Assign each node-to-switch BGP session to one or more devices.
+            Execution is staged spine → border leaf → leaf → gateway and stops at the first failed read-back.
+          </p>
+          <div class="nf-peer-actions">
+            <el-button size="small" @click="addFabricSwitch">Add switch to fabric</el-button>
+          </div>
+          <el-table :data="[{ id: 'gateway-01', role: 'gateway', vendor: switchBgp.vendor, local_asn: switchBgp.local_asn, router_id: switchBgp.router_id, host: switchManagement.host, transport: switchManagement.transport, peer_names: primaryPeerNames }, ...additionalSwitches]" size="small" border>
+            <el-table-column label="Switch ID" min-width="140">
+              <template #default="{ row }">{{ row.id }}</template>
+            </el-table-column>
+            <el-table-column label="Role" min-width="130">
+              <template #default="{ row }">
+                <el-tag v-if="row.id === 'gateway-01'" size="small">Primary gateway</el-tag>
+                <el-select v-else v-model="row.role" size="small">
+                  <el-option label="Spine" value="spine" />
+                  <el-option label="Border leaf" value="border_leaf" />
+                  <el-option label="Leaf" value="leaf" />
+                  <el-option label="Gateway" value="gateway" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="Vendor" min-width="130">
+              <template #default="{ row }">
+                <span v-if="row.id === 'gateway-01'">{{ row.vendor }}</span>
+                <el-select v-else v-model="row.vendor" size="small">
+                  <el-option label="SONiC" value="sonic" />
+                  <el-option label="Cumulus" value="cumulus" />
+                  <el-option label="FRR" value="frr" />
+                  <el-option label="Cisco IOS" value="cisco_ios" />
+                  <el-option label="Cisco IOS XR" value="cisco_ios_xr" />
+                  <el-option label="Cisco NX-OS" value="cisco_nxos" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="Local ASN" min-width="120">
+              <template #default="{ row }">
+                <span v-if="row.id === 'gateway-01'">{{ row.local_asn }}</span>
+                <el-input-number v-else v-model="row.local_asn" :min="1" size="small" />
+              </template>
+            </el-table-column>
+            <el-table-column label="Router ID" min-width="140">
+              <template #default="{ row }">
+                <span v-if="row.id === 'gateway-01'">{{ row.router_id }}</span>
+                <el-input v-else v-model="row.router_id" size="small" />
+              </template>
+            </el-table-column>
+            <el-table-column label="Management host" min-width="170">
+              <template #default="{ row }">
+                <span v-if="row.id === 'gateway-01'">{{ row.host || "Configure below" }}</span>
+                <el-input v-else v-model="row.host" size="small" placeholder="Mgmt IP / DNS" />
+              </template>
+            </el-table-column>
+            <el-table-column label="Peer assignment" min-width="220">
+              <template #default="{ row }">
+                <el-select v-if="row.id === 'gateway-01'" v-model="primaryPeerNames" multiple collapse-tags size="small">
+                  <el-option v-for="peer in activePeers" :key="peer.name" :label="peer.name" :value="peer.name" />
+                </el-select>
+                <el-select v-else v-model="row.peer_names" multiple collapse-tags size="small">
+                  <el-option v-for="peer in activePeers" :key="peer.name" :label="peer.name" :value="peer.name" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="Action" width="90" fixed="right">
+              <template #default="{ row }">
+                <el-button v-if="row.id !== 'gateway-01'" link type="danger" @click="removeFabricSwitch(row.id)">Remove</el-button>
+                <span v-else class="nf-peer">Primary</span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <template v-for="device in additionalSwitches" :key="device.id">
+            <el-divider content-position="left">{{ device.id }} management</el-divider>
+            <el-form-item label="Transport">
+              <el-select v-model="device.transport">
+                <el-option label="SSH CLI / vtysh" value="ssh" />
+                <el-option label="NETCONF (Cisco IOS XE)" value="netconf" />
+                <el-option label="REST API (Cisco NX-API)" value="rest" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="Management port / username">
+              <div class="nf-inline">
+                <el-input-number v-model="device.port" :min="1" :max="65535" />
+                <el-input v-model="device.username" placeholder="Automation username" />
+              </div>
+            </el-form-item>
+            <el-form-item label="Credential reference">
+              <el-input v-model="device.credential_ref" placeholder="plugin://… / env:NAME / file:/run/secrets/switch" />
+            </el-form-item>
+            <el-form-item v-if="device.transport !== 'rest'" label="Pinned SSH / NETCONF host key SHA-256">
+              <el-input v-model="device.host_key_sha256" placeholder="64 lowercase hex characters" />
+            </el-form-item>
+            <el-form-item v-if="device.transport !== 'rest'" label="Private key reference">
+              <el-input v-model="device.private_key_ref" placeholder="env:SWITCH_KEY_PATH or file:/run/secrets/key" />
+            </el-form-item>
+            <el-form-item v-if="device.transport === 'rest'" label="REST TLS verification">
+              <el-switch v-model="device.verify_tls" />
+            </el-form-item>
+          </template>
+          <el-divider content-position="left">Switch management transport (primary gateway)</el-divider>
           <el-form-item label="Transport">
             <el-select v-model="switchManagement.transport">
               <el-option label="SSH CLI / vtysh" value="ssh" />
