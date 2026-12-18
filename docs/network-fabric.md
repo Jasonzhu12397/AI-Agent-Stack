@@ -92,11 +92,19 @@ switch_bgp:
       peer_group: leaf-to-spine
 ```
 
-The executor currently applies one switch management endpoint per switch
-command. It can render/apply peer-group membership for Cisco IOS/NX-OS CLI and
-the FRR-family text renderer, but Cisco IOS XR peer-group execution is rejected
-until a dedicated XR group adapter is added. This is the first BGP Group
-capability, **not yet an EFA/XCO-equivalent multi-switch Fabric Controller**.
+The Target Agent now has an ordered multi-switch BGP execution path. A
+switch_bgp.devices array carries one inventory record per switch, including
+stable device ID, role, vendor/NOS adapter, router ID, management reference and
+that device's neighbours. The executor validates the complete inventory before
+connecting, applies in deterministic order (spine, border leaf, leaf, gateway;
+deployment_order can override the default), reads back each device, and stops
+the batch at the first failed or unverified device. Partial evidence is returned
+with the failed device and already-completed devices; a partial batch is never
+reported as verified. This is an execution primitive, not yet persistent EFA/XCO
+inventory or topology discovery. Per-device plugin:// credential references
+are not yet supported by command-claim secret injection; use scoped env: or
+file: references for each device until that API path is completed. Cisco IOS
+XR peer-group execution remains rejected until a dedicated XR adapter is added.
 
 ### Fabric Controller target architecture
 
@@ -126,11 +134,13 @@ batches. The controller must never report success from command exit status
 alone: it must compare the observed BGP peer state and relevant route state
 with the desired revision.
 
-The current implementation does not yet persist this full inventory/topology,
-orchestrate multiple switch endpoints, calculate topology-wide underlay
-addressing, perform drift reconciliation, or restore device configuration
-snapshots. Those remain explicit follow-on work and must not be represented
-in the UI as completed.
+The current implementation now executes a bounded multi-switch batch from
+an explicit switch_bgp.devices payload, but does not yet persist the inventory
+or links as first-class tenant/project resources. Topology discovery, automatic
+underlay addressing, topology dependency calculation, desired/observed
+revision storage, drift reconciliation, per-device config snapshots and
+rollback remain follow-on work and must not be represented in the UI as
+completed.
 
 Example business LoadBalancer configuration:
 
