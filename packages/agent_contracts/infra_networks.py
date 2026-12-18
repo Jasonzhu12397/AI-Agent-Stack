@@ -468,6 +468,8 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
             continue
         bond_name = bond["name"]
         expected_name = expected_bonds.get(network["role"])
+        if network["role"] == "sriov" and network["data_plane"] == "vfio-pci":
+            expected_name = "bond-dpdk"
         if expected_name and bond_name != expected_name:
             raise InfraNetworkError("INFRA_NETWORK_STANDARD_BOND_NAME_MISMATCH")
         members = tuple(bond["interfaces"])
