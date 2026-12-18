@@ -484,11 +484,15 @@ def execute_network_fabric(
     peers = plan["routing"]["peers"]
     preflight = probe_bgp_peers(peers)
     established = {
-        session["peer"]
+        (session["peer"], session["node"])
         for session in sessions
         if session["state"].lower() in ("established", "estab")
     }
-    missing_peers = [peer["peer_ip"] for peer in peers if peer["peer_ip"] not in established]
+    missing_peers = [
+        f"{peer['node_name']}/{peer['peer_ip']}"
+        for peer in peers
+        if (peer["peer_ip"], peer["node_name"]) not in established
+    ]
     business = plan["planes"]["external_data"]
     expected_peer_names = {peer["name"] for peer in peers}
     observed_peer_names = {
@@ -546,6 +550,14 @@ def execute_network_fabric(
         "network_fabric_bgp_peers": [
             {
                 "name": item.get("metadata", {}).get("name"),
+                "node_name": (
+                    item.get("spec", {}).get("nodeSelectors", [{}])[0]
+                    .get("matchLabels", {}).get("kubernetes.io/hostname")
+                    if isinstance(item.get("spec", {}).get("nodeSelectors"), list)
+                    and item.get("spec", {}).get("nodeSelectors")
+                    and isinstance(item.get("spec", {}).get("nodeSelectors")[0], dict)
+                    else None
+                ),
                 "peer_address": item.get("spec", {}).get("peerAddress"),
                 "peer_asn": item.get("spec", {}).get("peerASN"),
             }
