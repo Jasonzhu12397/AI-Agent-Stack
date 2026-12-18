@@ -435,12 +435,6 @@ def execute_network_fabric(
     side_effects = False
     try:
         if mode == "execute":
-            if not _crd_installed("ipaddresspools.metallb.io", runner):
-                text = _read_manifest(files["metallb"])
-                _verify_manifest_hash(files["metallb"], "metallb", metallb["version"])
-                _check_manifest_version(text, "metallb", metallb["version"])
-                _apply_file(files["metallb"], runner, lease_lost_event)
-                side_effects = True
             if frr.get("enabled") and not _crd_installed(
                 "frrconfigurations.frrk8s.metallb.io", runner
             ):
@@ -449,6 +443,18 @@ def execute_network_fabric(
                 _check_manifest_version(text, "frr_k8s", frr["version"])
                 _apply_file(files["frr_k8s"], runner, lease_lost_event)
                 side_effects = True
+            if frr.get("enabled"):
+                _wait_rollout("daemonset/frr-k8s", frr["namespace"], runner, 300)
+
+            if not _crd_installed("ipaddresspools.metallb.io", runner):
+                text = _read_manifest(files["metallb"])
+                _verify_manifest_hash(files["metallb"], "metallb", metallb["version"])
+                _check_manifest_version(text, "metallb", metallb["version"])
+                _apply_file(files["metallb"], runner, lease_lost_event)
+                side_effects = True
+            _wait_rollout("deployment/metallb-controller", metallb["namespace"], runner, 300)
+            _wait_rollout("daemonset/speaker", metallb["namespace"], runner, 300)
+
             if (
                 ingress.get("enabled")
                 and ingress.get("controller") == "ingress-nginx"
@@ -462,18 +468,8 @@ def execute_network_fabric(
                 _apply_file(files["ingress"], runner, lease_lost_event)
                 side_effects = True
 
-            _wait_rollout(
-                "deployment/metallb-controller",
-                metallb["namespace"],
-                runner,
-                min(600, 300),
-            )
-            if frr.get("enabled"):
-                _wait_rollout("daemonset/frr-k8s", frr["namespace"], runner, 300)
-
             _apply_documents(render_network_fabric_manifests(plan), runner, lease_lost_event)
             side_effects = True
-
         load_balancer_services = _observe_load_balancer_services(runner)
         pools = _observe_documents("ipaddresspools.metallb.io", metallb["namespace"], runner)
         bgp_peers = _observe_documents("bgppeers.metallb.io", metallb["namespace"], runner)
