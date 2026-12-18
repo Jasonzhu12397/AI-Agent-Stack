@@ -1571,7 +1571,7 @@ onUnmounted(() => {
             <label>SR-IOV VFs per PF
               <el-input-number v-model="networkDraft.numVfs" :min="1" :max="128" />
             </label>
-            <label v-if="networkDraft.role === "sriov"">SR-IOV device mode
+            <label v-if="networkDraft.role === 'sriov'">SR-IOV device mode
               <el-select v-model="networkDraft.dataPlane">
                 <el-option label="Kernel netdevice" value="netdevice" />
                 <el-option label="DPDK / VFIO" value="vfio-pci" />
