@@ -256,9 +256,11 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands.extend(_fabric_cisco_static_routes(plan, switch["vendor"]))
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
-        commands.append(
-            f" bgp router-id {selected_fabric['device']['loopback'] if selected_fabric else switch['router_id']}"
+        local_router_id = (
+            selected_fabric["device"]["loopback"]
+            if selected_fabric else switch["router_id"]
         )
+        commands.append(f" bgp router-id {local_router_id}")
         if selected_fabric:
             for peer in selected_fabric["peers"]:
                 commands += [
@@ -962,7 +964,9 @@ def apply_switch_bgp_fleet(
     }
     if topology.get("enabled"):
         fleet_ids = {
-            item.get("id") for item in devices if isinstance(item, dict) and item.get("role") != "gateway"
+            item.get("id")
+            for item in devices
+            if isinstance(item, dict) and item.get("role") != "gateway"
         }
         if fleet_ids != set(topology_by_id):
             raise SwitchFabricFleetError(
@@ -1153,7 +1157,9 @@ def apply_switch_bgp_fleet(
                 evidence["switch_fabric_devices"][index] = merged_result
                 if not status_result.get("switch_bgp_verified"):
                     evidence["switch_fabric_failed_device"] = device["id"]
-                    evidence["switch_fabric_failure_code"] = "NETWORK_FABRIC_SWITCH_DEVICE_NOT_VERIFIED"
+                    evidence["switch_fabric_failure_code"] = (
+                        "NETWORK_FABRIC_SWITCH_DEVICE_NOT_VERIFIED"
+                    )
                     evidence["side_effects"] = side_effects
                     raise SwitchFabricFleetError(
                         "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_NOT_VERIFIED", evidence, side_effects
