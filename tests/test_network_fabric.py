@@ -136,6 +136,7 @@ def test_network_fabric_plans_two_sided_bgp_and_pools():
     assert peer["metadata"]["name"] == "dc-gateway-business"
     assert peer["spec"]["peerAddress"] == "10.10.10.1"
     assert peer["spec"]["sourceAddress"] == "10.10.10.11"
+    assert peer["spec"]["routerID"] == "10.10.10.11"
     assert peer["spec"]["bfdProfile"] == "dc-gateway-business-bfd"
     assert peer["spec"]["nodeSelectors"][0]["matchLabels"]["kubernetes.io/hostname"] == "worker-1"
     advertisement = next(item for item in documents if item["kind"] == "BGPAdvertisement")
@@ -172,6 +173,13 @@ def test_network_fabric_allows_multiple_node_scoped_business_peers():
     assert selectors == {
         "dc-gateway-external": "worker-1",
         "dc-gateway-worker-2": "worker-2",
+    }
+    router_ids = {
+        item["metadata"]["name"]: item["spec"]["routerID"] for item in peers
+    }
+    assert router_ids == {
+        "dc-gateway-external": "10.10.10.11",
+        "dc-gateway-worker-2": "10.10.10.12",
     }
 
 
