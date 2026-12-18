@@ -938,5 +938,9 @@ def apply_switch_bgp_fleet(
     evidence["switch_fabric_verified"] = bool(evidence["switch_fabric_devices"]) and all(
         item.get("switch_bgp_verified") for item in evidence["switch_fabric_devices"]
     )
+    evidence["switch_fabric_gate_ready"] = bool(evidence["switch_fabric_devices"]) and all(
+        item.get("switch_bgp_gate_ready", item.get("switch_bgp_verified"))
+        for item in evidence["switch_fabric_devices"]
+    )
     evidence["side_effects"] = side_effects
     return evidence
