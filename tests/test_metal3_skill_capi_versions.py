@@ -217,3 +217,22 @@ def test_bmc_preflight_strict_mode_fails_before_apply():
             strict=True,
         )
 
+
+def test_eph_host_links_are_checked_before_metal3_apply():
+    evidence = metal3_skill._check_required_host_links(
+        ["bond_control", "bond_control.70"],
+        lambda: ["bond_control", "bond_control.70", "eno1"],
+    )
+    assert evidence["checked"] is True
+    assert evidence["missing"] == []
+
+
+def test_missing_eph_host_link_fails_closed():
+    with pytest.raises(
+        Metal3SkillError,
+        match="METAL3_HOST_LINK_MISSING:bond_control.70",
+    ):
+        metal3_skill._check_required_host_links(
+            ["bond_control", "bond_control.70"],
+            lambda: ["bond_control"],
+        )

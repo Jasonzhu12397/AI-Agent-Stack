@@ -102,6 +102,13 @@ BMC does not accept a connection. The default is `off`: a BMC may be reachable
 from the Ironic provisioning network but not from the EPH, so the EPH probe is
 not treated as authoritative unless the operator asks for it.
 
+When a deployment carries `infra_network_profile`, the EPH derives its own
+required links with `eph_host_links(plan_infra_networks(profile))` and checks
+them through `ip -j link show` before BMH registration. A missing control,
+provisioning, data or BMC link fails with
+`METAL3_HOST_LINK_MISSING:<link>`. Target-host bonds and VLANs are deliberately
+not checked here: cloud-init creates them after provisioning.
+
 ## What still requires real hardware
 
 The repository unit tests mock Redfish and kubectl responses. They do not prove:

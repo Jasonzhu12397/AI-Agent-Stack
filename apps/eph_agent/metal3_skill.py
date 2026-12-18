@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -192,12 +194,14 @@ def apply_baremetalhosts(
         "METAL3_BMO_NOT_READY",
     )
     ironic = _probe_ironic_api()
+    links = _check_required_host_links(payload.get("required_host_links"))
     bmc_mode = os.environ.get("METAL3_BMC_PREFLIGHT", "").strip().lower()
     bmc = None
     if bmc_mode in {"1", "true", "report", "strict"}:
         bmc = _probe_bmc_reachability(manifests, strict=bmc_mode == "strict")
     evidence = _apply_bundle(manifests, runner, lease_lost_event, "METAL3_BMH")
     evidence["ironic_api"] = ironic
+    evidence["host_links"] = links
     evidence["bmc_reachability"] = {
         "checked": bmc is not None,
         "strict": bmc_mode == "strict",
@@ -369,6 +373,70 @@ def _probe_bmc_reachability(
         if strict and reachable is not True:
             raise Metal3SkillError("METAL3_BMC_UNREACHABLE:" + name)
     return results
+
+
+def _observe_host_link_names() -> list[str]:
+    completed = subprocess.run(
+        ["ip", "-j", "link", "show"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
+    try:
+        items = json.loads(completed.stdout or "[]")
+    except (TypeError, ValueError) as exc:
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE") from exc
+    if not isinstance(items, list):
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
+    return [
+        item["ifname"]
+        for item in items
+        if isinstance(item, dict) and isinstance(item.get("ifname"), str)
+    ]
+
+
+def _check_required_host_links(
+    required: Any,
+    link_reader: Callable[[], list[str]] | None = None,
+) -> dict[str, Any]:
+    """Check the EPH's own links before touching Metal3.
+
+    This is deliberately the EPH link set, not the target host set: target
+    bonds and VLANs are brought up by cloud-init after provisioning, so
+    checking them from the EPH would reject a healthy deployment.
+    """
+
+    if required is None:
+        return {"checked": False, "required": [], "missing": []}
+    if (
+        not isinstance(required, list)
+        or len(required) > 64
+        or any(
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", name)
+            for name in required
+        )
+    ):
+        raise Metal3SkillError("METAL3_HOST_LINK_LIST_INVALID")
+    if not required:
+        return {"checked": False, "required": [], "missing": []}
+    names = (link_reader or _observe_host_link_names)()
+    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+        raise Metal3SkillError("METAL3_HOST_LINK_INVENTORY_UNAVAILABLE")
+    missing = [name for name in required if name not in names]
+    if missing:
+        raise Metal3SkillError(
+            "METAL3_HOST_LINK_MISSING:" + ",".join(sorted(missing))
+        )
+    return {
+        "checked": True,
+        "required": list(required),
+        "missing": [],
+    }
 
 
 def _discover_capi_api_versions(
