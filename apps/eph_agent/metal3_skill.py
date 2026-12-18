@@ -580,6 +580,19 @@ def _check_required_host_links(
 
 
 def _observe_host_addresses(link: str) -> list[str]:
+    inventory = _read_host_link_inventory()
+    if inventory is not None:
+        for item in inventory:
+            if not isinstance(item, dict):
+                continue
+            if item.get("name") == link:
+                addresses = item.get("addresses")
+                if isinstance(addresses, list) and all(
+                    isinstance(address, str) for address in addresses
+                ):
+                    return list(addresses)
+                break
+        raise Metal3SkillError("METAL3_EPH_ADDRESS_INVENTORY_UNAVAILABLE")
     if (
         os.environ.get("AGENT_RUNTIME", "").strip().lower() == "pod"
         and os.environ.get("EPH_HOST_LINK_NETNS", "").strip().lower() != "host"

@@ -336,6 +336,29 @@ def test_eph_without_a_provisioning_address_fails_closed():
         )
 
 
+def test_provisioning_address_can_come_from_a_host_inventory_file(monkeypatch, tmp_path):
+    inventory = tmp_path / "links.json"
+    inventory.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "eno1.70",
+                    "operstate": "up",
+                    "flags": ["UP"],
+                    "mtu": 9000,
+                    "addresses": ["192.168.70.10"],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EPH_HOST_LINK_INVENTORY", str(inventory))
+    evidence = metal3_skill._check_eph_provisioning_address(
+        {"link": "eno1.70", "cidr": "192.168.70.0/24"}
+    )
+    assert evidence["addresses"] == ["192.168.70.10"]
+
+
 def test_eph_link_mtus_follow_the_planned_segments():
     from packages.agent_contracts.infra_networks import eph_host_link_mtus
 
