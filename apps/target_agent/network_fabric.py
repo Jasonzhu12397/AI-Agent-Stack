@@ -518,7 +518,11 @@ def execute_network_fabric(
         if not isinstance(metadata, dict) or not isinstance(status, dict):
             continue
         running_config = status.get("runningConfig")
-        if isinstance(running_config, str):
+        state_ready = (
+            str(status.get("lastConversionResult", "")).lower() == "success"
+            and str(status.get("lastReloadResult", "")).lower() == "success"
+        )
+        if state_ready and isinstance(running_config, str):
             for service in load_balancer_services:
                 for address in service["assigned_addresses"]:
                     try:
