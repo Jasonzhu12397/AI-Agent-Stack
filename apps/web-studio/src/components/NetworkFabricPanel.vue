@@ -847,6 +847,7 @@ const pendingLoadBalancerServices = computed(
       <el-table v-if="switchSessions.length" :data="switchSessions" size="small">
         <el-table-column prop="peer" label="K8s peer" min-width="140" />
         <el-table-column prop="state" label="State" width="120" />
+        <el-table-column prop="bfd_state" label="BFD" width="100" />
       </el-table>
     </div>
 
