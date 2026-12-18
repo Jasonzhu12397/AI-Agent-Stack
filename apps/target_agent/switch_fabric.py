@@ -798,7 +798,9 @@ def apply_switch_bgp_fleet(
     bgp_routing = routing.get("bgp") if isinstance(routing, dict) else None
     routing_peers = bgp_routing.get("peers") if isinstance(bgp_routing, dict) else None
     if not isinstance(routing_peers, list) or not routing_peers:
-        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_ROUTING_PEERS_REQUIRED", {}, False)
+        raise SwitchFabricFleetError(
+            "NETWORK_FABRIC_SWITCH_FLEET_ROUTING_PEERS_REQUIRED", {}, False
+        )
     routing_by_name = {
         str(peer.get("name")): peer
         for peer in routing_peers
@@ -815,18 +817,29 @@ def apply_switch_bgp_fleet(
         device_id = str(device.get("id") or "")
         role = str(device.get("role") or "")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", device_id) or device_id in seen:
-            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID", {}, False)
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ID_INVALID", {}, False
+            )
         if role not in role_order:
-            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ROLE_INVALID", {}, False)
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_DEVICE_ROLE_INVALID", {}, False
+            )
         if not isinstance(device.get("neighbors"), list) or not device["neighbors"]:
-            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_NEIGHBORS_REQUIRED", {}, False)
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_NEIGHBORS_REQUIRED", {}, False
+            )
         neighbor_names = {
             str(neighbor.get("name"))
             for neighbor in device["neighbors"]
             if isinstance(neighbor, dict) and isinstance(neighbor.get("name"), str)
         }
-        if len(neighbor_names) != len(device["neighbors"]) or not neighbor_names.issubset(routing_by_name):
-            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_NEIGHBOR_REFERENCE_INVALID", {}, False)
+        if (
+            len(neighbor_names) != len(device["neighbors"])
+            or not neighbor_names.issubset(routing_by_name)
+        ):
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_NEIGHBOR_REFERENCE_INVALID", {}, False
+            )
         management = device.get("management")
         if not isinstance(management, dict):
             raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_MANAGEMENT_REQUIRED", {}, False)
@@ -842,12 +855,21 @@ def apply_switch_bgp_fleet(
         covered_peers.update(neighbor_names)
         seen.add(device_id)
         order = device.get("deployment_order", role_order[role])
-        if isinstance(order, bool) or not isinstance(order, int) or order < 0 or order > 65535:
-            raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_DEPLOYMENT_ORDER_INVALID", {}, False)
+        if (
+            isinstance(order, bool)
+            or not isinstance(order, int)
+            or order < 0
+            or order > 65535
+        ):
+            raise SwitchFabricFleetError(
+                "NETWORK_FABRIC_SWITCH_FLEET_DEPLOYMENT_ORDER_INVALID", {}, False
+            )
         ordered.append((order, device))
 
     if covered_peers != set(routing_by_name):
-        raise SwitchFabricFleetError("NETWORK_FABRIC_SWITCH_FLEET_PEER_COVERAGE_INCOMPLETE", {}, False)
+        raise SwitchFabricFleetError(
+            "NETWORK_FABRIC_SWITCH_FLEET_PEER_COVERAGE_INCOMPLETE", {}, False
+        )
     ordered.sort(key=lambda item: (item[0], str(item[1]["id"])))
     evidence: dict[str, Any] = {
         "switch_fabric_mode": mode,
