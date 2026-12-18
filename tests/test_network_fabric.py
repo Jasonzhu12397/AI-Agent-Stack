@@ -419,7 +419,14 @@ class FakeRunner:
                 "available": True,
                 "returncode": 0,
                 "stdout": json.dumps({
-                    "items": [{"metadata": {"name": "dc-gateway-business-bfd"}}]
+                    "items": [{
+                        "metadata": {"name": "dc-gateway-business-bfd"},
+                        "spec": {
+                            "transmitInterval": 300,
+                            "receiveInterval": 300,
+                            "detectMultiplier": 3,
+                        },
+                    }]
                 }),
             }
         if argv[:2] == ["get", "bgpsessionstates.frrk8s.metallb.io"]:
