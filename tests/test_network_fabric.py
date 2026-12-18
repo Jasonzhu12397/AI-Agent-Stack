@@ -366,7 +366,9 @@ class FakeRunner:
                 "stdout": json.dumps({"items": [{
                     "metadata": {"name": "dc-gateway-business"},
                     "spec": {
+                        "myASN": 65010,
                         "peerAddress": "10.10.10.1",
+                        "sourceAddress": "10.10.10.11",
                         "peerASN": 65000,
                         "nodeSelectors": [{
                             "matchLabels": {"kubernetes.io/hostname": "worker-1"}
@@ -393,13 +395,22 @@ class FakeRunner:
             return {
                 "available": True,
                 "returncode": 0,
-                "stdout": json.dumps({"items": [{"metadata": {"name": "external-data-vip"}}]}),
+                "stdout": json.dumps({"items": [{
+                    "metadata": {"name": "external-data-vip"},
+                    "spec": {"addresses": ["10.10.20.0/24"], "autoAssign": True},
+                }]}),
             }
         if argv[:2] == ["get", "bgpadvertisements.metallb.io"]:
             return {
                 "available": True,
                 "returncode": 0,
-                "stdout": json.dumps({"items": [{"metadata": {"name": "external-data-bgp"}}]}),
+                "stdout": json.dumps({"items": [{
+                    "metadata": {"name": "external-data-bgp"},
+                    "spec": {
+                        "ipAddressPools": ["external-data-vip"],
+                        "peers": ["dc-gateway-business"],
+                    },
+                }]}),
             }
         if argv[:2] == ["get", "frrconfigurations.frrk8s.metallb.io"]:
             return {
@@ -423,6 +434,8 @@ def test_executor_reads_back_live_bgp_sessions():
     ]
     assert evidence["network_fabric_bgp_peers"][0]["name"] == "dc-gateway-business"
     assert evidence["network_fabric_bfd_profiles"] == ["dc-gateway-business-bfd"]
+    assert evidence["network_fabric_missing_bgp_peer_resources"] == []
+    assert evidence["network_fabric_missing_bfd_profiles"] == []
     assert evidence["network_fabric_load_balancer_pending_services"] == ["apps/pending"]
     assert "router bgp 65000" in evidence["switch_bgp_config"]["text"]
 
