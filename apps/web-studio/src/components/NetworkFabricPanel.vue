@@ -473,6 +473,13 @@ const switchText = computed(
 const renderedObjects = computed(
   () => (result.value?.network_fabric_rendered_objects as Array<Record<string, string>>) ?? [],
 );
+const loadBalancerServices = computed(
+  () =>
+    (result.value?.network_fabric_load_balancer_services as Array<Record<string, unknown>>) ?? [],
+);
+const pendingLoadBalancerServices = computed(
+  () => loadBalancerServices.value.filter((service) => service.pending),
+);
 </script>
 
 <template>
@@ -727,6 +734,24 @@ const renderedObjects = computed(
         <el-table-column prop="asn" label="Remote ASN" width="110" />
         <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
       </el-table>
+      <div v-if="loadBalancerServices.length" class="nf-lb-status">
+        <strong>MetalLB LoadBalancer Service assignments</strong>
+        <el-alert
+          v-if="pendingLoadBalancerServices.length"
+          type="warning"
+          :closable="false"
+          :title="`${pendingLoadBalancerServices.length} LoadBalancer Service(s) are still waiting for an IP.`"
+        />
+        <el-table :data="loadBalancerServices" size="small">
+          <el-table-column prop="namespace" label="Namespace" min-width="140" />
+          <el-table-column prop="name" label="Service" min-width="160" />
+          <el-table-column prop="requested_ip" label="Requested IP" min-width="140" />
+          <el-table-column label="Assigned addresses" min-width="180">
+            <template #default="{ row }">{{ (row.assigned_addresses as string[]).join(", ") || "Pending" }}</template>
+          </el-table-column>
+          <el-table-column prop="external_traffic_policy" label="Traffic policy" width="130" />
+        </el-table>
+      </div>
       <el-table v-if="renderedObjects.length" :data="renderedObjects" size="small">
         <el-table-column prop="kind" label="Rendered object" min-width="180" />
         <el-table-column prop="name" label="Name" min-width="200" />
@@ -774,6 +799,10 @@ const renderedObjects = computed(
   margin: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+ .nf-lb-status {
+  display: grid;
+  gap: 8px;
 }
 .nf-result {
   margin-top: 16px;
