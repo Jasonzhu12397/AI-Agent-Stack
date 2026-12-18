@@ -65,6 +65,7 @@ USER_DATA_BINDING_PERMISSIONS: tuple[Permission, ...] = (
 #: bundles are vendored by the platform; this is the exact surface they use.
 NETWORK_FABRIC_PERMISSIONS: tuple[Permission, ...] = (
     Permission("get", "customresourcedefinitions.apiextensions.k8s.io", False),
+    Permission("get", "services", False),
     Permission("create", "deployments.apps"),
     Permission("patch", "deployments.apps"),
     Permission("create", "daemonsets.apps"),
