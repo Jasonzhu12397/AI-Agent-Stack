@@ -910,8 +910,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="NAME",
-        help="host link the EPH must carry (repeatable, e.g. bond_control, "
-        "bond_control.70); a physical host has bonds and VLANs, not bridges",
+        help="host link the EPH must carry (repeatable, e.g. bond-control, "
+        "bond-control.70); a physical host has bonds and VLANs, not bridges",
     )
     verify.add_argument(
         "--emulated-bmc",
