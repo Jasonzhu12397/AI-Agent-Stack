@@ -1533,6 +1533,7 @@ const pendingLoadBalancerServices = computed(
         :closable="false"
       />
       <el-table v-if="switchSessions.length" :data="switchSessions" size="small">
+        <el-table-column v-if="switchFleetDevices.length" prop="device_id" label="Switch" min-width="140" />
         <el-table-column prop="peer" label="BGP peer" min-width="140" />
         <el-table-column prop="state" label="State" width="120" />
         <el-table-column prop="bfd_state" label="BFD" width="100" />
