@@ -798,7 +798,9 @@ pub fn validate(value: &Value) -> Result<Value> {
         for device in devices {
             let device = device
                 .as_object()
-                .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_INVALID"))?;
+                .ok_or_else(|| {
+                    NetworkFabricError::new("NETWORK_FABRIC_SWITCH_FLEET_DEVICE_INVALID")
+                })?;
             let device_id = device
                 .get("id")
                 .and_then(Value::as_str)
