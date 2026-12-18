@@ -703,6 +703,53 @@ mod tests {
     }
 
     #[test]
+    fn accepts_multiple_node_scoped_business_peers() {
+        let mut value = sample();
+        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-worker-2",
+            "node_name": "worker-2",
+            "plane": "external_data",
+            "local_ip": "10.10.10.12",
+            "peer_ip": "10.10.10.1",
+            "peer_asn": 65000,
+            "peer_type": "external"
+        }));
+        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-worker-2",
+            "plane": "external_data",
+            "local_ip": "10.10.10.1",
+            "peer_ip": "10.10.10.12",
+            "peer_asn": 65010
+        }));
+        assert!(validate(&value).is_ok());
+    }
+
+    #[test]
+    fn rejects_duplicate_node_peer_endpoint() {
+        let mut value = sample();
+        value["routing"]["bgp"]["peers"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-worker-1-duplicate",
+            "node_name": "worker-1",
+            "plane": "external_data",
+            "local_ip": "10.10.10.11",
+            "peer_ip": "10.10.10.1",
+            "peer_asn": 65000,
+            "peer_type": "external"
+        }));
+        value["switch_bgp"]["neighbors"].as_array_mut().unwrap().push(json!({
+            "name": "dc-gateway-worker-1-duplicate",
+            "plane": "external_data",
+            "local_ip": "10.10.10.1",
+            "peer_ip": "10.10.10.11",
+            "peer_asn": 65010
+        }));
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE".into())
+        );
+    }
+
+    #[test]
     fn rejects_metallb_pool_on_dpdk() {
         let mut value = sample();
         value["planes"]["ovs_dpdk"]["service_pool"] = json!({"cidr": "10.20.20.0/24"});
