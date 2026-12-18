@@ -277,6 +277,14 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("network_fabric_bfd_profiles"))
                     .cloned()
                     .unwrap_or_else(|| json!([])),
+                "frr_node_states": output
+                    .and_then(|output| output.get("network_fabric_frr_node_states"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "unadvertised_load_balancer_services": output
+                    .and_then(|output| output.get("network_fabric_unadvertised_load_balancer_services"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
                 "plan_sha256": output
                     .and_then(|output| output.get("network_fabric_plan_sha256"))
                     .and_then(Value::as_str)
