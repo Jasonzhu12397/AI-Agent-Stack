@@ -1687,6 +1687,9 @@ export type NetworkFabricSwitchState = {
   gate_ready: boolean;
   missing_peers: string[];
   sessions: Array<Record<string, unknown>>;
+  devices?: Array<Record<string, unknown>>;
+  device_count?: number;
+  failed_device?: string | null;
   observation_error: string;
   config_sha256: string;
   change_approval_id: string;
