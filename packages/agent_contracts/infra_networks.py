@@ -37,9 +37,20 @@ _ROLES = frozenset(
         "roce",
         "provisioning",
         "bmc",
+        "secondary",
     }
 )
 _HOST_ROLES = frozenset({"control_plane", "worker", "storage"})
+_DEFAULT_HOST_ROLES: dict[str, list[str]] = {
+    "control": ["control_plane"],
+    "data": ["worker"],
+    "provisioning": ["control_plane", "worker"],
+    "storage-internal": ["storage", "worker"],
+    "storage-external": ["storage", "worker"],
+    "sriov": ["worker"],
+    "roce": ["worker"],
+    "bmc": [],
+}
 _MAX_NETWORKS = 64
 _MAX_IP_POOLS = 8
 #: Bumped when the derived network spec changes shape. Specs without the marker
@@ -135,6 +146,55 @@ def _ip_pools(value: Any, network: ipaddress.IPv4Network, code: str) -> list[dic
             ):
                 raise InfraNetworkError(f"{code}_OVERLAP")
     return pools
+
+
+_HOST_NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?")
+
+
+def _allocations(
+    value: Any,
+    network: ipaddress.IPv4Network | None,
+    pools: list[dict[str, Any]],
+) -> dict[str, str]:
+    """Record the per-machine addresses a CNIS/CAF profile pins.
+
+    The current Metal3 renderer claims addresses from an IPPool; a pinned
+    address is kept as evidence so the operator can prove the plan matches the
+    source document. It is rejected when it falls outside the segment or the
+    declared pools, because such an allocation could never be honoured.
+    """
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 2500:
+        raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+    allocations: dict[str, str] = {}
+    for host, entry in value.items():
+        if (
+            not isinstance(host, str)
+            or len(host) > 63
+            or not _HOST_NAME.fullmatch(host)
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        if not isinstance(entry, dict):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        try:
+            address = ipaddress.ip_address(entry.get("ipv4"))
+        except (TypeError, ValueError) as exc:
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID") from exc
+        if not isinstance(address, ipaddress.IPv4Address):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATIONS_INVALID")
+        if network is not None and address not in network:
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATION_OUTSIDE_CIDR")
+        if pools and not any(
+            ipaddress.ip_address(pool["start"])
+            <= address
+            <= ipaddress.ip_address(pool["end"])
+            for pool in pools
+        ):
+            raise InfraNetworkError("INFRA_NETWORK_ALLOCATION_OUTSIDE_POOL")
+        allocations[host] = str(address)
+    return allocations
 
 
 #: Roles that belong to the data fabric and stack on the data bond by default.
@@ -283,11 +343,39 @@ def pxe_boot_ports(plan: dict[str, Any]) -> list[str]:
     return ports
 
 
+def _cidr_from_pools(value: Any) -> ipaddress.IPv4Network | None:
+    """Derive the segment CIDR from the first pool when the profile omits it.
+
+    CNIS/CAF profiles describe a segment as ``start``/``end``/``prefix`` and do
+    not repeat the CIDR. The prefix of the first pool defines the segment; the
+    remaining pools are range-checked against it by ``_ip_pools``.
+    """
+
+    if not isinstance(value, list) or not value:
+        return None
+    first = value[0]
+    if not isinstance(first, dict):
+        return None
+    prefix = first.get("prefix")
+    try:
+        start = ipaddress.ip_address(first.get("start"))
+    except (TypeError, ValueError):
+        return None
+    if (
+        not isinstance(start, ipaddress.IPv4Address)
+        or not isinstance(prefix, int)
+        or isinstance(prefix, bool)
+        or not 1 <= prefix <= 32
+    ):
+        return None
+    return ipaddress.ip_network(f"{start}/{prefix}", strict=False)
+
+
 def _network(value: Any, index: int) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise InfraNetworkError("INFRA_NETWORK_INVALID")
     name = _name(value.get("name"), "INFRA_NETWORK_NAME_INVALID")
-    role = value.get("role")
+    role = value.get("role", "secondary")
     if role not in _ROLES:
         raise InfraNetworkError("INFRA_NETWORK_ROLE_INVALID")
     enabled = value.get("enabled", True)
@@ -309,6 +397,8 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         raise InfraNetworkError("INFRA_NETWORK_DEFAULT_ROUTE_INVALID")
     cidr_value = value.get("cidr")
     cidr = None if cidr_value in (None, "") else _cidr(cidr_value, "INFRA_NETWORK_CIDR_INVALID")
+    if cidr is None:
+        cidr = _cidr_from_pools(value.get("ip_pools"))
     gateway = value.get("gateway_ipv4")
     if gateway in (None, ""):
         gateway = None
@@ -327,6 +417,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
     pools = _ip_pools(value.get("ip_pools"), cidr, "INFRA_NETWORK_IP_POOL_INVALID") if cidr else []
     if cidr is not None and not dhcp and not pools and role != "sriov":
         raise InfraNetworkError("INFRA_NETWORK_IP_POOL_REQUIRED")
+    allocations = _allocations(value.get("allocations"), cidr, pools)
     bond = value.get("bond")
     if bond is not None:
         if not isinstance(bond, dict):
@@ -405,6 +496,12 @@ def _network(value: Any, index: int) -> dict[str, Any]:
     if role != "sriov" and data_plane != "netdevice":
         raise InfraNetworkError("INFRA_NETWORK_DATA_PLANE_REQUIRES_SRIOV")
     roles = value.get("host_roles")
+    if roles is None:
+        # A user-named segment carries no platform meaning, so it applies to
+        # every machine role; platform roles get their natural default.
+        roles = _DEFAULT_HOST_ROLES.get(
+            role, ["control_plane", "worker", "storage"]
+        )
     if (
         not isinstance(roles, list)
         or (not roles and role != "bmc")
@@ -431,6 +528,7 @@ def _network(value: Any, index: int) -> dict[str, Any]:
         "num_vfs": num_vfs,
         "data_plane": data_plane,
         "host_roles": list(roles),
+        "allocations": allocations,
     }
 
 
@@ -510,9 +608,15 @@ def plan_infra_networks(value: Any) -> dict[str, Any]:
         for right in cidr_networks[index + 1 :]:
             if left.overlaps(right):
                 raise InfraNetworkError("INFRA_NETWORK_CIDR_OVERLAP")
-    for host_role in _HOST_ROLES:
+    for host_role in ("control_plane", "worker"):
         if not any(host_role in network["host_roles"] for network in networks):
             raise InfraNetworkError(f"INFRA_NETWORK_{host_role.upper()}_ROLE_UNBOUND")
+    # Storage is optional: a site may intentionally deploy without Ceph. Only
+    # require the storage binding when a storage-* segment is declared.
+    if any(network["role"].startswith("storage-") for network in networks) and not any(
+        "storage" in network["host_roles"] for network in networks
+    ):
+        raise InfraNetworkError("INFRA_NETWORK_STORAGE_ROLE_UNBOUND")
     if not any(
         network["role"] == "control" and "control_plane" in network["host_roles"]
         for network in networks

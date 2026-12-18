@@ -151,3 +151,30 @@ async fn imports_xlsx_lld_through_the_http_contract() {
     assert_eq!(body["profile"]["networks"][0]["name"], "management");
     assert_eq!(body["source"], "lld");
 }
+
+#[tokio::test]
+async fn accepts_user_named_secondary_segments_without_cidr_or_host_roles() {
+    let state = state().await;
+    let mut payload = profile_body();
+    let secondary = json!({
+        "name": "team-a-telemetry",
+        "vlan": 4000,
+        "interface": "bond-data",
+        "ip_pools": [{"start": "10.40.7.10", "end": "10.40.7.42", "prefix": 24}],
+        "allocations": {"node-1": "10.40.7.10"}
+    });
+    payload["profile"]["networks"]
+        .as_array_mut()
+        .unwrap()
+        .push(secondary);
+    let (status, body) = call(&state, "PUT", Some(payload)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let network = &body["profile"]["networks"][3];
+    assert_eq!(network["role"], "secondary");
+    assert_eq!(network["cidr"], "10.40.7.0/24");
+    assert_eq!(
+        network["host_roles"],
+        json!(["control_plane", "worker", "storage"])
+    );
+    assert_eq!(network["allocations"]["node-1"], "10.40.7.10");
+}

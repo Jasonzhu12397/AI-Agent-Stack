@@ -141,13 +141,12 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         for group in groups:
             if group["name"] not in grouped:
                 continue
+            keepalive = group["keepalive_seconds"]
+            hold = group["hold_seconds"]
             commands += [
                 f" neighbor {group['name']} peer-group",
                 f" neighbor {group['name']} remote-as {group['peer_asn']}",
-                (
-                    f" neighbor {group['name']} timers "
-                    f"{group['keepalive_seconds']} {group['hold_seconds']}"
-                ),
+                f" neighbor {group['name']} timers {keepalive} {hold}",
             ]
             if group["bfd_enabled"]:
                 commands.append(f" neighbor {group['name']} fall-over bfd")

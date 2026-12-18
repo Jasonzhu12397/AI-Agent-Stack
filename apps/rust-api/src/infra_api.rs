@@ -18,7 +18,7 @@ use sqlx::Row;
 use crate::proxy::AppState;
 use crate::tenancy::project_access;
 
-const ROLES: [&str; 8] = [
+const ROLES: [&str; 9] = [
     "control",
     "data",
     "storage-internal",
@@ -27,6 +27,7 @@ const ROLES: [&str; 8] = [
     "roce",
     "provisioning",
     "bmc",
+    "secondary",
 ];
 
 const HOST_ROLES: [&str; 3] = ["control_plane", "worker", "storage"];
@@ -50,6 +51,7 @@ struct Network {
     num_vfs: i64,
     data_plane: String,
     host_roles: Vec<String>,
+    allocations: BTreeMap<String, String>,
 }
 
 fn fail(code: &str) -> Response {
@@ -134,6 +136,22 @@ fn parse_cidr(value: &str) -> Option<(Ipv4Addr, u8)> {
     Some((address, prefix))
 }
 
+fn cidr_from_pools(value: Option<&Value>) -> Option<String> {
+    let first = value?.as_array()?.first()?.as_object()?;
+    let start: Ipv4Addr = first.get("start")?.as_str()?.parse().ok()?;
+    let prefix = first.get("prefix")?.as_u64()? as u8;
+    if !(1..=32).contains(&prefix) {
+        return None;
+    }
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    let base = Ipv4Addr::from(u32::from(start) & mask);
+    Some(format!("{base}/{prefix}"))
+}
+
 fn ip_in_cidr(ip: Ipv4Addr, cidr: (Ipv4Addr, u8)) -> bool {
     let mask = if cidr.1 == 0 {
         0
@@ -184,6 +202,22 @@ pub(crate) fn dns_name(name: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn default_host_roles(role: &str) -> Vec<String> {
+    let all = vec!["control_plane", "worker", "storage"];
+    match role {
+        "control" => vec!["control_plane"],
+        "data" => vec!["worker"],
+        "provisioning" => vec!["control_plane", "worker"],
+        "storage-internal" | "storage-external" => vec!["storage", "worker"],
+        "sriov" | "roce" => vec!["worker"],
+        "bmc" => Vec::new(),
+        _ => all,
+    }
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
 fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
     let Some(object) = value.as_object() else {
         return Err("INFRA_NETWORK_INVALID".into());
@@ -192,7 +226,10 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
     if !is_name(name) {
         return Err("INFRA_NETWORK_NAME_INVALID".into());
     }
-    let role = object.get("role").and_then(Value::as_str).unwrap_or("");
+    let role = object
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("secondary");
     if !ROLES.contains(&role) {
         return Err("INFRA_NETWORK_ROLE_INVALID".into());
     }
@@ -235,13 +272,22 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
         Some(Value::Bool(value)) => *value,
         Some(_) => return Err("INFRA_NETWORK_DEFAULT_ROUTE_INVALID".into()),
     };
-    let cidr_value = object.get("cidr").and_then(Value::as_str).unwrap_or("");
+    let mut cidr_value = object
+        .get("cidr")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if cidr_value.is_empty() {
+        if let Some(derived) = cidr_from_pools(object.get("ip_pools")) {
+            cidr_value = derived;
+        }
+    }
     let cidr = if cidr_value.is_empty() {
         None
     } else {
         let parsed =
-            parse_cidr(cidr_value).ok_or_else(|| "INFRA_NETWORK_CIDR_INVALID".to_string())?;
-        Some((cidr_value.to_string(), parsed))
+            parse_cidr(&cidr_value).ok_or_else(|| "INFRA_NETWORK_CIDR_INVALID".to_string())?;
+        Some((cidr_value.clone(), parsed))
     };
     let gateway = match object.get("gateway_ipv4") {
         None | Some(Value::Null) => None,
@@ -373,6 +419,7 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
         Some(_) => return Err("INFRA_NETWORK_NUM_VFS_INVALID".into()),
     };
     let host_roles: Vec<String> = match object.get("host_roles") {
+        None => default_host_roles(role),
         Some(Value::Array(items)) if !items.is_empty() || role == "bmc" => {
             let mut roles = Vec::new();
             for item in items {
@@ -390,6 +437,20 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
             roles
         }
         _ => return Err("INFRA_NETWORK_HOST_ROLES_INVALID".into()),
+    };
+    let allocations = match object.get("allocations") {
+        None => BTreeMap::new(),
+        Some(Value::Object(items)) => {
+            let mut map = BTreeMap::new();
+            for (host, address) in items {
+                let Some(text) = address.as_str() else {
+                    return Err("INFRA_NETWORK_ALLOCATIONS_INVALID".into());
+                };
+                map.insert(host.clone(), text.to_string());
+            }
+            map
+        }
+        Some(_) => return Err("INFRA_NETWORK_ALLOCATIONS_INVALID".into()),
     };
     Ok(Network {
         index,
@@ -409,6 +470,7 @@ fn parse_network(value: &Value, index: i64) -> Result<Network, String> {
         num_vfs,
         data_plane,
         host_roles,
+        allocations,
     })
 }
 
@@ -646,6 +708,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
             "num_vfs": network.num_vfs,
             "data_plane": network.data_plane,
             "host_roles": network.host_roles,
+            "allocations": network.allocations,
         }));
     }
     Ok(json!({"networks": network_values, "dns_servers": dns}))

@@ -151,6 +151,7 @@ const NETWORK_ROLES = [
   { value: "roce", label: "RoCEv2 / RDMA (bond-roce)" },
   { value: "provisioning", label: "Metal3 provisioning" },
   { value: "bmc", label: "BMC / out-of-band management" },
+  { value: "secondary", label: "Secondary / user-named segment" },
 ];
 const HOST_ROLES = [
   { value: "control_plane", label: "Control plane" },

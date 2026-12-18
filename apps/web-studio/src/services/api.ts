@@ -2164,7 +2164,8 @@ export type InfraNetwork = {
     | "sriov"
     | "roce"
     | "provisioning"
-    | "bmc";
+    | "bmc"
+    | "secondary";
   enabled?: boolean;
   vlan?: number | null;
   mtu?: number;
