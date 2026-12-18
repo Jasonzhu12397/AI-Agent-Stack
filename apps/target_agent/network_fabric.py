@@ -509,7 +509,7 @@ def execute_network_fabric(
     preflight = probe_bgp_peers(peers)
     business = plan["planes"]["external_data"]
     service_pool = business.get("service_pool")
-    pool_network = ipaddress.ip_network(service_pool) if service_pool else None
+    pool_network = ipaddress.ip_network(service_pool, strict=False) if service_pool else None
     advertised_ips: set[str] = set()
     frr_node_state_evidence: list[dict[str, Any]] = []
     for node_state in frr_node_states:
