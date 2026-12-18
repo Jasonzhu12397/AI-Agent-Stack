@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Any
 
 UNDERLAY = ipaddress.ip_network("10.254.0.0/16")
@@ -89,7 +90,10 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
                 _fail("NETWORK_FABRIC_UNDERLAY_ENDPOINT_DUPLICATE")
             endpoint_devices.add(device_id)
             used_ips.add(str(ip))
-            normalized.append({"device_id": device_id, "ip": str(ip)})
+            interface = endpoint.get("interface")
+            if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:/-]{0,63}", interface):
+                _fail("NETWORK_FABRIC_UNDERLAY_INTERFACE_INVALID")
+            normalized.append({"device_id": device_id, "ip": str(ip), "interface": interface})
         if len(endpoint_devices) != 2:
             _fail("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINTS_INVALID")
         if any(network.overlaps(other) for other in used_nets):
