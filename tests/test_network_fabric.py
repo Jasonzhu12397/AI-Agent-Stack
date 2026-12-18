@@ -696,7 +696,7 @@ def test_switch_bgp_peer_group_rejects_invalid_timer_and_asn():
 
 def test_switch_bgp_peer_group_requires_existing_group_and_matching_asn():
     payload = fabric_payload()
-    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "MISSING-GROUP"
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "missing-group"
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_REFERENCE_MISSING"
