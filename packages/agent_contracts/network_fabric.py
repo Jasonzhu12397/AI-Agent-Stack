@@ -503,8 +503,12 @@ def _switch(value: Any, peers: list[dict[str, Any]]) -> dict[str, Any]:
         }
         by_name[name] = neighbor
         neighbors.append(neighbor)
+    device_id = value.get("device_id")
+    if device_id is not None:
+        device_id = _name(device_id, "NETWORK_FABRIC_SWITCH_DEVICE_ID_INVALID")
     return {
         "enabled": True,
+        "device_id": device_id,
         "local_asn": local_asn,
         "router_id": router_id,
         "vendor": vendor,
