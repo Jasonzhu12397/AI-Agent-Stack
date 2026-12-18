@@ -937,7 +937,7 @@ async fn inject_one_switch_credential(
         return Err("PLATFORM_SECRET_KEY_UNAVAILABLE".into());
     };
     let sealed: String = sqlx::query_scalar(
-        "SELECT sealed_value FROM core_agentplugincredential \\
+        "SELECT sealed_value FROM core_agentplugincredential \
          WHERE CAST(id AS TEXT) = ? AND CAST(tenant_id AS TEXT) = ?",
     )
     .bind(credential_id)
