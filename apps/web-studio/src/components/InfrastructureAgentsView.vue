@@ -105,12 +105,12 @@ const networkDraft = ref({
   defaultRoute: false,
   pciAddresses: "",
   numVfs: 8,
+  dataPlane: "netdevice" as "netdevice" | "vfio-pci",
   hostRoles: ["control_plane", "worker"] as InfraNetwork["host_roles"],
 });
 const DEFAULT_BOND_BY_ROLE: Partial<Record<InfraNetwork["role"], string>> = {
   control: "bond-control",
   data: "bond-data",
-  sriov: "bond-dpdk",
   roce: "bond-roce",
 };
 // The ports a NIC can be bound to come from what the machines reported after
@@ -161,7 +161,9 @@ const HOST_ROLES = [
 watch(
   () => networkDraft.value.role,
   (role) => {
-    const suggestedBond = DEFAULT_BOND_BY_ROLE[role];
+    const suggestedBond = role === "sriov"
+      ? (networkDraft.value.dataPlane === "vfio-pci" ? "bond-dpdk" : "")
+      : DEFAULT_BOND_BY_ROLE[role];
     const currentBond = networkDraft.value.bondName;
     if (!currentBond || Object.values(DEFAULT_BOND_BY_ROLE).includes(currentBond)) {
       networkDraft.value.bondName = suggestedBond ?? "";
@@ -170,6 +172,14 @@ watch(
       networkDraft.value.hostRoles = [];
     } else if (networkDraft.value.hostRoles.length === 0) {
       networkDraft.value.hostRoles = ["control_plane", "worker"];
+    }
+  },
+);
+watch(
+  () => networkDraft.value.dataPlane,
+  (dataPlane) => {
+    if (networkDraft.value.role === "sriov" && (!networkDraft.value.bondName || networkDraft.value.bondName === "bond-dpdk")) {
+      networkDraft.value.bondName = dataPlane === "vfio-pci" ? "bond-dpdk" : "";
     }
   },
 );
@@ -498,6 +508,7 @@ function addInfraNetwork(): void {
     interface: draft.interface.trim() || null,
     pci_addresses: sriovPci.value.map((item) => item.trim()).filter(Boolean),
     num_vfs: draft.numVfs,
+    data_plane: draft.role === "sriov" ? draft.dataPlane : "netdevice",
     bond: draft.bondName.trim()
       ? {
           name: draft.bondName.trim(),
@@ -1559,6 +1570,12 @@ onUnmounted(() => {
             </label>
             <label>SR-IOV VFs per PF
               <el-input-number v-model="networkDraft.numVfs" :min="1" :max="128" />
+            </label>
+            <label v-if="networkDraft.role === "sriov"">SR-IOV device mode
+              <el-select v-model="networkDraft.dataPlane">
+                <el-option label="Kernel netdevice" value="netdevice" />
+                <el-option label="DPDK / VFIO" value="vfio-pci" />
+              </el-select>
             </label>
             <label>Host roles
               <el-select v-model="networkDraft.hostRoles" multiple collapse-tags>
