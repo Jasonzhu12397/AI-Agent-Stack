@@ -245,6 +245,22 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("bgp_preflight"))
                     .cloned()
                     .unwrap_or_else(|| json!({})),
+                "load_balancer_services": output
+                    .and_then(|output| output.get("network_fabric_load_balancer_services"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "load_balancer_pending_services": output
+                    .and_then(|output| output.get("network_fabric_load_balancer_pending_services"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "metallb_pools": output
+                    .and_then(|output| output.get("network_fabric_pools"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+                "metallb_advertisements": output
+                    .and_then(|output| output.get("network_fabric_advertisements"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
                 "plan_sha256": output
                     .and_then(|output| output.get("network_fabric_plan_sha256"))
                     .and_then(Value::as_str)
