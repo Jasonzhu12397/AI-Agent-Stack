@@ -1660,6 +1660,10 @@ export type NetworkFabricFabricState = {
     observation_error?: string;
   };
   bgp_observation_error: string;
+  load_balancer_services: Array<Record<string, unknown>>;
+  load_balancer_pending_services: string[];
+  metallb_pools: Array<Record<string, unknown>>;
+  metallb_advertisements: string[];
   plan_sha256: string;
   change_approval_id: string;
   error_code: string;
