@@ -925,13 +925,15 @@ const pendingLoadBalancerServices = computed(
               {{
                 row.pending
                   ? "Waiting for IP"
-                  : row.advertisement_enabled === false
+                  : row.advertisement_state === "disabled"
                     ? "Disabled"
-                    : row.advertised === true
-                      ? "Advertised"
-                      : row.advertised === false
-                        ? "Not advertised"
-                        : "Not in this pool"
+                    : row.advertisement_state === "no-local-endpoints"
+                      ? "No local endpoints"
+                      : row.advertisement_state === "advertised"
+                        ? "Advertised"
+                        : row.advertisement_state === "not-advertised"
+                          ? "Not advertised"
+                          : "Not in this pool"
               }}
             </template>
           </el-table-column>
