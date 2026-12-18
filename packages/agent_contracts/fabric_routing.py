@@ -77,7 +77,7 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
             if not isinstance(endpoint, dict):
                 _fail("NETWORK_FABRIC_UNDERLAY_LINK_ENDPOINT_INVALID")
             device_id = endpoint.get("device_id")
-            if device_id not in devices or device_id in endpoint_devices:
+            if not isinstance(device_id, str) or device_id not in devices or device_id in endpoint_devices:
                 _fail("NETWORK_FABRIC_UNDERLAY_DEVICE_UNKNOWN")
             try:
                 ip = ipaddress.IPv4Address(endpoint.get("ip"))
@@ -116,7 +116,10 @@ def validate_calico_bgp(value: Any) -> dict[str, Any] | None:
     if mode not in {"node_mesh", "route_reflector"}:
         _fail("NETWORK_FABRIC_CALICO_MODE_INVALID")
     expected, raw_nodes = value.get("expected_node_names"), value.get("nodes")
-    if not isinstance(expected, list) or not expected or len(expected) != len(set(expected)) or not isinstance(raw_nodes, list):
+    if (not isinstance(expected, list) or not expected
+        or any(not isinstance(name, str) or not name for name in expected)
+        or len(expected) != len(set(expected))
+        or not isinstance(raw_nodes, list) or not raw_nodes):
         _fail("NETWORK_FABRIC_CALICO_NODE_INVENTORY_REQUIRED")
     nodes, names, routers, transports = [], set(), set(), set()
     for raw in raw_nodes:
@@ -137,7 +140,8 @@ def validate_calico_bgp(value: Any) -> dict[str, Any] | None:
     if names != set(expected):
         _fail("NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH")
     reflectors = value.get("route_reflectors", [])
-    if not isinstance(reflectors, list) or any(name not in names for name in reflectors):
+    if (not isinstance(reflectors, list) or len(reflectors) != len(set(reflectors))
+        or any(not isinstance(name, str) or name not in names for name in reflectors)):
         _fail("NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_INVALID")
     if mode == "route_reflector":
         if not reflectors or not any(n["name"] in reflectors and n["role"] == "control_plane" for n in nodes):
