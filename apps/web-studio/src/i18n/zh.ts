@@ -35,6 +35,7 @@ export const zhCN: Record<string, string> = {
   "Node bond-data IP": "节点 bond-data IP",
   "Gateway peer IP": "网关对等 IP",
   "BFD": "BFD",
+  "BFD sessions not Up: ": "以下 BFD 会话未处于 Up 状态：",
   "Peer resource": "对等体资源",
   "Gateway IP": "网关 IP",
   "Node router ID": "节点 Router ID",
