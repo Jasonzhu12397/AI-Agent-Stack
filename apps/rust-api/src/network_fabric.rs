@@ -348,6 +348,9 @@ pub fn validate(value: &Value) -> Result<Value> {
             .transpose()
             .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"))?
             .unwrap_or(local_ip);
+        if router_id.is_unspecified() || router_id.is_multicast() || router_id.is_loopback() {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ROUTER_ID_INVALID"));
+        }
         if local_ip == peer_ip {
             return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
         }
