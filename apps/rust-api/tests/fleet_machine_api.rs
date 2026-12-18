@@ -201,7 +201,7 @@ async fn network_verify_checks_observed_host_nics() {
     let profile = json!({"dns_servers": ["10.10.0.2"], "networks": [
         {"name": "control", "role": "control", "vlan": 70, "cidr": "10.10.0.0/24", "gateway_ipv4": "10.10.0.1", "ip_pools": [{"start": "10.10.0.10", "end": "10.10.0.20"}], "interface": "eno1", "host_roles": ["control_plane", "worker"], "default_route": true},
         {"name": "provisioning", "role": "provisioning", "vlan": 70, "cidr": "10.30.0.0/24", "ip_pools": [{"start": "10.30.0.10", "end": "10.30.0.30"}], "interface": "eno1", "host_roles": ["control_plane", "worker"]},
-        {"name": "data", "role": "data", "vlan": 71, "cidr": "10.20.0.0/24", "gateway_ipv4": "10.20.0.1", "ip_pools": [{"start": "10.20.0.10", "end": "10.20.0.30"}], "bond": {"name": "bond_data", "interfaces": ["eno2", "eno3"], "mode": "802.3ad"}, "host_roles": ["worker", "storage"]}
+        {"name": "data", "role": "data", "vlan": 71, "cidr": "10.20.0.0/24", "gateway_ipv4": "10.20.0.1", "ip_pools": [{"start": "10.20.0.10", "end": "10.20.0.30"}], "bond": {"name": "bond-data", "interfaces": ["eno2", "eno3"], "mode": "802.3ad"}, "host_roles": ["worker", "storage"]}
     ]});
     sqlx::query("INSERT INTO core_infrastructurenetworkprofile (id, profile, created_at, updated_at, project_id, tenant_id) VALUES ('profile-1', ?, datetime('now'), datetime('now'), 'project', 'tenant')")
         .bind(profile.to_string())
@@ -214,7 +214,7 @@ async fn network_verify_checks_observed_host_nics() {
             {"name":"eno1","mtu":1500,"vlans":[70]},
             {"name":"eno2","mtu":1500,"vlans":[71]},
             {"name":"eno3","mtu":1500,"vlans":[71]}
-        ],"bonds":[{"name":"bond_data","mode":"802.3ad","interfaces":["eno2","eno3"]}]})
+        ],"bonds":[{"name":"bond-data","mode":"802.3ad","interfaces":["eno2","eno3"]}]})
             .to_string(),
         )
         .execute(pool)
