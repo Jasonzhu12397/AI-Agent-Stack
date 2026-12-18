@@ -27,6 +27,7 @@ ADDONS = ("metallb", "frr_k8s", "ingress")
 _VENDORS = ("sonic", "cumulus", "frr", "cisco_ios", "cisco_ios_xr", "cisco_nxos")
 _TRANSPORTS = ("ssh", "netconf", "rest")
 _NAME = re.compile(r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$")
+_NODE_LABEL = re.compile(r"^[A-Za-z0-9](?:[-A-Za-z0-9_.]*[A-Za-z0-9])?$")
 _POLICY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,62}$")
 _HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 _USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$")
@@ -51,6 +52,16 @@ def _name(value: Any, code: str) -> str:
         raise NetworkFabricError(code)
     return value
 
+
+def _node_label(value: Any, code: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 63
+        or not _NODE_LABEL.fullmatch(value)
+    ):
+        raise NetworkFabricError(code)
+    return value
 
 def _policy(value: Any, code: str, default: str) -> str:
     if value is None:
@@ -239,7 +250,7 @@ def _peer(value: Any, local_asn: int, index: int) -> dict[str, Any]:
     plane = value.get("plane")
     if plane not in PLANES:
         raise NetworkFabricError("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID")
-    node_name = _name(value.get("node_name"), "NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID")
+    node_name = _node_label(value.get("node_name"), "NETWORK_FABRIC_BGP_PEER_NODE_NAME_INVALID")
     local_ip = _ipv4(
         value.get("local_ip"), f"NETWORK_FABRIC_BGP_PEER_{name.upper()}_LOCAL_IP_INVALID"
     )
