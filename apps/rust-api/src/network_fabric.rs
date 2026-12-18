@@ -192,9 +192,14 @@ pub fn validate(value: &Value) -> Result<Value> {
             })?;
             let service =
                 valid_interface(service, "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")?;
-            if service == interface {
+            let roce_interface = planes_value
+                .get("roce_v2")
+                .filter(|roce| bool_field(roce, "enabled"))
+                .and_then(|roce| roce.get("interface"))
+                .and_then(Value::as_str);
+            if service == interface || roce_interface == Some(service.as_str()) {
                 return Err(NetworkFabricError::new(
-                    "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC",
+                    "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_DATA_NIC",
                 ));
             }
         }
