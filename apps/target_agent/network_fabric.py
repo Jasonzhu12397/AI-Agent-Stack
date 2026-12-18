@@ -780,6 +780,10 @@ def execute_network_fabric(
             item.get("metadata", {}).get("name"): item
             for item in calico_nodes if isinstance(item.get("metadata"), dict)
         }
+        expected_cluster_id = next(
+            (node["router_id"] for node in calico["nodes"]
+             if node["name"] in calico["route_reflectors"]), None
+        )
         for node in calico["nodes"]:
             observed = nodes_by_name.get(node["name"])
             observed_bgp = observed.get("spec", {}).get("bgp", {}) if isinstance(observed, dict) else {}
@@ -787,18 +791,37 @@ def execute_network_fabric(
                 calico_config_ready = False
                 break
             if node["name"] in calico["route_reflectors"]:
-                if not observed_bgp.get("routeReflectorClusterID"):
+                if observed_bgp.get("routeReflectorClusterID") != expected_cluster_id:
                     calico_config_ready = False
                     break
-        expected_calico_peer_names = (
-            {"ai-agent-stack-calico-rr-clients", "ai-agent-stack-calico-rr-mesh"}
-            if calico["mode"] == "route_reflector" else set()
-        )
-        actual_calico_peer_names = {
-            item.get("metadata", {}).get("name") for item in calico_bgp_peers
-            if item.get("metadata", {}).get("labels", {}).get("ai-agent-stack.io/managed-by") == "ai-agent-stack"
+        expected_calico_peers = {}
+        if calico["mode"] == "route_reflector":
+            expected_calico_peers = {
+                "ai-agent-stack-calico-rr-clients": {
+                    "nodeSelector": "ai-agent-stack.io/calico-role != 'route-reflector'",
+                    "peerSelector": "ai-agent-stack.io/calico-role == 'route-reflector'",
+                },
+                "ai-agent-stack-calico-rr-mesh": {
+                    "nodeSelector": "ai-agent-stack.io/calico-role == 'route-reflector'",
+                    "peerSelector": "ai-agent-stack.io/calico-role == 'route-reflector'",
+                },
+            }
+        observed_calico_peers = {
+            item.get("metadata", {}).get("name"): item
+            for item in calico_bgp_peers
+            if isinstance(item.get("metadata"), dict)
+            and isinstance(item.get("metadata", {}).get("labels"), dict)
+            and item["metadata"]["labels"].get("ai-agent-stack.io/managed-by") == "ai-agent-stack"
         }
-        calico_config_ready = calico_config_ready and expected_calico_peer_names.issubset(actual_calico_peer_names)
+        for name, expected_peer_spec in expected_calico_peers.items():
+            observed_peer = observed_calico_peers.get(name)
+            observed_peer_spec = observed_peer.get("spec", {}) if isinstance(observed_peer, dict) else {}
+            if any(observed_peer_spec.get(key) != value for key, value in expected_peer_spec.items()):
+                calico_config_ready = False
+                break
+            if observed_peer_spec.get("asNumber") != calico["local_asn"]:
+                calico_config_ready = False
+                break
     addon_ready = (
         pools_ready
         and not missing_peer_resources
