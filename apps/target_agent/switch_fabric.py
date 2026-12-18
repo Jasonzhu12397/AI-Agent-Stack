@@ -166,23 +166,45 @@ def _fabric_device(plan: dict[str, Any]) -> dict[str, Any] | None:
     return {"device": device, "endpoints": endpoints, "peers": peers}
 
 
-def _fabric_cisco_interface_commands(plan: dict[str, Any]) -> list[str]:
+def _fabric_cisco_interface_commands(
+    plan: dict[str, Any], vendor: str
+) -> list[str]:
     selected = _fabric_device(plan)
     if selected is None:
         return []
+    address_command = "ipv4 address" if vendor == "cisco_ios_xr" else "ip address"
     commands = []
     for endpoint in selected["endpoints"]:
         commands.extend([
             f"interface {endpoint['interface']}",
-            f" ip address {endpoint['ip']} 255.255.255.254",
+            f" {address_command} {endpoint['ip']} 255.255.255.254",
             " no shutdown",
             " exit",
         ])
     commands.extend([
         "interface Loopback0",
-        f" ip address {selected['device']['loopback']} 255.255.255.255",
+        f" {address_command} {selected['device']['loopback']} 255.255.255.255",
         " exit",
     ])
+    return commands
+
+
+def _fabric_cisco_static_routes(plan: dict[str, Any], vendor: str) -> list[str]:
+    selected = _fabric_device(plan)
+    if selected is None:
+        return []
+    routes = [
+        (peer["loopback"].split("/")[0], peer["next_hop"])
+        for peer in selected["peers"]
+    ]
+    if vendor != "cisco_ios_xr":
+        return [
+            f"ip route {destination} 255.255.255.255 {next_hop}"
+            for destination, next_hop in routes
+        ]
+    commands = ["router static", " address-family ipv4 unicast"]
+    commands.extend(f"  {destination}/32 {next_hop}" for destination, next_hop in routes)
+    commands.extend([" exit-address-family", "exit"])
     return commands
 
 
@@ -226,11 +248,8 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
     switch = plan["switch_bgp"]
     if switch["vendor"] in ("cisco_ios", "cisco_nxos"):
         commands = ["configure terminal"]
-        commands.extend(_fabric_cisco_interface_commands(plan))
-        selected_fabric = _fabric_device(plan)
-        if selected_fabric:
-            for peer in selected_fabric["peers"]:
-                commands.append(f"ip route {peer['loopback'].split('/')[0]} 255.255.255.255 {peer['next_hop']}")
+        commands.extend(_fabric_cisco_interface_commands(plan, switch["vendor"]))
+        commands.extend(_fabric_cisco_static_routes(plan, switch["vendor"]))
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
         commands.append(
@@ -282,11 +301,8 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         return commands
     if switch["vendor"] == "cisco_ios_xr":
         commands = ["configure terminal"]
-        commands.extend(_fabric_cisco_interface_commands(plan))
-        selected_fabric = _fabric_device(plan)
-        if selected_fabric:
-            for peer in selected_fabric["peers"]:
-                commands.append(f"ip route {peer['loopback'].split('/')[0]} 255.255.255.255 {peer['next_hop']}")
+        commands.extend(_fabric_cisco_interface_commands(plan, switch["vendor"]))
+        commands.extend(_fabric_cisco_static_routes(plan, switch["vendor"]))
         commands.append(f"router bgp {switch['local_asn']}")
         selected_fabric = _fabric_device(plan)
         commands.append(
@@ -298,20 +314,22 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
                     f" neighbor {peer['loopback']}",
                     f"  remote-as {switch['local_asn']}",
                     "  update-source Loopback0",
+                    "  address-family ipv4 unicast",
                 ]
                 if selected_fabric["device"]["role"] == "spine":
-                    commands.append("  route-reflector-client")
-                commands.append(" exit")
+                    commands.append("   route-reflector-client")
+                commands += ["  exit", " exit"]
         for neighbor in switch["neighbors"]:
             commands += [
-                f" neighbor {neighbor['peer_ip']} remote-as {neighbor['peer_asn']}",
-                f" neighbor {neighbor['peer_ip']} description {neighbor['name']}",
-                f" neighbor {neighbor['peer_ip']} update-source {neighbor['local_ip']}",
+                f" neighbor {neighbor['peer_ip']}",
+                f"  remote-as {neighbor['peer_asn']}",
+                f"  description {neighbor['name']}",
+                f"  update-source {neighbor['local_ip']}",
+                "  address-family ipv4 unicast",
+                "  exit",
+                " exit",
             ]
-        commands += [" address-family ipv4 unicast"]
-        for neighbor in switch["neighbors"]:
-            commands.append(f"  neighbor {neighbor['peer_ip']} activate")
-        commands += [" exit-address-family", "commit", "end"]
+        commands += ["commit", "end"]
         return commands
     raise SwitchFabricError("NETWORK_FABRIC_SWITCH_ADAPTER_UNSUPPORTED")
 
