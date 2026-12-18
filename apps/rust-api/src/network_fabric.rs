@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct NetworkFabricError(pub String);
@@ -944,6 +944,133 @@ pub fn validate(value: &Value) -> Result<Value> {
         return Err(NetworkFabricError::new(
             "NETWORK_FABRIC_API_VIP_MANAGER_INVALID",
         ));
+    }
+
+    // Customer PE eBGP is an independent routing domain and must terminate
+    // on an explicitly managed Border Leaf, never on a Spine or ordinary Leaf.
+    if let Some(customer_edge) = spec.get("customer_edge").filter(|value| !value.is_null()) {
+        let border_leaf_id = customer_edge
+            .get("border_leaf_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 63)
+            .ok_or_else(|| NetworkFabricError::new("CUSTOMER_EDGE_BORDER_LEAF_ID_INVALID"))?;
+        let devices = switch
+            .get("devices")
+            .and_then(Value::as_array)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_INVENTORY_REQUIRED"))?;
+        let is_border_leaf = devices.iter().any(|device| {
+            device.get("id").and_then(Value::as_str) == Some(border_leaf_id)
+                && device.get("role").and_then(Value::as_str) == Some("border_leaf")
+        });
+        if !is_border_leaf {
+            return Err(NetworkFabricError::new(
+                "CUSTOMER_EDGE_TARGET_MUST_BE_BORDER_LEAF",
+            ));
+        }
+        let customer_asn = asn(
+            customer_edge.get("local_asn").unwrap_or(&Value::Null),
+            "CUSTOMER_EDGE_LOCAL_ASN_INVALID",
+        )?;
+        let customer_router_id = router_id(
+            customer_edge.get("router_id").unwrap_or(&Value::Null),
+            "CUSTOMER_EDGE_ROUTER_ID_INVALID",
+        )?;
+        let vrf = customer_edge
+            .get("vrf")
+            .and_then(Value::as_str)
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 15
+                    && value.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+            })
+            .ok_or_else(|| NetworkFabricError::new("CUSTOMER_EDGE_VRF_INVALID"))?;
+        let peers = customer_edge
+            .get("peers")
+            .and_then(Value::as_array)
+            .filter(|peers| !peers.is_empty())
+            .ok_or_else(|| NetworkFabricError::new("CUSTOMER_EDGE_PEERS_REQUIRED"))?;
+        let workload_peer_ips: BTreeSet<String> = peer_map
+            .iter()
+            .map(|(_, _, peer_ip, _, _, _)| peer_ip.to_string())
+            .collect();
+        let mut peer_names = BTreeSet::new();
+        let mut peer_endpoints = BTreeSet::new();
+        for peer in peers {
+            let name = peer.get("name").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty()
+                || name.len() > 63
+                || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                || !peer_names.insert(name.to_string())
+            {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_PEER_NAME_INVALID_OR_DUPLICATE"));
+            }
+            let local_ip: IpAddr = peer
+                .get("local_ip")
+                .and_then(Value::as_str)
+                .ok_or_else(|| NetworkFabricError::new("CUSTOMER_EDGE_LOCAL_IP_INVALID"))?
+                .parse()
+                .map_err(|_| NetworkFabricError::new("CUSTOMER_EDGE_LOCAL_IP_INVALID"))?;
+            let peer_ip: IpAddr = peer
+                .get("peer_ip")
+                .and_then(Value::as_str)
+                .ok_or_else(|| NetworkFabricError::new("CUSTOMER_EDGE_PEER_IP_INVALID"))?
+                .parse()
+                .map_err(|_| NetworkFabricError::new("CUSTOMER_EDGE_PEER_IP_INVALID"))?;
+            if local_ip.is_unspecified()
+                || local_ip.is_multicast()
+                || peer_ip.is_unspecified()
+                || peer_ip.is_multicast()
+                || local_ip.is_loopback()
+                || peer_ip.is_loopback()
+                || local_ip.is_ipv4() != peer_ip.is_ipv4()
+                || local_ip == peer_ip
+            {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_ADDRESS_FAMILY_OR_ENDPOINT_INVALID"));
+            }
+            if workload_peer_ips.contains(&peer_ip.to_string()) {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP",
+                ));
+            }
+            let endpoint = format!("{vrf}:{peer_ip}");
+            if !peer_endpoints.insert(endpoint) {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_PEER_ENDPOINT_DUPLICATE"));
+            }
+            let peer_asn = asn(
+                peer.get("peer_asn").unwrap_or(&Value::Null),
+                "CUSTOMER_EDGE_PEER_ASN_INVALID",
+            )?;
+            if peer_asn == customer_asn {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_EBGP_ASN_MUST_DIFFER"));
+            }
+            for policy_key in ["import_policy", "export_policy"] {
+                let policy = peer.get(policy_key).and_then(Value::as_str).unwrap_or("");
+                if policy.is_empty()
+                    || policy.len() > 63
+                    || !policy.chars().all(|c| c.is_ascii_alphanumeric() || "_.:-".contains(c))
+                {
+                    return Err(NetworkFabricError::new(if policy_key == "import_policy" {
+                        "CUSTOMER_EDGE_IMPORT_POLICY_REQUIRED_OR_INVALID"
+                    } else {
+                        "CUSTOMER_EDGE_EXPORT_POLICY_REQUIRED_OR_INVALID"
+                    }));
+                }
+            }
+            let max_prefix = peer.get("max_prefix").and_then(Value::as_u64).unwrap_or(0);
+            if max_prefix == 0 || max_prefix > 10_000_000 {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_MAX_PREFIX_REQUIRED"));
+            }
+            let families = peer.get("address_families").and_then(Value::as_array);
+            if families.is_some_and(|families| {
+                families.is_empty()
+                    || families.iter().any(|family| {
+                        !matches!(family.as_str(), Some("ipv4") | Some("ipv6"))
+                    })
+            }) {
+                return Err(NetworkFabricError::new("CUSTOMER_EDGE_ADDRESS_FAMILIES_INVALID"));
+            }
+        }
+        let _ = customer_router_id;
     }
 
     let mut normalized = spec.clone();
