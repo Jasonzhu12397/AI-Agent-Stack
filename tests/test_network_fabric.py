@@ -955,3 +955,14 @@ def test_network_fabric_plan_includes_calico_bgp_resources():
     assert {item["kind"] for item in result["network_fabric_calico_bgp_rendered_objects"]} == {
         "BGPConfiguration", "Node"
     }
+
+
+def test_fabric_topology_rejects_leaf_to_leaf_underlay_and_orphan_leaf():
+    payload = fabric_topology_payload()
+    payload["spec"]["fabric_topology"]["links"][0]["endpoints"] = [
+        {"device_id": "leaf-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+        {"device_id": "border-leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"},
+    ]
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_UNDERLAY_LINK_ROLE_INVALID"
