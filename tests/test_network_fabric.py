@@ -826,3 +826,102 @@ def test_customer_peering_rejects_peer_collision_with_workload_bgp():
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_CUSTOMER_EDGE_PEER_CONFLICTS_WITH_WORKLOAD_BGP"
+
+
+def fabric_topology_payload():
+    payload = fabric_payload()
+    payload["spec"]["fabric_topology"] = {
+        "enabled": True, "underlay_cidr": "10.254.0.0/16",
+        "loopback_cidr": "10.255.0.0/16", "ibgp_mode": "spine_route_reflector",
+        "devices": [
+            {"id": "spine-01", "role": "spine", "loopback": "10.255.0.1/32"},
+            {"id": "leaf-01", "role": "leaf", "loopback": "10.255.0.11/32"},
+            {"id": "border-leaf-01", "role": "border_leaf", "loopback": "10.255.0.21/32"},
+        ],
+        "links": [
+            {"id": "spine-leaf-01", "cidr": "10.254.0.0/31", "endpoints": [
+                {"device_id": "spine-01", "ip": "10.254.0.0"},
+                {"device_id": "leaf-01", "ip": "10.254.0.1"}]},
+            {"id": "spine-border-01", "cidr": "10.254.0.2/31", "endpoints": [
+                {"device_id": "spine-01", "ip": "10.254.0.2"},
+                {"device_id": "border-leaf-01", "ip": "10.254.0.3"}]},
+        ],
+    }
+    return payload
+
+
+def test_fabric_topology_enforces_reserved_switch_address_plan():
+    topology = plan_network_fabric(fabric_topology_payload())["fabric_topology"]
+    assert topology["underlay_cidr"] == "10.254.0.0/16"
+    assert topology["loopback_cidr"] == "10.255.0.0/16"
+    assert topology["route_reflectors"] == ["spine-01"]
+    assert all(link["cidr"].endswith("/31") for link in topology["links"])
+
+
+@pytest.mark.parametrize(("field", "value", "code"), [
+    ("underlay_cidr", "10.20.0.0/16", "NETWORK_FABRIC_UNDERLAY_CIDR_RESERVED"),
+    ("loopback_cidr", "10.21.0.0/16", "NETWORK_FABRIC_LOOPBACK_CIDR_RESERVED"),
+    ("links", [{"id": "bad-link", "cidr": "10.254.0.0/30", "endpoints": [
+        {"device_id": "spine-01", "ip": "10.254.0.1"},
+        {"device_id": "leaf-01", "ip": "10.254.0.2"}]}],
+     "NETWORK_FABRIC_UNDERLAY_LINK_OUTSIDE_RESERVED_RANGE"),
+])
+def test_fabric_topology_rejects_non_product_address_plan(field, value, code):
+    payload = fabric_topology_payload()
+    payload["spec"]["fabric_topology"][field] = value
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == code
+
+
+def test_fabric_topology_rejects_duplicate_loopback_and_invalid_link_endpoint():
+    payload = fabric_topology_payload()
+    payload["spec"]["fabric_topology"]["devices"][1]["loopback"] = "10.255.0.1/32"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_LOOPBACK_DUPLICATE"
+    payload = fabric_topology_payload()
+    payload["spec"]["fabric_topology"]["links"][0]["endpoints"][1]["ip"] = "10.254.0.2"
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_UNDERLAY_ENDPOINT_OUTSIDE_LINK"
+
+
+def calico_bgp_payload():
+    payload = fabric_payload()
+    payload["spec"]["calico_bgp"] = {
+        "local_asn": 64512, "mode": "node_mesh",
+        "expected_node_names": ["control-1", "worker-1", "worker-2"],
+        "nodes": [
+            {"name": "control-1", "role": "control_plane", "router_id": "192.0.2.101", "transport_ip": "172.20.0.1"},
+            {"name": "worker-1", "role": "worker", "router_id": "192.0.2.102", "transport_ip": "172.20.0.2"},
+            {"name": "worker-2", "role": "worker", "router_id": "192.0.2.103", "transport_ip": "172.20.0.3"},
+        ],
+    }
+    return payload
+
+
+def test_calico_bgp_is_an_independent_all_node_routing_domain():
+    plan = plan_network_fabric(calico_bgp_payload())
+    calico = plan["calico_bgp"]
+    assert calico["session_class"] == "calico_ibgp"
+    assert calico["local_asn"] == 64512
+    assert {node["name"] for node in calico["nodes"]} == {"control-1", "worker-1", "worker-2"}
+    assert plan["routing"]["peers"][0]["peer_ip"] == "10.10.10.1"
+
+
+def test_calico_bgp_rejects_missing_cluster_node():
+    payload = calico_bgp_payload()
+    payload["spec"]["calico_bgp"]["nodes"].pop()
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_CALICO_NODE_COVERAGE_MISMATCH"
+
+
+def test_calico_bgp_requires_control_plane_route_reflector():
+    payload = calico_bgp_payload()
+    payload["spec"]["calico_bgp"]["mode"] = "route_reflector"
+    payload["spec"]["calico_bgp"]["route_reflectors"] = ["worker-1"]
+    with pytest.raises(NetworkFabricError) as error:
+        plan_network_fabric(payload)
+    assert error.value.code == "NETWORK_FABRIC_CALICO_ROUTE_REFLECTOR_REQUIRED"
