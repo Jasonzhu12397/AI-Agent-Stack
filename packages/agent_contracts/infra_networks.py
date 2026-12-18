@@ -35,7 +35,7 @@ _MAX_NETWORKS = 64
 _MAX_IP_POOLS = 8
 #: Bumped when the derived network spec changes shape. Specs without the marker
 #: predate VLAN sub-interfaces and name the physical interface only.
-NETWORK_SPEC_VERSION = 2
+NETWORK_SPEC_VERSION = 3
 
 
 class InfraNetworkError(ValueError):
