@@ -840,11 +840,11 @@ def fabric_topology_payload():
         ],
         "links": [
             {"id": "spine-leaf-01", "cidr": "10.254.0.0/31", "endpoints": [
-                {"device_id": "spine-01", "ip": "10.254.0.0"},
-                {"device_id": "leaf-01", "ip": "10.254.0.1"}]},
+                {"device_id": "spine-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+                {"device_id": "leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"}]},
             {"id": "spine-border-01", "cidr": "10.254.0.2/31", "endpoints": [
-                {"device_id": "spine-01", "ip": "10.254.0.2"},
-                {"device_id": "border-leaf-01", "ip": "10.254.0.3"}]},
+                {"device_id": "spine-01", "ip": "10.254.0.2", "interface": "Ethernet1/2"},
+                {"device_id": "border-leaf-01", "ip": "10.254.0.3", "interface": "Ethernet1/1"}]},
         ],
     }
     return payload
