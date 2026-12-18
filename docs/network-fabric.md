@@ -123,6 +123,10 @@ Commands:
   configuration on every configured speaker node. FRR-K8s updates
   BGPSessionState periodically, so the first status read can remain pending
   until the next status refresh.
+  For Services using `externalTrafficPolicy: Local`, the gate checks only
+  nodes with ready EndpointSlice backends; a service with no local ready
+  endpoints is shown as waiting rather than incorrectly requiring every node
+  to advertise the VIP.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
 - `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
