@@ -95,16 +95,29 @@ switch_bgp:
 The Target Agent now has an ordered multi-switch BGP execution path. A
 switch_bgp.devices array carries one inventory record per switch, including
 stable device ID, role, vendor/NOS adapter, router ID, management reference and
-that device's neighbours. The executor validates the complete inventory before
-connecting, applies in deterministic order (spine, border leaf, leaf, gateway;
-deployment_order can override the default), reads back each device, and stops
-the batch at the first failed or unverified device. Partial evidence is returned
-with the failed device and already-completed devices; a partial batch is never
-reported as verified. This is an execution primitive, not yet persistent EFA/XCO
-inventory or topology discovery. Per-device plugin:// credential references
-are not yet supported by command-claim secret injection; use scoped env: or
-file: references for each device until that API path is completed. Cisco IOS
-XR peer-group execution remains rejected until a dedicated XR adapter is added.
+that device's neighbours. Each device's neighbour names must map to the
+Kubernetes-side routing peer list; the fleet executor scopes the two-sided
+contract to that device before rendering. The complete inventory and peer
+coverage are validated before connecting. Devices are applied in deterministic
+order (spine, border leaf, leaf, gateway; deployment_order can override the
+default), read back individually, and the batch stops at the first failed or
+unverified device. Partial evidence is returned with the failed device and
+already-completed devices; a partial batch is never reported as verified.
+
+Every device may use its own transport and sealed credential reference. The
+command-claim path opens each root or per-device plugin:// reference only after
+checking tenant ownership, then injects the secret into the leased command
+payload; persisted command payloads retain references only. Passwords are
+never accepted as browser-built command fields. This is an execution primitive,
+not yet persistent EFA/XCO inventory or topology discovery. Cisco IOS XR
+peer-group execution remains rejected until a dedicated XR adapter is added.
+
+The Studio Fabric Switch Inventory table supports multiple device records,
+roles, vendor adapters, router IDs, management endpoints, per-device sealed
+password storage and explicit peer assignment. The primary gateway retains the
+existing single-switch form for backwards compatibility. Multi-switch apply
+uses the fleet command path; one-switch apply continues to use the legacy
+single-device executor.
 
 ### Fabric Controller target architecture
 
