@@ -452,7 +452,7 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
 
     def fake_apply(value, **kwargs):
         switch = value["spec"]["switch_bgp"]
-        calls.append(switch["management"]["host"])
+        calls.append((switch["management"]["host"], kwargs["mode"]))
         return {
             "switch_bgp_verified": True,
             "switch_bgp_gate_ready": True,
@@ -466,7 +466,12 @@ def test_switch_fleet_orders_spines_before_leafs_and_verifies_all(monkeypatch):
     evidence = switch_fabric.apply_switch_bgp_fleet(
         _fleet_payload(), mode="apply", deployment_id="nf-fleet", change_approval_id="CHG-1"
     )
-    assert calls == ["192.0.2.1", "192.0.2.2", "192.0.2.1", "192.0.2.2"]
+    assert calls == [
+        ("192.0.2.1", "apply"),
+        ("192.0.2.2", "apply"),
+        ("192.0.2.1", "status"),
+        ("192.0.2.2", "status"),
+    ]
     assert evidence["switch_fabric_verified"] is True
     assert evidence["switch_fabric_gate_ready"] is True
     assert evidence["switch_fabric_device_count"] == 2
