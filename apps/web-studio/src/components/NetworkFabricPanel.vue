@@ -181,6 +181,16 @@ const fabricTopologyDevices = computed(() =>
   additionalSwitches.value.filter((device) => ["spine", "leaf", "border_leaf"].includes(device.role)),
 );
 
+watch(
+  () => fabricTopologyDevices.value.map((device) => device.id),
+  (ids) => {
+    const allowed = new Set(ids);
+    fabricLinks.value = fabricLinks.value.filter(
+      (link) => allowed.has(link.device_a) && allowed.has(link.device_b),
+    );
+  },
+);
+
 const calicoBGPEnabled = ref(false);
 const calicoASN = ref(64512);
 const calicoMode = ref<"node_mesh" | "route_reflector">("node_mesh");
@@ -480,12 +490,21 @@ function addFabricLink(): void {
     ElMessage.warning("Add at least two Spine / Leaf / Border Leaf devices first.");
     return;
   }
-  const index = fabricLinks.value.length;
+  let index = 0;
+  let network = "";
+  while (true) {
+    const third = Math.floor(index / 128);
+    const fourth = (index % 128) * 2;
+    network = `10.254.${third}.${fourth}`;
+    if (!fabricLinks.value.some((link) => link.cidr === `${network}/31`)) break;
+    index += 1;
+  }
+  let linkNumber = index + 1;
+  while (fabricLinks.value.some((link) => link.id === `fabric-link-${linkNumber}`)) linkNumber += 1;
   const third = Math.floor(index / 128);
   const fourth = (index % 128) * 2;
-  const network = `10.254.${third}.${fourth}`;
   fabricLinks.value.push({
-    id: `fabric-link-${index + 1}`,
+    id: `fabric-link-${linkNumber}`,
     cidr: `${network}/31`,
     device_a: devices[0].id,
     interface_a: "Ethernet1/1",
@@ -1184,6 +1203,12 @@ const pendingLoadBalancerServices = computed(
                 <el-input v-else v-model="row.router_id" size="small" />
               </template>
             </el-table-column>
+            <el-table-column label="Fabric Loopback (/32)" min-width="170">
+              <template #default="{ row }">
+                <el-input v-if="row.id !== 'gateway-01' && row.role !== 'gateway'" v-model="row.loopback" size="small" placeholder="10.255.x.x/32" />
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="Management host" min-width="170">
               <template #default="{ row }">
                 <span v-if="row.id === 'gateway-01'">{{ row.host || "Configure below" }}</span>
@@ -1207,6 +1232,106 @@ const pendingLoadBalancerServices = computed(
               </template>
             </el-table-column>
           </el-table>
+          <el-divider content-position="left">Switch Fabric underlay and iBGP</el-divider>
+          <el-form-item label="Enable reserved Switch Fabric routing domain">
+            <el-switch v-model="fabricTopologyEnabled" />
+          </el-form-item>
+          <p class="nf-hint">
+            Product-reserved address plan: routed switch links use 10.254.0.0/16 as /31;
+            switch loopbacks use 10.255.0.0/16 as /32. These ranges are fixed and cannot be overridden.
+            Every link requires the real physical interface on both switches.
+          </p>
+          <template v-if="fabricTopologyEnabled">
+            <div class="nf-peer-actions">
+              <el-button size="small" @click="addFabricLink">Add routed underlay link</el-button>
+            </div>
+            <el-table :data="fabricLinks" size="small" border>
+              <el-table-column prop="id" label="Link" width="120" />
+              <el-table-column label="Reserved /31" width="150">
+                <template #default="{ row }"><el-input v-model="row.cidr" size="small" /></template>
+              </el-table-column>
+              <el-table-column label="Endpoint A device" min-width="150">
+                <template #default="{ row }">
+                  <el-select v-model="row.device_a" size="small">
+                    <el-option v-for="device in fabricTopologyDevices" :key="device.id" :label="device.id" :value="device.id" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="Interface A" min-width="130">
+                <template #default="{ row }"><el-input v-model="row.interface_a" size="small" placeholder="Ethernet1/1" /></template>
+              </el-table-column>
+              <el-table-column label="IP A" min-width="130">
+                <template #default="{ row }"><el-input v-model="row.ip_a" size="small" /></template>
+              </el-table-column>
+              <el-table-column label="Endpoint B device" min-width="150">
+                <template #default="{ row }">
+                  <el-select v-model="row.device_b" size="small">
+                    <el-option v-for="device in fabricTopologyDevices" :key="device.id" :label="device.id" :value="device.id" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="Interface B" min-width="130">
+                <template #default="{ row }"><el-input v-model="row.interface_b" size="small" placeholder="Ethernet1/1" /></template>
+              </el-table-column>
+              <el-table-column label="IP B" min-width="130">
+                <template #default="{ row }"><el-input v-model="row.ip_b" size="small" /></template>
+              </el-table-column>
+              <el-table-column label="Action" width="85" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="danger" @click="fabricLinks = fabricLinks.filter((link) => link.id !== row.id)">Remove</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
+          <el-divider content-position="left">Kubernetes Calico iBGP domain</el-divider>
+          <el-form-item label="Enable independent Calico BGP">
+            <el-switch v-model="calicoBGPEnabled" />
+          </el-form-item>
+          <template v-if="calicoBGPEnabled">
+            <el-form-item label="Calico ASN">
+              <el-input-number v-model="calicoASN" :min="1" :max="4294967295" />
+            </el-form-item>
+            <el-form-item label="Calico peering mode">
+              <el-select v-model="calicoMode">
+                <el-option label="All-node iBGP mesh" value="node_mesh" />
+                <el-option label="Route Reflector" value="route_reflector" />
+              </el-select>
+            </el-form-item>
+            <p class="nf-hint">
+              Include every Kubernetes Control Plane and Worker node. Calico peers are managed separately
+              from Switch Fabric iBGP and MetalLB / FRR-K8s Workload eBGP.
+            </p>
+            <div class="nf-peer-actions">
+              <el-button size="small" @click="addCalicoNode">Add Kubernetes node</el-button>
+            </div>
+            <el-table :data="calicoNodes" size="small" border>
+              <el-table-column label="Node name" min-width="150">
+                <template #default="{ row }"><el-input v-model="row.name" size="small" placeholder="Kubernetes node name" /></template>
+              </el-table-column>
+              <el-table-column label="Role" width="150">
+                <template #default="{ row }">
+                  <el-select v-model="row.role" size="small">
+                    <el-option label="Control Plane" value="control_plane" />
+                    <el-option label="Worker" value="worker" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="Router ID" min-width="140">
+                <template #default="{ row }"><el-input v-model="row.router_id" size="small" placeholder="Unique IPv4" /></template>
+              </el-table-column>
+              <el-table-column label="Transport IP" min-width="140">
+                <template #default="{ row }"><el-input v-model="row.transport_ip" size="small" placeholder="Calico node IP" /></template>
+              </el-table-column>
+              <el-table-column v-if="calicoMode === 'route_reflector'" label="Route Reflector" width="140">
+                <template #default="{ row }"><el-checkbox v-model="row.route_reflector" /></template>
+              </el-table-column>
+              <el-table-column label="Action" width="85" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="danger" @click="calicoNodes = calicoNodes.filter((node) => node !== row)">Remove</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
           <template v-for="device in additionalSwitches" :key="device.id">
             <el-divider content-position="left">{{ device.id }} management</el-divider>
             <el-form-item label="Transport">
