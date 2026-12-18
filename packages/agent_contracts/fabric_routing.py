@@ -101,6 +101,26 @@ def validate_fabric_topology(value: Any) -> dict[str, Any] | None:
         link_ids.add(link_id)
         used_nets.append(network)
         links.append({"id": link_id, "cidr": str(network), "endpoints": normalized})
+    adjacency: dict[str, set[str]] = {device_id: set() for device_id in devices}
+    for link in links:
+        left, right = link["endpoints"]
+        left_role = devices[left["device_id"]]["role"]
+        right_role = devices[right["device_id"]]["role"]
+        valid_pair = (
+            left_role == "spine" and right_role in {"leaf", "border_leaf"}
+        ) or (
+            right_role == "spine" and left_role in {"leaf", "border_leaf"}
+        )
+        if not valid_pair:
+            _fail("NETWORK_FABRIC_UNDERLAY_LINK_ROLE_INVALID")
+        adjacency[left["device_id"]].add(right["device_id"])
+        adjacency[right["device_id"]].add(left["device_id"])
+    for device_id, device in devices.items():
+        if device["role"] in {"leaf", "border_leaf"} and not any(
+            devices[peer_id]["role"] == "spine" for peer_id in adjacency[device_id]
+        ):
+            _fail("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED")
+
     return {
         "enabled": True, "underlay_cidr": str(UNDERLAY), "loopback_cidr": str(LOOPBACKS),
         "ibgp_mode": "spine_route_reflector",
