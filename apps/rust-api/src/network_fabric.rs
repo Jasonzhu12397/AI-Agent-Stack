@@ -157,7 +157,7 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
             if !matches!(role, "spine" | "leaf" | "border_leaf") {
                 return Err(NetworkFabricError::new("NETWORK_FABRIC_TOPOLOGY_DEVICE_ROLE_INVALID"));
             }
-            if role == "spine" { spine_count += 1; }
+            if role.as_str() == "spine" { spine_count += 1; }
             device_roles.insert(id.to_string(), role.to_string());
             adjacency.insert(id.to_string(), BTreeSet::new());
             if !ids.insert(id.to_string()) {
@@ -244,7 +244,7 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
                         if role == "spine" {
                             matches!(peer_role.as_str(), "leaf" | "border_leaf")
                         } else {
-                            peer_role == "spine"
+                            peer_role.as_str() == "spine"
                         }
                     })
                 })
