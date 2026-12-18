@@ -133,14 +133,21 @@ def switch_config_commands(plan: dict[str, Any]) -> list[str]:
         commands = ["configure terminal", f"router bgp {switch['local_asn']}"]
         commands.append(f" bgp router-id {switch['router_id']}")
         groups = switch.get("peer_groups", [])
-        grouped = {neighbor.get("peer_group") for neighbor in switch["neighbors"] if neighbor.get("peer_group")}
+        grouped = {
+            neighbor.get("peer_group")
+            for neighbor in switch["neighbors"]
+            if neighbor.get("peer_group")
+        }
         for group in groups:
             if group["name"] not in grouped:
                 continue
             commands += [
                 f" neighbor {group['name']} peer-group",
                 f" neighbor {group['name']} remote-as {group['peer_asn']}",
-                f" neighbor {group['name']} timers {group['keepalive_seconds']} {group['hold_seconds']}",
+                (
+                    f" neighbor {group['name']} timers "
+                    f"{group['keepalive_seconds']} {group['hold_seconds']}"
+                ),
             ]
             if group["bfd_enabled"]:
                 commands.append(f" neighbor {group['name']} fall-over bfd")
