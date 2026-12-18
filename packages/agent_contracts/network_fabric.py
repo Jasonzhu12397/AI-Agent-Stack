@@ -229,7 +229,6 @@ def _plane(value: Any, key: str) -> dict[str, Any]:
         "advertise": advertise,
         "auto_assign": auto_assign,
         "service_pool": str(pool) if pool is not None else None,
-        "allow_roce_service_advertisement": allow_roce,
     }
 
 
