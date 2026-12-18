@@ -665,7 +665,7 @@ def test_switch_bgp_peer_group_is_validated_and_rendered_for_cisco():
     payload = fabric_payload()
     payload["spec"]["switch_bgp"]["peer_groups"] = [
         {
-            "name": "LEAF-TO-SPINE",
+            "name": "leaf-to-spine",
             "peer_asn": 65010,
             "keepalive_seconds": 3,
             "hold_seconds": 9,
@@ -673,22 +673,22 @@ def test_switch_bgp_peer_group_is_validated_and_rendered_for_cisco():
             "address_families": ["ipv4"],
         }
     ]
-    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "LEAF-TO-SPINE"
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "leaf-to-spine"
     plan = plan_network_fabric(payload)
     rendered = render_switch_bgp_config(plan, "cisco_ios")
-    assert "neighbor LEAF-TO-SPINE peer-group" in rendered
-    assert "neighbor LEAF-TO-SPINE remote-as 65010" in rendered
-    assert "neighbor LEAF-TO-SPINE timers 3 9" in rendered
-    assert "neighbor LEAF-TO-SPINE fall-over bfd" in rendered
-    assert "neighbor 10.10.10.11 peer-group LEAF-TO-SPINE" in rendered
+    assert "neighbor leaf-to-spine peer-group" in rendered
+    assert "neighbor leaf-to-spine remote-as 65010" in rendered
+    assert "neighbor leaf-to-spine timers 3 9" in rendered
+    assert "neighbor leaf-to-spine fall-over bfd" in rendered
+    assert "neighbor 10.10.10.11 peer-group leaf-to-spine" in rendered
 
 
 def test_switch_bgp_peer_group_rejects_invalid_timer_and_asn():
     payload = fabric_payload()
     payload["spec"]["switch_bgp"]["peer_groups"] = [
-        {"name": "LEAF-TO-SPINE", "peer_asn": 65011, "keepalive_seconds": 3, "hold_seconds": 8}
+        {"name": "leaf-to-spine", "peer_asn": 65011, "keepalive_seconds": 3, "hold_seconds": 8}
     ]
-    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "LEAF-TO-SPINE"
+    payload["spec"]["switch_bgp"]["neighbors"][0]["peer_group"] = "leaf-to-spine"
     with pytest.raises(NetworkFabricError) as error:
         plan_network_fabric(payload)
     assert error.value.code == "NETWORK_FABRIC_SWITCH_PEER_GROUP_TIMERS_INVALID"
