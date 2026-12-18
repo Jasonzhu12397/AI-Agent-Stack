@@ -1629,7 +1629,7 @@ def execute(
             switch_spec = fabric_spec.get("switch_bgp", {}) if isinstance(fabric_spec, dict) else {}
             executor = (
                 apply_switch_bgp_fleet
-                if isinstance(switch_spec, dict) and switch_spec.get("devices")
+                if isinstance(switch_spec, dict) and "devices" in switch_spec
                 else apply_switch_bgp
             )
             evidence = executor(
