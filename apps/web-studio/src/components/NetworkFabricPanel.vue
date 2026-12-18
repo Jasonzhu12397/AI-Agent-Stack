@@ -978,6 +978,19 @@ const metallbPools = computed(
 const metallbPeers = computed(
   () => (result.value?.network_fabric_bgp_peers as Array<Record<string, unknown>>) ?? [],
 );
+const calicoBGPStatus = computed(
+  () => (result.value?.network_fabric_calico_bgp as Record<string, unknown> | undefined) ?? undefined,
+);
+const calicoNodeRows = computed(() =>
+  Array.isArray(calicoBGPStatus.value?.nodes)
+    ? (calicoBGPStatus.value.nodes as string[]).map((name) => ({ name }))
+    : [],
+);
+const calicoPeerRows = computed(() =>
+  Array.isArray(calicoBGPStatus.value?.peers)
+    ? (calicoBGPStatus.value.peers as string[]).map((name) => ({ name }))
+    : [],
+);
 const observedSwitchDevices = computed(
   () => (result.value?.network_fabric_switch_devices as Array<Record<string, unknown>>) ?? [],
 );
@@ -1614,6 +1627,23 @@ const pendingLoadBalancerServices = computed(
             </template>
           </el-table-column>
           <el-table-column prop="external_traffic_policy" label="Traffic policy" width="130" />
+        </el-table>
+      </div>
+      <div v-if="calicoBGPStatus?.enabled" class="nf-lb-status">
+        <strong>Calico iBGP configuration read-back</strong>
+        <el-tag :type="calicoBGPStatus.ready ? 'success' : 'warning'" size="small">
+          {{ calicoBGPStatus.ready ? "Configuration verified" : "Configuration not verified" }}
+        </el-tag>
+        <el-tag size="small" effect="plain">ASN: {{ calicoBGPStatus.local_asn }}</el-tag>
+        <el-tag size="small" effect="plain">Mode: {{ calicoBGPStatus.mode }}</el-tag>
+        <div class="nf-hint">
+          This is configuration read-back, not a claim that every Calico BGP session is Established.
+        </div>
+        <el-table v-if="calicoNodeRows.length" :data="calicoNodeRows" size="small">
+          <el-table-column prop="name" label="Calico Kubernetes node" min-width="200" />
+        </el-table>
+        <el-table v-if="calicoPeerRows.length" :data="calicoPeerRows" size="small">
+          <el-table-column prop="name" label="Calico BGPPeer resource" min-width="240" />
         </el-table>
       </div>
       <el-table v-if="renderedObjects.length" :data="renderedObjects" size="small">
