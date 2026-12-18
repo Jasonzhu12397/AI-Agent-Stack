@@ -530,3 +530,67 @@ def test_switch_fleet_rejects_empty_device_inventory_before_side_effects():
         )
     assert error.value.code == "NETWORK_FABRIC_SWITCH_FLEET_DEVICES_REQUIRED"
     assert error.value.side_effects is False
+
+
+def test_switch_commands_render_reserved_underlay_and_spine_rr_peering():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"].update({
+        "vendor": "cisco_ios",
+        "device_id": "spine-01",
+    })
+    payload["spec"]["fabric_topology"] = {
+        "enabled": True,
+        "underlay_cidr": "10.254.0.0/16",
+        "loopback_cidr": "10.255.0.0/16",
+        "ibgp_mode": "spine_route_reflector",
+        "devices": [
+            {"id": "spine-01", "role": "spine", "loopback": "10.255.0.1/32"},
+            {"id": "leaf-01", "role": "leaf", "loopback": "10.255.0.11/32"},
+            {"id": "border-leaf-01", "role": "border_leaf", "loopback": "10.255.0.21/32"},
+        ],
+        "links": [
+            {"id": "spine-leaf-01", "cidr": "10.254.0.0/31", "endpoints": [
+                {"device_id": "spine-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+                {"device_id": "leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"}]},
+            {"id": "spine-border-01", "cidr": "10.254.0.2/31", "endpoints": [
+                {"device_id": "spine-01", "ip": "10.254.0.2", "interface": "Ethernet1/2"},
+                {"device_id": "border-leaf-01", "ip": "10.254.0.3", "interface": "Ethernet1/1"}]},
+        ],
+    }
+    plan = plan_network_fabric(payload)
+    commands = switch_fabric.switch_config_commands(plan)
+    assert "interface Ethernet1/1" in commands
+    assert " ip address 10.254.0.0 255.255.255.254" in commands
+    assert "interface Loopback0" in commands
+    assert " ip address 10.255.0.1 255.255.255.255" in commands
+    assert " neighbor 10.255.0.11 route-reflector-client" in commands
+    assert " neighbor 10.255.0.21 route-reflector-client" in commands
+
+
+def test_frr_switch_config_renders_loopback_ibgp_and_underlay_interfaces():
+    payload = management_payload()
+    payload["spec"]["switch_bgp"].update({
+        "vendor": "sonic",
+        "device_id": "leaf-01",
+    })
+    payload["spec"]["fabric_topology"] = {
+        "enabled": True,
+        "underlay_cidr": "10.254.0.0/16",
+        "loopback_cidr": "10.255.0.0/16",
+        "ibgp_mode": "spine_route_reflector",
+        "devices": [
+            {"id": "spine-01", "role": "spine", "loopback": "10.255.0.1/32"},
+            {"id": "leaf-01", "role": "leaf", "loopback": "10.255.0.11/32"},
+        ],
+        "links": [{"id": "spine-leaf-01", "cidr": "10.254.0.0/31", "endpoints": [
+            {"device_id": "spine-01", "ip": "10.254.0.0", "interface": "Ethernet1/1"},
+            {"device_id": "leaf-01", "ip": "10.254.0.1", "interface": "Ethernet1/1"}]}],
+    }
+    plan = plan_network_fabric(payload)
+    config = switch_fabric.render_switch_bgp_config(plan) + switch_fabric._fabric_frr_config(plan)
+    assert "interface Ethernet1/1" in config
+    assert "ip address 10.254.0.1/31" in config
+    assert "interface lo" in config
+    assert "ip address 10.255.0.11/32" in config
+    assert "neighbor 10.255.0.1 remote-as 65000" in config
+    assert "neighbor 10.255.0.1 update-source lo" in config
