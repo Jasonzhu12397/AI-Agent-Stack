@@ -6,7 +6,7 @@
 //! any two-sided BGP mismatch between Kubernetes and the DC Gateway.
 
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -288,7 +288,8 @@ pub fn validate(value: &Value) -> Result<Value> {
     let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String, Ipv4Addr)> = Vec::new();
     let mut peer_names = BTreeSet::new();
     let mut peer_endpoints = BTreeSet::new();
-    let mut peer_router_ids = BTreeSet::new();
+    let mut node_router_ids = BTreeMap::new();
+    let mut router_id_owners = BTreeMap::new();
     for peer in peers {
         let name = peer
             .get("name")
@@ -359,10 +360,19 @@ pub fn validate(value: &Value) -> Result<Value> {
                 "NETWORK_FABRIC_BGP_PEER_NODE_ENDPOINT_DUPLICATE",
             ));
         }
-        if !peer_router_ids.insert(router_id) {
-            return Err(NetworkFabricError::new(
-                "NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE",
-            ));
+        if let Some(existing) = node_router_ids.insert(node_name.clone(), router_id) {
+            if existing != router_id {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_BGP_PEER_NODE_ROUTER_ID_CONFLICT",
+                ));
+            }
+        }
+        if let Some(existing_node) = router_id_owners.insert(router_id, node_name.clone()) {
+            if existing_node != node_name {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_BGP_PEER_ROUTER_ID_DUPLICATE",
+                ));
+            }
         }
         let peer_asn = asn(
             peer.get("peer_asn").unwrap_or(&Value::Null),
