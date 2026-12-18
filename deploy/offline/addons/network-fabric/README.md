@@ -11,7 +11,10 @@ Files:
 - `lock.json` — pinned versions, SHA256 and image list.
 
 The Target Agent verifies each manifest against `lock.json`, applies it with
-server-side apply, then applies `IPAddressPool`, `BGPAdvertisement` and
-`FRRConfiguration` objects from the validated `NetworkFabric` contract.
+server-side apply, then applies `IPAddressPool`, `BFDProfile`, `BGPPeer`
+and `BGPAdvertisement` objects from the validated `NetworkFabric` contract.
+MetalLB generates its own per-node `FRRConfiguration` from the BGPPeer
+resources; the Target Agent reads the FRR-K8s `BGPSessionState` objects to
+verify the actual sessions.
 MetalLB and FRR are never installed by the Metal3 bootstrap path and never
 replace the Kubernetes API VIP, which stays on external HA/control-plane.
