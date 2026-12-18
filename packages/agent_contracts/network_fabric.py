@@ -826,7 +826,11 @@ def render_switch_bgp_config(plan: dict[str, Any], vendor: str | None = None) ->
     else:
         lines += [f"router bgp {switch['local_asn']}", f" bgp router-id {switch['router_id']}"]
     groups = switch.get("peer_groups", [])
-    grouped = {neighbor.get("peer_group") for neighbor in switch["neighbors"] if neighbor.get("peer_group")}
+    grouped = {
+        neighbor.get("peer_group")
+        for neighbor in switch["neighbors"]
+        if neighbor.get("peer_group")
+    }
     for group in groups:
         if group["name"] not in grouped:
             continue
