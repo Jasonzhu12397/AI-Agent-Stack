@@ -670,15 +670,25 @@ def execute_network_fabric(
             or _bgp_peer_node_name(observed) != peer["node_name"]
         ):
             missing_peer_resources.append(peer["name"])
-    expected_bfd_profiles = {
-        f"{peer['name']}-bfd" for peer in peers if peer["bfd_enabled"]
-    }
-    observed_bfd_profiles = {
-        item.get("metadata", {}).get("name")
+    observed_bfd_by_name = {
+        item.get("metadata", {}).get("name"): item
         for item in bfd_profiles
         if isinstance(item.get("metadata"), dict)
     }
-    missing_bfd_profiles = sorted(expected_bfd_profiles - observed_bfd_profiles)
+    missing_bfd_profiles: list[str] = []
+    for peer in peers:
+        if not peer["bfd_enabled"]:
+            continue
+        profile_name = f"{peer['name']}-bfd"
+        profile = observed_bfd_by_name.get(profile_name)
+        profile_spec = profile.get("spec", {}) if isinstance(profile, dict) else {}
+        if (
+            not isinstance(profile_spec, dict)
+            or profile_spec.get("transmitInterval") != 300
+            or profile_spec.get("receiveInterval") != 300
+            or profile_spec.get("detectMultiplier") != 3
+        ):
+            missing_bfd_profiles.append(profile_name)
     expected_pool = "external-data-vip"
     matching_pool = next(
         (
