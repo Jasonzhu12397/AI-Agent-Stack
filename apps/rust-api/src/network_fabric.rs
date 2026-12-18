@@ -238,11 +238,18 @@ fn validate_reserved_fabric_domains(spec: &Value) -> Result<()> {
             networks.push(network);
         }
         for (device_id, role) in &device_roles {
-            if matches!(role.as_str(), "leaf" | "border_leaf")
-                && !adjacency.get(device_id).is_some_and(|neighbors| {
-                    neighbors.iter().any(|neighbor| device_roles.get(neighbor).is_some_and(|r| r.as_str() == "spine"))
+            let has_required_adjacency = adjacency.get(device_id).is_some_and(|neighbors| {
+                neighbors.iter().any(|neighbor| {
+                    device_roles.get(neighbor).is_some_and(|peer_role| {
+                        if role == "spine" {
+                            matches!(peer_role.as_str(), "leaf" | "border_leaf")
+                        } else {
+                            peer_role == "spine"
+                        }
+                    })
                 })
-            {
+            });
+            if matches!(role.as_str(), "leaf" | "border_leaf" | "spine") && !has_required_adjacency {
                 return Err(NetworkFabricError::new("NETWORK_FABRIC_SPINE_UNDERLAY_ADJACENCY_REQUIRED"));
             }
         }
