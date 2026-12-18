@@ -119,9 +119,10 @@ Commands:
   `bgpadvertisements`, MetalLB LoadBalancer Service IPs, FRR-K8s
   `BGPSessionState` resources and cluster-scoped `FRRNodeState` running
   configurations. An assigned VIP is not marked advertised until its
-  `network <VIP>/32` route appears in an FRRNodeState running configuration.
-  FRR-K8s updates BGPSessionState periodically, so the first status read can
-  remain pending until the next status refresh.
+  `network <VIP>/32` route appears in a successful FRRNodeState running
+  configuration on every configured speaker node. FRR-K8s updates
+  BGPSessionState periodically, so the first status read can remain pending
+  until the next status refresh.
 - `target.network.fabric.status` — readback for a given `deployment_id`; also
   probes TCP/179 on each configured peer and reports `bgp_preflight`.
 - `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
