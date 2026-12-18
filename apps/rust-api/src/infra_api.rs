@@ -554,7 +554,7 @@ pub(crate) fn plan(value: &Value) -> Result<Value, String> {
         }
         let members = bond.get("interfaces").and_then(Value::as_array).cloned().unwrap_or_default();
         for member in members.iter().filter_map(Value::as_str) {
-            if bond_members.get(member).is_some_and(|owner| owner != bond_name) {
+            if bond_members.get(member).is_some_and(|owner| owner.as_str() != bond_name) {
                 return Err("INFRA_NETWORK_BOND_MEMBER_REUSED".into());
             }
             bond_members.insert(member.to_string(), bond_name.to_string());
@@ -1550,6 +1550,7 @@ fn lld_role(value: Option<String>) -> String {
         "storageexternal" | "storage-external" => "storage-external".into(),
         "pxe" | "provision" | "provisioning" | "boot" => "provisioning".into(),
         "sriov" | "vf" => "sriov".into(),
+        "roce" | "rocev2" | "rdma" => "roce".into(),
         "bmc" | "oob" | "out-of-band" => "bmc".into(),
         _ => text,
     }
@@ -1561,7 +1562,7 @@ fn lld_host_roles(role: &str) -> Vec<&'static str> {
         "data" => vec!["worker"],
         "provisioning" => vec!["control_plane", "worker"],
         "storage-internal" | "storage-external" => vec!["storage", "worker"],
-        "sriov" => vec!["worker"],
+        "sriov" | "roce" => vec!["worker"],
         "bmc" => vec![],
         _ => vec!["worker"],
     }
