@@ -9,8 +9,9 @@ The contract is deliberately strict:
 * Kubernetes side: local ASN, router ID, peer IP, peer ASN, plane, VRF.
 * Switch side: local ASN, router ID and one neighbor per Kubernetes peer.
 * Both sides are cross-checked before anything reaches a cluster.
-* A DPDK NIC bound to ``vfio-pci`` cannot carry a Linux BGP session, so every
-  DPDK plane that advertises VIPs must name a separate ``service_interface``.
+* A DPDK NIC bound to ``vfio-pci`` cannot carry a Linux BGP session. Its
+  ``service_interface`` may intentionally reuse ``external_data.interface``;
+  it must not reuse the DPDK or RoCE data NIC.
 * RoCEv2 never publishes ordinary Service VIPs unless explicitly allowed.
 * The Kubernetes API VIP and registry are never owned by MetalLB.
 """
@@ -573,6 +574,27 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
     planes = {key: _plane(planes_value.get(key), key) for key in PLANES}
     if not planes["external_data"].get("enabled"):
         raise NetworkFabricError("NETWORK_FABRIC_EXTERNAL_DATA_REQUIRED")
+
+    # Data-plane interfaces are physically distinct. The DPDK Linux service
+    # interface is deliberately excluded: sharing external_data is supported.
+    data_interfaces: dict[str, str] = {}
+    for plane_name, plane in planes.items():
+        if not plane.get("enabled"):
+            continue
+        interface = plane["interface"]
+        owner = data_interfaces.get(interface)
+        if owner is not None:
+            raise NetworkFabricError(
+                f"NETWORK_FABRIC_PLANE_INTERFACE_DUPLICATED_{owner.upper()}_{plane_name.upper()}"
+            )
+        data_interfaces[interface] = plane_name
+
+    dpdk = planes["ovs_dpdk"]
+    if dpdk.get("enabled") and dpdk["service_interface"] in {
+        dpdk["interface"],
+        planes["roce_v2"].get("interface"),
+    }:
+        raise NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_DATA_NIC")
 
     switch = _switch(spec.get("switch_bgp"), routing["peers"])
     _cross_check_bgp(routing, switch, planes)
