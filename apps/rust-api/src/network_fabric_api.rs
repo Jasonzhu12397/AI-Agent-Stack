@@ -237,6 +237,10 @@ pub async fn deployment_status(
                     .and_then(|output| output.get("network_fabric_missing_bgp_peer_resources"))
                     .cloned()
                     .unwrap_or_else(|| json!([])),
+                "missing_bfd_profiles": output
+                    .and_then(|output| output.get("network_fabric_missing_bfd_profiles"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
                 "bgp_sessions": output
                     .and_then(|output| output.get("bgp_sessions"))
                     .cloned()
