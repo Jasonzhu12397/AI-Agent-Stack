@@ -26,6 +26,10 @@ from packages.agent_contracts.customer_peering import (
     CustomerPeeringError,
     validate_customer_edge,
 )
+from packages.agent_contracts.fabric_routing import (
+    FabricRoutingContractError,
+    validate_fabric_routing,
+)
 
 PLANES = ("external_data", "ovs_dpdk", "roce_v2")
 ADDONS = ("metallb", "frr_k8s", "ingress")
@@ -699,6 +703,10 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
 
     switch = _switch(spec.get("switch_bgp"), routing["peers"])
     _cross_check_bgp(routing, switch, planes)
+    try:
+        fabric_routing = validate_fabric_routing(spec)
+    except FabricRoutingContractError as exc:
+        raise NetworkFabricError(str(exc)) from exc
 
     # Customer PE eBGP is a separate routing domain. It may only target an
     # explicitly inventoried Border Leaf and is never rendered as a MetalLB peer.
@@ -754,6 +762,8 @@ def plan_network_fabric(value: Any) -> dict[str, Any]:
         "addons": {"metallb": metallb, "frr_k8s": frr, "ingress": ingress},
         "routing": routing,
         "switch_bgp": switch,
+        "fabric_topology": fabric_routing["fabric_topology"],
+        "calico_bgp": fabric_routing["calico_bgp"],
         "customer_edge": customer_edge,
         "planes": planes,
         "services": services,
