@@ -1,151 +1,747 @@
-# Network Fabric addon (MetalLB + FRR)
+//! Network Fabric addon contract: MetalLB + FRR + DC Gateway BGP peering.
+//!
+//! This is the Rust-side gate in front of the Python Target Agent installer.
+//! It fails closed on ambiguous planes, VIP pools overlapping plane subnets,
+//! DPDK service interfaces that reuse a VFIO NIC, RoCE VIP advertisement, and
+//! any two-sided BGP mismatch between Kubernetes and the DC Gateway.
 
-Network Fabric is platform infrastructure, on the same level as Rook-Ceph. It
-is not part of the Metal3 bootstrap path and is not a static console page.
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
 
-- MetalLB allocates and advertises Kubernetes Service VIPs.
-- FRR-K8s runs the BGP sessions, BFD and route policy.
-- `external_data`, `ovs_dpdk` and `roce_v2` remain separate data planes with
-  separate interfaces, VRFs and VIP pools. They share BGP lifecycle management,
-  not a single routing domain.
-- MetalLB publishes Service VIPs only. It does not replace Multus Pod prefix
-  routing, cluster egress NAT, the Kubernetes API VIP or Registry bootstrap.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NetworkFabricError(pub String);
 
-## Contract
+impl NetworkFabricError {
+    fn new(code: &str) -> Self {
+        Self(code.to_string())
+    }
+}
 
-`packages/agent_contracts/network_fabric.py` validates both ends of the BGP
-peering before anything is applied:
+type Result<T> = std::result::Result<T, NetworkFabricError>;
 
-- K8s Local ASN must equal the switch neighbour's `peer_asn`.
-- K8s `peer_asn` must equal the switch's Local ASN.
-- K8s `local_ip` must equal the switch neighbour's `peer_ip`, and
-  K8s `peer_ip` must equal the switch neighbour's `local_ip`.
-- Router IDs must differ; peer and local addresses must sit inside the plane
-  CIDR; VIP pools must not overlap a plane subnet or another pool.
-- `ovs_dpdk` must expose a Linux-reachable `service_interface` because its data
-  NIC is owned by `vfio-pci` and cannot carry a normal BGP socket.
-- `roce_v2` refuses Service VIP advertisement unless explicitly allowed.
-- The Kubernetes API VIP must use `external_ha` or `control_plane`, never
-  MetalLB.
+#[derive(Clone, Copy, Debug)]
+struct Cidr {
+    bits: u32,
+    prefix: u8,
+}
 
-The contract renders `IPAddressPool`, `BGPAdvertisement` and one
-`FRRConfiguration`, plus switch-side BGP text for `sonic`, `cumulus`, `frr`,
-`cisco_ios`, `cisco_ios_xr` and `cisco_nxos`.
+fn parse_cidr(value: &Value, code: &str) -> Result<Cidr> {
+    let text = value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    let (address, prefix) = text
+        .split_once('/')
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    let address: Ipv4Addr = address.parse().map_err(|_| NetworkFabricError::new(code))?;
+    let prefix: u8 = prefix.parse().map_err(|_| NetworkFabricError::new(code))?;
+    if !(8..=32).contains(&prefix) {
+        return Err(NetworkFabricError::new(code));
+    }
+    let bits = u32::from(address);
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix as u32)
+    };
+    if bits & !mask != 0 {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(Cidr { bits, prefix })
+}
 
-`switch_bgp.management` is optional for plan-only rendering and required before
-the switch can be contacted. `transport` selects `ssh`, `netconf` or `rest`.
-SSH declares a pinned host key, username, credential reference, optional
-private-key reference and privilege mode (`sudo -n` or direct). NETCONF reuses
-the same username/key material, defaults to port 830 and requires a pinned
-host key. REST uses Cisco NX-API at `/ins`, defaults to port 443, verifies TLS
-unless explicitly disabled and may reference a CA file. The payload never
-contains a literal password or key; references are limited to `env:NAME` or
-`file:/path`.
+fn contains(cidr: Cidr, ip: Ipv4Addr) -> bool {
+    let bits = u32::from(ip);
+    let mask = if cidr.prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - cidr.prefix as u32)
+    };
+    bits & mask == cidr.bits
+}
 
-The Rust API validates the same document when `network_fabric` is part of a
-cluster create spec, so a malformed two-sided peering is rejected before a
-deployment row is written.
+fn overlaps(a: Cidr, b: Cidr) -> bool {
+    let prefix = a.prefix.min(b.prefix);
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix as u32)
+    };
+    a.bits & mask == b.bits & mask
+}
 
-## Target Agent execution
+fn valid_interface(value: &Value, code: &str) -> Result<String> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    if text.is_empty() || text.len() > 15 {
+        return Err(NetworkFabricError::new(code));
+    }
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(text.to_string())
+}
 
-Commands:
+fn valid_vrf(value: &Value) -> Result<String> {
+    let text = value
+        .as_str()
+        .filter(|text| !text.is_empty() && text.len() <= 15)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_PLANE_VRF_INVALID"))?;
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_PLANE_VRF_INVALID"));
+    }
+    Ok(text.to_string())
+}
 
-- `target.network.fabric.plan` — read-only; validates, renders objects and the
-  switch configuration, returns a plan hash, never touches the cluster.
-- `target.network.fabric.apply` — requires `change_approval_id`; applies the
-  vendored offline manifests, waits for MetalLB/FRR rollout, applies the CRs,
-  then reads back `ipaddresspools`, `bgpadvertisements`, `frrconfigurations`
-  and live `show bgp summary json` sessions.
-- `target.network.fabric.status` — readback for a given `deployment_id`; also
-  probes TCP/179 on each configured peer and reports `bgp_preflight`.
-- `target.network.fabric.switch.apply` — requires `change_approval_id`; applies
-  the rendered BGP configuration over the selected transport, persists it
-  where the protocol requires an explicit save, and reads back sessions.
-- `target.network.fabric.switch.status` — read-only protocol query that reads
-  the switch BGP summary without changing configuration.
+fn asn(value: &Value, code: &str) -> Result<u32> {
+    let number = value
+        .as_u64()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    if number == 0 || number > u32::MAX as u64 {
+        return Err(NetworkFabricError::new(code));
+    }
+    Ok(number as u32)
+}
 
-Transport behaviour:
+fn router_id(value: &Value, code: &str) -> Result<Ipv4Addr> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| NetworkFabricError::new(code))?;
+    text.parse().map_err(|_| NetworkFabricError::new(code))
+}
 
-| Transport | Vendor | Apply | Read-back |
-| --- | --- | --- | --- |
-| `ssh` | SONiC, Cumulus, FRR | `vtysh -f` plus `write` | `show bgp summary json` |
-| `ssh` | Cisco IOS / IOS XR | interactive CLI plus persistence | `show bgp ipv4 unicast summary` |
-| `netconf` | Cisco IOS XE | NETCONF `edit-config` with `cli-config-data-block`, then `cisco-ia:save-config` | NETCONF `<get>` with `oper-data-format-text-block` and `exec` |
-| `rest` | Cisco NX-OS | NX-API `/ins` CLI with `configure terminal ... end`, including `write memory` | NX-API `show bgp ipv4 unicast summary` |
+fn bool_field(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
 
-The deployment gate stays closed until the addon objects exist **and** every
-configured peer is `Established`. `bgp_missing_peers` lists the peers that are
-not up; `restart_required`-style shortcuts are not turned into fake success.
-The TCP/179 preflight is an additional observation: it proves reachability but
-does not replace a session in `Established` state.
+/// Validate a `NetworkFabric` document (`apiVersion/kind/spec` or a bare spec).
+pub fn validate(value: &Value) -> Result<Value> {
+    let spec = match value.get("spec") {
+        Some(spec) if spec.is_object() => spec,
+        _ => value,
+    };
+    if !spec.is_object() {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_SPEC_INVALID"));
+    }
+    if !bool_field(spec, "enabled") {
+        return Ok(json!({"enabled": false}));
+    }
 
-## Central status query
+    let metallb = spec.get("addons").and_then(|a| a.get("metallb"));
+    let metallb_mode = metallb
+        .and_then(|m| m.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("bgp");
+    if !matches!(metallb_mode, "bgp" | "layer2") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_METALLB_MODE_INVALID",
+        ));
+    }
+    let frr = spec.get("addons").and_then(|a| a.get("frr_k8s"));
+    let frr_enabled = frr.map(|f| bool_field(f, "enabled")).unwrap_or(false);
+    if metallb_mode == "bgp" && !frr_enabled {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_BGP_MODE_REQUIRES_FRR",
+        ));
+    }
 
-`GET /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/deployments/{deployment_id}/`
+    let planes_value = spec
+        .get("planes")
+        .and_then(Value::as_object)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_PLANES_REQUIRED"))?;
+    let mut enabled_planes = BTreeSet::new();
+    let mut plane_cidrs: Vec<(String, Cidr)> = Vec::new();
+    let mut pool_cidrs: Vec<(String, Cidr)> = Vec::new();
+    let mut data_interfaces = BTreeSet::new();
+    for name in ["external_data", "ovs_dpdk", "roce_v2"] {
+        let Some(plane) = planes_value.get(name) else {
+            continue;
+        };
+        if !bool_field(plane, "enabled") {
+            continue;
+        }
+        enabled_planes.insert(name.to_string());
+        let interface = valid_interface(
+            plane.get("interface").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_PLANE_INTERFACE_INVALID",
+        )?;
+        if !data_interfaces.insert(interface.clone()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_PLANE_INTERFACE_DUPLICATED",
+            ));
+        }
+        if let Some(vrf) = plane.get("vrf") {
+            valid_vrf(vrf)?;
+        }
+        let cidr = parse_cidr(
+            plane.get("cidr").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_PLANE_CIDR_INVALID",
+        )?;
+        plane_cidrs.push((name.to_string(), cidr));
+        if name == "ovs_dpdk" {
+            let service = plane.get("service_interface").ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")
+            })?;
+            let service =
+                valid_interface(service, "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_REQUIRED")?;
+            if service == interface {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC",
+                ));
+            }
+        }
+        let advertise = bool_field(plane, "advertise");
+        if name == "roce_v2" && advertise && !bool_field(spec, "allow_roce_service_advertisement") {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_ROCE_SERVICE_ADVERTISEMENT_FORBIDDEN",
+            ));
+        }
+        if let Some(pool) = plane.get("service_pool").filter(|p| p.is_object()) {
+            let pool_cidr = parse_cidr(
+                pool.get("cidr").unwrap_or(&Value::Null),
+                "NETWORK_FABRIC_SERVICE_POOL_CIDR_INVALID",
+            )?;
+            if overlaps(pool_cidr, cidr) {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_PLANE",
+                ));
+            }
+            for (other, existing) in &pool_cidrs {
+                if overlaps(pool_cidr, *existing) {
+                    return Err(NetworkFabricError::new(&format!(
+                        "NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_{}",
+                        other.to_uppercase()
+                    )));
+                }
+            }
+            pool_cidrs.push((name.to_string(), pool_cidr));
+        }
+    }
+    if enabled_planes.is_empty() {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_NO_ENABLED_PLANE"));
+    }
 
-Returns the newest Kubernetes-side and switch-side command per node for that
-deployment, tenant-scoped and project-scoped. Each node has a `fabric` object
-(gate, addon readiness, BGP sessions, missing peers, TCP/179 preflight, plan
-hash, approval id) and a `switch_bgp` object (vendor, verified flag, switch
-sessions, missing peers, config hash). The Studio panel uses this endpoint for
-**Refresh by deployment ID** instead of fanning out one status command to
-every Target Agent.
+    let bgp = spec
+        .get("routing")
+        .and_then(|r| r.get("bgp"))
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_REQUIRED"))?;
+    let local_asn = asn(
+        bgp.get("local_asn").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_BGP_LOCAL_ASN_INVALID",
+    )?;
+    let k8s_router_id = router_id(
+        bgp.get("router_id").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_BGP_ROUTER_ID_INVALID",
+    )?;
+    let peers = bgp
+        .get("peers")
+        .and_then(Value::as_array)
+        .filter(|peers| !peers.is_empty())
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEERS_REQUIRED"))?;
+    let mut peer_map: Vec<(String, Ipv4Addr, Ipv4Addr, u32, String)> = Vec::new();
+    for peer in peers {
+        let name = peer
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty() && name.len() <= 63)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_NAME_INVALID"))?
+            .to_string();
+        let plane = peer
+            .get("plane")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_PLANE_INVALID"))?
+            .to_string();
+        if !enabled_planes.contains(&plane) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE",
+            ));
+        }
+        let local_ip: Ipv4Addr = peer
+            .get("local_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_LOCAL_IP_INVALID"))?
+            .parse()
+            .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_LOCAL_IP_INVALID"))?;
+        let peer_ip: Ipv4Addr = peer
+            .get("peer_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?
+            .parse()
+            .map_err(|_| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_REMOTE_IP_INVALID"))?;
+        if local_ip == peer_ip {
+            return Err(NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_IP_SAME"));
+        }
+        let peer_asn = asn(
+            peer.get("peer_asn").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_BGP_PEER_ASN_INVALID",
+        )?;
+        let peer_type = peer
+            .get("peer_type")
+            .and_then(Value::as_str)
+            .unwrap_or("external");
+        if peer_type == "external" && peer_asn == local_asn {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_EXTERNAL_ASN_EQUALS_LOCAL",
+            ));
+        }
+        if peer_type == "internal" && peer_asn != local_asn {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_BGP_INTERNAL_ASN_MISMATCH",
+            ));
+        }
+        let plane_cidr = plane_cidrs
+            .iter()
+            .find(|(n, _)| n == &plane)
+            .map(|(_, c)| *c)
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_BGP_PEER_ON_DISABLED_PLANE"))?;
+        if !contains(plane_cidr, local_ip) {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{}_LOCAL_IP_OUTSIDE_PLANE",
+                name.to_uppercase()
+            )));
+        }
+        if !contains(plane_cidr, peer_ip) {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{}_PEER_IP_OUTSIDE_PLANE",
+                name.to_uppercase()
+            )));
+        }
+        peer_map.push((name, local_ip, peer_ip, peer_asn, plane));
+    }
 
-## Offline bundle
+    let switch = spec
+        .get("switch_bgp")
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_BGP_REQUIRED"))?;
+    let switch_asn = asn(
+        switch.get("local_asn").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_SWITCH_BGP_LOCAL_ASN_INVALID",
+    )?;
+    let switch_router_id = router_id(
+        switch.get("router_id").unwrap_or(&Value::Null),
+        "NETWORK_FABRIC_SWITCH_BGP_ROUTER_ID_INVALID",
+    )?;
+    if switch_asn == local_asn {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_BGP_LOCAL_ASN_CONFLICT",
+        ));
+    }
+    if switch_router_id == k8s_router_id {
+        return Err(NetworkFabricError::new("NETWORK_FABRIC_ROUTER_ID_CONFLICT"));
+    }
+    let neighbors = switch
+        .get("neighbors")
+        .and_then(Value::as_array)
+        .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBORS_REQUIRED"))?;
+    if neighbors.len() != peer_map.len() {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
+        ));
+    }
+    for (name, local_ip, peer_ip, peer_asn, plane) in &peer_map {
+        let upper = name.to_uppercase();
+        let Some(neighbor) = neighbors.iter().find(|n| {
+            n.get("name").and_then(Value::as_str) == Some(name.as_str())
+                || n.get("plane").and_then(Value::as_str) == Some(plane.as_str())
+        }) else {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_NEIGHBOR_SET_MISMATCH",
+            ));
+        };
+        let neighbor_local: Ipv4Addr = neighbor
+            .get("local_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
+            })?
+            .parse()
+            .map_err(|_| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_LOCAL_IP_INVALID")
+            })?;
+        let neighbor_peer: Ipv4Addr = neighbor
+            .get("peer_ip")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
+            })?
+            .parse()
+            .map_err(|_| {
+                NetworkFabricError::new("NETWORK_FABRIC_SWITCH_NEIGHBOR_PEER_IP_INVALID")
+            })?;
+        let neighbor_asn = asn(
+            neighbor.get("peer_asn").unwrap_or(&Value::Null),
+            "NETWORK_FABRIC_SWITCH_NEIGHBOR_ASN_INVALID",
+        )?;
+        if neighbor_local != *peer_ip {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_SWITCH_LOCAL_IP_MISMATCH"
+            )));
+        }
+        if neighbor_peer != *local_ip {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_LOCAL_IP_MISMATCH"
+            )));
+        }
+        if neighbor_asn != local_asn || switch_asn != *peer_asn {
+            return Err(NetworkFabricError::new(&format!(
+                "NETWORK_FABRIC_BGP_PEER_{upper}_K8S_ASN_MISMATCH"
+            )));
+        }
+    }
 
-`deploy/offline/addons/network-fabric/` contains:
+    if let Some(management) = switch.get("management") {
+        let management = management
+            .as_object()
+            .ok_or_else(|| NetworkFabricError::new("NETWORK_FABRIC_SWITCH_MANAGEMENT_INVALID"))?;
+        let transport = management
+            .get("transport")
+            .and_then(Value::as_str)
+            .unwrap_or("ssh");
+        if !matches!(transport, "ssh" | "netconf" | "rest") {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_TRANSPORT_UNSUPPORTED",
+            ));
+        }
+        let host = management
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if host.is_empty()
+            || !host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_INVALID",
+            ));
+        }
+        let username = management
+            .get("username")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if username.is_empty()
+            || username.len() > 32
+            || !username
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_USERNAME_INVALID",
+            ));
+        }
+        let reference = management
+            .get("credential_ref")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let valid_reference = (reference.starts_with("env:") && reference.len() > 4)
+            || (reference.starts_with("file:/") && reference.len() > 6)
+            || (reference.starts_with("plugin://") && reference.len() > 9);
+        if !valid_reference || reference.contains("..") {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID",
+            ));
+        }
+        if let Some(key_ref) = management.get("private_key_ref") {
+            let key_ref = key_ref.as_str().unwrap_or("");
+            if !((key_ref.starts_with("env:") && key_ref.len() > 4)
+                || (key_ref.starts_with("file:/") && key_ref.len() > 6))
+                || key_ref.contains("..")
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_KEY_REF_INVALID",
+                ));
+            }
+        }
+        let fingerprint = management
+            .get("host_key_sha256")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace(':', "")
+            .to_ascii_lowercase();
+        if transport == "rest" {
+            if !fingerprint.is_empty()
+                && (fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
+                ));
+            }
+        } else if fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID",
+            ));
+        }
+        let default_port = match transport {
+            "netconf" => 830,
+            "rest" => 443,
+            _ => 22,
+        };
+        let port = management
+            .get("port")
+            .and_then(Value::as_u64)
+            .unwrap_or(default_port);
+        if !(1..=65535).contains(&port) {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_PORT_INVALID",
+            ));
+        }
+        let default_privilege = if transport == "ssh" { "sudo" } else { "direct" };
+        let privilege = management
+            .get("privilege")
+            .and_then(Value::as_str)
+            .unwrap_or(default_privilege);
+        if !matches!(privilege, "sudo" | "direct") {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID",
+            ));
+        }
+        if transport != "ssh" && privilege != "direct" {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID",
+            ));
+        }
+        if let Some(ca_ref) = management.get("ca_ref") {
+            let ca_ref = ca_ref.as_str().unwrap_or("");
+            if !((ca_ref.starts_with("env:") && ca_ref.len() > 4)
+                || (ca_ref.starts_with("file:/") && ca_ref.len() > 6))
+                || ca_ref.contains("..")
+            {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_CA_REF_INVALID",
+                ));
+            }
+        }
+        if let Some(verify_tls) = management.get("verify_tls") {
+            if !verify_tls.is_boolean() {
+                return Err(NetworkFabricError::new(
+                    "NETWORK_FABRIC_SWITCH_MANAGEMENT_TLS_VERIFY_INVALID",
+                ));
+            }
+        }
+        let rest_path = management
+            .get("rest_path")
+            .and_then(Value::as_str)
+            .unwrap_or("/ins");
+        if !rest_path.starts_with('/')
+            || rest_path.len() > 253
+            || rest_path.contains("..")
+            || rest_path.chars().any(char::is_whitespace)
+        {
+            return Err(NetworkFabricError::new(
+                "NETWORK_FABRIC_SWITCH_MANAGEMENT_REST_PATH_INVALID",
+            ));
+        }
+    }
 
-- `metallb-native.yaml` (v0.14.9)
-- `frr-k8s.yaml` (v0.0.21, FRR 10.4.1)
-- `ingress-nginx.yaml` (v1.12.1, bare-metal provider)
-- `lock.json` with pinned versions, SHA-256 and image references
+    let api = spec.get("services").and_then(|s| s.get("kubernetes_api"));
+    let managed_by = api
+        .and_then(|a| a.get("managed_by"))
+        .and_then(Value::as_str)
+        .unwrap_or("external_ha");
+    if matches!(managed_by, "metallb" | "bgp") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB",
+        ));
+    }
+    if !matches!(managed_by, "external_ha" | "control_plane") {
+        return Err(NetworkFabricError::new(
+            "NETWORK_FABRIC_API_VIP_MANAGER_INVALID",
+        ));
+    }
 
-The Target Agent verifies every manifest against `lock.json` before server-side
-apply. A missing or modified bundle fails with
-`NETWORK_FABRIC_ADDON_MANIFESTS_MISSING` or `*_MANIFEST_SHA256_MISMATCH`; it
-never installs from the network.
+    let mut normalized = spec.clone();
+    normalized["enabled"] = json!(true);
+    normalized["addons"]["metallb"]["mode"] = json!(metallb_mode);
+    Ok(normalized)
+}
 
-## Known limits
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-- The switch executor covers BGP only. SSH covers SONiC, Cumulus, FRR, Cisco
-  IOS and IOS XR; NETCONF covers Cisco IOS XE; REST covers Cisco NX-OS NX-API.
-  PFC/ECN/QoS, VLAN and ACL changes still need vendor-specific controllers and
-  are not applied here.
-- NETCONF uses the Cisco IOS XE CLI-block model and NETCONF operational
-  read-back. NX-API REST sends CLI commands to `/ins`; both paths are covered
-  by unit tests with injected protocol clients, not by physical hardware.
-- Switch credentials must be provisioned out of band as environment variables
-  or files. The API stores references, never secrets.
-- BGP 179 reachability is probed by `status`/`execute`, but VLAN/MTU/VRF
-  consistency and Prefix/Route policy are still validated from the contract,
-  not read from the host interfaces before apply.
-- No physical hardware acceptance has been run for OVS-DPDK, HugePages, RoCE
-  PFC or VFIO IOMMU groups.
-- No physical switch or vendor emulator was available for any transport.
-  Credential resolution, configuration rendering, protocol envelopes and session
-  parsing are covered by unit tests with an injected client; prompt behaviour
-  and vendor firmware differences still need a lab run.
-- `host_key_sha256` is the SHA-256 of the SSH/NETCONF server key blob (64 hex
-  digits), not the OpenSSH `SHA256:...` display string.
+    fn sample() -> Value {
+        json!({
+            "enabled": true,
+            "addons": {
+                "metallb": {"enabled": true, "mode": "bgp", "version": "v0.14.9"},
+                "frr_k8s": {"enabled": true, "version": "v0.0.21"},
+                "ingress": {"enabled": true, "controller": "ingress-nginx"}
+            },
+            "routing": {"bgp": {
+                "local_asn": 65010,
+                "router_id": "10.10.10.11",
+                "peers": [{"name": "dc-gateway-external", "local_ip": "10.10.10.11",
+                    "peer_ip": "10.10.10.1", "peer_asn": 65000, "peer_type": "external",
+                    "plane": "external_data", "vrf": "vrf-external"}]
+            }},
+            "planes": {
+                "external_data": {"enabled": true, "interface": "bond_external",
+                    "vrf": "vrf-external", "cidr": "10.10.10.0/24", "advertise": true,
+                    "service_pool": {"cidr": "10.10.20.0/24"}},
+                "ovs_dpdk": {"enabled": true, "interface": "bond_dpdk",
+                    "service_interface": "bond-dpdk-svc", "vrf": "vrf-dpdk",
+                    "cidr": "10.20.10.0/24", "advertise": false},
+                "roce_v2": {"enabled": true, "interface": "bond_roce",
+                    "vrf": "vrf-roce", "cidr": "10.30.10.0/24", "advertise": false}
+            },
+            "switch_bgp": {"local_asn": 65000, "router_id": "10.10.10.1",
+                "neighbors": [{"name": "dc-gateway-external", "local_ip": "10.10.10.1",
+                    "peer_ip": "10.10.10.11", "peer_asn": 65010, "plane": "external_data"}]},
+            "services": {"kubernetes_api": {"managed_by": "external_ha"}}
+        })
+    }
 
-## Browser password storage
+    #[test]
+    fn accepts_two_sided_bgp() {
+        let normalized = validate(&sample()).expect("valid fabric");
+        assert_eq!(normalized["enabled"], json!(true));
+    }
 
-The Network Fabric panel never puts a plaintext switch password into the
-command payload. `Store password` calls
-`POST /api/v1/tenants/{tenant_id}/projects/{project_id}/network-fabric/switch-credentials/`
-with the password once. The API seals it with the platform key under the
-`network-fabric-switch-credential` scope, stores it in
-`core_agentplugincredential`, and returns `plugin://<credential_id>`.
+    #[test]
+    fn rejects_switch_peer_asn_mismatch() {
+        let mut value: Value = sample();
+        value["switch_bgp"]["neighbors"][0]["peer_asn"] = json!(65001);
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError(
+                "NETWORK_FABRIC_BGP_PEER_DC-GATEWAY-EXTERNAL_K8S_ASN_MISMATCH".into()
+            )
+        );
+    }
 
-The command payload therefore only carries `plugin://<credential_id>` as
-`management.credential_ref`. When a Target Agent claims
-`target.network.fabric.switch.apply` or
-`target.network.fabric.switch.status`, the API checks the credential belongs
-to the same tenant, opens the sealed value and injects it into the delivered
-payload as `management.password`; the row in `core_agentcommand` still holds
-only the reference. `env:` and `file:` references remain supported.
+    #[test]
+    fn accepts_dpdk_service_interface_shared_with_external_business_data() {
+        let mut value = sample();
+        value["planes"]["external_data"]["interface"] = json!("bond-data");
+        value["planes"]["ovs_dpdk"]["interface"] = json!("bond-dpdk");
+        value["planes"]["ovs_dpdk"]["service_interface"] = json!("bond-data");
+        value["planes"]["roce_v2"]["interface"] = json!("bond-roce");
+        assert!(validate(&value).is_ok());
+    }
 
-This means the password can be entered once in the UI and reused for SSH,
-NETCONF and NX-API REST. It does not remove the need for a lab switch: the
-operator still supplies the management address, host key (SSH/NETCONF) and,
-for REST, the TLS CA policy.
+    #[test]
+    fn rejects_dpdk_service_interface_reusing_vfio_nic() {
+        let mut value: Value = sample();
+        value["planes"]["ovs_dpdk"]["service_interface"] = json!("bond_dpdk");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_DPDK_SERVICE_INTERFACE_SHARES_VFIO_NIC".into())
+        );
+    }
+
+    #[test]
+    fn rejects_api_vip_on_metallb() {
+        let mut value: Value = sample();
+        value["services"]["kubernetes_api"]["managed_by"] = json!("metallb");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_API_VIP_MUST_NOT_USE_METALLB".into())
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_service_pool() {
+        let mut value: Value = sample();
+        value["planes"]["external_data"]["service_pool"]["cidr"] = json!("10.10.10.0/25");
+        assert_eq!(
+            validate(&value).unwrap_err(),
+            NetworkFabricError("NETWORK_FABRIC_SERVICE_POOL_OVERLAPS_PLANE".into())
+        );
+    }
+
+    #[test]
+    fn switch_management_requires_a_pinned_host_key() {
+        let mut value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "transport": "ssh",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "not-a-fingerprint"
+        });
+        let error = validate(&value).unwrap_err();
+        assert_eq!(error.0, "NETWORK_FABRIC_SWITCH_MANAGEMENT_HOST_KEY_INVALID");
+    }
+
+    #[test]
+    fn switch_management_rejects_literal_secrets() {
+        let mut value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "secret-in-payload",
+            "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        });
+        let error = validate(&value).unwrap_err();
+        assert_eq!(
+            error.0,
+            "NETWORK_FABRIC_SWITCH_MANAGEMENT_CREDENTIAL_REF_INVALID"
+        );
+    }
+
+    #[test]
+    fn switch_management_accepts_netconf_and_nxapi_rest() {
+        let mut value: Value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "transport": "netconf",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 830
+        });
+        assert!(validate(&value).is_ok());
+        value["switch_bgp"]["management"] = json!({
+            "transport": "rest",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "rest_path": "/ins",
+            "verify_tls": false,
+            "port": 443
+        });
+        assert!(validate(&value).is_ok());
+        value["switch_bgp"]["management"]["privilege"] = json!("sudo");
+        assert_eq!(
+            validate(&value).unwrap_err().0,
+            "NETWORK_FABRIC_SWITCH_MANAGEMENT_PRIVILEGE_INVALID"
+        );
+    }
+
+    #[test]
+    fn switch_management_accepts_a_sealed_credential_reference() {
+        let mut value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "transport": "netconf",
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "plugin://6f3a2b1c9d8e4f70a1b2c3d4e5f60718",
+            "host_key_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "port": 830
+        });
+        assert!(validate(&value).is_ok());
+    }
+
+    #[test]
+    fn switch_management_accepts_an_environment_reference() {
+        let mut value = sample();
+        value["switch_bgp"]["management"] = json!({
+            "host": "10.10.10.1",
+            "username": "automation",
+            "credential_ref": "env:SWITCH_PASSWORD",
+            "host_key_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "privilege": "sudo",
+            "port": 22
+        });
+        assert!(validate(&value).is_ok());
+    }
+}
