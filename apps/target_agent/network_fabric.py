@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from apps.target_agent.calico_bgp import render_calico_bgp_manifests
 from packages.agent_contracts.network_fabric import (
     NetworkFabricError,
     plan_network_fabric,
@@ -422,6 +423,7 @@ def execute_network_fabric(
     plan_hash = hashlib.sha256(
         json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+    calico_documents = render_calico_bgp_manifests(plan)
     if mode == "plan":
         return {
             "network_fabric_enabled": True,
@@ -432,7 +434,11 @@ def execute_network_fabric(
             "network_fabric_plan": plan,
             "network_fabric_rendered_objects": [
                 {"kind": doc.get("kind"), "name": doc.get("metadata", {}).get("name")}
-                for doc in render_network_fabric_manifests(plan)
+                for doc in (render_calico_bgp_manifests(plan) + render_network_fabric_manifests(plan))
+            ],
+            "network_fabric_calico_bgp_rendered_objects": [
+                {"kind": doc.get("kind"), "name": doc.get("metadata", {}).get("name")}
+                for doc in calico_documents
             ],
             "switch_bgp_config": {
                 "vendor": plan["switch_bgp"]["vendor"],
@@ -449,6 +455,9 @@ def execute_network_fabric(
     side_effects = False
     try:
         if mode == "execute":
+            if calico_documents:
+                _apply_documents(calico_documents, runner, lease_lost_event)
+                side_effects = True
             if frr.get("enabled") and (
                 not _crd_installed("frrconfigurations.frrk8s.metallb.io", runner)
                 or not _resource_exists("daemonset/frr-k8s-daemon", frr["namespace"], runner)
@@ -513,6 +522,18 @@ def execute_network_fabric(
             _observe_documents("frrnodestates.frrk8s.metallb.io", None, runner)
             if frr.get("enabled")
             else []
+        )
+        calico_bgp_configurations = (
+            _observe_documents("bgpconfigurations.crd.projectcalico.org", None, runner)
+            if plan.get("calico_bgp") else []
+        )
+        calico_nodes = (
+            _observe_documents("nodes.crd.projectcalico.org", None, runner)
+            if plan.get("calico_bgp") else []
+        )
+        calico_bgp_peers = (
+            _observe_documents("bgppeers.crd.projectcalico.org", None, runner)
+            if plan.get("calico_bgp") else []
         )
     except NetworkFabricInstallError as exc:
         exc.side_effects = exc.side_effects or side_effects
@@ -743,6 +764,41 @@ def execute_network_fabric(
     )
     frr_configs_ready = bool(frr_configs) if frr.get("enabled") and peers else True
     vip_advertisements_ready = not unadvertised_services
+    calico_config_ready = True
+    if plan.get("calico_bgp"):
+        calico = plan["calico_bgp"]
+        observed_default = next(
+            (item for item in calico_bgp_configurations
+             if item.get("metadata", {}).get("name") == "default"), None
+        )
+        observed_spec = observed_default.get("spec", {}) if isinstance(observed_default, dict) else {}
+        calico_config_ready = (
+            observed_spec.get("asNumber") == calico["local_asn"]
+            and observed_spec.get("nodeToNodeMeshEnabled") == (calico["mode"] == "node_mesh")
+        )
+        nodes_by_name = {
+            item.get("metadata", {}).get("name"): item
+            for item in calico_nodes if isinstance(item.get("metadata"), dict)
+        }
+        for node in calico["nodes"]:
+            observed = nodes_by_name.get(node["name"])
+            observed_bgp = observed.get("spec", {}).get("bgp", {}) if isinstance(observed, dict) else {}
+            if observed_bgp.get("ipv4Address") != f'{node["transport_ip"]}/32':
+                calico_config_ready = False
+                break
+            if node["name"] in calico["route_reflectors"]:
+                if not observed_bgp.get("routeReflectorClusterID"):
+                    calico_config_ready = False
+                    break
+        expected_calico_peer_names = (
+            {"ai-agent-stack-calico-rr-clients", "ai-agent-stack-calico-rr-mesh"}
+            if calico["mode"] == "route_reflector" else set()
+        )
+        actual_calico_peer_names = {
+            item.get("metadata", {}).get("name") for item in calico_bgp_peers
+            if item.get("metadata", {}).get("labels", {}).get("ai-agent-stack.io/managed-by") == "ai-agent-stack"
+        }
+        calico_config_ready = calico_config_ready and expected_calico_peer_names.issubset(actual_calico_peer_names)
     addon_ready = (
         pools_ready
         and not missing_peer_resources
@@ -750,6 +806,7 @@ def execute_network_fabric(
         and advertisements_ready
         and frr_configs_ready
         and vip_advertisements_ready
+        and calico_config_ready
     )
     bgp_verified = (
         bool(peers)
@@ -816,6 +873,21 @@ def execute_network_fabric(
         "network_fabric_frr_configurations": [
             item.get("metadata", {}).get("name") for item in frr_configs
         ],
+        "network_fabric_calico_bgp": {
+            "enabled": bool(plan.get("calico_bgp")),
+            "mode": plan.get("calico_bgp", {}).get("mode") if plan.get("calico_bgp") else None,
+            "local_asn": plan.get("calico_bgp", {}).get("local_asn") if plan.get("calico_bgp") else None,
+            "ready": calico_config_ready,
+            "nodes": sorted(
+                item.get("metadata", {}).get("name") for item in calico_nodes
+                if isinstance(item.get("metadata"), dict)
+            ),
+            "peers": sorted(
+                item.get("metadata", {}).get("name") for item in calico_bgp_peers
+                if isinstance(item.get("metadata"), dict)
+                and item.get("metadata", {}).get("labels", {}).get("ai-agent-stack.io/managed-by") == "ai-agent-stack"
+            ),
+        },
         "bgp_sessions": sessions,
         "bgp_preflight": preflight,
         "bgp_observation_error": bgp_error,
