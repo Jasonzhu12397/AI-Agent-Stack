@@ -637,6 +637,10 @@ async function refreshStatus(): Promise<void> {
       network_fabric_load_balancer_services: Array.from(serviceAssignments.values()),
       network_fabric_pools: Array.from(observedPools.values()),
       network_fabric_bgp_peers: Array.from(observedPeers.values()),
+      network_fabric_switch_devices: snapshot.nodes.flatMap((node) => node.switch_bgp?.devices ?? []),
+      network_fabric_switch_fleet_verified: snapshot.nodes
+        .filter((node) => node.switch_bgp)
+        .every((node) => Boolean(node.switch_bgp?.verified)),
       network_fabric_frr_node_states: fabrics.flatMap((fabric) => fabric.frr_node_states ?? []),
       network_fabric_unadvertised_load_balancer_services: fabrics.flatMap(
         (fabric) => fabric.unadvertised_load_balancer_services ?? [],
@@ -820,6 +824,9 @@ const metallbPools = computed(
 );
 const metallbPeers = computed(
   () => (result.value?.network_fabric_bgp_peers as Array<Record<string, unknown>>) ?? [],
+);
+const observedSwitchDevices = computed(
+  () => (result.value?.network_fabric_switch_devices as Array<Record<string, unknown>>) ?? [],
 );
 const pendingLoadBalancerServices = computed(
   () => loadBalancerServices.value.filter((service) => service.pending),
@@ -1260,6 +1267,26 @@ const pendingLoadBalancerServices = computed(
         <el-table-column prop="asn" label="Remote ASN" width="110" />
         <el-table-column prop="prefixes_received" label="Prefixes" width="100" />
       </el-table>
+      <div v-if="observedSwitchDevices.length" class="nf-lb-status">
+        <strong>Fabric switch inventory read-back</strong>
+        <el-table :data="observedSwitchDevices" size="small">
+          <el-table-column prop="switch_device_id" label="Switch" min-width="150" />
+          <el-table-column prop="switch_device_role" label="Role" width="120" />
+          <el-table-column prop="switch_bgp_vendor" label="Vendor" width="120" />
+          <el-table-column label="BGP verification" width="150">
+            <template #default="{ row }">
+              <el-tag :type="row.switch_bgp_verified ? 'success' : 'danger'" size="small">
+                {{ row.switch_bgp_verified ? "Established" : "Not verified" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="Missing peers" min-width="180">
+            <template #default="{ row }">
+              {{ Array.isArray(row.switch_bgp_missing_peers) ? row.switch_bgp_missing_peers.join(", ") : "—" }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
       <div v-if="metallbPeers.length" class="nf-lb-status">
         <strong>MetalLB BGPPeer resources</strong>
         <el-table :data="metallbPeers" size="small">
